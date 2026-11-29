@@ -33,11 +33,11 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py page-typecheck             # tsc --strict on every build step
 """
 from __future__ import annotations
-import csv, glob, hashlib, io, json, math, os, re, struct, unicodedata, zlib
+import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.1.6"
+__version__ = "1.2.0"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -116,16 +116,49 @@ def scan_zip_bytes(b: bytes, want=WANT):
         if name.startswith(want) and name.endswith(".js"):
             if comp == 8:
                 d = zlib.decompressobj(-15)
+                csize = struct.unpack("<I", b[i + 18:i + 22])[0]
+                end = start + csize if csize and csize != 0xFFFFFFFF else len(b)
+                parts, pos, complete = [], start, False
                 try:
-                    data = d.decompress(b[start:]); complete = d.eof
+                    while pos < end and not d.eof:  # 16 MB slices: a memory-mapped 30 GB part is never copied whole
+                        nxt = min(end, pos + (1 << 24))
+                        parts.append(d.decompress(b[pos:nxt])); pos = nxt
+                    complete = d.eof
                 except zlib.error:
-                    data, complete = b"", False
+                    complete = False
+                data = b"".join(parts)
             else:
                 csize = struct.unpack("<I", b[i + 18:i + 22])[0]
                 data = b[start:start + csize]; complete = csize > 0 and len(data) == csize
             got[name] = (data.decode("utf-8", "replace"), complete)
         i = start
     return got
+
+
+def scan_zip_path(path, want=WANT):
+    """Read only the wanted .js members of one ZIP part. A whole ZIP uses its central directory,
+    so media is never loaded; a partial download falls back to a memory-mapped local-header scan."""
+    got = {}
+    try:
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                if info.filename.startswith(want) and info.filename.endswith(".js"):
+                    try:
+                        got[info.filename] = (z.read(info).decode("utf-8", "replace"), True)
+                    except Exception:
+                        got[info.filename] = ("", False)
+        return got
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
+        pass
+    size = os.path.getsize(path)
+    if size == 0:
+        return got
+    with open(path, "rb") as f:
+        mm = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
+        try:
+            return scan_zip_bytes(mm, want)
+        finally:
+            mm.close()
 
 
 def collect_sources(paths):
@@ -140,14 +173,14 @@ def collect_sources(paths):
                 out[os.path.basename(f)] = (open(f, encoding="utf-8-sig", errors="replace").read(), True)
             zips = sorted(glob.glob(os.path.join(p, "*.zip")) + glob.glob(os.path.join(p, "*.zip.part")) + glob.glob(os.path.join(p, "*.zip.crdownload")))
             for z in zips:
-                for k, v in scan_zip_bytes(open(z, "rb").read()).items():
+                for k, v in scan_zip_path(z).items():
                     nm = os.path.basename(k)
                     if nm not in out or (v[1] and not out[nm][1]):
                         out[nm] = v
         elif p.endswith(".js"):
             out[os.path.basename(p)] = (open(p, encoding="utf-8-sig", errors="replace").read(), True)
         else:
-            for k, v in scan_zip_bytes(open(p, "rb").read()).items():
+            for k, v in scan_zip_path(p).items():
                 nm = os.path.basename(k)
                 if nm not in out or (v[1] and not out[nm][1]):
                     out[nm] = v
@@ -283,7 +316,47 @@ def normalize_records(items, src, own_id, seen, report, today):
     return posts
 
 
-def parse_archive(paths, own_id, today=None, manifest_count=None):
+def manifest_info(src):
+    """Counts and file names from manifest.js. Real archives list every tweets part under
+    dataTypes.tweets.files[] with a count each (the count is text); older ones had dataTypes.tweets.count."""
+    info = {"tweets_count": None, "tweet_files": [], "community_count": None, "community_files": [], "like_count": None, "bookmark_count": None}
+    if "manifest.js" not in src:
+        return info
+    try:
+        raw = src["manifest.js"][0]
+        raw = re.sub(r"^\ufeff?\s*window\.__THAR_CONFIG\s*=\s*", "window.YTD.manifest.part0 = ", raw.lstrip("\ufeff"))
+        man, _ = load_js_text(raw)
+        m = man[0] if man and isinstance(man[0], dict) else {}
+    except Exception:
+        return info
+    dt = m.get("dataTypes") or {}
+
+    def total(key):
+        node = dt.get(key) or {}
+        files = node.get("files") or []
+        names = [os.path.basename(str(f.get("fileName") or "")) for f in files if isinstance(f, dict) and f.get("fileName")]
+        counts = []
+        for f in files:
+            try:
+                counts.append(int(str((f or {}).get("count") or "0").replace(",", "")))
+            except ValueError:
+                pass
+        if counts:
+            return sum(counts), names
+        try:
+            n = int(str(node.get("count") or "").replace(",", ""))
+            return n, names
+        except ValueError:
+            return None, names
+
+    info["tweets_count"], info["tweet_files"] = total("tweets")
+    info["community_count"], info["community_files"] = total("communityTweet")
+    info["like_count"], _ = total("like")
+    info["bookmark_count"], _ = total("bookmark")
+    return info
+
+
+def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None):
     """Read every tweets*.js (all parts, all ZIP parts) + community-tweet.js + note-tweet.js.
     Returns (posts, report). report['ready_for_review'] is False when files are partial
     or the parsed count doesn't match the manifest."""
@@ -292,7 +365,10 @@ def parse_archive(paths, own_id, today=None, manifest_count=None):
     report = {"files": {}, "skipped": [], "duplicates": 0, "tweet_duplicates": 0, "fixed_fields": [], "date_issues": [],
               "partial": [], "manifest_count": manifest_count, "notes": {}}
     seen, posts = set(), []
-    for name in tweet_files(src):
+    names = tweet_files(src)
+    for idx, name in enumerate(names):
+        if progress:
+            progress({"stage": "read", "files_done": idx, "files_total": len(names), "posts_read": len(posts)})
         text, complete = src[name]
         items, warn = load_js_text(text)
         report["files"][name] = {"records": len(items), "warning": warn, "complete": complete and not warn}
@@ -306,14 +382,15 @@ def parse_archive(paths, own_id, today=None, manifest_count=None):
     if "note-tweet.js" in src:
         notes, _ = load_js_text(src["note-tweet.js"][0])
         report["notes"] = match_notes(posts, notes)
-    if manifest_count is None and "manifest.js" in src:
-        try:
-            man, _ = load_js_text(src["manifest.js"][0].replace("window.__THAR_CONFIG = ", "window.YTD.manifest.part0 = "))
-            m = man[0] if man else {}
-            manifest_count = int(((m.get("dataTypes") or {}).get("tweets") or {}).get("count") or 0) or None
-        except Exception:
-            manifest_count = None
+    minfo = manifest_info(src)
+    if manifest_count is None:
+        manifest_count = minfo["tweets_count"]
     report["manifest_count"] = manifest_count
+    report["manifest_community_count"] = minfo["community_count"]
+    report["manifest_like_count"] = minfo["like_count"]
+    report["manifest_bookmark_count"] = minfo["bookmark_count"]
+    report["expected_tweet_files"] = minfo["tweet_files"]
+    report["missing_files"] = [n for n in minfo["tweet_files"] + minfo["community_files"] if n not in src]
     n_tweets = sum(1 for p in posts if not p["community"])
     n_community = sum(1 for p in posts if p["community"])
     report["parsed_tweets"] = n_tweets
@@ -329,7 +406,10 @@ def parse_archive(paths, own_id, today=None, manifest_count=None):
     report["accounted_with_community"] = all_accounted
     # Tweets-only and tweets-plus-community are both a like-for-like match.
     report["count_mismatch"] = manifest_count is not None and manifest_count not in (tweet_accounted, all_accounted)
-    report["ready_for_review"] = not report["partial"] and not report["count_mismatch"] and bool(tweet_files(src))
+    report["ready_for_review"] = (not report["partial"] and not report["count_mismatch"] and bool(names)
+                                  and not report["missing_files"] and len(posts) > 0)
+    if progress:
+        progress({"stage": "done" if report["ready_for_review"] else "check", "files_done": len(names), "files_total": len(names), "posts_read": len(posts)})
     return posts, report
 
 
@@ -573,7 +653,7 @@ def write_export(path, rows, fields=None):
     if str(path).endswith(".json"):
         masked = []
         for r in rows:
-            masked.append({k: (r.get(k) if k == "id" else mask_ssn("" if r.get(k) is None else str(r.get(k)))) for k in fields})
+            masked.append({k: (str(r.get(k)) if k == "id" else r.get(k) if isinstance(r.get(k), (bool, int, float)) else mask_ssn("" if r.get(k) is None else str(r.get(k)))) for k in fields})
         with open(path, "w", encoding="utf-8") as f:
             json.dump(masked, f, ensure_ascii=False, indent=1)
             f.write("\n")
@@ -949,6 +1029,8 @@ PAGE_DATA_CONSTS = (
     "LOADED_RULES", "LOADED_QA", "LOADED_KEPT", "LOADED_LANE", "LOADED_PACE",
     "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
+    "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS",
+    "LOAD_PROGRESS", "ACCOUNTS",
 )
 
 
@@ -1043,7 +1125,8 @@ def _const_edit(src, name, expr):
 def page_state_edits(start=None, handle=None, phase=None, run=None, rules=None, qa=None, kept=None,
                      lane=None, pace=None, cooling=None, failed=None, deleted=None, verified=None,
                      left=None, unchecked=None, likes=None, totals=None, proof=None, posts=None,
-                     today=None, src=None, bundle_dir=BUNDLE_DIR):
+                     today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
+                     accounts=None, size_label=None, profile_label=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1054,6 +1137,18 @@ def page_state_edits(start=None, handle=None, phase=None, run=None, rules=None, 
     elif qa:
         rules = card_rules(qa, posts or [], today or datetime.now(TZ))
     edits = []
+    if progress is not None:
+        edits.append(_const_edit(src, "LOAD_PROGRESS", "null" if progress == "clear" else _ts_value(
+            {"download": float(progress.get("download", -1)), "extract": float(progress.get("extract", -1)),
+             "read": float(progress.get("read", -1)), "note": mask_ssn(str(progress.get("note") or ""))})))
+    if bookmarks is not None:
+        edits.append(_const_edit(src, "LOADED_BOOKMARKS", str(int(bookmarks))))
+    if accounts is not None:
+        edits.append(_const_edit(src, "ACCOUNTS", _ts_value([{"handle": mask_ssn(str(a.get("handle") or "")), "status": mask_ssn(str(a.get("status") or "")), "active": bool(a.get("active"))} for a in accounts])))
+    if size_label is not None:
+        edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
+    if profile_label is not None:
+        edits.append(_const_edit(src, "PROFILE_POST_COUNT_LABEL", _ts_string(profile_label)))
     if start:
         edits.append(_const_edit(src, "START_STEP", '"' + start + '"'))
     if run:
@@ -1263,13 +1358,14 @@ def card_rules(qa, posts, today):
         dated = [normalize_post(p, today)["daysAgo"] for p in posts]
         dated = [d for d in dated if d >= 0]
         oldest = _year_of(max(dated), today) if dated else 0
-        r.update(timeMode="years", yearFrom=oldest, yearTo=(oldest + 1 if dated else 0), posts=True, replies=True, selfReplies=True, reposts=True, quotes=True, community=True, protectDays=0, protectDate="")
+        newest = _year_of(min(dated), today) if dated else 0
+        r.update(timeMode="years", yearFrom=oldest, yearTo=(min(oldest + 1, newest) if dated else 0), posts=True, replies=True, selfReplies=True, reposts=True, quotes=True, community=True, protectDays=0, protectDate="")
     elif qa == "replies":
         r.update(timeMode="all", posts=False, replies=True, selfReplies=False, reposts=False, quotes=False, community=False, protectDays=0, protectDate="")
     elif qa == "reposts":
         r.update(timeMode="all", posts=False, replies=False, selfReplies=False, reposts=True, quotes=False, community=False, protectDays=0, protectDate="")
     elif qa == "best":
-        r.update(timeMode="all", posts=False, replies=False, selfReplies=False, reposts=False, quotes=False, community=False, postsLikesMax=-1, repliesLikesMax=-1, keepThreads=False, protectDays=0, protectDate="")
+        r.update(timeMode="all", posts=True, replies=True, selfReplies=False, reposts=False, quotes=False, community=False, postsLikesMax=5, repliesLikesMax=5, keepThreads=False, protectDays=0, protectDate="")
     return r
 
 
@@ -1486,7 +1582,7 @@ def verdict_totals(result, caps):
     groups = [
         ("Posts", lambda p: not p["community"] and _shown_type(p, caps) == "post"),
         ("Replies", lambda p: not p["community"] and _shown_type(p, caps) == "reply"),
-        ("Reposts", lambda p: _shown_type(p, caps) == "repost"),
+        ("Reposts", lambda p: not p["community"] and _shown_type(p, caps) == "repost"),
         ("Quotes", lambda p: not p["community"] and _shown_type(p, caps) == "quote"),
         ("Community", lambda p: p["community"]),
     ]
@@ -1572,6 +1668,32 @@ def load_rules_file(path, qa, posts, today):
     return (parsed if parsed is not None else base_rules()), ""
 
 
+def group_counts(result, rules, handle="", today=None):
+    """Whole-archive "N posts match" line for each rule box, same meaning as the Page's groupCounts."""
+    today = today or datetime.now(TZ)
+    posts = [p for p in result["posts"] if p["daysAgo"] >= 0]
+    r = {**base_rules(), **(rules or {})}
+    out = {}
+    if r["timeMode"] != "none":
+        t = {**base_rules(), **{k: r[k] for k in ("timeMode", "olderDays", "olderDate", "yearFrom", "yearTo")},
+             "posts": True, "replies": True, "selfReplies": True, "reposts": True, "quotes": True, "community": True}
+        out["when"] = [sum(1 for p in posts if _scope_parts(p, t, handle, today) is not None)]
+    kk = ("posts", "replies", "selfReplies", "reposts", "quotes", "community", "mediaPhotos", "mediaVideos", "mediaGifs", "mediaText", "repostOf", "replyHandles")
+    k = {**base_rules(), "timeMode": "all", **{x: r[x] for x in kk}}
+    if any(k[x] for x in ("posts", "replies", "selfReplies", "reposts", "quotes", "community")):
+        out["kind"] = [sum(1 for p in posts if _scope_parts(p, k, handle, today) is not None)]
+    if r["postsLikesMax"] >= 0 or r["repliesLikesMax"] >= 0:
+        own = [p for p in posts if not p["community"] and p["type"] != "repost"]
+        out["engage"] = [
+            sum(1 for p in own if p["type"] != "reply" and p["likes"] <= r["postsLikesMax"]) if r["postsLikesMax"] >= 0 else -1,
+            sum(1 for p in own if p["type"] == "reply" and not p["selfReply"] and p["likes"] <= r["repliesLikesMax"]) if r["repliesLikesMax"] >= 0 else -1,
+        ]
+    if r["deleteWords"] or r["deleteSlurs"]:
+        out["words"] = [sum(1 for p in result["posts"] if (r["deleteWords"] and find_words(p["text"], r["deleteWords"])) or (r["deleteSlurs"] and find_words(p["text"], SLURS)))]
+    out["keep"] = [sum(1 for v in result["verdicts"].values() if v["kind"] == "keep")]
+    return out
+
+
 def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR):
     """Edits that load a capped sample plus full-archive totals. Each edit is <= PAGE_POOL_MAX bytes.
     Kept ids are excluded from the sample and from the delete totals. src is the current canvas."""
@@ -1590,7 +1712,15 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     staying.sort(key=lambda p: (0 if p["id"] in pinset else 1, p["id"]))
     if src is None:
         src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
-    count = sum(1 for p in result["posts"] if not p["community"])
+    # One shared count: the archive line, Scanned and every total include community posts.
+    count = len(result["posts"])
+    dated = [p["daysAgo"] for p in result["posts"] if p["daysAgo"] >= 0]
+    years = [_year_of(max(dated), today), _year_of(min(dated), today)] if dated else []
+    cards = {}
+    for q in QUICK_IDS:
+        cres = compute_verdicts(posts, None, pins=pins, qa=q, today=today, handle=handle)
+        cards[q] = verdict_totals(cres, caps)
+    groups = group_counts(result, result.get("rules") or rules, handle, today)
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 20, 80
     edits = []
     while True:
@@ -1599,7 +1729,10 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
         edits = [
             _const_edit(src, "ARCHIVE_CAPS", _ts_value(caps)),
             _const_edit(src, "ARCHIVE_POST_COUNT", str(count)),
+            _const_edit(src, "ARCHIVE_YEARS", _ts_value(years)),
             _const_edit(src, "LOADED_TOTALS", _ts_value(totals)),
+            _const_edit(src, "LOADED_CARDS", _ts_value(cards)),
+            _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
             _const_edit(src, "POOL", _ts_value(sample)),
         ]
         edits = [e for e in edits if e["old_string"] != e["new_string"]]
@@ -1618,6 +1751,38 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
 
 
 EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule"]
+
+
+def decode_picks(code, posts=None, handle="", today=None):
+    """Read a Done picking / Approve / Download code from the Page (XPC1.<base64url JSON>).
+    Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count."""
+    import base64
+    code = (code or "").strip()
+    m = re.search(r"XPC1\.([A-Za-z0-9_-]+)", code)
+    if not m:
+        raise ValueError("not a picks code")
+    raw = m.group(1)
+    body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    base = base_rules()
+    diff = body.get("r") or {}
+    rules = {**base, **{k: v for k, v in diff.items() if k in base}}
+    qa = body.get("q") or ""
+    if qa and qa not in QUICK_IDS:
+        qa = ""
+    out = {"handle": body.get("h") or "", "qa": qa, "rules": rules, "kept": [str(x) for x in body.get("k") or [] if re.fullmatch(r"\d{1,20}", str(x))],
+           "lane": body.get("l") if body.get("l") in ("free", "fast") else "free",
+           "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
+           "cooling": bool(body.get("c")), "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")),
+           "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
+           "approve_count": int(body.get("a") or 0)}
+    if handle and out["handle"] and _handle(out["handle"]) != _handle(handle):
+        out["handle_mismatch"] = True
+    if posts is not None:
+        res = compute_verdicts(posts, None if qa else rules, pins=out["kept"], qa=qa, today=today, handle=handle)
+        out["matched"] = res["matched"]
+        out["needs_typed_confirm"] = res["needs_typed_confirm"]
+        out["approve_matches"] = out["kind"] == "approve" and out["approve_count"] == res["matched"]
+    return out
 
 
 def doomed_rows(posts, rules, qa="", handle="", pins=None, today=None):
@@ -1758,6 +1923,7 @@ def _cli(argv=None):
     pa.add_argument("paths", nargs="+")
     pa.add_argument("--own-id", required=True, help="the signed-in account's numeric X id")
     pa.add_argument("--out", default="/workspace/xpc/state")
+    pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     stest = sub.add_parser("selftest")
     stest.add_argument("--no-typecheck", action="store_true", help="skip the Node type-check; first-turn fast path")
@@ -1787,6 +1953,11 @@ def _cli(argv=None):
     pstate.add_argument("--totals", help="JSON LoadedTotals object")
     pstate.add_argument("--proof", help='JSON {"recheck","final"} proof-pass dates')
     pstate.add_argument("--posts", help="posts.jsonl, so --qa era uses the archive years")
+    pstate.add_argument("--progress", help='JSON {"download","extract","read","note"} percents (-1 unknown), or "clear"')
+    pstate.add_argument("--bookmarks", type=int, help="live bookmark count (bookmark lane)")
+    pstate.add_argument("--accounts", help='JSON array of {"handle","status","active"}')
+    pstate.add_argument("--size-label", help='archive size, e.g. "27.8 GB" (only when known)')
+    pstate.add_argument("--profile-label", help='profile post count label, e.g. "11,623"')
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
     pstate.add_argument("--apply", action="store_true", help="write the edits into --canvas")
     for name, help_ in (
@@ -1805,6 +1976,10 @@ def _cli(argv=None):
             sp.add_argument("--apply", action="store_true", help="write the edits into --canvas")
         if name == "export":
             sp.add_argument("--out", required=True, help="a .csv or .json path")
+    pk = sub.add_parser("picks", help="read a Done picking / Approve / Download code pasted from the Page")
+    pk.add_argument("code")
+    pk.add_argument("--posts", help="posts.jsonl: recount the whole archive and check an Approve count")
+    pk.add_argument("--handle", default="")
     chk = sub.add_parser("export-check", help="row count and sha256 of sorted ids")
     chk.add_argument("file")
     chk.add_argument("--ids", action="store_true", help="also print every unwrapped id")
@@ -1853,7 +2028,9 @@ def _cli(argv=None):
         kept = [x for x in a.kept.split(",") if x] if a.kept else None
         if a.apply and not a.canvas:
             print("page-state --apply needs --canvas"); return 1
-        if not any([a.start, a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof]):
+        progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
+        accounts = json.loads(a.accounts) if a.accounts else None
+        if not any([a.start, a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         edits = page_state_edits(
@@ -1861,7 +2038,8 @@ def _cli(argv=None):
             lane=a.lane, pace=a.pace, cooling=(a.cooling == "on") if a.cooling else None,
             failed=failed, deleted=a.deleted, verified=a.verified, left=a.left,
             unchecked=a.unchecked, likes=a.likes, totals=totals, proof=proof, posts=posts,
-            src=canvas_src,
+            src=canvas_src, progress=progress, bookmarks=a.bookmarks, accounts=accounts,
+            size_label=a.size_label, profile_label=a.profile_label,
         )
         if a.apply:
             open(a.canvas, "w", encoding="utf-8", newline="").write(apply_const_edits(canvas_src, edits))
@@ -1895,6 +2073,12 @@ def _cli(argv=None):
             print(str(exc)); return 1
         print(json.dumps({"rows": len(rows), "out": a.out, "needs_typed_confirm": result["needs_typed_confirm"]}))
         return 0
+    if a.cmd == "picks":
+        try:
+            out = decode_picks(a.code, _read_posts(a.posts) if a.posts else None, handle=a.handle, today=datetime.now(TZ))
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
+        print(json.dumps({"ok": True, **out}, ensure_ascii=False)); return 0
     if a.cmd == "export-check":
         report = export_check(a.file, include_ids=a.ids)
         print(json.dumps(report, ensure_ascii=False))
@@ -1998,9 +2182,9 @@ def _cli(argv=None):
         assert wiped["verdicts"]["13"]["kind"] == "none" and wiped["no_date"] == 1 and wiped["needs_typed_confirm"] is True
         assert wiped["verdicts"]["10"]["kind"] == "delete" and wiped["verdicts"]["12"]["kind"] == "delete"
         era_v = compute_verdicts(sample, qa="era", today=fixed)
-        assert era_v["rules"]["yearFrom"] == 2020 and era_v["rules"]["yearTo"] == 2021, (str(TZ), era_v["rules"])
+        assert era_v["rules"]["yearFrom"] == 2020 and era_v["rules"]["yearTo"] == 2020, (str(TZ), era_v["rules"])
         assert era_v["verdicts"]["13"]["kind"] == "none"
-        assert era_v["verdicts"]["10"]["reason"] == "2020-2021"
+        assert era_v["verdicts"]["10"]["reason"] == "From 2020"
         oldest = compute_verdicts(sample, qa="oldest", today=fixed)
         assert oldest["verdicts"]["10"]["reason"] == "Older than 2 years"
         assert replied["verdicts"]["11"]["reason"] == "Reply to others"
@@ -2102,6 +2286,28 @@ def _cli(argv=None):
         qrows = verdict_totals(qres, {"hasQuoteFields": False})
         assert qrows["byType"][0][0] == "Posts" and qrows["byType"][0][1] == "2"
         assert qrows["byType"][3] == ["Quotes", "n/a", "not available from this archive"]
+        mi = manifest_info({"manifest.js": ('window.__THAR_CONFIG = {"dataTypes":{"tweets":{"files":[{"fileName":"data/tweets.js","count":"2"},{"fileName":"data/tweets-part1.js","count":"1"}]},"communityTweet":{"files":[{"fileName":"data/community-tweet.js","count":"1"}]},"bookmark":null}}', True)})
+        assert mi["tweets_count"] == 3 and mi["tweet_files"] == ["tweets.js", "tweets-part1.js"] and mi["community_count"] == 1 and mi["bookmark_count"] is None
+        mdir = os.path.join(tmp, "multi"); os.makedirs(mdir, exist_ok=True)
+        rec = lambda i, txt: {"tweet": {"id_str": str(i), "full_text": txt, "created_at": "Mon Jan 02 10:00:00 +0000 2023", "favorite_count": "0"}}
+        open(os.path.join(mdir, "manifest.js"), "w").write(mi_src := 'window.__THAR_CONFIG = {"dataTypes":{"tweets":{"files":[{"fileName":"data/tweets.js","count":"2"},{"fileName":"data/tweets-part1.js","count":"1"}]}}}')
+        open(os.path.join(mdir, "tweets.js"), "w").write("window.YTD.tweets.part0 = " + json.dumps([rec(11, "a"), rec(12, "RT @x: b")]))
+        _, rep1 = parse_archive([mdir], "1", today=fixed)
+        assert rep1["missing_files"] == ["tweets-part1.js"] and not rep1["ready_for_review"], rep1
+        open(os.path.join(mdir, "tweets-part1.js"), "w").write("window.YTD.tweets.part1 = " + json.dumps([rec(13, "c")]))
+        seen_prog = []
+        mposts, rep2 = parse_archive([mdir], "1", today=fixed, progress=seen_prog.append)
+        assert len(mposts) == 3 and rep2["ready_for_review"] and rep2["manifest_count"] == 3 and seen_prog[-1]["stage"] == "done", rep2
+        edir = os.path.join(tmp, "empty"); os.makedirs(edir, exist_ok=True)
+        open(os.path.join(edir, "tweets.js"), "w").write("window.YTD.tweets.part0 = []")
+        assert not parse_archive([edir], "1", today=fixed)[1]["ready_for_review"]
+        import base64 as _b64
+        pcode = "XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "h": "owner", "q": "", "r": {"timeMode": "all", "posts": True}, "k": ["11"], "l": "free", "p": "steady", "c": False, "lk": False, "bm": True, "a": 2, "x": 0}).encode()).decode().rstrip("=")
+        pk = decode_picks("here: " + pcode, mposts, handle="owner", today=fixed)
+        assert pk["kind"] == "approve" and pk["rules"]["posts"] and pk["kept"] == ["11"] and pk["bookmarks"] and pk["matched"] == 1 and not pk["approve_matches"], pk
+        cres = compute_verdicts([{"id": "c1", "type": "repost", "community": True, "text": "RT @x: y", "daysAgo": 5}], rules={**base_rules(), "timeMode": "all", "reposts": True, "community": True}, today=fixed)
+        crow = {r[0]: r for r in verdict_totals(cres, {"hasQuoteFields": False})["byType"]}
+        assert crow["Reposts"][1:] == ["0", "0"] and crow["Community"][1:] == ["1", "0"], crow
         if not a.no_typecheck:
             tcode, tout = page_typecheck()
             assert tcode == 0, tout
@@ -2128,7 +2334,13 @@ def _cli(argv=None):
             assert proc.returncode == 0, proc.stdout + proc.stderr
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
-    posts, report = parse_archive(a.paths, a.own_id)
+    def _progress(d):
+        if a.progress:
+            tmpf = a.progress + ".tmp"
+            with open(tmpf, "w", encoding="utf-8") as pf:
+                json.dump(d, pf)
+            os.replace(tmpf, a.progress)
+    posts, report = parse_archive(a.paths, a.own_id, progress=_progress if a.progress else None)
     with open(os.path.join(a.out, "posts.jsonl"), "w", encoding="utf-8") as f:
         for p in posts:
             f.write(json.dumps(_post_row(p), ensure_ascii=False) + "\n")
@@ -2144,7 +2356,8 @@ def _cli(argv=None):
     print(json.dumps({"total": len(posts), "counts_by_type": counts, "ready_for_review": report["ready_for_review"],
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
-                      "accounted": report.get("accounted")}))
+                      "accounted": report.get("accounted"), "manifest_count": report.get("manifest_count"),
+                      "missing_files": report.get("missing_files", [])}))
     return 0
 
 
