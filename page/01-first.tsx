@@ -176,7 +176,7 @@ import{Page,Section,Text,Callout,Select,Input,Button,Toggle,Table,Rows,Propertie
 //^@@87@@
 /*@@B*//*@A*/
 //~@@88@@
-/*@@A*//*@B*/
+/*@@A*/const[atEnd,setAtEnd]=useState(false);/*@B*/
 //^@@89@@
 /*@@B*//*@A*/
 //~@@90@@
@@ -220,7 +220,7 @@ import{Page,Section,Text,Callout,Select,Input,Button,Toggle,Table,Rows,Propertie
 //~@@109@@
 /*@@A*/const progressBar=(label:string,pct:number)=>(<div key={label}><div style={{display:"flex",justifyContent:"space-between",fontSize:13,color:theme.text.secondary,marginBottom:4}}><span>{label}</span><span>{pct>=100?"Done":pct<0?"Waiting":`${Math.round(pct)}%`}</span></div><div style={{height:8,borderRadius:999,background:theme.fill.secondary,overflow:"hidden"}}><div style={{width:`${Math.max(0,Math.min(100,pct))}%`,height:"100%",background:pct>=100?theme.text.success:theme.text.accent}}/></div></div>);/*@A*/
 //~@@110@@
-/*@@A*/useEffect(()=>{if(handoff==="")return;const t=window.setTimeout(()=>{const el=document.getElementById("xpc-code-box");if(el)el.scrollIntoView({behavior:"smooth",block:"center"});},0);return()=>window.clearTimeout(t);},[handoff]);/*@B*/
+/*@@A*/useEffect(()=>{setAtEnd(false);if(handoff==="")return;const el=document.getElementById("xpc-step-end");if(!el)return;if(typeof IntersectionObserver!=="undefined"){const io=new IntersectionObserver((entries)=>{if(entries.some((e)=>e.isIntersecting))setAtEnd(true);});io.observe(el);return()=>io.disconnect();} const check=()=>{if(el.getBoundingClientRect().top<=window.innerHeight)setAtEnd(true);};check();const opts:AddEventListenerOptions={passive:true,capture:true};window.addEventListener("scroll",check,opts);return()=>window.removeEventListener("scroll",check,opts);},[handoff,step]);/*@B*/
 //^@@111@@
 /*@@B*//*@A*/
 //~@@112@@
@@ -244,7 +244,7 @@ import{Page,Section,Text,Callout,Select,Input,Button,Toggle,Table,Rows,Propertie
 //^@@121@@
 /*@@Bc*/}{null/*@B*/
 //^@@122@@
-/*@@Bc*/}</main>{null/*@B*/
+/*@@Bc*/}<div id="xpc-step-end" aria-hidden="true" style={{height:1}}/></main>{null/*@B*/
 //^@@123@@
 /*@@Bc*/}</div></div>{null/*@B*/
 //^@@124@@

@@ -6,10 +6,10 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "71f0f3705e63dcc219cfe0b153da03e871aa1345648a593be23c9657e80259cd",
+  "result_sha256": "7ad100dd0261a85dd51725427e4073e0a2e59ac7c6e73199b8f94ca642654841",
   "first_page": "page/01-first.tsx",
-  "first_page_bytes": 16271,
-  "first_page_sha256": "5fce63b443a142deb66092a5dc180d1f4a7166ab55f879823c4f7f9028fdeb5c",
+  "first_page_bytes": 16731,
+  "first_page_sha256": "29452010611fdbce17cda4c07bde59d1645e12afba40c5a224e95a905b207efc",
   "steps": [
    "page/02.json",
    "page/03.json",
@@ -34,26 +34,26 @@
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 115508,
-   "sha256": "71f0f3705e63dcc219cfe0b153da03e871aa1345648a593be23c9657e80259cd",
+   "bytes": 115986,
+   "sha256": "7ad100dd0261a85dd51725427e4073e0a2e59ac7c6e73199b8f94ca642654841",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 159238,
-   "sha256": "f5bbde703b0b9835e6a829b0cf80caf59c247e5b8a8128b5e9998f9fb9356766",
+   "bytes": 159945,
+   "sha256": "a3f1f433b635ff4b9e22fa295c3cb76bada39fb8f13a671934d6c5e7896c8afa",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page.canvas.tsx"
   },
   {
    "path": "page/plan.json",
    "bytes": 4317,
-   "sha256": "cf38259470814d6654b574a8600d34a5b96dfdfedd601b6c342c54d79d55fb27",
+   "sha256": "222f2348888e8caa66485b7a38ff99e483604f2ea1c7c15e87ce337055370112",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/plan.json"
   },
   {
    "path": "page/regions.json",
    "bytes": 23522,
-   "sha256": "9e38dda62390788ad0ebe1805f72f65bf47f91f2bfc95e889524bbac9d570644",
+   "sha256": "0a409a6a229427ad5516aaaa983f005bfe49b57bbdd89f07e46c9c7fa9657b09",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/regions.json"
   },
   {
@@ -82,8 +82,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 13468,
-   "sha256": "5ad2a7697be6473494dd2989c7a562f4be5251da7028686be4f420ca3a81657f",
+   "bytes": 13571,
+   "sha256": "5993f5d2b86d7355d6d57d1c903b6d8b9c7404678cd08cc477ff3f1bf37f10c3",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/README.md"
   },
   {
@@ -143,25 +143,25 @@
   {
    "path": "page/07.json",
    "bytes": 9461,
-   "sha256": "fe7b2718c647fc1982ed1694efcb06fc774a69d7317d94420d80adb09e790119",
+   "sha256": "eb5d83f68b777dcf41a4d52119a1bb76747ea40e538e487c0120507593660396",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/07.json"
   },
   {
    "path": "page/08.json",
    "bytes": 9445,
-   "sha256": "e3d56be2ef558c9b5977c7b82a936e298efca5e502cc590e14ce25cf4feb3eed",
+   "sha256": "c8856472695ddcc071bcf694d5a028f54104434604a2041d2705d9296e79de9f",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/08.json"
   },
   {
    "path": "page/09.json",
    "bytes": 9465,
-   "sha256": "bfdae2ed3672d3e417a53f09fd40f1962cb7acce3920a77725e07a10e3643b6d",
+   "sha256": "bec907798bc38f75e687b3f96c3529ed1b3e332e3ac9560c2b3d8041535a8b1d",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/09.json"
   },
   {
    "path": "page/10.json",
-   "bytes": 5508,
-   "sha256": "18720cb3945a25fdce8807e24444a298c77635c84f6f6d02faeee16778906877",
+   "bytes": 5524,
+   "sha256": "54a841fa442f5e007a24133ba6ed8c4f97fc267b29fffc04ed9e0d5d04d3071e",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/10.json"
   },
   {
@@ -202,8 +202,8 @@
   },
   {
    "path": "page/01-first.tsx",
-   "bytes": 16271,
-   "sha256": "5fce63b443a142deb66092a5dc180d1f4a7166ab55f879823c4f7f9028fdeb5c",
+   "bytes": 16731,
+   "sha256": "29452010611fdbce17cda4c07bde59d1645e12afba40c5a224e95a905b207efc",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.1/page/01-first.tsx"
   }
  ],
@@ -211,7 +211,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 115508,
+  "page_min_bytes": 115986,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",

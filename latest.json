@@ -1,6 +1,6 @@
 {
  "version": "1.2.1",
  "tag": "xpc-v1.2.1",
- "manifest_sha256": "6adbdbba61db77211a583da17b6db714b56fc7bf2c9abdcd8a4c5cf5d92c0b66",
+ "manifest_sha256": "bb123ea340f8b5273cb7912b5e794a4d25770e8af86d6780e26d31c0b9329f4f",
  "notes": "Big update: reads every archive part, one count everywhere, pick and approve right on the Page with a copy-and-paste code, optional bookmark cleanup, and more than one account."
 }

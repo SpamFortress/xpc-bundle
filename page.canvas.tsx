@@ -900,6 +900,7 @@ export default function App() {
   const [handoff, setHandoff] = useState<"" | "picks" | "approve" | "export">("");
   const [approveAsk, setApproveAsk] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [atEnd, setAtEnd] = useState(false);
   const [addAcctOpen, setAddAcctOpen] = useState(false);
 
   useEffect(() => {
@@ -1491,23 +1492,38 @@ export default function App() {
         <Button label={copied ? "Copied" : "Copy"} variant="primary" onClick={() => copyCode(code)} />
         <Button label="Close" variant="quiet" onClick={() => { setHandoff(""); setCopied(false); }} />
       </div>
-      <div aria-hidden="true" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, marginTop: 4, color: theme.text.accent }}>
-        <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{copied ? "Copied. Now paste it in the chat box below." : "Chat box is below"}</span>
+      {atEnd && (
+      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, marginTop: 4, color: theme.text.accent }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{copied ? "Copied. Now paste it in the chat box." : "Copy this and paste it in the chat box"}</span>
         <svg className="xpc-down" width="18" height="28" viewBox="0 0 18 28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M9 2 V25" />
           <path d="M3 19 L9 25 L15 19" />
         </svg>
       </div>
+      )}
     </div>
   );
+  // The arrow stays hidden until the owner reaches the end of the step (sentinel in view).
   useEffect(() => {
+    setAtEnd(false);
     if (handoff === "") return;
-    const t = window.setTimeout(() => {
-      const el = document.getElementById("xpc-code-box");
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [handoff]);
+    const el = document.getElementById("xpc-step-end");
+    if (!el) return;
+    if (typeof IntersectionObserver !== "undefined") {
+      const io = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) setAtEnd(true);
+      });
+      io.observe(el);
+      return () => io.disconnect();
+    }
+    const check = () => {
+      if (el.getBoundingClientRect().top <= window.innerHeight) setAtEnd(true);
+    };
+    check();
+    const opts: AddEventListenerOptions = { passive: true, capture: true };
+    window.addEventListener("scroll", check, opts);
+    return () => window.removeEventListener("scroll", check, opts);
+  }, [handoff, step]);
   const paceSafetyNote = (
     <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>
       <li style={{ marginBottom: 6 }}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li>
@@ -2711,6 +2727,7 @@ export default function App() {
                 </div>
               </div>
             )}
+            <div id="xpc-step-end" aria-hidden="true" style={{ height: 1 }} />
           </main>
 
           <aside className="xpc-summary" aria-label="Live counts" style={{ ...panel, padding: 22 }}>

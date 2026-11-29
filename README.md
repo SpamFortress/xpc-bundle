@@ -10,7 +10,7 @@ Changes go only through pull requests. Release tags are never moved or deleted.
 
 ## What changed in 1.2.1
 
-- Done picking, Approve and Download show one clear box: "Copy this and paste it in the chat box below", the code, a Copy button, and a small animated thin-line down-arrow (stroke, currentColor) toward the chat box, so the owner never leaves the Page. The box scrolls into view when it opens.
+- Done picking, Approve and Download show one clear box: "Copy this and paste it in the chat box below", the code, a Copy button, and a small animated thin-line down-arrow (stroke, currentColor) toward the chat box, so the owner never leaves the Page. The arrow stays hidden until the owner scrolls to the end of the step (sentinel + IntersectionObserver, scroll fallback); nothing auto-scrolls.
 
 ## What changed in 1.2.0
 
