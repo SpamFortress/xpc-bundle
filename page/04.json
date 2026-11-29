@@ -37,26 +37,22 @@
 },
 {
 "old_string": "//~@@70@@",
-"new_string": "//~const _s3:CSSProperties={fontSize:13,color:theme.text.secondary,lineHeight:1.5};const _s4:CSSProperties={fontSize:13,color:theme.text.secondary,marginBottom:8};"
+"new_string": "//~const _s3:CSSProperties={fontSize:13,color:theme.text.secondary,lineHeight:1.5};const _s4:CSSProperties={fontSize:16,fontWeight:650,color:theme.text.primary};const _s5:CSSProperties={fontSize:13,color:theme.text.secondary,marginBottom:8};const _s6:CSSProperties={display:\"flex\",gap:8,alignItems:\"flex-end\",flexWrap:\"wrap\"};"
 },
 {
 "old_string": "//~@@72@@",
-"new_string": "//~const _s6:CSSProperties={display:\"flex\",gap:8,alignItems:\"flex-end\",flexWrap:\"wrap\"};"
-},
-{
-"old_string": "//~@@74@@",
 "new_string": "//~const _s10:CSSProperties={marginBottom:6};const _s11:CSSProperties={fontSize:14,color:theme.text.secondary};"
 },
 {
-"old_string": "//~@@75@@",
+"old_string": "//~@@73@@",
 "new_string": "//~const pool=POOL;"
 },
 {
-"old_string": "//~@@76@@",
+"old_string": "//~@@74@@",
 "new_string": "//~const[openGroups,setOpenGroups]=useState<GroupId[]>([]);"
 },
 {
-"old_string": "//~@@77@@",
+"old_string": "//~@@75@@",
 "new_string": "//~const[search,setSearch]=useState(\"\");const[listView,setListView]=useState<ListView>(\"all\");const[order,setOrder]=useState<Order>(\"oldest\");const[speed,setSpeed]=useState<Speed>(LOADED_PACE||\"steady\");const[lane,setLane]=useState<Lane>(LOADED_LANE||\"free\");"
 }
 ]

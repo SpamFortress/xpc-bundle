@@ -8,6 +8,10 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.1
+
+- Done picking, Approve and Download show one clear box: "Copy this and paste it in the chat box below", the code, a Copy button, and a small animated thin-line down-arrow (stroke, currentColor) toward the chat box, so the owner never leaves the Page. The box scrolls into view when it opens.
+
 ## What changed in 1.2.0
 
 - Archive reading: whole ZIP parts are read through their central directory (only the post files, never the media, so 30 GB archives are fine); partial parts use a memory-mapped scan. The manifest count is the sum of `dataTypes.tweets.files[].count`, every listed tweets file must be present (`missing_files`), and `ready_for_review` needs at least one post. `parse --progress FILE` writes read progress.

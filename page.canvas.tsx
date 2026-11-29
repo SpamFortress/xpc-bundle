@@ -1478,16 +1478,36 @@ export default function App() {
     </div>
   );
   const codePanel = (lead: string, code: string) => (
-    <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{lead}</div>
-      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>Copy this code and paste it in the chat. The bot reads it, recounts your whole archive, and saves your picks. Nothing is deleted from a code alone without your Approve.</div>
+    <div id="xpc-code-box" role="status" style={{ ...panel, padding: 18, display: "flex", flexDirection: "column", gap: 10, border: `1.5px solid ${theme.border.focus}`, background: theme.fill.accentSubtle }}>
+      <style>{`
+        @keyframes xpc-nudge { 0%, 100% { transform: translateY(0); opacity: 0.65; } 50% { transform: translateY(6px); opacity: 1; } }
+        .xpc-down { animation: xpc-nudge 1.4s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) { .xpc-down { animation: none; } }
+      `}</style>
+      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Copy this and paste it in the chat box below</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks. Nothing is deleted without your Approve.`}</div>
       <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }}>{code}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <Button label={copied ? "Copied" : "Copy code"} onClick={() => copyCode(code)} />
+        <Button label={copied ? "Copied" : "Copy"} variant="primary" onClick={() => copyCode(code)} />
         <Button label="Close" variant="quiet" onClick={() => { setHandoff(""); setCopied(false); }} />
+      </div>
+      <div aria-hidden="true" style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, marginTop: 4, color: theme.text.accent }}>
+        <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{copied ? "Copied. Now paste it in the chat box below." : "Chat box is below"}</span>
+        <svg className="xpc-down" width="18" height="28" viewBox="0 0 18 28" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M9 2 V25" />
+          <path d="M3 19 L9 25 L15 19" />
+        </svg>
       </div>
     </div>
   );
+  useEffect(() => {
+    if (handoff === "") return;
+    const t = window.setTimeout(() => {
+      const el = document.getElementById("xpc-code-box");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, [handoff]);
   const paceSafetyNote = (
     <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>
       <li style={{ marginBottom: 6 }}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li>
@@ -2302,7 +2322,7 @@ export default function App() {
                       <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
                     </div>
                     {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>You changed the rules here. Tap Done picking and the bot recounts your whole archive.</div>}
-                    {handoff === "picks" && codePanel("Your picks", handoffCode("picks"))}
+                    {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
                 {archiveReady && (
@@ -2572,7 +2592,7 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  {handoff === "approve" && codePanel("Your Approve", handoffCode("approve"))}
+                  {handoff === "approve" && codePanel("This is your Approve.", handoffCode("approve"))}
                 </div>
               </div>
             )}

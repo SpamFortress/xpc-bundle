@@ -633,30 +633,12 @@
   },
   {
    "start": 26998,
-   "end": 27158,
-   "kind": "stmt",
-   "phase": "A",
-   "stub": "",
-   "tail": "",
-   "why": "const _s3:CSSProperties={fontSize:13,col,const _s4:CSSProperties={fontSize:13,col"
-  },
-  {
-   "start": 27158,
-   "end": 27236,
-   "kind": "stmt",
-   "phase": "B",
-   "stub": "",
-   "tail": "",
-   "why": "const _s5:CSSProperties={fontSize:16,fon"
-  },
-  {
-   "start": 27236,
    "end": 27321,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const _s6:CSSProperties={display:\"flex\","
+   "why": "const _s3:CSSProperties={fontSize:13,col,const _s4:CSSProperties={fontSize:16,fon,const _s5:CSSProperties={fontSize:13,col,const _s6:CSSProperties={display:\"flex\","
   },
   {
    "start": 27402,
@@ -795,12 +777,12 @@
   },
   {
    "start": 29369,
-   "end": 29625,
+   "end": 29555,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const[activeRail,setActiveRail]=useState,const[archTab,setArchTab]=useState(\"data,const[teaserOpen,setTeaserOpen]=useState,const[bookmarksOn,setBookmarksOn]=useSta,const[handoff,setHandoff]=useState<\"\"|\"p"
+   "why": "const[activeRail,setActiveRail]=useState,const[archTab,setArchTab]=useState(\"data,const[teaserOpen,setTeaserOpen]=useState,const[bookmarksOn,setBookmarksOn]=useSta"
   },
   {
    "start": 29625,
@@ -1011,7 +993,7 @@
   },
   {
    "start": 52031,
-   "end": 52907,
+   "end": 53767,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1019,8 +1001,8 @@
    "why": "const codePanel=(lead:string,code:string"
   },
   {
-   "start": 52907,
-   "end": 53765,
+   "start": 53996,
+   "end": 54854,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1028,8 +1010,8 @@
    "why": "const paceSafetyNote=(<ul style={{margin"
   },
   {
-   "start": 53765,
-   "end": 61822,
+   "start": 54854,
+   "end": 62911,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1037,8 +1019,8 @@
    "why": "const markStyle:CSSProperties={backgroun,const chip=(label:string,onRemove:()=>vo,const timeSummary=rules.timeMode===\"none,const typeList=[rules.posts?\"Posts\":\"\",r,const allTypesCount=ARCHIVE_CAPS.hasQuot,const groupSummary:Record<GroupId,string,const groupLine=(id:GroupId):string=>{if,const deletingKinds=[rules.posts?\"posts\",const keepingKinds=[!rules.posts?\"posts\",const packed:Partial<Record<GroupId,Retu,const groupBox=(id:GroupId,title:string,,const renderRow=(p:Post,i:number)=>{cons,const visiblePosts=sortPosts(pool.filter,const keepFindHits=useMemo(()=>{const q="
   },
   {
-   "start": 61822,
-   "end": 64109,
+   "start": 62911,
+   "end": 65198,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1046,8 +1028,8 @@
    "why": "const numBox=(value:string,label:string,,const countsReady=archiveReady&&step!==\",const finishLine=step===\"run\"?`Done by $,const archiveVsProfileLine=recentOnly?\"R,const archiveVsProfileNote=recentOnly?\"Y,const shortCounts=!archiveReady?\"Counts ,const totalsRows:Array<[string,string,string]>=L,if(!LOADED_TOTALS)totalsRows.push([\"Total\",Strin"
   },
   {
-   "start": 65802,
-   "end": 65831,
+   "start": 66891,
+   "end": 66920,
    "kind": "expr",
    "phase": "B",
    "stub": "(id===\"run\"||id===\"review\")",
@@ -1055,8 +1037,8 @@
    "why": "stepper: Review locked"
   },
   {
-   "start": 66050,
-   "end": 66056,
+   "start": 67139,
+   "end": 67145,
    "kind": "expr",
    "phase": "A",
    "stub": "locked||id===\"pick\"",
@@ -1064,8 +1046,8 @@
    "why": "stepper: Pick locked"
   },
   {
-   "start": 66532,
-   "end": 67210,
+   "start": 67621,
+   "end": 68299,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1073,8 +1055,8 @@
    "why": "section rail"
   },
   {
-   "start": 67540,
-   "end": 67830,
+   "start": 68629,
+   "end": 68919,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1082,8 +1064,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 68190,
-   "end": 68671,
+   "start": 69279,
+   "end": 69760,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1091,8 +1073,8 @@
    "why": "SHOW_SIGNIN_DETAILS"
   },
   {
-   "start": 70837,
-   "end": 71180,
+   "start": 71926,
+   "end": 72269,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1100,8 +1082,8 @@
    "why": "SHOW_WHERE_DATA"
   },
   {
-   "start": 71188,
-   "end": 92206,
+   "start": 72277,
+   "end": 93306,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1109,8 +1091,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 92206,
-   "end": 104636,
+   "start": 93306,
+   "end": 105745,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1118,8 +1100,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 104636,
-   "end": 109915,
+   "start": 105745,
+   "end": 111024,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1127,8 +1109,8 @@
    "why": "step===\"run\""
   },
   {
-   "start": 109922,
-   "end": 112562,
+   "start": 111031,
+   "end": 113671,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1136,8 +1118,8 @@
    "why": "live counts sidebar"
   },
   {
-   "start": 112574,
-   "end": 114278,
+   "start": 113683,
+   "end": 115387,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",

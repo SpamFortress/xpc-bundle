@@ -1,15 +1,15 @@
 {
  "result": "page.min.tsx",
- "result_sha256": "e857af01c95c53840e3d1ee71b62362ba981cae4091ce59329f9b8741aa62d5c",
- "first_page_bytes": 16022,
+ "result_sha256": "71f0f3705e63dcc219cfe0b153da03e871aa1345648a593be23c9657e80259cd",
+ "first_page_bytes": 16271,
  "steps": [
   {
    "step": 1,
    "tool": "WriteCanvas",
    "stage": "first page",
    "file": "page/01-first.tsx",
-   "bytes": 16022,
-   "sha256_after": "be977f17a964e13a1d6d83e4c9a8c09c89455e77e87738c97fbdb092f05457ae"
+   "bytes": 16271,
+   "sha256_after": "5fce63b443a142deb66092a5dc180d1f4a7166ab55f879823c4f7f9028fdeb5c"
   },
   {
    "step": 2,
@@ -20,7 +20,7 @@
    "file": "page/02.json",
    "bytes": 8777,
    "edits": 30,
-   "sha256_after": "29f1fd7c76108bd1b9658ccd41dac36e71f4397a9aa41c3b2d0949a943dc8019"
+   "sha256_after": "9ca7ed9b4d0de585469f3fbb23258fd5c0f78c93bf99d120427b111ebe3dee09"
   },
   {
    "step": 3,
@@ -31,7 +31,7 @@
    "file": "page/03.json",
    "bytes": 8994,
    "edits": 16,
-   "sha256_after": "2438f94d17df3db1cabfecbcc28c82a0966bb453acfca65637bf353706126fac"
+   "sha256_after": "78832c171ca27bc11ebd78ebd16bca98dad478d075ff316595f20b15c57679be"
   },
   {
    "step": 4,
@@ -40,9 +40,9 @@
    "phase": "A",
    "kind": "fill",
    "file": "page/04.json",
-   "bytes": 8871,
-   "edits": 15,
-   "sha256_after": "58d62f1aa5c63e08e9a94576ef3a297b30f450767ea1b0fa51c8556120c167e9"
+   "bytes": 8897,
+   "edits": 14,
+   "sha256_after": "e6acddefdfe7ec3d260a5c8ce43b852ad14b1f75b4b2464935734f9b9aae9aca"
   },
   {
    "step": 5,
@@ -51,9 +51,9 @@
    "phase": "A",
    "kind": "fill",
    "file": "page/05.json",
-   "bytes": 9091,
+   "bytes": 9010,
    "edits": 15,
-   "sha256_after": "f8d6c4cd5d3040945dc65a1f9a2ae7894299c35f5fba1f241695c303b8261615"
+   "sha256_after": "d2501377e4d2804df17d06e88d9300e5d2eaa4ec61208f7ae36f0a8438a5c2c2"
   },
   {
    "step": 6,
@@ -64,7 +64,7 @@
    "file": "page/06.json",
    "bytes": 9149,
    "edits": 4,
-   "sha256_after": "823892ce501e149ba15815cad00d01290275ea5f2376b4c1af77c28d1dc88721"
+   "sha256_after": "383d924142b0f85de7a1d5b43a2d58827c37eda89768ff7fb313fc6445207f52"
   },
   {
    "step": 7,
@@ -73,9 +73,9 @@
    "phase": "A",
    "kind": "fill",
    "file": "page/07.json",
-   "bytes": 9435,
+   "bytes": 9461,
    "edits": 2,
-   "sha256_after": "77abc0f18f909625f6e38a29a8d3b94af5654a938f99581f26185f15b4731c12"
+   "sha256_after": "388d6901420f74712814299c8c68d2b5680a51f82453c094a641f45fdfc77cc6"
   },
   {
    "step": 8,
@@ -84,9 +84,9 @@
    "phase": "A",
    "kind": "fill",
    "file": "page/08.json",
-   "bytes": 9449,
-   "edits": 5,
-   "sha256_after": "4a0da53b2be9266cae400d657265df2a2a81f8d5c087380e41befbef25581b5c"
+   "bytes": 9445,
+   "edits": 6,
+   "sha256_after": "9e52f2d43d1a125600c2aae29873e6a0153cd100bac15f3f16c1934b0899d65a"
   },
   {
    "step": 9,
@@ -97,7 +97,7 @@
    "file": "page/09.json",
    "bytes": 9465,
    "edits": 1,
-   "sha256_after": "542fe3b6b8bc998f2801b3c0ef3016f73836f450456dad4a1f2b4dc9a3a7f97c"
+   "sha256_after": "74a4f62ef07d394cbca078a6675e1db27d235b165080ab7fcb1e19f944e44dec"
   },
   {
    "step": 10,
@@ -106,9 +106,9 @@
    "phase": "A",
    "kind": "fill",
    "file": "page/10.json",
-   "bytes": 4554,
+   "bytes": 5508,
    "edits": 1,
-   "sha256_after": "c0d98afe9d3006c83276f292b61c3e978b6976afbd84b11f99fb31b8d910a6b6"
+   "sha256_after": "f84a5106271b8e514318ee1ef64f658af28d5e32252b403b94aead71ebf134de"
   },
   {
    "step": 11,
@@ -119,7 +119,7 @@
    "file": "page/11.json",
    "bytes": 558,
    "edits": 7,
-   "sha256_after": "3e906eb3a2878ef2007fc3d3032fe5a25290300ce4c100a807e478382695857f"
+   "sha256_after": "4d516ee7c4fefbdfe4e3c9aa9a78c1e80e6d815e494bc3a47cc31b765b771e87"
   },
   {
    "step": 12,
@@ -128,9 +128,9 @@
    "phase": "B",
    "kind": "fill",
    "file": "page/12.json",
-   "bytes": 9333,
-   "edits": 34,
-   "sha256_after": "35d3aaa9c24020f7e64427812265493fee55ac1b5b5272f6119560f310aabfd2"
+   "bytes": 9337,
+   "edits": 33,
+   "sha256_after": "5bea23f4db455de85f77d92ffd990ce862f21e17a9176aee21b5378ec52057da"
   },
   {
    "step": 13,
@@ -141,7 +141,7 @@
    "file": "page/13.json",
    "bytes": 9453,
    "edits": 4,
-   "sha256_after": "92ceff252394292c381fbd93fcee6b07e3c1edb04ecb2d7a40e995f7e4790661"
+   "sha256_after": "a86daceff4611b283b316c692770b242f4c147e22a4ce7996144c16014e2c3b1"
   },
   {
    "step": 14,
@@ -152,7 +152,7 @@
    "file": "page/14.json",
    "bytes": 9461,
    "edits": 2,
-   "sha256_after": "8b83c2ccf7e11b0e1350ed359869d1d4172ba58633a890ae011fad8ea10d953c"
+   "sha256_after": "c0024c79326d1f745592ff4970796a590e88ba646ff8210a9cec67adecc1ed52"
   },
   {
    "step": 15,
@@ -161,9 +161,9 @@
    "phase": "B",
    "kind": "fill",
    "file": "page/15.json",
-   "bytes": 5188,
+   "bytes": 5062,
    "edits": 3,
-   "sha256_after": "3a628106a157cc7800f9fe66de1d48b398ddc269ba3d0d10ed1bdf516ff7c3b5"
+   "sha256_after": "9083ed2c9fe79e759a2a6f1f7cc447c0a24329c7dbb8f5d6834e6acbc6b17ad9"
   },
   {
    "step": 16,
@@ -174,7 +174,7 @@
    "file": "page/16.json",
    "bytes": 538,
    "edits": 7,
-   "sha256_after": "e857af01c95c53840e3d1ee71b62362ba981cae4091ce59329f9b8741aa62d5c"
+   "sha256_after": "71f0f3705e63dcc219cfe0b153da03e871aa1345648a593be23c9657e80259cd"
   }
  ],
  "pick_ready_after": 11,
