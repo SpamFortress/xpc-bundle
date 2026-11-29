@@ -46,6 +46,11 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 const PAGE_STATUS: PageStatus | null = null;
+// Archive load progress, 0-100 per stage (-1 = not known yet). The bot updates it while it downloads, unzips and reads.
+const LOAD_PROGRESS: { download: number; extract: number; read: number; note: string } | null = null;
+const PRICES_CHECKED: string = "2026-11-29";
+// Every X account this owner cleans. Each has its own archive, rules and run.
+const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
 const PHONE_FORTRESS_URL: string = "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";
 const EMAIL_FORTRESS_URL: string = "https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym";
 
@@ -117,7 +122,9 @@ const ARCHIVE_CAPS = {
   hasQuoteFields: false,
 };
 const ARCHIVE_POST_COUNT = 0;
+const ARCHIVE_YEARS: number[] = [];
 const PROFILE_POST_COUNT_LABEL: string = "";
+const ARCHIVE_SIZE_LABEL: string = "";
 
 function hasVisual(p: Post): boolean {
   return p.media || !!p.gif;
@@ -402,6 +409,10 @@ const LOADED_LIKES = 0;
 type LoadedTotals = { scanned: number; matched: number; kept: number; noDate: number; fastCount: number; byType: Array<[string, string, string]> };
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
+// Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
+const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
+const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
+const LOADED_BOOKMARKS = -1;
 
 const BASE: Rules = {
   timeMode: "none",
@@ -440,9 +451,9 @@ const QUICK: Array<{ id: QAId; title: string; detail: string; rules: Partial<Rul
   { id: "everything", title: "Delete everything", detail: "Every post, reply, quote post and repost, except posts you mark Keep.", rules: { timeMode: "all", protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "oldest", title: "Delete my oldest posts (older than 2 years)", detail: "Everything older than 2 years. Newer posts stay.", rules: { timeMode: "older", olderDays: 730, olderDate: "", protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "era", title: "Delete a past era", detail: "Starts with your oldest two years. Change the range on this card.", rules: { timeMode: "years", yearFrom: 0, yearTo: 0, protectDays: 0, protectDate: "", ...allTypesOn() } },
-  { id: "replies", title: "Delete all my replies", detail: "Replies to other people only. Your own threads, posts, quote posts and reposts stay.", rules: { timeMode: "all", posts: false, replies: true, selfReplies: false, reposts: false, quotes: false, community: false, protectDays: 0, protectDate: "" } },
+  { id: "replies", title: "Delete all my replies", detail: "Your replies on other people's posts. Your own threads stay.", rules: { timeMode: "all", posts: false, replies: true, selfReplies: false, reposts: false, quotes: false, community: false, protectDays: 0, protectDate: "" } },
   { id: "reposts", title: "Undo all reposts", detail: "Removes your reposts only.", rules: { timeMode: "all", posts: false, replies: false, reposts: true, quotes: false, community: false, protectDays: 0, protectDate: "" } },
-  { id: "best", title: "Delete posts and replies with few likes", detail: "Set a like cap for posts, replies, or both. A dash means that type is left alone. Reposts are not affected.", rules: { timeMode: "all", posts: false, replies: false, reposts: false, quotes: false, community: false, postsLikesMax: -1, repliesLikesMax: -1, keepThreads: false, protectDays: 0, protectDate: "" } },
+  { id: "best", title: "Delete posts and replies with few likes", detail: "Starts at 5 likes or fewer for posts and replies. Change either cap here. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
 ];
 
 function mergeQA(id: QAId, keepWords: string[]): Rules {
@@ -631,6 +642,46 @@ function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string
     out.set(p.id, { kind: "delete", reason: deleteReason(p, r, qaTitle) });
   }
   return out;
+}
+
+function groupCounts(pool: Post[], r: Rules, verdicts: Map<string, Verdict>): Partial<Record<GroupId, number[]>> {
+  const out: Partial<Record<GroupId, number[]>> = {};
+  const dated = pool.filter((p) => p.daysAgo >= 0);
+  if (r.timeMode !== "none") {
+    const all = { ...BASE, timeMode: r.timeMode, olderDays: r.olderDays, olderDate: r.olderDate, yearFrom: r.yearFrom, yearTo: r.yearTo, posts: true, replies: true, selfReplies: true, reposts: true, quotes: true, community: true };
+    out.when = [dated.filter((p) => scopeParts(p, all) !== null).length];
+  }
+  const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText, repostOf: r.repostOf, replyHandles: r.replyHandles };
+  if (hasDeleteScope(kinds)) out.kind = [dated.filter((p) => scopeParts(p, kinds) !== null).length];
+  if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
+    const own = dated.filter((p) => !p.community && effectiveType(p) !== "repost");
+    out.engage = [
+      r.postsLikesMax >= 0 ? own.filter((p) => effectiveType(p) !== "reply" && p.likes <= r.postsLikesMax).length : -1,
+      r.repliesLikesMax >= 0 ? own.filter((p) => effectiveType(p) === "reply" && !isSelfReply(p) && p.likes <= r.repliesLikesMax).length : -1,
+    ];
+  }
+  if (r.deleteWords.length > 0 || r.deleteSlurs || r.topic.trim() !== "") {
+    out.words = [pool.filter((p) => r.deleteWords.some((w) => wordHit(p.text, w)) || (r.deleteSlurs && SLUR_WORDS.some((w) => wordHit(p.text, w))) || (r.topic.trim() !== "" && topicHit(p.summary, r.topic.trim(), p.text))).length];
+  }
+  let kept = 0;
+  verdicts.forEach((v) => {
+    if (v.kind === "keep") kept += 1;
+  });
+  out.keep = [kept];
+  return out;
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((x) => b.includes(x));
+}
+
+function toB64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  bytes.forEach((b) => {
+    bin += String.fromCharCode(b);
+  });
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = {
@@ -843,6 +894,13 @@ export default function App() {
   const [narrow, setNarrow] = useState(false);
   const [barHidden, setBarHidden] = useState(false);
   const [activeRail, setActiveRail] = useState("");
+  const [archTab, setArchTab] = useState("data");
+  const [teaserOpen, setTeaserOpen] = useState(false);
+  const [bookmarksOn, setBookmarksOn] = useState(false);
+  const [handoff, setHandoff] = useState<"" | "picks" | "approve" | "export">("");
+  const [approveAsk, setApproveAsk] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [addAcctOpen, setAddAcctOpen] = useState(false);
 
   useEffect(() => {
     const check = () => setNarrow(window.innerWidth < 1100);
@@ -873,6 +931,29 @@ export default function App() {
     };
   }, [narrow, step]);
 
+  const storeKey = `xpc-picks-${handleOf(SIGNED_IN_HANDLE) || "owner"}`;
+  const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT, LOADED_TOTALS ? LOADED_TOTALS.scanned : 0]);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(storeKey);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { stamp: string; rules: Rules; qa: QAId | ""; pins: string[] };
+      if (saved.stamp !== storeStamp) return;
+      setRules({ ...BASE, ...saved.rules });
+      setActiveQA(saved.qa);
+      setPins(saved.pins);
+    } catch (e) {
+      return;
+    }
+  }, []);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
+    } catch (e) {
+      return;
+    }
+  }, [rules, activeQA, pins]);
+
   const archiveReady = phase === "ready";
   const upd = (patch: Partial<Rules>) => setRules({ ...rules, ...patch });
   const setLikesCap = (t: LikesTarget, n: number) => {
@@ -900,12 +981,15 @@ export default function App() {
   };
 
   const datedDays = pool.filter((p) => p.daysAgo >= 0).map((p) => p.daysAgo);
-  const oldestYear = datedDays.length > 0 ? yearOf(Math.max(...datedDays)) : TODAY.getFullYear();
+  const oldestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[0] : datedDays.length > 0 ? yearOf(Math.max(...datedDays)) : TODAY.getFullYear();
+  const newestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[1] : datedDays.length > 0 ? yearOf(Math.min(...datedDays)) : TODAY.getFullYear();
+  const eraTo = Math.min(oldestYear+1, newestYear);
+  const eraYears = Array.from({ length: Math.max(1, newestYear - oldestYear + 1) }, (_, i) => ({ value: String(oldestYear + i), label: String(oldestYear + i) }));
   const rulesForCard = (id: QAId): Rules => {
     const next = mergeQA(id, rules.keepWords);
     if (id === "era") {
       next.yearFrom = oldestYear;
-      next.yearTo = oldestYear + 1;
+      next.yearTo = eraTo;
     }
     return next;
   };
@@ -922,7 +1006,8 @@ export default function App() {
       v.forEach((x) => {
         if (x.kind === "delete") n += 1;
       });
-      m[q.id] = n;
+      const whole = LOADED_TOTALS ? LOADED_CARDS[q.id] : undefined;
+      m[q.id] = whole ? whole.matched : n;
     }
     return m;
   }, [pool, rules.keepWords, pins]);
@@ -936,12 +1021,26 @@ export default function App() {
 
   const doomed = useMemo(() => sortPosts(pool.filter((p) => verdicts.get(p.id)?.kind === "delete")), [pool, verdicts, order]);
   const noDateInPool = pool.filter((p) => p.daysAgo < 0).length;
+  // One shared count for the cards, the right box, the Your posts tabs, Totals and Summary.
+  // Whole archive: LOADED_TOTALS (the rules the bot loaded) or LOADED_CARDS (an unedited quick card).
+  // After other edits on a sample Page, counts wait for Done picking, when the bot recounts the archive.
+  const pinsAsLoaded = sameIds(pins, LOADED_KEPT);
+  const wholeTotals: LoadedTotals | null = !LOADED_TOTALS
+    ? null
+    : pinsAsLoaded && rulesEqual(rules, LOADED_RULES || BASE)
+      ? LOADED_TOTALS
+      : pinsAsLoaded && qaUnchanged && LOADED_CARDS[activeQA as QAId]
+        ? { ...LOADED_TOTALS, ...(LOADED_CARDS[activeQA as QAId] as LoadedTotals), scanned: LOADED_TOTALS.scanned }
+        : null;
+  const countsExact = !LOADED_TOTALS || wholeTotals !== null;
   const scanned = LOADED_TOTALS ? LOADED_TOTALS.scanned : pool.length;
-  const matched = LOADED_TOTALS ? LOADED_TOTALS.matched : doomed.length;
-  const kept = LOADED_TOTALS ? LOADED_TOTALS.kept : scanned - matched;
-  const noDateCount = LOADED_TOTALS ? LOADED_TOTALS.noDate : noDateInPool;
+  const matched = wholeTotals ? wholeTotals.matched : LOADED_TOTALS ? 0 : doomed.length;
+  const kept = wholeTotals ? wholeTotals.kept : scanned - matched;
+  const noDateCount = wholeTotals ? wholeTotals.noDate : noDateInPool;
   const keptByRule = pool.filter((p) => verdicts.get(p.id)?.kind === "keep").length;
-  const fastCount = LOADED_TOTALS ? LOADED_TOTALS.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
+  const fastCount = wholeTotals ? wholeTotals.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
+  const fmt = (n: number) => (countsExact ? n.toLocaleString("en-US") : "—");
+  const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
   const fastReposts = Math.max(0, matched - fastCount);
   const daily = lane === "fast" ? 4000 : dailyCap(speed);
   const days = matched === 0 ? 0 : (lane === "fast" ? Math.max(Math.ceil(fastCount / 4000), Math.ceil(fastReposts / dailyCap(speed))) : Math.ceil(matched / daily)) + (coolOn ? 1 : 0);
@@ -955,6 +1054,8 @@ export default function App() {
   const spentSoFar = deletedSoFar * 0.01;
   const likesTotal = LOADED_LIKES;
   const likesDays = days + Math.ceil(likesTotal / dailyCap(speed));
+  const bookmarksTotal = LOADED_BOOKMARKS;
+  const bookmarkDays = (likesOn ? likesDays : days) + Math.ceil(Math.max(0, bookmarksTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
 
   const foundWordRows = useMemo(() => {
@@ -975,6 +1076,12 @@ export default function App() {
     return Array.from(s).sort();
   }, [pool]);
 
+  const repostHandles = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const p of pool) if (p.type === "repost" && p.repostOf && !m.has(handleOf(p.repostOf))) m.set(handleOf(p.repostOf), p.repostOf);
+    return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
+  }, [pool]);
+
   const topReplied = useMemo(() => {
     const m = new Map<string, number>();
     for (const p of pool) if (p.type === "reply" && p.replyTo) m.set(p.replyTo, (m.get(p.replyTo) || 0) + 1);
@@ -983,6 +1090,22 @@ export default function App() {
       .sort((a, b) => b.count - a.count || a.handle.localeCompare(b.handle))
       .slice(0, 20);
   }, [pool]);
+
+  const handoffCode = (kind: "picks" | "approve" | "export"): string => {
+    const diff: Record<string, unknown> = {};
+    (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
+      if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
+    });
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, a: kind === "approve" ? matched : 0, x: kind === "export" ? 1 : 0 };
+    return `XPC1.${toB64(JSON.stringify(body))}`;
+  };
+  const copyCode = (code: string) => {
+    try {
+      void navigator.clipboard.writeText(code).then(() => setCopied(true), () => setCopied(false));
+    } catch (e) {
+      setCopied(false);
+    }
+  };
 
   const swearFound = useMemo(
     () =>
@@ -1012,7 +1135,7 @@ export default function App() {
     if (id === "era") {
       const from = rules.timeMode === "years" ? rules.yearFrom : oldestYear;
       next.yearFrom = from;
-      next.yearTo = rules.timeMode === "years" ? rules.yearTo : from + 1;
+      next.yearTo = rules.timeMode === "years" ? rules.yearTo : Math.min(from + 1, newestYear);
     }
     setActiveQA(id);
     setRules(next);
@@ -1147,7 +1270,7 @@ export default function App() {
     step === "signin"
       ? [["sig-start", "Sign in to X"], ["sig-data", "Where your data goes"]]
       : step === "archive"
-      ? [["arc-get", "Get your archive"], ["arc-data", "Where your data goes"]]
+      ? [["arc-get", "Get your archive"], ["arc-data", "Your data · What to expect"]]
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
         : step === "review"
@@ -1278,11 +1401,91 @@ export default function App() {
       />
     </>
   );
+  const fortressList = (title: string, items: string[]) => (
+    <div>
+      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>{title}</div>
+      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
+        {items.map((t) => (
+          <li key={t}>{t}</li>
+        ))}
+      </ul>
+    </div>
+  );
   const fortressCard = (
-    <div style={{ marginTop: 12, padding: "14px 16px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 10 }}>
-      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Want your name, phone and address off people-search sites too? Those listings are usually there for reasons that have nothing to do with X. Our bots can help.</div>
-      {fortressRow("phone", "Phone Fortress", "Data-broker opt-outs, Do Not Call, spam call and text cleanup, and breach watch.")}
-      {fortressRow("email", "Email Fortress", "Data-broker opt-outs, spam email cleanup, and breach watch.")}
+    <div style={{ marginTop: 16, padding: "14px 16px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 12 }}>
+      <button type="button" aria-expanded={teaserOpen} onClick={() => setTeaserOpen(!teaserOpen)} style={{ all: "unset", cursor: "pointer", fontSize: 14, fontWeight: 650, color: theme.text.accent, lineHeight: 1.45 }}>
+        {`${teaserOpen ? "▾" : "▸"} Cleaning up X? Want to clear your info off your phone and email too?`}
+      </button>
+      {teaserOpen && (
+        <>
+          {fortressRow("phone", "Phone Fortress", "Calls, texts and your listings.")}
+          {fortressList("Phone Fortress can", [
+            "Opt you out of data-broker and people-search sites, with re-checks",
+            "Check and sign you up for Do Not Call, and coach carrier and on-device call screening",
+            "Log spam calls and texts as evidence, track STOP replies, and find who is behind a number",
+            "Draft TCPA demand letters, certified-mail packs, and FCC and 7726 reports (US)",
+            "Handle political robocalls and texts",
+            "Warn about gift-card, crypto, wire and voice-clone scams, and build a regulator packet after one",
+            "Plan credit freezes and thaws, watch breaches, and flag settlements you may claim",
+            "Cover every phone in the household, with an optional caregiver view",
+          ])}
+          {fortressRow("email", "Email Fortress", "Your inbox and who has your address.")}
+          {fortressList("Email Fortress can", [
+            "Harden Gmail, Outlook, Yahoo, AOL, iCloud, Proton, Zoho, GMX and WEB.DE, and regional providers",
+            "Tell you if an email, text, QR code or link is a scam before you click",
+            "Unsubscribe with receipts, re-check senders that keep mailing, and roll up newsletters",
+            "Send do-not-sell and delete-my-data requests, and find who sold your address",
+            "Screen new senders and keep banks and 2FA mail always allowed",
+            "Check for mailbox takeover and walk you through recovery after a bad click",
+            "Watch breaches, flag settlements, and scan apps and privacy-policy changes for data selling",
+            "Cut paper junk mail from a photo of the envelope",
+          ])}
+          {fortressList("Outside the US", [
+            "Country packs for Canada, the UK, the EU and EEA, Australia, New Zealand, Brazil, Mexico and Latin America, Japan, Singapore, Korea, the Philippines, India, Hong Kong, Malaysia, Taiwan, Thailand, Indonesia, the UAE, Israel, South Africa and more",
+            "Local do-not-call registries, privacy rights requests (like GDPR), regulator complaints, official scam checkers and scam hotlines",
+          ])}
+        </>
+      )}
+    </div>
+  );
+  const whatToExpect = (
+    <>
+      <div style={subhead}>What to expect</div>
+      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
+        <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
+        <li style={{ marginBottom: 6 }}>{`Big archives can be huge because they include all your photos and videos. The bot only reads the post files, so it doesn't need to open the media.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+        <li style={{ marginBottom: 6 }}>Photos and videos in a post are deleted with the post.</li>
+        <li style={{ marginBottom: 6 }}>Your profile count and your archive count can differ. X's profile number can include deleted or hidden posts, and it can lag behind.</li>
+        <li style={{ marginBottom: 6 }}>While it loads, a progress bar here shows the download, the unzip, and the posts read.</li>
+        <li>
+          Questions about your data?{" "}
+          <button type="button" onClick={() => setArchTab("data")} style={{ background: "none", border: 0, padding: 0, color: theme.text.accent, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", textDecoration: "underline" }}>
+            See Where your data goes
+          </button>
+        </li>
+      </ul>
+    </>
+  );
+  const progressBar = (label: string, pct: number) => (
+    <div key={label}>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: theme.text.secondary, marginBottom: 4 }}>
+        <span>{label}</span>
+        <span>{pct >= 100 ? "Done" : pct < 0 ? "Waiting" : `${Math.round(pct)}%`}</span>
+      </div>
+      <div style={{ height: 8, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
+        <div style={{ width: `${Math.max(0, Math.min(100, pct))}%`, height: "100%", background: pct >= 100 ? theme.text.success : theme.text.accent }} />
+      </div>
+    </div>
+  );
+  const codePanel = (lead: string, code: string) => (
+    <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{lead}</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>Copy this code and paste it in the chat. The bot reads it, recounts your whole archive, and saves your picks. Nothing is deleted from a code alone without your Approve.</div>
+      <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }}>{code}</div>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <Button label={copied ? "Copied" : "Copy code"} onClick={() => copyCode(code)} />
+        <Button label="Close" variant="quiet" onClick={() => { setHandoff(""); setCopied(false); }} />
+      </div>
     </div>
   );
   const paceSafetyNote = (
@@ -1308,7 +1511,7 @@ export default function App() {
       type="button"
       onClick={onRemove}
       title="Remove"
-      style={{ borderRadius: 999, padding: "5px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.secondary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}
+      style={{ borderRadius: 999, padding: "5px 12px", background: "#1F2A37", border: "1px solid #1F2A37", color: "#FFFFFF", fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}
     >
       {label} ×
     </button>
@@ -1337,6 +1540,20 @@ export default function App() {
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
 
+  const groupLine = (id: GroupId): string => {
+    if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
+    const n = groupNums[id];
+    if (!n) return "";
+    if (id === "engage") {
+      const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
+      return parts.length ? `${parts.join(" · ")} match` : "";
+    }
+    if (id === "keep") return `${n[0].toLocaleString("en-US")} posts kept`;
+    return `${n[0].toLocaleString("en-US")} posts match`;
+  };
+  const deletingKinds = [rules.posts ? "posts" : "", rules.replies ? "replies" : "", rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && rules.quotes ? "quote posts" : "", rules.community ? "community posts" : ""].filter(Boolean);
+  const keepingKinds = [!rules.posts ? "posts" : "", !rules.replies ? "replies" : "", !rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && !rules.quotes ? "quote posts" : "", !rules.community ? "community posts" : ""].filter(Boolean);
+
   const packed: Partial<Record<GroupId, ReturnType<typeof Text>>> = {};
   const groupBox = (id: GroupId, title: string, body: ReturnType<typeof Text>) => {
     const open = openGroups.includes(id);
@@ -1351,6 +1568,7 @@ export default function App() {
           <span style={{ fontSize: 13, color: theme.text.tertiary, width: 12 }}>{open ? "▾" : "▸"}</span>
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{title}</span>
+            {archiveReady && groupLine(id) !== "" && <span style={{ display: "block", fontSize: 13, fontWeight: 600, color: theme.text.accent, marginTop: 2 }}>{groupLine(id)}</span>}
             <span style={{ display: "block", fontSize: 13, color: theme.text.secondary, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{groupSummary[id]}</span>
           </span>
         </button>
@@ -1448,20 +1666,22 @@ export default function App() {
         : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,000" : String(daily)} a day`;
   const archiveVsProfileLine = recentOnly
     ? "Recent only · not your full history. This list is only about the last 3,200 posts X can show now."
-    : `Found in archive vs. on your profile: ${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in the archive, ${PROFILE_POST_COUNT_LABEL} on your profile.`;
+    : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${PROFILE_POST_COUNT_LABEL !== "" ? ` · ${PROFILE_POST_COUNT_LABEL} on your profile` : ""}.`;
   const archiveVsProfileNote = recentOnly
     ? "Your official archive is still the way to clean your full history."
-    : "The list only covers what's in the archive. X's profile number can include older posts that aren't in this file, and it can lag after deletes.";
+    : "Your profile count and your archive count can differ. X's profile number can include deleted or hidden posts, and it can lag behind.";
   const shortCounts = !archiveReady
     ? "Counts appear once your archive loads"
     : step === "run"
       ? runPhase === "done"
         ? `Verified gone: ${verifiedGone} · Still live: ${failedCount} · Left: ${leftCount} · Couldn't check: ${uncheckedCount}`
         : `${deletedSoFar} deleted · ${leftCount} left · ${failedCount} failed`
-      : `${scanned} scanned · ${kept} keep · ${matched} delete`;
+      : `${fmt(scanned)} scanned · ${fmt(kept)} keep · ${fmt(matched)} delete`;
 
   const totalsRows: Array<[string, string, string]> = LOADED_TOTALS
-    ? [...LOADED_TOTALS.byType, ["Total", String(matched), String(kept)]]
+    ? wholeTotals
+      ? [...wholeTotals.byType, ["Total", String(matched), String(kept)]]
+      : [["Total", "—", "—"]]
     : (
     [
       ["Posts", (p: Post) => !p.community && effectiveType(p) === "post"],
@@ -1508,9 +1728,6 @@ export default function App() {
       `}</style>
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
-        {SIGNED_IN_HANDLE !== "" && (
-          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "0 0 8px", lineHeight: 1.45 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
-        )}
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
           {(["signin", "archive", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
@@ -1528,17 +1745,6 @@ export default function App() {
             );
           })}
         </div>
-        {PAGE_STATUS && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
-          <div role="status" style={{ margin: "0 0 20px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: PAGE_STATUS.tone === "ok" ? theme.fill.successSubtle : PAGE_STATUS.tone === "info" ? theme.fill.accentSubtle : theme.bg.subtle }}>
-            {PAGE_STATUS.lead !== "" && (
-              <div style={{ fontSize: 14, fontWeight: 650, color: PAGE_STATUS.tone === "ok" ? theme.text.success : PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>
-            )}
-            {PAGE_STATUS.text !== "" && (
-              <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45, marginTop: PAGE_STATUS.lead !== "" ? 4 : 0 }}>{PAGE_STATUS.text}</div>
-            )}
-          </div>
-        )}
-
         <div className="xpc-shell">
           <aside className="xpc-rail" aria-label="Sections on this step">
             <div style={{ fontSize: 12, color: theme.text.tertiary, marginBottom: 10, letterSpacing: 0.04, textTransform: "uppercase" }}>On this step</div>
@@ -1571,7 +1777,11 @@ export default function App() {
 
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-                <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Sign in in the X window in the chat. If you already signed in, you're set.</div>
+                {SIGNED_IN_HANDLE !== "" ? (
+                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`You're signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
+                ) : (
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Sign in in the X window in the chat. If you already signed in, you're set.</div>
+                )}
                 {SHOW_SIGNIN_DETAILS && (
                   <div id="sig-start" style={{ ...panel, background: theme.fill.accentSubtle, padding: "28px 28px" }}>
                     <Rows
@@ -1608,7 +1818,15 @@ export default function App() {
                       {recentOnlyOffer}
                     </>
                   )}
-                  {(phase === "grabbing" || phase === "waiting") && (
+                  {LOAD_PROGRESS && phase !== "ready" && (
+                    <div style={{ ...panel, padding: 18, display: "flex", flexDirection: "column", gap: 12 }} role="status">
+                      {progressBar("Download", LOAD_PROGRESS.download)}
+                      {progressBar("Unzip", LOAD_PROGRESS.extract)}
+                      {progressBar("Posts read", LOAD_PROGRESS.read)}
+                      {LOAD_PROGRESS.note !== "" && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{maskSsn(LOAD_PROGRESS.note)}</div>}
+                    </div>
+                  )}
+                  {(phase === "grabbing" || phase === "waiting") && !LOAD_PROGRESS && (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Your archive has been requested. X usually takes 1 to 3 days. The bot will pull it in automatically and let you know when it's ready. Meanwhile, set up your rules.</div>
                   )}
                   {phase === "manual" && (
@@ -1626,9 +1844,7 @@ export default function App() {
                           Your recent posts (about the last 3,200 X can show). Older posts are not in this list. Your official archive is still the way to clean your full history.
                         </Callout>
                       ) : (
-                        <Callout tone="success" lead="Archive loaded">
-                          {`${scanned.toLocaleString("en-US")} posts found. Next, choose what goes.`}
-                        </Callout>
+                        <div role="status" style={{ alignSelf: "flex-start", padding: "8px 14px", borderRadius: 10, background: theme.fill.successSubtle, color: theme.text.success, fontSize: 14, fontWeight: 650 }}>Archive loaded</div>
                       )}
                       {recentOnly && (
                         <div>
@@ -1640,9 +1856,16 @@ export default function App() {
                 </div>
 
                 {SHOW_WHERE_DATA && (
-                  <div id="arc-data">
-                    {dataGoes}
-                    {fortressCard}
+                  <div id="arc-data" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                    <Segmented
+                      value={archTab}
+                      onChange={(v: string) => setArchTab(v)}
+                      options={[
+                        { value: "data", label: "Where your data goes" },
+                        { value: "expect", label: "What to expect" },
+                      ]}
+                    />
+                    {archTab === "data" ? <div>{dataGoes}</div> : <div>{whatToExpect}{fortressCard}</div>}
                   </div>
                 )}
               </div>
@@ -1670,7 +1893,8 @@ export default function App() {
                   .xpc-engage-chips { display: flex; flex-wrap: wrap; gap: 8px; }
                   .xpc-engage-chip { padding: 0 12px; }
                   .xpc-engage-step:disabled, .xpc-engage-chip:disabled, .xpc-engage-num:disabled { cursor: not-allowed; }
-                  .xpc-kinds-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 24px; align-items: start; }
+                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; align-items: start; }
+                  .xpc-kinds-grid > div > * { white-space: nowrap; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                   @media (max-width: 760px) {
                     .xpc-quick, .xpc-groups, .xpc-likes-pair, .xpc-kinds-grid { grid-template-columns: minmax(0, 1fr); }
@@ -1721,7 +1945,7 @@ export default function App() {
                             <span style={{ fontSize: 15, fontWeight: 650 }}>{q.title}</span>
                             <span style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, flex: 1 }}>{q.detail}</span>
                             <span style={{ fontSize: 13, fontWeight: 600, color: on ? theme.text.accent : theme.text.tertiary }}>
-                              {archiveReady ? `${qaCounts[q.id]} posts match` : "Count after archive loads"}
+                              {archiveReady ? (q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : "Count after archive loads"}
                               {on ? (edited ? " · selected, edited" : " · selected") : ""}
                             </span>
                           </button>
@@ -1733,14 +1957,14 @@ export default function App() {
                               <Select
                                 label="From"
                                 value={String(on ? rules.yearFrom : oldestYear)}
-                                onChange={(v: string) => setEraYear(Number(v), on ? rules.yearTo : oldestYear + 1)}
-                                options={yearOptionList([rules.yearFrom, rules.yearTo, oldestYear])}
+                                onChange={(v: string) => setEraYear(Number(v), on ? rules.yearTo : eraTo)}
+                                options={eraYears}
                               />
                               <Select
                                 label="To"
-                                value={String(on ? rules.yearTo : oldestYear + 1)}
+                                value={String(on ? rules.yearTo : eraTo)}
                                 onChange={(v: string) => setEraYear(on ? rules.yearFrom : oldestYear, Number(v))}
-                                options={yearOptionList([rules.yearFrom, rules.yearTo, oldestYear])}
+                                options={eraYears}
                               />
                               <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>Starts with your oldest two years. Change either year here.</div>
                             </div>
@@ -1748,14 +1972,14 @@ export default function App() {
                           {q.id === "best" && (
                             <div onClick={(e: { stopPropagation: () => void }) => e.stopPropagation()}>
                               <LikesCapPicker
-                                postsCap={on ? rules.postsLikesMax : -1}
-                                repliesCap={on ? rules.repliesLikesMax : -1}
+                                postsCap={on ? rules.postsLikesMax : 5}
+                                repliesCap={on ? rules.repliesLikesMax : 5}
                                 focus={likesFocus}
                                 restore={likesLast}
                                 onFocus={setLikesFocus}
                                 onChange={(t: LikesTarget, n: number) => {
-                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : -1);
-                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : -1);
+                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : 5);
+                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : 5);
                                   if (n >= 0) setLikesLast((prev) => ({ ...prev, [t]: n }));
                                   setActiveQA("best");
                                   setRules({ ...mergeQA("best", rules.keepWords), postsLikesMax: postsCap, repliesLikesMax: repliesCap, posts: postsCap >= 0, replies: repliesCap >= 0 });
@@ -1807,7 +2031,7 @@ export default function App() {
                           label="Time range"
                           value={rules.timeMode as string}
                           onChange={(v: string) => {
-                            if (v === "years" && (rules.yearFrom === 0 || rules.yearTo === 0)) upd({ timeMode: "years", yearFrom: oldestYear, yearTo: oldestYear + 1 });
+                            if (v === "years" && (rules.yearFrom === 0 || rules.yearTo === 0)) upd({ timeMode: "years", yearFrom: oldestYear, yearTo: eraTo });
                             else upd({ timeMode: v as TimeMode });
                           }}
                           options={[
@@ -1836,8 +2060,8 @@ export default function App() {
                         )}
                         {rules.timeMode === "years" && (
                           <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                            <Select label="From" value={String(rules.yearFrom)} onChange={(v: string) => upd({ yearFrom: Math.min(Number(v), rules.yearTo) })} options={yearOptionList([rules.yearFrom, rules.yearTo])} />
-                            <Select label="To" value={String(rules.yearTo)} onChange={(v: string) => upd({ yearTo: Math.max(Number(v), rules.yearFrom) })} options={yearOptionList([rules.yearFrom, rules.yearTo])} />
+                            <Select label="From" value={String(rules.yearFrom)} onChange={(v: string) => upd({ yearFrom: Math.min(Number(v), rules.yearTo) })} options={eraYears} />
+                            <Select label="To" value={String(rules.yearTo)} onChange={(v: string) => upd({ yearTo: Math.max(Number(v), rules.yearFrom) })} options={eraYears} />
                           </div>
                         )}
                         <Select
@@ -1860,16 +2084,15 @@ export default function App() {
                       "kind",
                       "What kind of post",
                       <>
+                        <div style={{ fontSize: 13.5, color: theme.text.primary, lineHeight: 1.45 }}>Turned on means these can be deleted. Turn a type off to keep it.</div>
+                        <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingKinds.join(", ") || "nothing yet"} · Keeping: ${keepingKinds.join(", ") || "none"}`}</div>
                         <div className="xpc-kinds-grid">
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                             <Toggle label="Posts" value={rules.posts} onChange={(v: boolean) => upd({ posts: v })} />
                             <Toggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
                             <Toggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
-                            {ARCHIVE_CAPS.hasQuoteFields ? (
-                              <Toggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />
-                            ) : (
-                              <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, padding: "6px 0" }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>
-                            )}
+                            {ARCHIVE_CAPS.hasQuoteFields && <Toggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
+                            <Toggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                             <Toggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
@@ -1878,8 +2101,8 @@ export default function App() {
                             <Toggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
                           </div>
                         </div>
-                        <Toggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>Community posts means posts made inside X Communities (groups), not Community Notes.</div>
+                        {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
+                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Community posts means posts made inside X Communities (groups), not Community Notes.</div>
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Replies to or mentions of these accounts</div>
                           <Input label="Search handles" value={replyQuery} onChange={setReplyQuery} placeholder="Type an @handle" />
@@ -1896,18 +2119,13 @@ export default function App() {
                           <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Most replied-to in your archive</div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                             {!archiveReady && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Appears once your archive loads.</div>}
-                            {topReplied.map((row) => {
+                            {[...topReplied, ...rules.replyHandles.filter((h) => !topReplied.some((t) => handleOf(t.handle) === handleOf(h))).map((h) => ({ handle: handleOf(h), count: 0 }))].map((row) => {
                               const onChip = rules.replyHandles.some((h) => handleOf(h) === handleOf(row.handle));
                               return (
-                                <button key={row.handle} type="button" aria-pressed={onChip} onClick={() => { const next = onChip ? rules.replyHandles.filter((h) => handleOf(h) !== handleOf(row.handle)) : [...rules.replyHandles, row.handle]; upd({ replyHandles: next, ...(next.length > 0 ? { replies: true, posts: true } : {}) }); }} style={{ borderRadius: 999, padding: "5px 12px", background: onChip ? theme.fill.accentSubtle : theme.bg.base, border: `${onChip ? 1.5 : 1}px solid ${onChip ? theme.border.focus : theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{`@${row.handle} · ${row.count}`}</button>
+                                <button key={row.handle} type="button" aria-pressed={onChip} onClick={() => { const next = onChip ? rules.replyHandles.filter((h) => handleOf(h) !== handleOf(row.handle)) : [...rules.replyHandles, row.handle]; upd({ replyHandles: next, ...(next.length > 0 ? { replies: true, posts: true } : {}) }); }} style={{ borderRadius: 999, padding: "5px 12px", background: onChip ? theme.fill.accentSubtle : theme.bg.base, border: `${onChip ? 1.5 : 1}px solid ${onChip ? theme.border.focus : theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{row.count > 0 ? `@${row.handle} · ${row.count}` : `@${row.handle}`}</button>
                               );
                             })}
                           </div>
-                          {rules.replyHandles.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10 }}>
-                              {rules.replyHandles.map((h) => chip(`@${h}`, () => upd({ replyHandles: rules.replyHandles.filter((x) => handleOf(x) !== handleOf(h)) }), h))}
-                            </div>
-                          )}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Matches replies to these accounts and posts that @mention them.</div>
                         </div>
                         <div>
@@ -1915,11 +2133,21 @@ export default function App() {
                             label="Undo my reposts of a specific account's posts (type their @handle)"
                             value={rules.repostOf}
                             onChange={(v: string) => {
-                              const handle = handleOf(v);
+                              const handle = v.replace(/^@/, "").trim();
                               upd({ repostOf: handle, ...(handle ? { reposts: true } : {}) });
                             }}
                             placeholder="@handle"
                           />
+                          {rules.repostOf.trim() !== "" && !repostHandles.some((h) => handleOf(h) === handleOf(rules.repostOf)) && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                              {repostHandles
+                                .filter((h) => handleOf(h).includes(handleOf(rules.repostOf)))
+                                .slice(0, 8)
+                                .map((h) => (
+                                  <button key={`rp-${h}`} type="button" onClick={() => upd({ repostOf: h, reposts: true })} style={{ borderRadius: 999, padding: "5px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{`@${h}`}</button>
+                                ))}
+                            </div>
+                          )}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Undoing a repost only removes your repost. The original author's post stays public.</div>
                         </div>
                       </>
@@ -1937,7 +2165,7 @@ export default function App() {
                           onChange={setLikesCap}
                           presets={ENGAGE_PRESETS}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. A dash means that type is left alone, which is different from 0. Checking one does not clear the other. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The upper end is this archive's maximum likes, rounded up to 20,000.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The upper end is this archive's maximum likes, rounded up to 20,000.</div>
                       </>
                     )}
                     {groupBox(
@@ -1945,61 +2173,27 @@ export default function App() {
                       "Profanity, slurs and people",
                       <>
                         <div>
-                          <button
-                            type="button"
-                            aria-expanded={showFoundSwears}
-                            onClick={() => setShowFoundSwears(!showFoundSwears)}
-                            style={{ borderRadius: 999, padding: "6px 14px", background: showFoundSwears ? theme.fill.accentSubtle : theme.bg.base, border: `${showFoundSwears ? 1.5 : 1}px solid ${showFoundSwears ? theme.border.focus : theme.border.default}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", marginBottom: 10 }}
-                          >
-                            {archiveReady ? `Found in your posts: ${swearFound.length} profanity/slur words` : "Profanity/slur words in your posts appear once your archive loads"}
-                          </button>
+                          <div style={{ display: "inline-block", borderRadius: 999, padding: "6px 14px", background: theme.fill.accentSubtle, border: `1.5px solid ${theme.border.focus}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
+                            {archiveReady ? `Found in your posts: ${swearFound.length}` : "Found in your posts: after your archive loads"}
+                          </div>
                           <Toggle label={`Profanity and ${SLUR_WORDS.length} slurs, as one group`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
-                          <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>{`The group is the shared list of ${SLUR_WORDS.length} slurs. Matching also catches endings and disguised spellings (fucking, f*ck, sh1t, #FuckMondays), and it skips words like class or cocktail. Slur words are not listed.`}</div>
-                          {showFoundSwears && (
-                            <div style={{ marginBottom: 10, display: "flex", flexDirection: "column", gap: 8 }}>
-                              {swearFound.map((row) => {
-                                const added = rules.deleteWords.includes(row.word);
-                                return (
-                                  <div key={row.word} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                                    <span style={{ fontSize: 13, color: theme.text.primary }}>{`${row.word} · ${row.count}`}</span>
-                                    <Button label={added ? "Added" : "Add"} variant="quiet" onClick={() => (added ? upd({ deleteWords: rules.deleteWords.filter((x) => x !== row.word) }) : !rules.deleteWords.includes(row.word) && upd({ deleteWords: [...rules.deleteWords, row.word] }))} />
-                                  </div>
-                                );
-                              })}
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Matching also catches endings and disguised spellings.</div>
+                          {archiveReady && foundWordRows.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                              {foundWordRows.map((row) =>
+                                row.checked ? (
+                                  chip(`${maskSsn(row.word)} · ${row.count}`, () => toggleFoundWord(row.word), row.word)
+                                ) : (
+                                  <button key={row.word} type="button" onClick={() => toggleFoundWord(row.word)} title="Use this word again" style={{ borderRadius: 999, padding: "5px 12px", background: theme.bg.base, border: `1px dashed ${theme.border.default}`, color: theme.text.tertiary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{`+ ${maskSsn(row.word)}`}</button>
+                                )
+                              )}
                             </div>
-                          )}
-                          {rules.deleteWords.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>{rules.deleteWords.map((w) => chip(maskSsn(w), () => upd({ deleteWords: rules.deleteWords.filter((x) => x !== w) }), w))}</div>
                           )}
                           <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
                             <Input label="Add your own words or hashtags" value={deleteDraft} onChange={setDeleteDraft} placeholder="e.g. giveaway, #oldhashtag" />
                             <Button label="Add" onClick={() => addWord("delete")} />
                           </div>
                         </div>
-                        {rules.deleteWords.length + ignoredWords.length > 0 && (
-                          <div>
-                            <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 6 }}>Found in your posts</div>
-                            {!archiveReady ? (
-                              <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Found words appear once your archive is loaded.</div>
-                            ) : foundWordRows.length === 0 ? (
-                              <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>None of the words we look for appear in these posts.</div>
-                            ) : (
-                              <>
-                                <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginBottom: 8, lineHeight: 1.45 }}>Untick a word if it is a false hit. That word will not be used to delete.</div>
-                                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                                  {foundWordRows.map((row) => (
-                                    <label key={row.word} style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: theme.text.primary, fontFamily: theme.font.family, cursor: "pointer" }}>
-                                      <input type="checkbox" checked={row.checked} onChange={() => toggleFoundWord(row.word)} />
-                                      <span>
-                                        {maskSsn(row.word)} · {row.count} post{row.count === 1 ? "" : "s"}
-                                      </span>
-                                    </label>
-                                  ))}
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        )}
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Never delete posts containing</div>
                           {rules.keepWords.length > 0 && (
@@ -2091,7 +2285,7 @@ export default function App() {
                           ]}
                         />
                         <Toggle label="Keep posts that @mention someone else" value={rules.skipMentions} onChange={(v: boolean) => upd({ skipMentions: v })} />
-                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Counts only @names you typed in the post yourself, not the @names X adds automatically when you reply in a thread.</div>
+                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Keeps posts where you tagged someone. Replies don't count just because X added the @name.</div>
                       </>
                     )}
                     <div className="xpc-groups-col">{packed.when}{packed.engage}{packed.keep}</div>
@@ -2101,6 +2295,15 @@ export default function App() {
 
                 {recentOnly && (
                   <div style={{ ...panel, padding: 16, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Recent only · not your full history. This list is only about the last 3,200 posts, not your full archive.</div>
+                )}
+                {archiveReady && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                    <div>
+                      <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
+                    </div>
+                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>You changed the rules here. Tap Done picking and the bot recounts your whole archive.</div>}
+                    {handoff === "picks" && codePanel("Your picks", handoffCode("picks"))}
+                  </div>
                 )}
                 {archiveReady && (
                   <div id="pick-posts">
@@ -2115,8 +2318,15 @@ export default function App() {
                         onChange={(v: ListView) => setListView(v)}
                         options={[
                           { value: "all", label: "All", count: scanned },
-                          { value: "delete", label: "Will delete", count: matched },
-                          { value: "keep", label: "Staying", count: kept },
+                          ...(countsExact
+                            ? [
+                                { value: "delete", label: "Will delete", count: matched },
+                                { value: "keep", label: "Staying", count: kept },
+                              ]
+                            : [
+                                { value: "delete", label: "Will delete" },
+                                { value: "keep", label: "Staying" },
+                              ]),
                         ]}
                       />
                       <Select
@@ -2156,7 +2366,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
+                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : !countsExact ? "You changed the rules. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -2218,6 +2428,7 @@ export default function App() {
                 <div id="rev-pace">
                   <div style={subhead}>How it runs</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete, billed by X to you. We never charge you or take a cut.</div>
+                  <div style={{ fontSize: 12.5, color: theme.text.tertiary, margin: "-6px 0 12px" }}>{`X prices and limits last checked ${formatIsoDate(PRICES_CHECKED)}`}</div>
                   <Segmented
                     value={lane}
                     onChange={(v: Lane) => setLane(v)}
@@ -2284,7 +2495,7 @@ export default function App() {
                 <div id="rev-sample">
                   <div style={subhead}>Summary</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary }}>
-                    {archiveReady ? `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS ? " Totals cover the whole archive. Pick shows a sample, including the Worst 50." : ""}` : "Counts appear once your archive loads."}
+                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS ? " Totals cover the whole archive. Pick shows a sample, including the Worst 50." : ""}` : "Counts appear once your archive loads."}
                   </div>
                   {archiveReady && matched > 0 && (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
@@ -2312,7 +2523,12 @@ export default function App() {
                     <div style={{ ...subhint, margin: 0 }}>Deletes are permanent. Download the list first; it has every link, date and the rule that matched.</div>
                   </div>
                   {LOADED_TOTALS ? (
-                    tapLine("Tap Download the delete list in chat.")
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div>
+                        <Button label="Download the delete list" disabled={!countsExact || matched === 0} onClick={() => { setCopied(false); setHandoff("export"); }} />
+                      </div>
+                      {handoff === "export" && codePanel(`Your full list has ${matched.toLocaleString("en-US")} posts, too many to fit in this Page. Paste this code and the bot sends the file in the chat.`, handoffCode("export"))}
+                    </div>
                   ) : (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
                       <Select label="Format" value={exportFmt} onChange={(v: string) => setExportFmt(v)} options={[{ value: "csv", label: "CSV" }, { value: "json", label: "JSON" }]} />
@@ -2330,14 +2546,33 @@ export default function App() {
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at a slower, safe pace.</div>
                     {likesOn && (
                       <>
+                        <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{likesTotal > 0 ? `With likes, done by ${finishDate(likesDays)}` : "The finish date shows once your like count loads."}</div>
                         <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from like.js, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
                       </>
                     )}
+                    <Toggle label="Remove my bookmarks" value={bookmarksOn} onChange={setBookmarksOn} />
+                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X, shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
+                    {bookmarksOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{bookmarksTotal >= 0 ? `${bookmarksTotal.toLocaleString("en-US")} bookmarks · with bookmarks, done by ${finishDate(bookmarkDays)}` : "The bot reads your bookmark count after you Approve, and shows it before anything is removed."}</div>}
                   </Section>
                 </div>
 
-                <div id="rev-approve" style={{ paddingTop: 4 }}>
-                  {tapLine("Approve this cleanup with the tap card in the chat.")}
+                <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
+                  {!approveAsk && handoff !== "approve" && (
+                    <div>
+                      <Button label={`Approve ${countsExact ? matched.toLocaleString("en-US") : ""} deletes`.replace("  ", " ")} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk)} onClick={() => setApproveAsk(true)} />
+                    </div>
+                  )}
+                  {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Pick first, so the bot can recount your whole archive.</div>}
+                  {approveAsk && (
+                    <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{`Delete ${matched.toLocaleString("en-US")} posts from X? This can't be undone.`}</div>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                        <Button label="Yes, approve" variant="primary" onClick={() => { setApproveAsk(false); setCopied(false); setHandoff("approve"); }} />
+                        <Button label="Cancel" variant="quiet" onClick={() => setApproveAsk(false)} />
+                      </div>
+                    </div>
+                  )}
+                  {handoff === "approve" && codePanel("Your Approve", handoffCode("approve"))}
                 </div>
               </div>
             )}
@@ -2466,7 +2701,7 @@ export default function App() {
                     ? runPhase === "done"
                       ? [numBox(String(verifiedGone), "Verified gone", theme.text.primary), numBox(String(failedCount), "Still live", failedCount ? theme.text.warning : theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary)]
                       : [numBox(String(deletedSoFar), "Deleted", theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary), numBox(String(failedCount), "Failed", failedCount ? theme.text.warning : theme.text.primary)]
-                    : [numBox(String(scanned), "Scanned", theme.text.primary), numBox(String(kept), "Keep", theme.text.success), numBox(String(matched), "Delete", matched ? theme.text.warning : theme.text.primary)]}
+                    : [numBox(fmt(scanned), "Scanned", theme.text.primary), numBox(fmt(kept), "Keep", theme.text.success), numBox(fmt(matched), "Delete", matched ? theme.text.warning : theme.text.primary)]}
                 </div>
                 {step !== "run" && (
                   <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: 12, lineHeight: 1.45 }}>{archiveVsProfileLine}</div>
@@ -2477,6 +2712,27 @@ export default function App() {
               <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>Counts appear once your archive loads.</div>
             )}
             {primary && step !== "review" && <Button label={primary.label} variant="primary" disabled={primary.disabled} onClick={primary.action} />}
+            {PAGE_STATUS && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
+              <div role="status" style={{ marginTop: 16, fontSize: 13, lineHeight: 1.45, color: theme.text.secondary }}>
+                {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
+                {PAGE_STATUS.text}
+              </div>
+            )}
+            {SIGNED_IN_HANDLE !== "" && (
+              <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
+                <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
+                {(ACCOUNTS.length > 0 ? ACCOUNTS : [{ handle: SIGNED_IN_HANDLE, status: "This account", active: true }]).map((acc) => (
+                  <div key={acc.handle} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
+                    <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>
+                    <span style={{ color: theme.text.tertiary }}>{` · ${acc.status}`}</span>
+                  </div>
+                ))}
+                <div>
+                  <Button label="Add account" variant="quiet" onClick={() => setAddAcctOpen(!addAcctOpen)} />
+                </div>
+                {addAcctOpen && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Say "add account" in the chat. You sign in to the other account yourself, and it gets its own archive, rules and run. Nothing is shared between accounts.</div>}
+              </div>
+            )}
           </aside>
         </div>
       </div>

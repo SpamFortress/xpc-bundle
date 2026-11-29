@@ -8,6 +8,15 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.0
+
+- Archive reading: whole ZIP parts are read through their central directory (only the post files, never the media, so 30 GB archives are fine); partial parts use a memory-mapped scan. The manifest count is the sum of `dataTypes.tweets.files[].count`, every listed tweets file must be present (`missing_files`), and `ready_for_review` needs at least one post. `parse --progress FILE` writes read progress.
+- One shared count: Scanned, the archive line, cards, the right box, Your posts tabs, Totals and Summary all read the same numbers. `page-pool` now also writes `ARCHIVE_YEARS`, `LOADED_CARDS` (whole-archive totals per quick card) and `LOADED_GROUPS` (per rule box), and `ARCHIVE_POST_COUNT` includes community posts. Community reposts are counted once (Community row only).
+- Picking happens only on the Page. Done picking, Approve and Download make a code (`XPC1.…`) the owner pastes in chat; `python3 scripts/xpc_core.py picks CODE --posts posts.jsonl --handle H` decodes it, recounts the whole archive and checks an Approve count.
+- New Page data: `LOAD_PROGRESS`, `ARCHIVE_SIZE_LABEL`, `PRICES_CHECKED`, `ACCOUNTS`, `LOADED_BOOKMARKS` (page-state `--progress`, `--size-label`, `--accounts`, `--bookmarks`, `--profile-label`). The top status banner is gone; warnings show in the right box.
+- Few-likes card starts at 5 likes or fewer for posts and replies. Past era stays inside the archive's own years. JSON export keeps numbers and booleans typed.
+- `tools/make_manifest.py VERSION` rewrites manifest.json at release time.
+
 ## Building the Page (1.1.2: small first page, rest in the background)
 
 A bot has to type every byte of a Page into WriteCanvas and EditCanvas, so a big page is slow to publish. 1.1.2 makes the first page small and fills in the rest afterwards, into the same canvas.

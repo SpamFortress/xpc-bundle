@@ -38,7 +38,7 @@
   {
    "id": "all_replies",
    "title": "Delete all my replies",
-   "detail": "Replies to other people only. Your own threads, posts, quote posts and reposts stay.",
+   "detail": "Your replies on other people's posts. Your own threads stay.",
    "rule": {
     "types": [
      "reply"
