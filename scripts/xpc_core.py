@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.3"
+__version__ = "1.2.4"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")

@@ -1,6 +1,6 @@
 {
- "version": "1.2.3",
- "tag": "xpc-v1.2.3",
- "manifest_sha256": "d19a23668549939cdb95c7970c3ff30d1a2569a7ae142f1cfbefda5554d78a9f",
- "notes": "Shows a setup banner while the Page fills in, loads counts as soon as Pick is ready, and always opens on step 1."
+ "version": "1.2.4",
+ "tag": "xpc-v1.2.4",
+ "manifest_sha256": "dfe8ae17a70aa5f8fec091134228a6ccb5f2d9125281eade3255b39c2fbb27f7",
+ "notes": "Once you're signed in, the Sign in step stops asking you to sign in and shows setup progress instead."
 }

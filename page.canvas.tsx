@@ -1052,6 +1052,8 @@ export default function App() {
   const fmt = (n: number) => (counting ? "…" : countsExact ? n.toLocaleString("en-US") : "—");
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
   const fastReposts = Math.max(0, matched - fastCount);
+  // A leftover "Waiting for X sign-in" (info) once the handle is known reads as a contradiction: show progress instead.
+  const staleWait = !!PAGE_STATUS && SIGNED_IN_HANDLE !== "" && PAGE_STATUS.tone === "info" && PAGE_STATUS.lead === "Waiting for X sign-in";
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
     { label: "Building your Pick screen…", done: PICK_BUILT },
@@ -1280,8 +1282,9 @@ export default function App() {
     return null;
   })();
 
-  const heading = step === "run" && runPhase === "done" ? "Done" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : STEP_META[step].hint;
+  const signedIn = SIGNED_IN_HANDLE !== "";
+  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" && signedIn ? "Signed in to X" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" && signedIn ? "Your X account is connected. The bot never sees your password." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
     step === "signin"
@@ -1834,7 +1837,10 @@ export default function App() {
                 </div>
               </div>
             )}
-            {PAGE_STATUS && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
+            {staleWait && setupItems.some((x) => !x.done) && (
+              <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, fontWeight: 650, color: theme.text.accent }}>Signed in. Getting everything ready…</div>
+            )}
+            {PAGE_STATUS && !staleWait && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
                 {PAGE_STATUS.text}
@@ -1863,14 +1869,14 @@ export default function App() {
                 )}
                 {SHOW_SIGNIN_DETAILS && (
                   <div id="sig-start" style={{ ...panel, background: theme.fill.accentSubtle, padding: "28px 28px" }}>
-                    <Rows
+                    {SIGNED_IN_HANDLE === "" && <Rows
                       rows={[
                         { title: "1. Open", detail: "The X sign-in window opens below the Page in the chat." },
                         { title: "2. Sign in", detail: "You type your password and any 2FA code yourself. The bot never sees them." },
                         { title: "3. Next", detail: "The bot reads your handle from X and moves you on to your archive." },
                       ]}
-                    />
-                    <div id="sig-data" style={{ marginTop: 22 }}>{dataGoes}</div>
+                    />}
+                    <div id="sig-data" style={{ marginTop: SIGNED_IN_HANDLE === "" ? 22 : 0 }}>{dataGoes}</div>
                   </div>
                 )}
               </div>

@@ -8,6 +8,12 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.4
+
+- Signed-in Sign in step: once `SIGNED_IN_HANDLE` is set, the step reads "Signed in to X" / "Your X account is connected. The bot never sees your password.", the three how-to-sign-in rows are hidden, and only the signed-in line, the setup progress and the Where your data goes panel remain.
+- A leftover info status "Waiting for X sign-in" is replaced on the Page by "Signed in. Getting everything ready…" while setup is still running, and hidden once it's done. Warn/error statuses (for example "X needs you to sign in again") still show as set.
+- Not signed in: unchanged (sign-in prompt, rows and badge). Still opens on step 1, no auto-advance; Review and Run stay gated.
+
 ## What changed in 1.2.3
 
 - Setup banner at the top of the main column while the Page is still being filled in: "Setting things up. This takes a few minutes the first time." plus a thin progress bar and the current step ("Building your Pick screen…", "Counting your posts…", "Adding Review and Run…", "Loading your posts…"). It goes away by itself when everything is in. It ships on the first page.
