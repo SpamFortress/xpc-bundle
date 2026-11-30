@@ -1,62 +1,62 @@
 [
 {
-"old_string": "//~@@77@@",
+"old_string": "//~@@76@@",
 "new_string": "//~const[keepDraft,setKeepDraft]=useState(\"\");const[deleteDraft,setDeleteDraft]=useState(\"\");const[pinDraft,setPinDraft]=useState(\"\");const[keepFind,setKeepFind]=useState(\"\");const[ignoredWords,setIgnoredWords]=useState<string[]>([]);"
 },
 {
-"old_string": "//~@@79@@",
+"old_string": "//~@@78@@",
 "new_string": "//~const[replyQuery,setReplyQuery]=useState(\"\");"
 },
 {
-"old_string": "//~@@81@@",
+"old_string": "//~@@80@@",
 "new_string": "//~const[coolOn,setCoolOn]=useState(LOADED_COOLING===true);const[likesOn,setLikesOn]=useState(false);"
 },
 {
-"old_string": "//~@@83@@",
+"old_string": "//~@@82@@",
 "new_string": "//~const[likesFocus,setLikesFocus]=useState<LikesTarget>(\"posts\");"
 },
 {
-"old_string": "//~@@86@@",
+"old_string": "//~@@85@@",
 "new_string": "//~const[activeRail,setActiveRail]=useState(\"\");const[archTab,setArchTab]=useState(\"data\");const[teaserOpen,setTeaserOpen]=useState(false);const[bookmarksOn,setBookmarksOn]=useState(false);"
 },
 {
-"old_string": "//~@@88@@",
+"old_string": "//~@@87@@",
 "new_string": "//~const[copied,setCopied]=useState(false);"
 },
 {
-"old_string": "//~@@90@@",
+"old_string": "//~@@89@@",
 "new_string": "//~useEffect(()=>{const check=()=>setNarrow(window.innerWidth<1100);check();window.addEventListener(\"resize\",check);return()=>window.removeEventListener(\"resize\",check);},[]);"
 },
 {
-"old_string": "//~@@91@@",
+"old_string": "//~@@90@@",
 "new_string": "//~const archiveReady=phase===\"ready\";const upd=(patch:Partial<Rules>)=>setRules({...rules,...patch});const setLikesCap=(t:LikesTarget,n:number)=>{if(n>=0)setLikesLast((prev)=>({...prev,[t]:n}));if(t===\"posts\")upd({postsLikesMax:n,...(n>=0?{posts:true}:{})});else upd({repliesLikesMax:n,...(n>=0?{replies:true}:{})});};"
 },
 {
-"old_string": "//~@@92@@",
+"old_string": "//~@@91@@",
 "new_string": "//~const toggleSlurPreset=(on:boolean)=>{const drop=new Set(SWEAR_PRESET);if(!on){upd({deleteSlurs:false,deleteWords:rules.deleteWords.filter((w)=>!drop.has(w))});return;} const next=[...rules.deleteWords];for(const w of SWEAR_PRESET)if(!next.includes(w))next.push(w);upd({deleteSlurs:true,deleteWords:next});};const datedDays=pool.filter((p)=>p.daysAgo>=0).map((p)=>p.daysAgo);const oldestYear=ARCHIVE_YEARS.length===2?ARCHIVE_YEARS[0]:datedDays.length>0?yearOf(Math.max(...datedDays)):TODAY.getFullYear();const newestYear=ARCHIVE_YEARS.length===2?ARCHIVE_YEARS[1]:datedDays.length>0?yearOf(Math.min(...datedDays)):TODAY.getFullYear();const eraTo=Math.min(oldestYear+1,newestYear);const eraYears=Array.from({length:Math.max(1,newestYear-oldestYear+1)},(_,i)=>({value:String(oldestYear+i),label:String(oldestYear+i)}));const rulesForCard=(id:QAId):Rules=>{const next=mergeQA(id,rules.keepWords);if(id===\"era\"){next.yearFrom=oldestYear;next.yearTo=eraTo;} return next;};const qaUnchanged=activeQA!==\"\"&&rulesEqual(rules,rulesForCard(activeQA));const qaTitle=qaUnchanged?QUICK.find((q)=>q.id===activeQA)?.title||\"\":\"\";const verdicts=useMemo(()=>computeVerdicts(pool,rules,pins,qaTitle),[pool,rules,pins,qaTitle]);const qaCounts=useMemo(()=>{const m:Record<string,number>={};for(const q of QUICK){const v=computeVerdicts(pool,rulesForCard(q.id),pins,q.title);let n=0;v.forEach((x)=>{if(x.kind===\"delete\")n+=1;});const whole=LOADED_TOTALS?LOADED_CARDS[q.id]:undefined;m[q.id]=whole?whole.matched:n;} return m;},[pool,rules.keepWords,pins]);const sortPosts=(list:Post[]):Post[]=>[...list].sort((a,b)=>{if(order===\"newest\")return a.daysAgo-b.daysAgo;if(order===\"low\")return a.likes-b.likes||b.daysAgo-a.daysAgo;return b.daysAgo-a.daysAgo;});const doomed=useMemo(()=>sortPosts(pool.filter((p)=>verdicts.get(p.id)?.kind===\"delete\")),[pool,verdicts,order]);"
 },
 {
-"old_string": "//~@@94@@",
+"old_string": "//~@@93@@",
 "new_string": "//~const pinsAsLoaded=sameIds(pins,LOADED_KEPT);const wholeTotals:LoadedTotals|null=!LOADED_TOTALS?null:pinsAsLoaded&&rulesEqual(rules,LOADED_RULES||BASE)?LOADED_TOTALS:pinsAsLoaded&&qaUnchanged&&LOADED_CARDS[activeQA as QAId]?{...LOADED_TOTALS,...(LOADED_CARDS[activeQA as QAId]as LoadedTotals),scanned:LOADED_TOTALS.scanned}:null;const countsExact=!LOADED_TOTALS||wholeTotals!==null;const scanned=LOADED_TOTALS?LOADED_TOTALS.scanned:pool.length;const matched=wholeTotals?wholeTotals.matched:LOADED_TOTALS?0:doomed.length;const kept=wholeTotals?wholeTotals.kept:scanned-matched;"
 },
 {
-"old_string": "//~@@96@@",
+"old_string": "//~@@95@@",
 "new_string": "//~const groupNums=countsExact&&wholeTotals===LOADED_TOTALS&&LOADED_TOTALS?LOADED_GROUPS:!LOADED_TOTALS?groupCounts(pool,rules,verdicts):null;"
 },
 {
-"old_string": "//~@@99@@",
+"old_string": "//~@@98@@",
 "new_string": "//~const rulesActive=hasActiveRules(rules,activeQA,pins.length);const foundWordRows=useMemo(()=>{const lookFor=Array.from(new Set([...rules.deleteWords,...ignoredWords]));return lookFor.map((word)=>({word,count:pool.filter((p)=>wordHit(p.text,word)).length,checked:rules.deleteWords.includes(word),})).filter((row)=>row.count>0).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word));},[pool,rules.deleteWords,ignoredWords]);const replyHandles=useMemo(()=>{const s=new Set<string>();for(const p of pool)if(p.type===\"reply\"&&p.replyTo)s.add(p.replyTo);return Array.from(s).sort();},[pool]);const repostHandles=useMemo(()=>{const m=new Map<string,string>();for(const p of pool)if(p.type===\"repost\"&&p.repostOf&&!m.has(handleOf(p.repostOf)))m.set(handleOf(p.repostOf),p.repostOf);return Array.from(m.values()).sort((a,b)=>a.localeCompare(b));},[pool]);const topReplied=useMemo(()=>{const m=new Map<string,number>();for(const p of pool)if(p.type===\"reply\"&&p.replyTo)m.set(p.replyTo,(m.get(p.replyTo)||0)+1);return Array.from(m.entries()).map(([handle,count])=>({handle,count})).sort((a,b)=>b.count-a.count||a.handle.localeCompare(b.handle)).slice(0,20);},[pool]);const handoffCode=(kind:\"picks\"|\"approve\"|\"export\"):string=>{const diff:Record<string,unknown>={};(Object.keys(BASE)as Array<keyof Rules>).forEach((k)=>{if(JSON.stringify(rules[k])!==JSON.stringify(BASE[k]))diff[k]=rules[k];});const body={v:1,h:handleOf(SIGNED_IN_HANDLE),q:qaUnchanged?activeQA:\"\",r:diff,k:pins,l:lane,p:speed,c:coolOn,lk:likesOn,bm:bookmarksOn,a:kind===\"approve\"?matched:0,x:kind===\"export\"?1:0};return`XPC1.${toB64(JSON.stringify(body))}`;};const copyCode=(code:string)=>{try{void navigator.clipboard.writeText(code).then(()=>setCopied(true),()=>setCopied(false));} catch(e){setCopied(false);}};const swearFound=useMemo(()=>SWEAR_PRESET.map((word)=>({word,count:pool.filter((p)=>wordHit(p.text,word)).length})).filter((row)=>row.count>0).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word)),[pool]);const threadExtraKept=pool.filter((p)=>verdicts.get(p.id)?.reason===\"Keep rule: part of a kept thread\").length;"
 },
 {
-"old_string": "//~@@101@@",
+"old_string": "//~@@100@@",
 "new_string": "//~const applyQuick=(id:QAId)=>{if(activeQA===id){setActiveQA(\"\");setRules({...BASE,keepWords:rules.keepWords});return;} const next=mergeQA(id,rules.keepWords);if(id===\"era\"){const from=rules.timeMode===\"years\"?rules.yearFrom:oldestYear;next.yearFrom=from;next.yearTo=rules.timeMode===\"years\"?rules.yearTo:Math.min(from+1,newestYear);} setActiveQA(id);setRules(next);if(id===\"everything\")setOrder(\"newest\");setListView(\"all\");};const toggleGroup=(g:GroupId)=>setOpenGroups(openGroups.includes(g)?openGroups.filter((x)=>x!==g):[...openGroups,g]);const togglePin=(id:string)=>setPins(pins.includes(id)?pins.filter((x)=>x!==id):[...pins,id]);const toggleFoundWord=(word:string)=>{if(rules.deleteWords.includes(word)){upd({deleteWords:rules.deleteWords.filter((x)=>x!==word)});if(!ignoredWords.includes(word))setIgnoredWords([...ignoredWords,word]);} else{setIgnoredWords(ignoredWords.filter((x)=>x!==word));if(!rules.deleteWords.includes(word))upd({deleteWords:[...rules.deleteWords,word]});}};const addWord=(kind:\"keep\"|\"delete\")=>{const raw=(kind===\"keep\"?keepDraft:deleteDraft).trim();if(!raw)return;const list=kind===\"keep\"?rules.keepWords:rules.deleteWords;if(!list.includes(raw))upd(kind===\"keep\"?{keepWords:[...list,raw]}:{deleteWords:[...list,raw]});if(kind===\"keep\")setKeepDraft(\"\");else{setDeleteDraft(\"\");setIgnoredWords(ignoredWords.filter((w)=>w!==raw));}};const addPinByLink=()=>{const m=pinDraft.match(/(\\d{6,})/);if(!m)return;if(!pins.includes(m[1]))setPins([...pins,m[1]]);setPinDraft(\"\");};const scrollPageTop=()=>{const zero=(el:{scrollTop:number}|null)=>{if(el)el.scrollTop=0;};window.scrollTo({top:0,left:0,behavior:\"auto\"});zero(document.scrollingElement);zero(document.documentElement);zero(document.body);const wrap=document.querySelector(\".xpc-wrap\");if(wrap instanceof HTMLElement){let n:HTMLElement|null=wrap;while(n){n.scrollTop=0;n=n.parentElement;}}};"
 },
 {
-"old_string": "//~@@102@@",
+"old_string": "//~@@101@@",
 "new_string": "//~const jumpToAlwaysKeep=()=>{setOpenGroups((g)=>(g.includes(\"keep\")?g:[...g,\"keep\"]));window.setTimeout(()=>scrollToId(\"rules-keep\"),0);};"
 },
 {
-"old_string": "//~@@103@@",
+"old_string": "//~@@102@@",
 "new_string": "//~useEffect(()=>{let cancelled=false;const run=()=>{if(!cancelled)scrollPageTop();};run();const raf=window.requestAnimationFrame(()=>{run();window.requestAnimationFrame(run);});const t=window.setTimeout(run,80);return()=>{cancelled=true;window.cancelAnimationFrame(raf);window.clearTimeout(t);};},[step]);"
 }
 ]

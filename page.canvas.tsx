@@ -20,7 +20,7 @@ import {
   useEffect,
   useGrokTheme,
 } from "grok/canvas";
-import type { CSSProperties } from "grok/canvas";
+import type { CSSProperties, SegmentedOption } from "grok/canvas";
 
 type Step = "signin" | "archive" | "pick" | "review" | "run";
 type HomePhase = "choose" | "grabbing" | "waiting" | "ready" | "manual";
@@ -1576,6 +1576,11 @@ export default function App() {
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
 
+  const listViewOptions: SegmentedOption<ListView>[] = [
+    { value: "all", label: "All", count: scanned },
+    { value: "delete", label: "Will delete", count: countsExact ? matched : undefined },
+    { value: "keep", label: "Staying", count: countsExact ? kept : undefined },
+  ];
   const groupLine = (id: GroupId): string => {
     if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
     const n = groupNums[id];
@@ -1797,6 +1802,12 @@ export default function App() {
           </aside>
 
           <main style={{ minWidth: 0 }}>
+            {PAGE_STATUS && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
+              <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
+                {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
+                {PAGE_STATUS.text}
+              </div>
+            )}
             <div style={{ marginBottom: 22 }}>
               <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>
               <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>
@@ -2352,18 +2363,7 @@ export default function App() {
                       <Segmented
                         value={listView}
                         onChange={(v: ListView) => setListView(v)}
-                        options={[
-                          { value: "all", label: "All", count: scanned },
-                          ...(countsExact
-                            ? [
-                                { value: "delete", label: "Will delete", count: matched },
-                                { value: "keep", label: "Staying", count: kept },
-                              ]
-                            : [
-                                { value: "delete", label: "Will delete" },
-                                { value: "keep", label: "Staying" },
-                              ]),
-                        ]}
+                        options={listViewOptions}
                       />
                       <Select
                         label="Run order"
@@ -2749,12 +2749,6 @@ export default function App() {
               <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>Counts appear once your archive loads.</div>
             )}
             {primary && step !== "review" && <Button label={primary.label} variant="primary" disabled={primary.disabled} onClick={primary.action} />}
-            {PAGE_STATUS && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
-              <div role="status" style={{ marginTop: 16, fontSize: 13, lineHeight: 1.45, color: theme.text.secondary }}>
-                {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
-                {PAGE_STATUS.text}
-              </div>
-            )}
             {SIGNED_IN_HANDLE !== "" && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>

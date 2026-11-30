@@ -1,6 +1,6 @@
 {
- "version": "1.2.1",
- "tag": "xpc-v1.2.1",
- "manifest_sha256": "bb123ea340f8b5273cb7912b5e794a4d25770e8af86d6780e26d31c0b9329f4f",
- "notes": "Big update: reads every archive part, one count everywhere, pick and approve right on the Page with a copy-and-paste code, optional bookmark cleanup, and more than one account."
+ "version": "1.2.2",
+ "tag": "xpc-v1.2.2",
+ "manifest_sha256": "3c180bb51c24411595f918772c4be3c016a9a833b68455cc32c06544087613f4",
+ "notes": "Fixes the Page stopping before Pick, lets status show from the first page, and keeps the saved Page copy safe if an update can't apply."
 }
