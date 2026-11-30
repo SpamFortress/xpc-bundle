@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.1"
+__version__ = "1.2.2"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1083,6 +1083,22 @@ def page_status_expr(tone=None, lead="", text=""):
     return '{tone:"' + tone + '",lead:' + _ts_string(lead_m) + ",text:" + _ts_string(text_m) + "}"
 
 
+def _atomic_write(path, text):
+    """Write text to path via a temp file in the same folder and a rename, so a failed edit
+    never leaves a truncated canvas dump. The caller builds text first (validation happens there)."""
+    d = os.path.dirname(os.path.abspath(path)) or "."
+    tmp = os.path.join(d, f".{os.path.basename(path)}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def _page_status_decl(bundle_dir=BUNDLE_DIR):
     src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     span = _const_decl(src, "PAGE_STATUS")
@@ -1118,7 +1134,10 @@ def _ts_value(v):
 
 
 def _const_edit(src, name, expr):
-    i, eq, end = _const_decl(src, name)
+    span = _const_decl(src, name)
+    if span is None:
+        raise ValueError(f"{name} declaration not found in this canvas")
+    i, eq, end = span
     return {"name": name, "old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
@@ -2033,7 +2052,8 @@ def _cli(argv=None):
         if not any([a.start, a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
-        edits = page_state_edits(
+        try:
+          edits = page_state_edits(
             a.start, a.handle or None, a.phase, run=a.run, rules=rules, qa=a.qa, kept=kept,
             lane=a.lane, pace=a.pace, cooling=(a.cooling == "on") if a.cooling else None,
             failed=failed, deleted=a.deleted, verified=a.verified, left=a.left,
@@ -2041,8 +2061,14 @@ def _cli(argv=None):
             src=canvas_src, progress=progress, bookmarks=a.bookmarks, accounts=accounts,
             size_label=a.size_label, profile_label=a.profile_label,
         )
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
         if a.apply:
-            open(a.canvas, "w", encoding="utf-8", newline="").write(apply_const_edits(canvas_src, edits))
+            try:
+                new_src = apply_const_edits(canvas_src, edits)
+            except ValueError as exc:
+                print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas})); return 1
+            _atomic_write(a.canvas, new_src)
         print(json.dumps(edits, ensure_ascii=False)); return 0
     if a.cmd in ("verdict", "page-pool", "export"):
         posts = _read_posts(a.posts)
@@ -2063,7 +2089,11 @@ def _cli(argv=None):
                 print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]}))
                 return 1
             if a.apply:
-                open(a.canvas, "w", encoding="utf-8", newline="").write(apply_const_edits(canvas_src, payload["edits"]))
+                try:
+                    new_src = apply_const_edits(canvas_src, payload["edits"])
+                except ValueError as exc:
+                    print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas})); return 1
+                _atomic_write(a.canvas, new_src)
             print(json.dumps(payload, ensure_ascii=False))
             return 0
         rows, result = doomed_rows(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today)
@@ -2099,7 +2129,11 @@ def _cli(argv=None):
         edit = page_status_edit(tone, a.lead, a.text)
         if a.apply:
             raw = open(a.apply, encoding="utf-8").read()
-            open(a.apply, "w", encoding="utf-8", newline="").write(apply_page_status(raw, tone, a.lead, a.text))
+            try:
+                new_src = apply_page_status(raw, tone, a.lead, a.text)
+            except ValueError as exc:
+                print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.apply})); return 1
+            _atomic_write(a.apply, new_src)
         print(json.dumps(edit, ensure_ascii=False)); return 0
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
@@ -2301,6 +2335,15 @@ def _cli(argv=None):
         edir = os.path.join(tmp, "empty"); os.makedirs(edir, exist_ok=True)
         open(os.path.join(edir, "tweets.js"), "w").write("window.YTD.tweets.part0 = []")
         assert not parse_archive([edir], "1", today=fixed)[1]["ready_for_review"]
+        fp = open(os.path.join(BUNDLE_DIR, "page", "01-first.tsx"), encoding="utf-8").read()
+        assert fp.count("const PAGE_STATUS:") == 1, "PAGE_STATUS must ship on the first page"
+        assert apply_page_status(fp, "info", "Waiting for X sign-in") != fp
+        for stp in sorted(glob.glob(os.path.join(BUNDLE_DIR, "page", "[0-9][0-9].json"))):
+            assert "const PAGE_STATUS:" not in "".join(e.get("new_string", "") for e in json.load(open(stp, encoding="utf-8"))), stp
+        bad = os.path.join(tmp, "no-status.tsx")
+        open(bad, "w", encoding="utf-8").write("const X=1;\n")
+        assert _cli(["page-status", "--tone", "info", "--lead", "x", "--apply", bad]) == 1 and open(bad).read() == "const X=1;\n"
+        assert _cli(["page-state", "--bookmarks", "3", "--canvas", bad, "--apply"]) == 1 and open(bad).read() == "const X=1;\n"
         import base64 as _b64
         pcode = "XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "h": "owner", "q": "", "r": {"timeMode": "all", "posts": True}, "k": ["11"], "l": "free", "p": "steady", "c": False, "lk": False, "bm": True, "a": 2, "x": 0}).encode()).decode().rstrip("=")
         pk = decode_picks("here: " + pcode, mposts, handle="owner", today=fixed)

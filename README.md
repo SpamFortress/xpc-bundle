@@ -8,6 +8,13 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.2
+
+- Pick's Your posts tabs use typed `SegmentedOption<ListView>[]` options (the 1.2.1 mixed-shape ternary failed the real canvas type-check at step 11).
+- `tools/typecheck_page.js` checks against the real canvas kit typings when the box has them (`XPC_KIT_TYPES`, `/exec-daemon/agent-sdk/grok/canvas`, or the canvases `node_modules`); otherwise strict stubs with the kit's generic option types. `XPC_KIT_TYPES=none` forces the stubs.
+- `PAGE_STATUS` and its status box ship on the first page (top of the main column), so `page-status` works from step 1; no later step adds it.
+- `page-status --apply`, `page-state --apply` and `page-pool --apply` validate before writing and write atomically (temp file + rename); a missing declaration returns `ok: false` and leaves the file unchanged.
+
 ## What changed in 1.2.1
 
 - Done picking, Approve and Download show one clear box: "Copy this and paste it in the chat box below", the code, a Copy button, and a small animated thin-line down-arrow (stroke, currentColor) toward the chat box, so the owner never leaves the Page. The arrow stays hidden until the owner scrolls to the end of the step (sentinel + IntersectionObserver, scroll fallback); nothing auto-scrolls.
