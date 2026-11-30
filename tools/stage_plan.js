@@ -50,11 +50,7 @@ exprRegion('disabled={locked}', 'disabled={'.length, "locked".length, 'locked||i
 // Build flags read by the setup banner and the landing step: false until each phase's finish step.
 exprRegion('const PICK_BUILT:boolean=true;', 'const PICK_BUILT:boolean='.length, 4, "false", "A", "expr", "flag: Pick built");
 exprRegion('const ALL_BUILT:boolean=true;', 'const ALL_BUILT:boolean='.length, 4, "false", "B", "expr", "flag: all built");
-exprRegion('disabled:!rulesActive', 'disabled:'.length, '!rulesActive'.length, "true", "B", "expr", "Pick Next button off");
-{ const t = 'if(step==="archive"){if(phase==="choose")return null;'; const i = text.indexOf(t); if (i < 0) throw new Error("archive anchor");
-  const j = text.indexOf("}", text.indexOf('return{label:"Next: choose what goes →",action:()=>goStep("pick")};return{', i) + 60) ; // end of if-block
-  const blockEnd = text.indexOf("};}", i) + 3;
-  forced.push({ start: i, end: blockEnd, kind: "stmt", phase: "A", stub: 'if(step==="archive")return null;', tail: "", why: "archive Next hidden until Pick is built" }); }
+// The archive and Pick Next buttons are gated in the source by PICK_BUILT / ALL_BUILT (reviewOpen), so no extra stubs here.
 
 // Post-only helpers: on the first page POOL is empty, so functions that take a single post are never called and
 // computeVerdicts only ever sees an empty pool. Their bodies are stubbed until phase B; the bot never loads posts

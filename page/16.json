@@ -15,11 +15,6 @@
 "replace_all": true
 },
 {
-"old_string": "true/*@B*/\n//^",
-"new_string": "",
-"replace_all": true
-},
-{
 "old_string": "/*@B*/\n//^",
 "new_string": "",
 "replace_all": true

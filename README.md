@@ -8,6 +8,12 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.5
+
+- Less sign-in text once signed in: step 1 shows only the setup progress card and one green line, "Signed in as @HANDLE". The "Signed in to X" heading and its description, the how-to-sign-in panel and the Page's own "Signed in. Getting everything ready…" badge are gone (Where your data goes stays on the Archive step's tab).
+- Guided order, every move a tap (no auto-advance): step 1 has "Next: Archive →" (in the setup card while setup runs, in the side card after); step 2 has "Next: Pick your rules →" once Pick unlocks; Pick ends with "Your picks are saved. When your archive finishes loading, tap Review to see what goes." and, once Review is open (archive in and full page built), "Next: Review →". Picks stay put between steps (page state plus the per-PAGE_ID saved copy).
+- Signed in, info statuses are hidden on step 1, and a leftover "Waiting for X sign-in" / "Signed in…" info status is hidden on every step. Warnings such as "X needs you to sign in again" still show. Not signed in: unchanged.
+
 ## What changed in 1.2.4
 
 - Signed-in Sign in step: once `SIGNED_IN_HANDLE` is set, the step reads "Signed in to X" / "Your X account is connected. The bot never sees your password.", the three how-to-sign-in rows are hidden, and only the signed-in line, the setup progress and the Where your data goes panel remain.

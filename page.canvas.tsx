@@ -1067,8 +1067,9 @@ export default function App() {
   const fmt = (n: number) => (counting ? "…" : countsExact ? n.toLocaleString("en-US") : "—");
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
   const fastReposts = Math.max(0, matched - fastCount);
-  // A leftover "Waiting for X sign-in" (info) once the handle is known reads as a contradiction: show progress instead.
-  const staleWait = !!PAGE_STATUS && SIGNED_IN_HANDLE !== "" && PAGE_STATUS.tone === "info" && PAGE_STATUS.lead === "Waiting for X sign-in";
+  // Signed in, sign-in info statuses would repeat the green line (the setup card covers progress): hide them.
+  // Warnings such as "X needs you to sign in again" still show.
+  const staleWait = !!PAGE_STATUS && SIGNED_IN_HANDLE !== "" && PAGE_STATUS.tone === "info" && (step === "signin" || /^(Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
     { label: "Building your Pick screen…", done: PICK_BUILT },
@@ -1284,22 +1285,23 @@ export default function App() {
     }
   };
 
+  // Guided order (the user taps every move; no auto-advance): 1 -> 2 -> 3 Pick once it unlocks -> 4 Review once the archive and full page are in.
+  const reviewOpen = archiveReady && ALL_BUILT;
   const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return null;
+    if (step === "signin") return SIGNED_IN_HANDLE !== "" && !setupItems.some((x) => !x.done) ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
-      if (phase === "choose") return null;
-      if (phase === "ready") return { label: "Next: choose what goes →", action: () => goStep("pick") };
-      return { label: "Next: choose what goes →", action: () => goStep("pick") };
+      if (phase === "choose" || !PICK_BUILT) return null;
+      return { label: "Next: Pick your rules →", action: () => goStep("pick") };
     }
-    if (step === "pick") return { label: "Next: review my list →", action: () => goStep("review"), disabled: !rulesActive };
+    if (step === "pick") return reviewOpen ? { label: "Next: Review →", action: () => goStep("review") } : null;
     if (step === "review") return null;
     if (failedCount > 0) return { label: "Open failure tray", action: () => scrollToId("run-tray") };
     return null;
   })();
 
   const signedIn = SIGNED_IN_HANDLE !== "";
-  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" && signedIn ? "Signed in to X" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" && signedIn ? "Your X account is connected. The bot never sees your password." : STEP_META[step].hint;
+  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" && signedIn ? "" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" && signedIn ? "" : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
     step === "signin"
@@ -1845,6 +1847,11 @@ export default function App() {
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
+                {step === "signin" && SIGNED_IN_HANDLE !== "" && (
+                  <div style={{ marginTop: 10 }}>
+                    <Button label="Next: Archive →" variant="primary" onClick={() => goStep("archive")} />
+                  </div>
+                )}
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
                   <div style={{ flex: 1, height: 4, borderRadius: 2, background: theme.border.default, overflow: "hidden" }}>
                     <div style={{ width: `${Math.round((100 * setupItems.filter((x) => x.done).length) / setupItems.length)}%`, height: "100%", background: theme.text.accent, transition: "width .4s" }} />
@@ -1868,18 +1875,15 @@ export default function App() {
                 </div>
               </div>
             )}
-            {staleWait && setupItems.some((x) => !x.done) && (
-              <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, fontWeight: 650, color: theme.text.accent }}>Signed in. Getting everything ready…</div>
-            )}
             {PAGE_STATUS && !staleWait && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
                 {PAGE_STATUS.text}
               </div>
             )}
-            <div style={{ marginBottom: 22 }}>
-              <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>
-              <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>
+            <div style={{ marginBottom: heading === "" ? 0 : 22 }}>
+              {heading !== "" && <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>}
+              {hint !== "" && <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>}
               {step === "review" && (
                 <button
                   type="button"
@@ -1894,22 +1898,22 @@ export default function App() {
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
                 {SIGNED_IN_HANDLE !== "" ? (
-                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`You're signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
+                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
                 ) : (
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Sign in in the X window in the chat. If you already signed in, you're set.</div>
                 )}
-                {SHOW_SIGNIN_DETAILS && (
+                {SHOW_SIGNIN_DETAILS && (SIGNED_IN_HANDLE === "" ? (
                   <div id="sig-start" style={{ ...panel, background: theme.fill.accentSubtle, padding: "28px 28px" }}>
-                    {SIGNED_IN_HANDLE === "" && <Rows
+                    <Rows
                       rows={[
                         { title: "1. Open", detail: "The X sign-in window opens below the Page in the chat." },
                         { title: "2. Sign in", detail: "You type your password and any 2FA code yourself. The bot never sees them." },
                         { title: "3. Next", detail: "The bot reads your handle from X and moves you on to your archive." },
                       ]}
-                    />}
-                    <div id="sig-data" style={{ marginTop: SIGNED_IN_HANDLE === "" ? 22 : 0 }}>{dataGoes}</div>
+                    />
+                    <div id="sig-data" style={{ marginTop: 22 }}>{dataGoes}</div>
                   </div>
-                )}
+                ) : null)}
               </div>
             )}
 
@@ -2794,6 +2798,17 @@ export default function App() {
                     {tapLine("Tap Rolling cleanup in chat.")}
                   </Section>
                 </div>
+              </div>
+            )}
+            {step === "archive" && phase !== "choose" && PICK_BUILT && (
+              <div style={{ marginTop: 24 }}>
+                <Button label="Next: Pick your rules →" variant="primary" onClick={() => goStep("pick")} />
+              </div>
+            )}
+            {step === "pick" && (
+              <div style={{ marginTop: 24, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
+                <div style={{ fontSize: 14, lineHeight: 1.45, color: theme.text.secondary }}>{reviewOpen ? "Your picks are saved." : "Your picks are saved. When your archive finishes loading, tap Review to see what goes."}</div>
+                {reviewOpen && <Button label="Next: Review →" variant="primary" onClick={() => goStep("review")} />}
               </div>
             )}
             <div id="xpc-step-end" aria-hidden="true" style={{ height: 1 }} />
