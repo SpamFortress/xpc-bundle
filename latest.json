@@ -1,6 +1,6 @@
 {
-  "version": "1.2.6",
-  "tag": "xpc-v1.2.6",
-  "manifest_sha256": "89432e97279979f1c6f2acbd35807b9739c2804ce7f0ce8e9d8d3c33b620faac",
-  "notes": "One sign-in line, the Page keeps your step and picks, live counts on every tap, one Next per step, and a faster first turn."
+  "version": "1.2.7",
+  "tag": "xpc-v1.2.7",
+  "manifest_sha256": "03df7a56e176f82ab6e6272b3af15b19681e6fb13cafba41507b5304e30bcbe5",
+  "notes": "The Page stays on step 1 until everything is loaded, then Next lights up; first-page layout and Copy buttons fixed; readable title on light backgrounds; one Page card."
 }
