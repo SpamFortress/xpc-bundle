@@ -9,6 +9,7 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 - The Page's remount memory no longer tries browser storage (the sandboxed canvas frame has none); the in-window memory that keeps a tapped step and picks across in-frame redraws stays.
 - Removed a committed Python cache file and added `.gitignore`.
 - README trimmed to the current release; history moved here.
+- Skills (shipped separately, pinned to this release): add-account passes the current list plus the new row (`--accounts` replaces the whole array); stale pointers fixed (Fast-lane guided setup lives in XPC fast lane setup; Live counts card matches the Page); leftover preview and reversal wording removed; repeated rules point to their one home.
 
 ## 1.2.7
 
