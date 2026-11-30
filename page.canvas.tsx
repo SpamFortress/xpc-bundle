@@ -1857,6 +1857,7 @@ export default function App() {
               <div role="status" aria-live="polite" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.fill.accentSubtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Still unpacking your archive.</div>
                 <div>Your rules are saved, and counts and previews fill in automatically when it's done.</div>
+                <div>Reading your archive usually takes 5 to 15 minutes, depending on its size.</div>
                 <div className="xpc-setup-step" style={{ marginTop: 6, fontSize: 12.5 }}>
                   {[
                     LOAD_PROGRESS.download >= 0 ? `Download ${Math.round(LOAD_PROGRESS.download)}%` : "",

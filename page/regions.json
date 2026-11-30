@@ -1037,8 +1037,8 @@
    "why": "section rail"
   },
   {
-   "start": 73516,
-   "end": 73806,
+   "start": 73601,
+   "end": 73891,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1046,8 +1046,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 74166,
-   "end": 74696,
+   "start": 74251,
+   "end": 74781,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1055,8 +1055,8 @@
    "why": "SHOW_SIGNIN_DETAILS"
   },
   {
-   "start": 76862,
-   "end": 77205,
+   "start": 76947,
+   "end": 77290,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1064,8 +1064,8 @@
    "why": "SHOW_WHERE_DATA"
   },
   {
-   "start": 77213,
-   "end": 98074,
+   "start": 77298,
+   "end": 98159,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1073,8 +1073,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 98074,
-   "end": 110513,
+   "start": 98159,
+   "end": 110598,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1082,8 +1082,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 110513,
-   "end": 115792,
+   "start": 110598,
+   "end": 115877,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1091,8 +1091,8 @@
    "why": "step===\"run\""
   },
   {
-   "start": 115861,
-   "end": 118142,
+   "start": 115946,
+   "end": 118227,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1100,8 +1100,8 @@
    "why": "live counts sidebar"
   },
   {
-   "start": 118154,
-   "end": 119858,
+   "start": 118239,
+   "end": 119943,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
