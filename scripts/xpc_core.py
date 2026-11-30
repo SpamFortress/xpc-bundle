@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.5"
+__version__ = "1.2.6"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1050,7 +1050,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS",
-    "LOAD_PROGRESS", "ACCOUNTS",
+    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX",
 )
 
 
@@ -1733,6 +1733,28 @@ def group_counts(result, rules, handle="", today=None):
     return out
 
 
+def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
+    """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n], identical rows merged, so the
+    Page counts any time/type/likes rule live over the whole archive. Days per bucket g grows (1, 7, 30) until the
+    edit fits one payload; g > 1 makes the Page show counts as approximate. None if even monthly rows don't fit."""
+    me = (handle or "").lstrip("@").lower()
+    tcode = {"post": 0, "reply": 1, "repost": 2, "quote": 3}
+    own_likes = [int(p.get("likes") or 0) for p in page_posts if p.get("type") != "repost"]
+    max_likes = max(own_likes) if own_likes else 0
+    for g in (1, 7, 30):
+        rows = {}
+        for p in page_posts:
+            d = int(p.get("daysAgo", -1))
+            t = p.get("type") if p.get("type") in tcode else "post"
+            selfr = bool(p.get("selfReply")) or (t == "reply" and me != "" and (p.get("replyTo") or "").lstrip("@").lower() == me)
+            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0))
+            rows[key] = rows.get(key, 0) + 1
+        value = {"g": g, "maxLikes": max_likes, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
+        if len(_ts_value(value)) <= limit:
+            return value
+    return None
+
+
 def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR, counts_only=False):
     """Edits that load a capped sample plus full-archive totals. Each edit is <= PAGE_POOL_MAX bytes.
     counts_only: totals, cards and groups but no POOL (safe right after step P, before Review and Run exist).
@@ -1761,6 +1783,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
         cres = compute_verdicts(posts, None, pins=pins, qa=q, today=today, handle=handle)
         cards[q] = verdict_totals(cres, caps)
     groups = group_counts(result, result.get("rules") or rules, handle, today)
+    cindex = count_index(result["posts"], handle)
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 20, 80
     edits = []
     while True:
@@ -1773,7 +1796,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             _const_edit(src, "LOADED_TOTALS", _ts_value(totals)),
             _const_edit(src, "LOADED_CARDS", _ts_value(cards)),
             _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
-        ] + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
+        ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
         edits = [e for e in edits if e["old_string"] != e["new_string"]]
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
         if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n == 0):

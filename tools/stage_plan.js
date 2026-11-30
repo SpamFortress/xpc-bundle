@@ -153,7 +153,7 @@ cands.forEach((s, i) => {
   if (hit) candRegion.set(i, hit);
 });
 // Whole-archive counts load right after step P (page-pool --counts-only), so their declarations must be there by then.
-const COUNT_CONSTS = new Set(["ARCHIVE_CAPS", "ARCHIVE_POST_COUNT", "ARCHIVE_YEARS", "LOADED_TOTALS", "LOADED_CARDS", "LOADED_GROUPS"]);
+const COUNT_CONSTS = new Set(["ARCHIVE_CAPS", "ARCHIVE_POST_COUNT", "ARCHIVE_YEARS", "LOADED_TOTALS", "LOADED_CARDS", "LOADED_GROUPS", "COUNT_INDEX"]);
 cands.forEach((s, i) => {
   if (!ts.isVariableStatement(s) || !s.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && COUNT_CONSTS.has(d.name.text))) return;
   const r = candRegion.get(i);

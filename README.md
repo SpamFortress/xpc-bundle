@@ -8,6 +8,16 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.6
+
+- Step 1, one sign-in element: a single line "Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.", which becomes "Signed in as @handle". Sign-in info badges are gone (warnings such as "X needs you to sign in again" still show). Step 1 also shows a short "Where your data goes" panel. The Archive step shows only "What to expect" (no tabs) and reads "Your archive is loaded." once it is in.
+- The Page keeps your step and picks: the current step is saved per `PAGE_ID`, so background edits never bounce you back to step 1, and picks survive the archive data arriving. A new Page still opens on step 1 with nothing selected (the few-likes card no longer looks pre-checked).
+- Live counts on every tap: `page-pool` writes `COUNT_INDEX` (the whole archive as time / type / likes rows), so the side box, quick cleanup cards and the When / What kind / Likes lines update as you pick. Text, media and thread rules show "Count updates after Done picking". Era years run from the archive's oldest year to the current year; like shortcuts stop at the highest like count on your own posts.
+- One Next per step: the bottom "Next: Pick your rules" and "Next: Review" buttons are gone; the side box holds Next (the bottom bar on phones).
+- Tidier Pick and Review: "What kind of post" puts Posts / Replies / Reposts in one column with Community on its own row; the duplicate data questions and the other-bots block are removed; the Fast lane options start collapsed and "Set it up for me" says to type "set it up for me" in the chat, with a Copy button; a line explains why the profile count is higher than the archive.
+- Add account: one line, "Adding an account opens an X sign-in in the chat.", with a Copy button.
+- Faster first turn (skills): the sign-in window is raised first, install is one Shell call (parallel downloads, every sha checked), and the first-turn gate is `selftest --no-typecheck` (the strict type-check runs at release time).
+
 ## What changed in 1.2.5
 
 - Less sign-in text once signed in: step 1 shows only the setup progress card and one green line, "Signed in as @HANDLE". The "Signed in to X" heading and its description, the how-to-sign-in panel and the Page's own "Signed in. Getting everything ready…" badge are gone (Where your data goes stays on the Archive step's tab).

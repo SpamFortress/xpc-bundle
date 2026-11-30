@@ -247,6 +247,13 @@ const SWEAR_PRESET = [...SWEAR_STRONG, ...SWEAR_MILD];
 const SLUR_WORDS = ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"];
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
 const LIKES_QUICK_PRESETS = [0, 5, 10, 25, 50, 100];
+// Shortcuts stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
+function capPresets(list: number[]): number[] {
+  const top = COUNT_INDEX.maxLikes;
+  if (top < 0) return list;
+  const under = list.filter((n) => n < top);
+  return under.includes(top) ? under : [...under, top];
+}
 type LikesTarget = "posts" | "replies";
 
 function maskSsn(s: string): string {
@@ -418,6 +425,9 @@ const LOADED_PROOF: { recheck: string; final: string } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
+// Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
+// likes, flags (1 community, 2 self-reply), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
+const COUNT_INDEX: { g: number; maxLikes: number; rows: number[][] } = { g: 0, maxLikes: -1, rows: [] };
 const LOADED_BOOKMARKS = -1;
 
 const BASE: Rules = {
@@ -650,6 +660,86 @@ function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string
   return out;
 }
 
+const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
+
+// Rules the index can count exactly (no text, media, thread or reply-target rules).
+function indexCountable(r: Rules): boolean {
+  return (
+    r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.keepMedia && !r.skipMentions && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs &&
+    !r.mediaText && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+  );
+}
+
+function typeSlot(p: Post): number {
+  return p.community ? 4 : Math.max(0, INDEX_TYPES.indexOf(effectiveType(p)));
+}
+
+// Live whole-archive totals for the current rules from COUNT_INDEX, so the side box and cards update on every pick.
+function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | null {
+  if (COUNT_INDEX.g <= 0 || COUNT_INDEX.rows.length === 0 || !indexCountable(r)) return null;
+  const del = [0, 0, 0, 0, 0];
+  const all = [0, 0, 0, 0, 0];
+  let scanned = 0;
+  let matched = 0;
+  let noDate = 0;
+  let fast = 0;
+  for (const [p, n] of indexRows()) {
+    const slot = typeSlot(p);
+    scanned += n;
+    all[slot] += n;
+    if (p.daysAgo < 0) {
+      noDate += n;
+      continue;
+    }
+    if (!scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+    matched += n;
+    del[slot] += n;
+    if (effectiveType(p) !== "repost") fast += n;
+  }
+  for (const id of pins) {
+    const p = pool.find((x) => x.id === id);
+    if (!p || p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+    matched -= 1;
+    del[typeSlot(p)] -= 1;
+    if (effectiveType(p) !== "repost") fast -= 1;
+  }
+  const labels = ["Posts", "Replies", "Reposts", "Quotes", "Community"];
+  const byType = labels.map((l, i): [string, string, string] => (l === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields ? ["Quotes", "n/a", "not available from this archive"] : [l, String(del[i]), String(all[i] - del[i])]));
+  return { scanned, matched, kept: scanned - matched, noDate, fastCount: fast, byType };
+}
+
+// Rebuilt COUNT_INDEX rows as [post, count], so per-group counts cover the whole archive too.
+function indexRows(): [Post, number][] {
+  const half = Math.floor(COUNT_INDEX.g / 2);
+  return COUNT_INDEX.rows.map((row): [Post, number] => [
+    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: false, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2 },
+    row[4] || 0,
+  ]);
+}
+
+// Whole-archive group lines for When, What kind and Likes; text, media and keep lines wait for Done picking.
+function indexGroupCounts(r: Rules): Partial<Record<GroupId, number[]>> | null {
+  if (COUNT_INDEX.g <= 0 || COUNT_INDEX.rows.length === 0) return null;
+  const rows = indexRows().filter(([p]) => p.daysAgo >= 0);
+  const sum = (f: (p: Post) => boolean) => rows.reduce((t, [p, n]) => (f(p) ? t + n : t), 0);
+  const out: Partial<Record<GroupId, number[]>> = {};
+  if (r.timeMode !== "none") {
+    const all = { ...BASE, timeMode: r.timeMode, olderDays: r.olderDays, olderDate: r.olderDate, yearFrom: r.yearFrom, yearTo: r.yearTo, posts: true, replies: true, selfReplies: true, reposts: true, quotes: true, community: true };
+    out.when = [sum((p) => scopeParts(p, all) !== null)];
+  }
+  const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community };
+  if (hasDeleteScope(kinds) && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText && handleOf(r.repostOf) === "" && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, kinds) !== null)];
+  if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
+    const own = (p: Post) => !p.community && effectiveType(p) !== "repost";
+    out.engage = [
+      r.postsLikesMax >= 0 ? sum((p) => own(p) && effectiveType(p) !== "reply" && p.likes <= r.postsLikesMax) : -1,
+      r.repliesLikesMax >= 0 ? sum((p) => own(p) && effectiveType(p) === "reply" && !isSelfReply(p) && p.likes <= r.repliesLikesMax) : -1,
+    ];
+  }
+  return out;
+}
+
 function groupCounts(pool: Post[], r: Rules, verdicts: Map<string, Verdict>): Partial<Record<GroupId, number[]>> {
   const out: Partial<Record<GroupId, number[]>> = {};
   const dated = pool.filter((p) => p.daysAgo >= 0);
@@ -877,7 +967,25 @@ export default function App() {
 
   // The Page always opens on step 1; finished steps show done and the owner taps forward.
   // START_STEP stays as a state line for older bot calls but no longer picks the landing step.
-  const [step, setStep] = useState<Step>("signin");
+  // Every bot update (EditCanvas) re-mounts the Page, so the step the owner is on is saved per PAGE_ID and restored.
+  // A true first open (nothing saved yet, or a brand-new Page) still lands on step 1; nothing ever auto-advances.
+  const stepKey = `xpc-step-${PAGE_ID}`;
+  const [step, setStep] = useState<Step>(() => {
+    try {
+      if (PAGE_ID === "000000000000") return "signin";
+      const v = window.localStorage.getItem(stepKey);
+      return v === "archive" || v === "pick" || v === "review" || v === "run" ? v : "signin";
+    } catch (e) {
+      return "signin";
+    }
+  });
+  useEffect(() => {
+    try {
+      if (PAGE_ID !== "000000000000") window.localStorage.setItem(stepKey, step);
+    } catch (e) {
+      return;
+    }
+  }, [step]);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
   const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
@@ -890,6 +998,7 @@ export default function App() {
   const [speed, setSpeed] = useState<Speed>(LOADED_PACE || "steady");
   const [lane, setLane] = useState<Lane>(LOADED_LANE || "free");
   const [fastSetup, setFastSetup] = useState<FastSetup>("idle");
+  const [fastCopied, setFastCopied] = useState(false);
   const [keepDraft, setKeepDraft] = useState("");
   const [deleteDraft, setDeleteDraft] = useState("");
   const [pinDraft, setPinDraft] = useState("");
@@ -919,6 +1028,7 @@ export default function App() {
   const [copied, setCopied] = useState(false);
   const [atEnd, setAtEnd] = useState(false);
   const [addAcctOpen, setAddAcctOpen] = useState(false);
+  const [acctCopied, setAcctCopied] = useState(false);
 
   useEffect(() => {
     const check = () => setNarrow(window.innerWidth < 1100);
@@ -951,7 +1061,8 @@ export default function App() {
 
   // Saved picks belong to this one Page: a new Page (new PAGE_ID) starts with nothing selected.
   const storeKey = `xpc-picks-${PAGE_ID}-${handleOf(SIGNED_IN_HANDLE) || "owner"}`;
-  const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT, LOADED_TOTALS ? LOADED_TOTALS.scanned : 0]);
+  // Only bot-loaded picks void the saved copy; new counts or posts arriving must not wipe picks made while the archive loads.
+  const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT]);
   useEffect(() => {
     try {
       if (PAGE_ID === "000000000000") return;
@@ -1002,7 +1113,8 @@ export default function App() {
 
   const datedDays = pool.filter((p) => p.daysAgo >= 0).map((p) => p.daysAgo);
   const oldestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[0] : datedDays.length > 0 ? yearOf(Math.max(...datedDays)) : TODAY.getFullYear();
-  const newestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[1] : datedDays.length > 0 ? yearOf(Math.min(...datedDays)) : TODAY.getFullYear();
+  // Era pickers span the oldest archive year to the current year.
+  const newestYear = TODAY.getFullYear();
   const eraTo = Math.min(oldestYear+1, newestYear);
   const eraYears = Array.from({ length: Math.max(1, newestYear - oldestYear + 1) }, (_, i) => ({ value: String(oldestYear + i), label: String(oldestYear + i) }));
   const rulesForCard = (id: QAId): Rules => {
@@ -1021,16 +1133,18 @@ export default function App() {
   const qaCounts = useMemo(() => {
     const m: Record<string, number> = {};
     for (const q of QUICK) {
-      const v = computeVerdicts(pool, rulesForCard(q.id), pins, q.title);
+      const cardRules = activeQA === q.id ? rules : rulesForCard(q.id);
+      const v = computeVerdicts(pool, cardRules, pins, q.title);
       let n = 0;
       v.forEach((x) => {
         if (x.kind === "delete") n += 1;
       });
-      const whole = LOADED_TOTALS ? LOADED_CARDS[q.id] : undefined;
+      const live = LOADED_TOTALS ? indexTotals(cardRules, pins, pool) : null;
+      const whole = live || (LOADED_TOTALS && (activeQA !== q.id || qaUnchanged) ? LOADED_CARDS[q.id] : undefined);
       m[q.id] = whole ? whole.matched : n;
     }
     return m;
-  }, [pool, rules.keepWords, pins]);
+  }, [pool, rules, activeQA, pins]);
 
   const sortPosts = (list: Post[]): Post[] =>
     [...list].sort((a, b) => {
@@ -1051,7 +1165,7 @@ export default function App() {
       ? LOADED_TOTALS
       : pinsAsLoaded && qaUnchanged && LOADED_CARDS[activeQA as QAId]
         ? { ...LOADED_TOTALS, ...(LOADED_CARDS[activeQA as QAId] as LoadedTotals), scanned: LOADED_TOTALS.scanned }
-        : null;
+        : indexTotals(rules, pins, pool);
   const countsExact = !LOADED_TOTALS || wholeTotals !== null;
   const scanned = LOADED_TOTALS ? LOADED_TOTALS.scanned : pool.length;
   const matched = wholeTotals ? wholeTotals.matched : LOADED_TOTALS ? 0 : doomed.length;
@@ -1064,12 +1178,16 @@ export default function App() {
   const unpacking = phase !== "ready" && !!LOAD_PROGRESS;
   const counting = (phase === "ready" && !LOADED_TOTALS && pool.length === 0) || unpacking;
   const postsPending = phase === "ready" && !!LOADED_TOTALS && LOADED_TOTALS.scanned > 0 && pool.length === 0;
-  const fmt = (n: number) => (counting ? "…" : countsExact ? n.toLocaleString("en-US") : "—");
-  const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
+  const countsApprox = COUNT_INDEX.g > 1 && wholeTotals !== null && wholeTotals !== LOADED_TOTALS;
+  const fmt = (n: number) => (counting ? "…" : countsExact ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
+  const groupsFromIndex = !(countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS) && !!LOADED_TOTALS;
+  const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : indexGroupCounts(rules);
   const fastReposts = Math.max(0, matched - fastCount);
   // Signed in, sign-in info statuses would repeat the green line (the setup card covers progress): hide them.
   // Warnings such as "X needs you to sign in again" still show.
-  const staleWait = !!PAGE_STATUS && SIGNED_IN_HANDLE !== "" && PAGE_STATUS.tone === "info" && (step === "signin" || /^(Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
+  // Step 1 has ONE sign-in element (the line below the setup card), so info statuses never show there; sign-in info
+  // statuses ("Sign in to X…", "Waiting for X sign-in", "Signed in…") are hidden on every step. Warnings still show.
+  const staleWait = !!PAGE_STATUS && PAGE_STATUS.tone === "info" && (step === "signin" || /^(Sign in to X|Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
     { label: "Building your Pick screen…", done: PICK_BUILT },
@@ -1300,14 +1418,14 @@ export default function App() {
   })();
 
   const signedIn = SIGNED_IN_HANDLE !== "";
-  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" && signedIn ? "" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" && signedIn ? "" : STEP_META[step].hint;
+  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" ? "" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && LOAD_PROGRESS ? "Your archive is here. The bot is unpacking it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
     step === "signin"
-      ? [["sig-start", "Sign in to X"], ["sig-data", "Where your data goes"]]
+      ? []
       : step === "archive"
-      ? [["arc-get", "Get your archive"], ["arc-data", "Your data · What to expect"]]
+      ? [["arc-get", "Get your archive"], ["arc-data", "What to expect"]]
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
         : step === "review"
@@ -1389,25 +1507,6 @@ export default function App() {
   };
   const subhead: CSSProperties = { fontSize: 17, fontWeight: 650, margin: "0 0 4px", color: theme.text.primary };
   const subhint: CSSProperties = { fontSize: 13, color: theme.text.tertiary, margin: "0 0 14px", lineHeight: 1.45 };
-  const fortressRow = (key: "phone" | "email", name: string, what: string) => {
-    const url = key === "phone" ? PHONE_FORTRESS_URL : EMAIL_FORTRESS_URL;
-    const linked = url !== "";
-    return (
-      <div>
-        {linked ? (
-          <a href={url} target="_blank" rel="noopener noreferrer" style={{ color: theme.text.accent, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, textDecoration: "underline" }}>
-            {`${name} ↗`}
-          </a>
-        ) : (
-          <span style={{ color: theme.text.primary, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family }}>{name}</span>
-        )}
-        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>
-          <div>{what}</div>
-          <div style={{ marginTop: 6 }}>{`To open it, use the Grok Bot sidebar and choose ${name} from your bots.`}</div>
-        </div>
-      </div>
-    );
-  };
   const tapLine = (sentence: string) => (
     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 10 }}>{sentence}</div>
   );
@@ -1424,67 +1523,13 @@ export default function App() {
       </div>
     </div>
   );
-  const dataGoes = (
-    <>
-      <div style={subhead}>Where your data goes</div>
-      <Properties
-        items={[
+  const dataGoesItems = [
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
           { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else." },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
-        ]}
-      />
-    </>
-  );
-  const fortressList = (title: string, items: string[]) => (
-    <div>
-      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>{title}</div>
-      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
-        {items.map((t) => (
-          <li key={t}>{t}</li>
-        ))}
-      </ul>
-    </div>
-  );
-  const fortressCard = (
-    <div style={{ marginTop: 16, padding: "14px 16px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 12 }}>
-      <button type="button" aria-expanded={teaserOpen} onClick={() => setTeaserOpen(!teaserOpen)} style={{ all: "unset", cursor: "pointer", fontSize: 14, fontWeight: 650, color: theme.text.accent, lineHeight: 1.45 }}>
-        {`${teaserOpen ? "▾" : "▸"} Cleaning up X? Want to clear your info off your phone and email too?`}
-      </button>
-      {teaserOpen && (
-        <>
-          {fortressRow("phone", "Phone Fortress", "Calls, texts and your listings.")}
-          {fortressList("Phone Fortress can", [
-            "Opt you out of data-broker and people-search sites, with re-checks",
-            "Check and sign you up for Do Not Call, and coach carrier and on-device call screening",
-            "Log spam calls and texts as evidence, track STOP replies, and find who is behind a number",
-            "Draft TCPA demand letters, certified-mail packs, and FCC and 7726 reports (US)",
-            "Handle political robocalls and texts",
-            "Warn about gift-card, crypto, wire and voice-clone scams, and build a regulator packet after one",
-            "Plan credit freezes and thaws, watch breaches, and flag settlements you may claim",
-            "Cover every phone in the household, with an optional caregiver view",
-          ])}
-          {fortressRow("email", "Email Fortress", "Your inbox and who has your address.")}
-          {fortressList("Email Fortress can", [
-            "Harden Gmail, Outlook, Yahoo, AOL, iCloud, Proton, Zoho, GMX and WEB.DE, and regional providers",
-            "Tell you if an email, text, QR code or link is a scam before you click",
-            "Unsubscribe with receipts, re-check senders that keep mailing, and roll up newsletters",
-            "Send do-not-sell and delete-my-data requests, and find who sold your address",
-            "Screen new senders and keep banks and 2FA mail always allowed",
-            "Check for mailbox takeover and walk you through recovery after a bad click",
-            "Watch breaches, flag settlements, and scan apps and privacy-policy changes for data selling",
-            "Cut paper junk mail from a photo of the envelope",
-          ])}
-          {fortressList("Outside the US", [
-            "Country packs for Canada, the UK, the EU and EEA, Australia, New Zealand, Brazil, Mexico and Latin America, Japan, Singapore, Korea, the Philippines, India, Hong Kong, Malaysia, Taiwan, Thailand, Indonesia, the UAE, Israel, South Africa and more",
-            "Local do-not-call registries, privacy rights requests (like GDPR), regulator complaints, official scam checkers and scam hotlines",
-          ])}
-        </>
-      )}
-    </div>
-  );
+  ];
   const whatToExpect = (
     <>
       <div style={subhead}>What to expect</div>
@@ -1494,12 +1539,6 @@ export default function App() {
         <li style={{ marginBottom: 6 }}>Photos and videos in a post are deleted with the post.</li>
         <li style={{ marginBottom: 6 }}>Your profile count and your archive count can differ. X's profile number can include deleted or hidden posts, and it can lag behind.</li>
         <li style={{ marginBottom: 6 }}>While it loads, a progress bar here shows the download, the unzip, and the posts read.</li>
-        <li>
-          Questions about your data?{" "}
-          <button type="button" onClick={() => setArchTab("data")} style={{ background: "none", border: 0, padding: 0, color: theme.text.accent, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", textDecoration: "underline" }}>
-            See Where your data goes
-          </button>
-        </li>
       </ul>
     </>
   );
@@ -1625,7 +1664,7 @@ export default function App() {
     if (phase !== "ready") return id === "more" ? "" : "Count after archive loads";
     if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
     const n = groupNums[id];
-    if (!n) return "";
+    if (!n) return groupsFromIndex && ((id === "words" && (rules.deleteWords.length > 0 || rules.deleteSlurs || rules.topic.trim() !== "")) || (id === "kind" && hasDeleteScope({ ...BASE, timeMode: "all", posts: rules.posts, replies: rules.replies, selfReplies: rules.selfReplies, reposts: rules.reposts, quotes: rules.quotes, community: rules.community }))) ? "Count updates after Done picking" : "";
     if (id === "engage") {
       const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
       return parts.length ? `${parts.join(" · ")} match` : "";
@@ -1749,6 +1788,7 @@ export default function App() {
   const archiveVsProfileLine = recentOnly
     ? "Recent only · not your full history. This list is only about the last 3,200 posts X can show now."
     : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${PROFILE_POST_COUNT_LABEL !== "" ? ` · ${PROFILE_POST_COUNT_LABEL} on your profile` : ""}.`;
+  const profileCounterNote = !recentOnly && PROFILE_POST_COUNT_LABEL !== "" ? "Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load." : "";
   const archiveVsProfileNote = recentOnly
     ? "Your official archive is still the way to clean your full history."
     : "Your profile count and your archive count can differ. X's profile number can include deleted or hidden posts, and it can lag behind.";
@@ -1828,7 +1868,7 @@ export default function App() {
           })}
         </div>
         <div className="xpc-shell">
-          <aside className="xpc-rail" aria-label="Sections on this step">
+          <aside className="xpc-rail" aria-label="Sections on this step" style={railItems.length ? undefined : { visibility: "hidden" }}>
             <div style={{ fontSize: 12, color: theme.text.tertiary, marginBottom: 10, letterSpacing: 0.04, textTransform: "uppercase" }}>On this step</div>
             {railItems.map(([id, label]) => (
               <button
@@ -1897,23 +1937,15 @@ export default function App() {
 
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-                {SIGNED_IN_HANDLE !== "" ? (
+                {SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead)) ? (
                   <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
                 ) : (
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Sign in in the X window in the chat. If you already signed in, you're set.</div>
+                  <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
                 )}
-                {SHOW_SIGNIN_DETAILS && (SIGNED_IN_HANDLE === "" ? (
-                  <div id="sig-start" style={{ ...panel, background: theme.fill.accentSubtle, padding: "28px 28px" }}>
-                    <Rows
-                      rows={[
-                        { title: "1. Open", detail: "The X sign-in window opens below the Page in the chat." },
-                        { title: "2. Sign in", detail: "You type your password and any 2FA code yourself. The bot never sees them." },
-                        { title: "3. Next", detail: "The bot reads your handle from X and moves you on to your archive." },
-                      ]}
-                    />
-                    <div id="sig-data" style={{ marginTop: 22 }}>{dataGoes}</div>
-                  </div>
-                ) : null)}
+                <div id="sig-data">
+                  <div style={subhead}>Where your data goes</div>
+                  <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
+                </div>
               </div>
             )}
 
@@ -1977,15 +2009,7 @@ export default function App() {
 
                 {SHOW_WHERE_DATA && (
                   <div id="arc-data" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                    <Segmented
-                      value={archTab}
-                      onChange={(v: string) => setArchTab(v)}
-                      options={[
-                        { value: "data", label: "Where your data goes" },
-                        { value: "expect", label: "What to expect" },
-                      ]}
-                    />
-                    {archTab === "data" ? <div>{dataGoes}</div> : <div>{whatToExpect}{fortressCard}</div>}
+                    <div>{whatToExpect}</div>
                   </div>
                 )}
               </div>
@@ -2013,8 +2037,9 @@ export default function App() {
                   .xpc-engage-chips { display: flex; flex-wrap: wrap; gap: 8px; }
                   .xpc-engage-chip { padding: 0 12px; }
                   .xpc-engage-step:disabled, .xpc-engage-chip:disabled, .xpc-engage-num:disabled { cursor: not-allowed; }
-                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 32px; align-items: start; }
-                  .xpc-kinds-grid > div > * { white-space: nowrap; }
+                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: start; }
+                  .xpc-kinds-grid > div { min-width: 0; }
+                  .xpc-kinds-row { grid-column: 1 / -1; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                   @media (max-width: 760px) {
                     .xpc-quick, .xpc-groups, .xpc-likes-pair, .xpc-kinds-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2092,19 +2117,19 @@ export default function App() {
                           {q.id === "best" && (
                             <div onClick={(e: { stopPropagation: () => void }) => e.stopPropagation()}>
                               <LikesCapPicker
-                                postsCap={on ? rules.postsLikesMax : 5}
-                                repliesCap={on ? rules.repliesLikesMax : 5}
+                                postsCap={on ? rules.postsLikesMax : -1}
+                                repliesCap={on ? rules.repliesLikesMax : -1}
                                 focus={likesFocus}
                                 restore={likesLast}
                                 onFocus={setLikesFocus}
                                 onChange={(t: LikesTarget, n: number) => {
-                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : 5);
-                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : 5);
+                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : -1);
+                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : -1);
                                   if (n >= 0) setLikesLast((prev) => ({ ...prev, [t]: n }));
                                   setActiveQA("best");
                                   setRules({ ...mergeQA("best", rules.keepWords), postsLikesMax: postsCap, repliesLikesMax: repliesCap, posts: postsCap >= 0, replies: repliesCap >= 0 });
                                 }}
-                                presets={LIKES_QUICK_PRESETS}
+                                presets={capPresets(LIKES_QUICK_PRESETS)}
                               />
                             </div>
                           )}
@@ -2212,13 +2237,15 @@ export default function App() {
                             <Toggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
                             <Toggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
                             {ARCHIVE_CAPS.hasQuoteFields && <Toggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
-                            <Toggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                             <Toggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
                             <Toggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
                             <Toggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
                             <Toggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
+                          </div>
+                          <div className="xpc-kinds-row">
+                            <Toggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                         </div>
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
@@ -2283,9 +2310,9 @@ export default function App() {
                           restore={likesLast}
                           onFocus={setLikesFocus}
                           onChange={setLikesCap}
-                          presets={ENGAGE_PRESETS}
+                          presets={capPresets(ENGAGE_PRESETS)}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The upper end is this archive's maximum likes, rounded up to 20,000.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. Shortcuts go up to the highest like count on your own posts.</div>
                       </>
                     )}
                     {groupBox(
@@ -2530,6 +2557,7 @@ export default function App() {
                   )}
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 10, lineHeight: 1.5 }}>
                     <div>{archiveReady ? archiveVsProfileLine : "Counts appear once your archive loads."}</div>
+                    {archiveReady && profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{profileCounterNote}</div>}
                     <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>
                   </div>
                 </div>
@@ -2581,12 +2609,20 @@ export default function App() {
                         </div>
                       )}
                       <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; revoke them anytime in X settings. This lane uses only X's official API — no browser clicking — so it stays inside X's developer rules. It deletes posts only (not likes).</div>
+                      <div>
+                        <Button label="Set it up for me: about 2 minutes of your time." variant="quiet" onClick={() => setFastSetup(fastSetup === "guide" ? "idle" : "guide")} />
+                      </div>
+                      {fastSetup === "guide" && (
                       <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>Set it up for me: about 2 minutes of your time (sign in, accept X's terms, add credits)</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create the project and app, set read and write permissions, create the user access token, and save the keys to your vault.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, and add your card or credits on X.</div>
-                        {tapLine("Set it up for me with the tap card in the chat.")}
+                        {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
+                        <div>
+                          <Button label={fastCopied ? "Copied" : "Copy \"set it up for me\""} onClick={() => { try { void navigator.clipboard.writeText("set it up for me").then(() => setFastCopied(true), () => setFastCopied(false)); } catch (e) { setFastCopied(false); } }} />
+                        </div>
                       </div>
+                      )}
                       {fastSetup === "ready" && <div style={{ fontSize: 13, color: theme.text.success, lineHeight: 1.5 }}>Your key is saved in your vault.</div>}
                       <div>
                         <Button label="I'll do it myself: about 10–15 minutes." variant="quiet" onClick={() => setFastSetup(fastSetup === "manual" ? "idle" : "manual")} />
@@ -2749,10 +2785,6 @@ export default function App() {
                         {tapLine("Prepare removal email with the tap card in the chat.")}
                         {tapLine("Tap Recheck in 30 days in chat.")}
                       </div>
-                      <div style={{ borderRadius: 14, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10 }}>
-                        <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Personal info (phone, address)</div>
-                        {fortressCard}
-                      </div>
                     </div>
                     <div>
                       {tapLine("Delete the archive copy from the bot's computer with the tap card in the chat.")}
@@ -2800,15 +2832,9 @@ export default function App() {
                 </div>
               </div>
             )}
-            {step === "archive" && phase !== "choose" && PICK_BUILT && (
-              <div style={{ marginTop: 24 }}>
-                <Button label="Next: Pick your rules →" variant="primary" onClick={() => goStep("pick")} />
-              </div>
-            )}
             {step === "pick" && (
               <div style={{ marginTop: 24, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
                 <div style={{ fontSize: 14, lineHeight: 1.45, color: theme.text.secondary }}>{reviewOpen ? "Your picks are saved." : "Your picks are saved. When your archive finishes loading, tap Review to see what goes."}</div>
-                {reviewOpen && <Button label="Next: Review →" variant="primary" onClick={() => goStep("review")} />}
               </div>
             )}
             <div id="xpc-step-end" aria-hidden="true" style={{ height: 1 }} />
@@ -2825,7 +2851,10 @@ export default function App() {
                     : [numBox(fmt(scanned), "Scanned", theme.text.primary), numBox(fmt(kept), "Keep", theme.text.success), numBox(fmt(matched), "Delete", matched ? theme.text.warning : theme.text.primary)]}
                 </div>
                 {step !== "run" && (
+                  <>
                   <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: 12, lineHeight: 1.45 }}>{archiveVsProfileLine}</div>
+                  {profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4, lineHeight: 1.45 }}>{profileCounterNote}</div>}
+                  </>
                 )}
                 <div style={{ fontSize: 14, color: theme.text.secondary, margin: "12px 0 18px", lineHeight: 1.45 }}>{finishLine}</div>
               </>
@@ -2838,14 +2867,20 @@ export default function App() {
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
                 {(ACCOUNTS.length > 0 ? ACCOUNTS : [{ handle: SIGNED_IN_HANDLE, status: "This account", active: true }]).map((acc) => (
                   <div key={acc.handle} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
-                    <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>
-                    <span style={{ color: theme.text.tertiary }}>{` · ${acc.status}`}</span>
+                    {acc.handle !== "" && <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>}
+                    <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>
                 ))}
                 <div>
                   <Button label="Add account" variant="quiet" onClick={() => setAddAcctOpen(!addAcctOpen)} />
                 </div>
-                {addAcctOpen && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Say "add account" in the chat. You sign in to the other account yourself, and it gets its own archive, rules and run. Nothing is shared between accounts.</div>}
+                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Adding an account opens an X sign-in in the chat.</div>
+                {addAcctOpen && (
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6, fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
+                    <div>Copy "add account", paste it in the chat box below, then sign in to the other account in the window that opens there. It gets its own archive, rules and run; nothing is shared between accounts.</div>
+                    <Button label={acctCopied ? "Copied" : "Copy \"add account\""} onClick={() => { try { void navigator.clipboard.writeText("add account").then(() => setAcctCopied(true), () => setAcctCopied(false)); } catch (e) { setAcctCopied(false); } }} />
+                  </div>
+                )}
               </div>
             )}
           </aside>

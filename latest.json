@@ -1,6 +1,6 @@
 {
- "version": "1.2.5",
- "tag": "xpc-v1.2.5",
- "manifest_sha256": "f626bef8797c39aa8c29eefa43cec63a7980d70b6c14b5fae6cd0610f0ef7f0e",
- "notes": "Once you're signed in, step 1 shows one line instead of three sign-in messages, and Next buttons walk you through Sign in, Archive, Pick and Review."
+  "version": "1.2.6",
+  "tag": "xpc-v1.2.6",
+  "manifest_sha256": "89432e97279979f1c6f2acbd35807b9739c2804ce7f0ce8e9d8d3c33b620faac",
+  "notes": "One sign-in line, the Page keeps your step and picks, live counts on every tap, one Next per step, and a faster first turn."
 }
