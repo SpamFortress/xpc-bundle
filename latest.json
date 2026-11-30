@@ -1,6 +1,6 @@
 {
- "version": "1.2.4",
- "tag": "xpc-v1.2.4",
- "manifest_sha256": "25bc3d11a447e5a9bd65ec21213ede8f99080b6485a9afbf40c58bd57bc36136",
- "notes": "Once you're signed in, the Sign in step shows setup progress instead of asking again; the Page says when your archive is still unpacking; nothing is preselected on a new Page."
+ "version": "1.2.5",
+ "tag": "xpc-v1.2.5",
+ "manifest_sha256": "e1d709b07744be4972599c5df9a669b8f47faaaddc15e2dd4fc307c6107d78b3",
+ "notes": "Once you're signed in, step 1 shows one line instead of three sign-in messages."
 }
