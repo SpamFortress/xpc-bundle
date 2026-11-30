@@ -8,6 +8,15 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.7
+
+- First page layout: before the side columns exist, the main content now fills the width (it was squeezed into the 200px left column, so words ran down vertically). Step labels no longer overlap on phones (only the current step's label shows below 520px).
+- Step 1 holds until everything is in: the Page always opens on step 1 and never moves by itself. While the Page builds and the archive loads, step 1 says "Loading. Stay here; this button lights up when everything is in."; once both are done it says "Ready. Your Page and archive are loaded." and Next: Archive turns primary. The canvas frame has no storage (sandboxed), so a refresh lands on step 1; a tapped step and picks survive in-frame redraws only.
+- Copy buttons work: one copy pattern for Add account, "set it up for me" and the code box (direct copy first, clipboard API with a timeout second). If copying is blocked, the text is selected with a one-line hint. Accounts card: one line, "To add another X account, type this in the chat:", then `add account` with Copy.
+- Title readable on light backgrounds: a thin dark outline on "X Post Cleaner" in light theme only; dark theme keeps the glow.
+- Review shows one profile-count note instead of two; the side box on steps 1 and 2 says "Your archive is loaded. Counts show from Pick on." once it is in.
+- Skills (shipped separately, pinned to this release): one Page card per setup, every later update an in-place edit with no re-shared card or status chat; fewer background edits during sign-in and archive load; no `--start` wiring.
+
 ## What changed in 1.2.6
 
 - Step 1, one sign-in element: a single line "Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.", which becomes "Signed in as @handle". Sign-in info badges are gone (warnings such as "X needs you to sign in again" still show). Step 1 also shows a short "Where your data goes" panel. The Archive step shows only "What to expect" (no tabs) and reads "Your archive is loaded." once it is in.

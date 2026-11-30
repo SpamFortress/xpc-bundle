@@ -961,30 +961,107 @@ function HighlightedText(props: { text: string; words: string[]; markStyle: CSSP
   );
 }
 
+// The canvas frame's Permissions-Policy turns off clipboard-write, so navigator.clipboard rejects or never answers there.
+// The selection copy runs first, inside the tap; the async API is only a second try, with a time limit.
+// If neither works, the caller selects the visible text so the owner can copy it by hand.
+function copyText(text: string, done: (ok: boolean) => void): void {
+  let ok = false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "0";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+  } catch (e) {
+    ok = false;
+  }
+  if (ok) {
+    done(true);
+    return;
+  }
+  let settled = false;
+  const finish = (v: boolean) => {
+    if (settled) return;
+    settled = true;
+    done(v);
+  };
+  window.setTimeout(() => finish(false), 600);
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).then(() => finish(true), () => finish(false));
+      return;
+    }
+  } catch (e) {
+    finish(false);
+    return;
+  }
+  finish(false);
+}
+function selectText(id: string): void {
+  try {
+    const el = document.getElementById(id);
+    const sel = window.getSelection();
+    if (!el || !sel) return;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } catch (e) {
+    return;
+  }
+}
+
+// Remount-safe memory: a window-level map first (the sandboxed frame has no storage), then storage if the host allows it.
+function memoMap(): Record<string, string> {
+  const w = window as unknown as { __xpcMemo?: Record<string, string> };
+  if (!w.__xpcMemo) w.__xpcMemo = {};
+  return w.__xpcMemo;
+}
+function memoGet(key: string): string {
+  const m = memoMap();
+  if (typeof m[key] === "string") return m[key];
+  try {
+    const v = window.localStorage.getItem(key);
+    if (v !== null) {
+      m[key] = v;
+      return v;
+    }
+  } catch (e) {
+    return "";
+  }
+  return "";
+}
+function memoSet(key: string, value: string): void {
+  memoMap()[key] = value;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch (e) {
+    return;
+  }
+}
+
 export default function App() {
   const theme = useGrokTheme();
   const pool = POOL;
 
-  // The Page always opens on step 1; finished steps show done and the owner taps forward.
-  // START_STEP stays as a state line for older bot calls but no longer picks the landing step.
-  // Every bot update (EditCanvas) re-mounts the Page, so the step the owner is on is saved per PAGE_ID and restored.
-  // A true first open (nothing saved yet, or a brand-new Page) still lands on step 1; nothing ever auto-advances.
+  // The Page always opens on step 1 (Sign in) and never moves by itself; the owner taps Next: Archive.
+  // The canvas frame is sandboxed without allow-same-origin, so storage throws there. The window memo keeps a tapped
+  // step only across an in-frame remount; a full reload lands on step 1. START_STEP no longer picks the landing step.
   const stepKey = `xpc-step-${PAGE_ID}`;
   const [step, setStep] = useState<Step>(() => {
-    try {
-      if (PAGE_ID === "000000000000") return "signin";
-      const v = window.localStorage.getItem(stepKey);
-      return v === "archive" || v === "pick" || v === "review" || v === "run" ? v : "signin";
-    } catch (e) {
-      return "signin";
-    }
+    if (PAGE_ID === "000000000000") return "signin";
+    const kept = memoGet(stepKey);
+    const open = kept === "archive" || (kept === "pick" && PICK_BUILT) || (kept === "review" && ALL_BUILT && START_PHASE === "ready") || (kept === "run" && START_RUN !== "idle");
+    return open ? (kept as Step) : "signin";
   });
   useEffect(() => {
-    try {
-      if (PAGE_ID !== "000000000000") window.localStorage.setItem(stepKey, step);
-    } catch (e) {
-      return;
-    }
+    if (PAGE_ID !== "000000000000") memoSet(stepKey, step);
   }, [step]);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
@@ -998,7 +1075,6 @@ export default function App() {
   const [speed, setSpeed] = useState<Speed>(LOADED_PACE || "steady");
   const [lane, setLane] = useState<Lane>(LOADED_LANE || "free");
   const [fastSetup, setFastSetup] = useState<FastSetup>("idle");
-  const [fastCopied, setFastCopied] = useState(false);
   const [keepDraft, setKeepDraft] = useState("");
   const [deleteDraft, setDeleteDraft] = useState("");
   const [pinDraft, setPinDraft] = useState("");
@@ -1025,10 +1101,8 @@ export default function App() {
   const [bookmarksOn, setBookmarksOn] = useState(false);
   const [handoff, setHandoff] = useState<"" | "picks" | "approve" | "export">("");
   const [approveAsk, setApproveAsk] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [atEnd, setAtEnd] = useState(false);
-  const [addAcctOpen, setAddAcctOpen] = useState(false);
-  const [acctCopied, setAcctCopied] = useState(false);
+  const [copyState, setCopyState] = useState<Record<string, "ok" | "manual">>({});
 
   useEffect(() => {
     const check = () => setNarrow(window.innerWidth < 1100);
@@ -1066,8 +1140,8 @@ export default function App() {
   useEffect(() => {
     try {
       if (PAGE_ID === "000000000000") return;
-      const raw = window.localStorage.getItem(storeKey);
-      if (!raw) return;
+      const raw = memoGet(storeKey);
+      if (raw === "") return;
       const saved = JSON.parse(raw) as { stamp: string; rules: Rules; qa: QAId | ""; pins: string[] };
       if (saved.stamp !== storeStamp) return;
       setRules({ ...BASE, ...saved.rules });
@@ -1078,11 +1152,7 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
-    try {
-      window.localStorage.setItem(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
-    } catch (e) {
-      return;
-    }
+    if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
   }, [rules, activeQA, pins]);
 
   const archiveReady = phase === "ready";
@@ -1252,13 +1322,29 @@ export default function App() {
     const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, a: kind === "approve" ? matched : 0, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
-  const copyCode = (code: string) => {
-    try {
-      void navigator.clipboard.writeText(code).then(() => setCopied(true), () => setCopied(false));
-    } catch (e) {
-      setCopied(false);
-    }
+  // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
+  const doCopy = (id: string, text: string) =>
+    copyText(text, (ok: boolean) => {
+      setCopyState((m) => ({ ...m, [id]: ok ? "ok" : "manual" }));
+      if (!ok) selectText(id);
+    });
+  const copyLabel = (id: string, idle: string) => (copyState[id] === "ok" ? "Copied" : copyState[id] === "manual" ? "Selected: press copy" : idle);
+  const copyHint = (id: string) =>
+    copyState[id] === "manual" ? <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Copying is blocked here, so the text is selected. Press Ctrl+C or Cmd+C, or long-press and Copy.</div> : null;
+  const phraseBox = (id: string, text: string) => (
+    <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
+      <span id={id} style={{ fontFamily: theme.font.mono, fontSize: 13, padding: "4px 10px", borderRadius: 8, border: `1px solid ${theme.border.default}`, background: theme.bg.base, color: theme.text.primary, userSelect: "all" }}>{text}</span>
+      <Button label={copyLabel(id, "Copy")} onClick={() => doCopy(id, text)} />
+    </div>
+  );
+  const setCopied = (v: boolean) => {
+    if (!v) setCopyState((m) => {
+      const n = { ...m };
+      delete n["xpc-code"];
+      return n;
+    });
   };
+  const copied = copyState["xpc-code"] === "ok";
 
   const swearFound = useMemo(
     () =>
@@ -1405,8 +1491,10 @@ export default function App() {
 
   // Guided order (the user taps every move; no auto-advance): 1 -> 2 -> 3 Pick once it unlocks -> 4 Review once the archive and full page are in.
   const reviewOpen = archiveReady && ALL_BUILT;
+  // Step 1 holds until the full Page is built and the archive is loaded; then Next: Archive lights up. Never auto-advance.
+  const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
   const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return SIGNED_IN_HANDLE !== "" && !setupItems.some((x) => !x.done) ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
+    if (step === "signin") return allLoaded ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
       if (phase === "choose" || !PICK_BUILT) return null;
       return { label: "Next: Pick your rules →", action: () => goStep("pick") };
@@ -1565,11 +1653,12 @@ export default function App() {
       `}</style>
       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Copy this and paste it in the chat box below</div>
       <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks. Nothing is deleted without your Approve.`}</div>
-      <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }}>{code}</div>
+      <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }} id="xpc-code">{code}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-        <Button label={copied ? "Copied" : "Copy"} variant="primary" onClick={() => copyCode(code)} />
+        <Button label={copyLabel("xpc-code", "Copy")} variant="primary" onClick={() => doCopy("xpc-code", code)} />
         <Button label="Close" variant="quiet" onClick={() => { setHandoff(""); setCopied(false); }} />
       </div>
+      {copyHint("xpc-code")}
       {atEnd && (
       <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 2, marginTop: 4, color: theme.text.accent }}>
         <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{copied ? "Copied. Now paste it in the chat box." : "Copy this and paste it in the chat box"}</span>
@@ -1829,6 +1918,7 @@ export default function App() {
       summary="Free. No card. Nothing to cancel. Sign in, get your archive, pick what goes, approve once."
       palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}
     >
+      {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
       <style>{`
         .xpc-wrap { max-width: 1440px; margin: 0 auto; padding: 4px 12px 96px; box-sizing: border-box; }
         .xpc-stepper { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; }
@@ -1838,14 +1928,24 @@ export default function App() {
         .xpc-step-label { font-size: 14px; font-weight: 600; white-space: nowrap; }
         .xpc-shell { display: grid; grid-template-columns: 200px minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
         .xpc-rail, .xpc-summary { position: sticky; top: 24px; }
+        .xpc-rail { grid-column: 1; }
+        .xpc-shell > main { grid-column: 2; }
+        .xpc-summary { grid-column: 3; }
+        .xpc-shell:not(:has(> .xpc-summary)) { grid-template-columns: minmax(0, 1fr); }
+        .xpc-shell:not(:has(> .xpc-summary)) > main { grid-column: 1; }
         h1 { color: #8BE9FF !important; text-shadow: 0 0 6px rgba(110, 193, 255, 0.95), 0 0 18px rgba(74, 163, 224, 0.55), 0 0 36px rgba(110, 193, 255, 0.35); }
         @media (max-width: 1100px) {
           .xpc-shell { grid-template-columns: minmax(0, 1fr); }
+          .xpc-shell > main { grid-column: 1; }
           .xpc-rail, .xpc-summary { display: none; }
         }
         @media (max-width: 760px) {
           .xpc-step-label { font-size: 12px; }
           .xpc-wrap { padding: 0 0 112px; }
+        }
+        @media (max-width: 520px) {
+          .xpc-step-label { display: none; }
+          .xpc-step[aria-current] .xpc-step-label { display: inline; }
         }
       `}</style>
 
@@ -1887,11 +1987,6 @@ export default function App() {
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
-                {step === "signin" && SIGNED_IN_HANDLE !== "" && (
-                  <div style={{ marginTop: 10 }}>
-                    <Button label="Next: Archive →" variant="primary" onClick={() => goStep("archive")} />
-                  </div>
-                )}
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
                   <div style={{ flex: 1, height: 4, borderRadius: 2, background: theme.border.default, overflow: "hidden" }}>
                     <div style={{ width: `${Math.round((100 * setupItems.filter((x) => x.done).length) / setupItems.length)}%`, height: "100%", background: theme.text.accent, transition: "width .4s" }} />
@@ -1941,6 +2036,16 @@ export default function App() {
                   <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
                 ) : (
                   <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
+                )}
+                {SIGNED_IN_HANDLE !== "" && (
+                  <div className="xpc-next1" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+                    {allLoaded ? (
+                      <div role="status" style={{ fontSize: 14, fontWeight: 650, color: theme.text.success, lineHeight: 1.45 }}>Ready. Your Page and archive are loaded.</div>
+                    ) : (
+                      <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Loading. Stay here; this button lights up when everything is in.</div>
+                    )}
+                    <Button label="Next: Archive →" variant={allLoaded ? "primary" : "quiet"} onClick={() => goStep("archive")} />
+                  </div>
                 )}
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2558,7 +2663,7 @@ export default function App() {
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 10, lineHeight: 1.5 }}>
                     <div>{archiveReady ? archiveVsProfileLine : "Counts appear once your archive loads."}</div>
                     {archiveReady && profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{profileCounterNote}</div>}
-                    <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>
+                    {(recentOnly || profileCounterNote === "") && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
                   </div>
                 </div>
 
@@ -2618,9 +2723,8 @@ export default function App() {
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create the project and app, set read and write permissions, create the user access token, and save the keys to your vault.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, and add your card or credits on X.</div>
                         {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
-                        <div>
-                          <Button label={fastCopied ? "Copied" : "Copy \"set it up for me\""} onClick={() => { try { void navigator.clipboard.writeText("set it up for me").then(() => setFastCopied(true), () => setFastCopied(false)); } catch (e) { setFastCopied(false); } }} />
-                        </div>
+                        {phraseBox("xpc-copy-fast", "set it up for me")}
+                        {copyHint("xpc-copy-fast")}
                       </div>
                       )}
                       {fastSetup === "ready" && <div style={{ fontSize: 13, color: theme.text.success, lineHeight: 1.5 }}>Your key is saved in your vault.</div>}
@@ -2859,7 +2963,7 @@ export default function App() {
                 <div style={{ fontSize: 14, color: theme.text.secondary, margin: "12px 0 18px", lineHeight: 1.45 }}>{finishLine}</div>
               </>
             ) : (
-              <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>Counts appear once your archive loads.</div>
+              <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>{archiveReady ? "Your archive is loaded. Counts show from Pick on." : "Counts appear once your archive loads."}</div>
             )}
             {primary && step !== "review" && <Button label={primary.label} variant="primary" disabled={primary.disabled} onClick={primary.action} />}
             {SIGNED_IN_HANDLE !== "" && (
@@ -2871,16 +2975,9 @@ export default function App() {
                     <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>
                 ))}
-                <div>
-                  <Button label="Add account" variant="quiet" onClick={() => setAddAcctOpen(!addAcctOpen)} />
-                </div>
-                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Adding an account opens an X sign-in in the chat.</div>
-                {addAcctOpen && (
-                  <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 6, fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
-                    <div>Copy "add account", paste it in the chat box below, then sign in to the other account in the window that opens there. It gets its own archive, rules and run; nothing is shared between accounts.</div>
-                    <Button label={acctCopied ? "Copied" : "Copy \"add account\""} onClick={() => { try { void navigator.clipboard.writeText("add account").then(() => setAcctCopied(true), () => setAcctCopied(false)); } catch (e) { setAcctCopied(false); } }} />
-                  </div>
-                )}
+                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat:</div>
+                {phraseBox("xpc-copy-acct", "add account")}
+                {copyHint("xpc-copy-acct")}
               </div>
             )}
           </aside>

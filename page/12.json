@@ -60,44 +60,40 @@
 "new_string": "//^function statusUrl(id:string):string{const h=handleOf(SIGNED_IN_HANDLE);return h?`https://x.com/${h}/status/${id}`:`https://x.com/i/web/status/${id}`;}"
 },
 {
-"old_string": "//^@@74@@",
+"old_string": "//^@@76@@",
 "new_string": "//^const _s9:CSSProperties={fontSize:13,color:theme.text.secondary};"
 },
 {
-"old_string": "//^@@78@@",
-"new_string": "//^const[fastSetup,setFastSetup]=useState<FastSetup>(\"idle\");const[fastCopied,setFastCopied]=useState(false);"
-},
-{
 "old_string": "//^@@80@@",
-"new_string": "//^const[wipeConfirm,setWipeConfirm]=useState(\"\");const[showFoundSwears,setShowFoundSwears]=useState(false);"
+"new_string": "//^const[fastSetup,setFastSetup]=useState<FastSetup>(\"idle\");"
 },
 {
 "old_string": "//^@@82@@",
-"new_string": "//^const[exportFmt,setExportFmt]=useState(\"csv\");const[exportNote,setExportNote]=useState(\"\");"
+"new_string": "//^const[wipeConfirm,setWipeConfirm]=useState(\"\");const[showFoundSwears,setShowFoundSwears]=useState(false);"
 },
 {
 "old_string": "//^@@84@@",
-"new_string": "//^const[spendLimit,setSpendLimit]=useState(\"\");"
+"new_string": "//^const[exportFmt,setExportFmt]=useState(\"csv\");const[exportNote,setExportNote]=useState(\"\");"
 },
 {
 "old_string": "//^@@86@@",
+"new_string": "//^const[spendLimit,setSpendLimit]=useState(\"\");"
+},
+{
+"old_string": "//^@@88@@",
 "new_string": "//^const[showFailed,setShowFailed]=useState(true);"
 },
 {
-"old_string": "//^@@87@@",
+"old_string": "//^@@89@@",
 "new_string": "//^const[kitDisconnect,setKitDisconnect]=useState(false);"
 },
 {
-"old_string": "//^@@89@@",
+"old_string": "//^@@91@@",
 "new_string": "//^const[archTab,setArchTab]=useState(\"data\");const[teaserOpen,setTeaserOpen]=useState(false);"
 },
 {
-"old_string": "//^@@91@@",
-"new_string": "//^const[approveAsk,setApproveAsk]=useState(false);"
-},
-{
 "old_string": "//^@@93@@",
-"new_string": "//^const[addAcctOpen,setAddAcctOpen]=useState(false);const[acctCopied,setAcctCopied]=useState(false);"
+"new_string": "//^const[approveAsk,setApproveAsk]=useState(false);"
 },
 {
 "old_string": "//^@@97@@",
@@ -125,22 +121,26 @@
 },
 {
 "old_string": "//^@@106@@",
+"new_string": "//^const phraseBox=(id:string,text:string)=>(<div style={{display:\"flex\",flexWrap:\"wrap\",alignItems:\"center\",gap:8}}><span id={id} style={{fontFamily:theme.font.mono,fontSize:13,padding:\"4px 10px\",borderRadius:8,border:`1px solid ${theme.border.default}`,background:theme.bg.base,color:theme.text.primary,userSelect:\"all\"}}>{text}</span><Button label={copyLabel(id,\"Copy\")} onClick={()=>doCopy(id,text)}/></div>);"
+},
+{
+"old_string": "//^@@108@@",
 "new_string": "//^const isFullWipe=archiveReady&&matched>0&&(activeQA===\"everything\"||matched>=10000||matched/Math.max(1,scanned)>0.5);const wipePhrase=`DELETE ${matched.toLocaleString(\"en-US\")} POSTS`;const wipeMatch=/^DELETE ([\\d, ]+) POSTS?$/.exec(wipeConfirm.trim().toUpperCase().replace(/\\s+/g,\" \"));const wipeOk=!!wipeMatch&&Number(wipeMatch[1].replace(/[, ]/g,\"\"))===matched;useEffect(()=>{setWipeConfirm(\"\");},[matched]);"
 },
 {
-"old_string": "//^@@110@@",
+"old_string": "//^@@112@@",
 "new_string": "//^const doExport=()=>{const rows=doomed.map((p)=>({id:p.id,status_url:statusUrl(p.id),posted:monthYear(p.daysAgo),type:p.community?`community ${p.type}`:p.type,likes:p.likes,replies:p.replies,reply_to:maskSsn(p.replyTo||\"\"),matched_rule:maskSsn(verdicts.get(p.id)?.reason||\"\"),about:maskSsn(p.summary),text:maskSsn(p.text),}));if(exportFmt===\"json\"){downloadText(\"xpc-delete-list.json\",JSON.stringify({scanned,kept,to_delete:matched,posts:rows},null,2),\"application/json\");setExportNote(`Downloaded JSON with ${matched} posts.`);} else{const q=(s:string)=>`\"${s.replace(/\"/g,'\"\"')}\"`;const header=\"id,status_url,posted,type,likes,replies,reply_to,matched_rule,about,text\";const safe=(s:string)=>(/^[=+\\-@\\t\\r]/.test(s)?`'${s}`:s);const lines=rows.map((r)=>[`\"=\"\"${r.id}\"\"\"`,r.status_url,r.posted,r.type,r.likes,r.replies,r.reply_to,q(safe(r.matched_rule)),q(safe(r.about)),q(safe(r.text))].join(\",\"));downloadText(\"xpc-delete-list.csv\",[header,...lines].join(\"\\n\"),\"text/csv\");setExportNote(`Downloaded CSV with ${matched} posts.`);}};"
 },
 {
-"old_string": "//^@@111@@",
+"old_string": "//^@@113@@",
 "new_string": "//^const signedIn=SIGNED_IN_HANDLE!==\"\";"
 },
 {
-"old_string": "//^@@116@@",
+"old_string": "//^@@118@@",
 "new_string": "//^const paceSafetyNote=(<ul style={{margin:0,paddingLeft:18,fontSize:14,color:theme.text.secondary,lineHeight:1.45}}><li style={_s11}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li><li style={_s11}>But every limit or warning adds to X's record of your account. Repeated ones can turn into temporary locks, phone or ID checks, or a suspension.</li><li style={_s11}>A lock or verification check needs you to step in. We'll tell you right away, and the run resumes after you clear it. A suspension can't be undone by us.</li><li style={_s11}>That's why steady is usually faster overall than fast with stops.</li><li>Pace options: Steady 100/day (default), Faster 200/day, Fastest ~350/day (higher chance of limits and checks).</li></ul>);"
 },
 {
-"old_string": "//^@@118@@",
-"new_string": "//^const numBox=(value:string,label:string,color:string)=>(<div key={label} style={_s13}><div style={{fontSize:26,fontWeight:650,letterSpacing:\"-0.02em\",color}}>{value}</div><div style={{fontSize:13,color:theme.text.secondary,marginTop:2}}>{label}</div></div>);const countsReady=archiveReady&&step!==\"archive\"&&step!==\"signin\";const finishLine=step===\"run\"?`Done by ${finishDate(Math.max(1,days-1))}`:matched===0?\"Pick a cleanup to see a finish date\":`Done by ${finishDate(days)} · ${lane===\"fast\"?\"about 4,000\":String(daily)} a day`;const archiveVsProfileLine=recentOnly?\"Recent only · not your full history. This list is only about the last 3,200 posts X can show now.\":`${ARCHIVE_POST_COUNT.toLocaleString(\"en-US\")} in your archive${PROFILE_POST_COUNT_LABEL!==\"\"?` · ${PROFILE_POST_COUNT_LABEL} on your profile`:\"\"}.`;const profileCounterNote=!recentOnly&&PROFILE_POST_COUNT_LABEL!==\"\"?\"Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load.\":\"\";const archiveVsProfileNote=recentOnly?\"Your official archive is still the way to clean your full history.\":\"Your profile count and your archive count can differ. X's profile number can include deleted or hidden posts, and it can lag behind.\";cons\n//^@@118@@"
+"old_string": "//^@@120@@",
+"new_string": "//^const numBox=(value:string,label:string,color:string)=>(<div key={label} style={_s13}><div style={{fontSize:26,fontWeight:650,letterSpacing:\"-0.02em\",color}}>{value}</div><div style={{fontSize:13,color:theme.text.secondary,marginTop:2}}>{label}</div></div>);const countsReady=archiveReady&&step!==\"archive\"&&step!==\"signin\";const finishLine=step===\"run\"?`Done by ${finishDate(Math.max(1,days-1))}`:matched===0?\"Pick a cleanup to see a finish date\":`Done by ${finishDate(days)} · ${lane===\"fast\"?\"about 4,000\":String(daily)} a day`;const archiveVsProfileLine=recentOnly?\"Recent only · not your full history. This list is only about the last 3,200 posts X can show now.\":`${ARCHIVE_POST_COUNT.toLocaleString(\"en-US\")} in your archive${PROFILE_POST_COUNT_LABEL!==\"\"?` · ${PROFILE_POST_COUNT_LABEL} on your profile`:\"\"}.`;const profileCounterNote=!recentOnly&&PROFILE_POST_COUNT_LABEL!==\"\"?\"Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Noth\n//^@@120@@"
 }
 ]
