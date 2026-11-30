@@ -1,10 +1,5 @@
 [
 {
-"old_string": "if(step===\"archive\")return null;/*@A*/\n//~",
-"new_string": "",
-"replace_all": true
-},
-{
 "old_string": "locked||id===\"pick\"/*@A*/\n//~",
 "new_string": "",
 "replace_all": true

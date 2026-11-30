@@ -1285,14 +1285,15 @@ export default function App() {
     }
   };
 
+  // Guided order (the user taps every move; no auto-advance): 1 -> 2 -> 3 Pick once it unlocks -> 4 Review once the archive and full page are in.
+  const reviewOpen = archiveReady && ALL_BUILT;
   const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return null;
+    if (step === "signin") return SIGNED_IN_HANDLE !== "" && !setupItems.some((x) => !x.done) ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
-      if (phase === "choose") return null;
-      if (phase === "ready") return { label: "Next: choose what goes →", action: () => goStep("pick") };
-      return { label: "Next: choose what goes →", action: () => goStep("pick") };
+      if (phase === "choose" || !PICK_BUILT) return null;
+      return { label: "Next: Pick your rules →", action: () => goStep("pick") };
     }
-    if (step === "pick") return { label: "Next: review my list →", action: () => goStep("review"), disabled: !rulesActive };
+    if (step === "pick") return reviewOpen ? { label: "Next: Review →", action: () => goStep("review") } : null;
     if (step === "review") return null;
     if (failedCount > 0) return { label: "Open failure tray", action: () => scrollToId("run-tray") };
     return null;
@@ -1846,9 +1847,9 @@ export default function App() {
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
-                {PICK_BUILT && step !== "pick" && (
+                {step === "signin" && SIGNED_IN_HANDLE !== "" && (
                   <div style={{ marginTop: 10 }}>
-                    <Button label="Go to Pick →" variant="primary" onClick={() => goStep("pick")} />
+                    <Button label="Next: Archive →" variant="primary" onClick={() => goStep("archive")} />
                   </div>
                 )}
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
@@ -2797,6 +2798,17 @@ export default function App() {
                     {tapLine("Tap Rolling cleanup in chat.")}
                   </Section>
                 </div>
+              </div>
+            )}
+            {step === "archive" && phase !== "choose" && PICK_BUILT && (
+              <div style={{ marginTop: 24 }}>
+                <Button label="Next: Pick your rules →" variant="primary" onClick={() => goStep("pick")} />
+              </div>
+            )}
+            {step === "pick" && (
+              <div style={{ marginTop: 24, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 10 }}>
+                <div style={{ fontSize: 14, lineHeight: 1.45, color: theme.text.secondary }}>{reviewOpen ? "Your picks are saved." : "Your picks are saved. When your archive finishes loading, tap Review to see what goes."}</div>
+                {reviewOpen && <Button label="Next: Review →" variant="primary" onClick={() => goStep("review")} />}
               </div>
             )}
             <div id="xpc-step-end" aria-hidden="true" style={{ height: 1 }} />

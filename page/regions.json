@@ -929,26 +929,8 @@
    "why": "const doExport=()=>{const rows=doomed.ma"
   },
   {
-   "start": 42600,
-   "end": 42807,
-   "kind": "stmt",
-   "phase": "A",
-   "stub": "if(step===\"archive\")return null;",
-   "tail": "",
-   "why": "archive Next hidden until Pick is built"
-  },
-  {
-   "start": 42900,
-   "end": 42912,
-   "kind": "expr",
-   "phase": "B",
-   "stub": "true",
-   "tail": "",
-   "why": "Pick Next button off"
-  },
-  {
-   "start": 43357,
-   "end": 46051,
+   "start": 43420,
+   "end": 46114,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -956,8 +938,8 @@
    "why": "const railItems:Array<[string,string]>=s,rail scroll effect"
   },
   {
-   "start": 46177,
-   "end": 47077,
+   "start": 46240,
+   "end": 47140,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -965,8 +947,8 @@
    "why": "const subhead:CSSProperties={fontSize:17,const subhint:CSSProperties={fontSize:13,const fortressRow=(key:\"phone\"|\"email\",n"
   },
   {
-   "start": 47805,
-   "end": 52672,
+   "start": 47868,
+   "end": 52735,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -974,8 +956,8 @@
    "why": "const dataGoes=(<><div style={subhead}>W,const fortressList=(title:string,items:s,const fortressCard=(<div style={{marginT,const whatToExpect=(<><div style={subhea"
   },
   {
-   "start": 53178,
-   "end": 55128,
+   "start": 53241,
+   "end": 55191,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -983,8 +965,8 @@
    "why": "const codePanel=(lead:string,code:string"
   },
   {
-   "start": 55717,
-   "end": 56575,
+   "start": 55780,
+   "end": 56638,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -992,8 +974,8 @@
    "why": "const paceSafetyNote=(<ul style={{margin"
   },
   {
-   "start": 56575,
-   "end": 65018,
+   "start": 56638,
+   "end": 65081,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1001,8 +983,8 @@
    "why": "const markStyle:CSSProperties={backgroun,const chip=(label:string,onRemove:()=>vo,const timeSummary=rules.timeMode===\"none,const typeList=[rules.posts?\"Posts\":\"\",r,const allTypesCount=ARCHIVE_CAPS.hasQuot,const groupSummary:Record<GroupId,string,const listViewOptions:SegmentedOption<Li,const groupLine=(id:GroupId):string=>{if,const deletingKinds=[rules.posts?\"posts\",const keepingKinds=[!rules.posts?\"posts\",const packed:Partial<Record<GroupId,Retu,const groupBox=(id:GroupId,title:string,,const renderRow=(p:Post,i:number)=>{cons,const visiblePosts=sortPosts(pool.filter,const keepFindHits=useMemo(()=>{const q="
   },
   {
-   "start": 65018,
-   "end": 67305,
+   "start": 65081,
+   "end": 67368,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1010,8 +992,8 @@
    "why": "const numBox=(value:string,label:string,,const countsReady=archiveReady&&step!==\",const finishLine=step===\"run\"?`Done by $,const archiveVsProfileLine=recentOnly?\"R,const archiveVsProfileNote=recentOnly?\"Y,const shortCounts=!archiveReady?\"Counts ,const totalsRows:Array<[string,string,string]>=L,if(!LOADED_TOTALS)totalsRows.push([\"Total\",Strin"
   },
   {
-   "start": 68998,
-   "end": 69027,
+   "start": 69061,
+   "end": 69090,
    "kind": "expr",
    "phase": "B",
    "stub": "(id===\"run\"||id===\"review\")",
@@ -1019,8 +1001,8 @@
    "why": "stepper: Review locked"
   },
   {
-   "start": 69246,
-   "end": 69252,
+   "start": 69309,
+   "end": 69315,
    "kind": "expr",
    "phase": "A",
    "stub": "locked||id===\"pick\"",
@@ -1028,8 +1010,8 @@
    "why": "stepper: Pick locked"
   },
   {
-   "start": 69728,
-   "end": 70406,
+   "start": 69791,
+   "end": 70469,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1037,8 +1019,8 @@
    "why": "section rail"
   },
   {
-   "start": 73439,
-   "end": 73729,
+   "start": 73521,
+   "end": 73811,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1046,8 +1028,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 74082,
-   "end": 74592,
+   "start": 74164,
+   "end": 74674,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1055,8 +1037,8 @@
    "why": "SHOW_SIGNIN_DETAILS"
   },
   {
-   "start": 76758,
-   "end": 77101,
+   "start": 76840,
+   "end": 77183,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1064,8 +1046,8 @@
    "why": "SHOW_WHERE_DATA"
   },
   {
-   "start": 77109,
-   "end": 97970,
+   "start": 77191,
+   "end": 98052,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1073,8 +1055,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 97970,
-   "end": 110409,
+   "start": 98052,
+   "end": 110491,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1082,8 +1064,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 110409,
-   "end": 115688,
+   "start": 110491,
+   "end": 115770,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1091,8 +1073,17 @@
    "why": "step===\"run\""
   },
   {
-   "start": 115757,
-   "end": 118038,
+   "start": 115944,
+   "end": 116362,
+   "kind": "jsx",
+   "phase": "A",
+   "stub": "{null",
+   "tail": "}",
+   "why": "step===\"pick\""
+  },
+  {
+   "start": 116431,
+   "end": 118712,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1100,8 +1091,8 @@
    "why": "live counts sidebar"
   },
   {
-   "start": 118050,
-   "end": 119754,
+   "start": 118724,
+   "end": 120428,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",

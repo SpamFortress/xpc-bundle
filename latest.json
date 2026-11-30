@@ -1,6 +1,6 @@
 {
  "version": "1.2.5",
  "tag": "xpc-v1.2.5",
- "manifest_sha256": "2c303c86b171a6de224f6807b5696643b5abb776a39f62cd5d06262faf258a1f",
- "notes": "Once you're signed in, step 1 shows one line instead of three sign-in messages, and the setup card has a Go to Pick button."
+ "manifest_sha256": "f626bef8797c39aa8c29eefa43cec63a7980d70b6c14b5fae6cd0610f0ef7f0e",
+ "notes": "Once you're signed in, step 1 shows one line instead of three sign-in messages, and Next buttons walk you through Sign in, Archive, Pick and Review."
 }
