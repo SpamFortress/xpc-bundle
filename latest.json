@@ -1,6 +1,6 @@
 {
- "version": "1.2.2",
- "tag": "xpc-v1.2.2",
- "manifest_sha256": "3c180bb51c24411595f918772c4be3c016a9a833b68455cc32c06544087613f4",
- "notes": "Fixes the Page stopping before Pick, lets status show from the first page, and keeps the saved Page copy safe if an update can't apply."
+ "version": "1.2.3",
+ "tag": "xpc-v1.2.3",
+ "manifest_sha256": "d19a23668549939cdb95c7970c3ff30d1a2569a7ae142f1cfbefda5554d78a9f",
+ "notes": "Shows a setup banner while the Page fills in, loads counts as soon as Pick is ready, and always opens on step 1."
 }

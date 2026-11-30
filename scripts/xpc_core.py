@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.2"
+__version__ = "1.2.3"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1713,8 +1713,9 @@ def group_counts(result, rules, handle="", today=None):
     return out
 
 
-def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR):
+def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR, counts_only=False):
     """Edits that load a capped sample plus full-archive totals. Each edit is <= PAGE_POOL_MAX bytes.
+    counts_only: totals, cards and groups but no POOL (safe right after step P, before Review and Run exist).
     Kept ids are excluded from the sample and from the delete totals. src is the current canvas."""
     today = today or datetime.now(TZ)
     result = compute_verdicts(posts, rules if not qa else None, pins=pins, qa=qa, today=today, handle=handle)
@@ -1752,8 +1753,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             _const_edit(src, "LOADED_TOTALS", _ts_value(totals)),
             _const_edit(src, "LOADED_CARDS", _ts_value(cards)),
             _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
-            _const_edit(src, "POOL", _ts_value(sample)),
-        ]
+        ] + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
         edits = [e for e in edits if e["old_string"] != e["new_string"]]
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
         if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n == 0):
@@ -1993,6 +1993,7 @@ def _cli(argv=None):
         if name == "page-pool":
             sp.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
             sp.add_argument("--apply", action="store_true", help="write the edits into --canvas")
+            sp.add_argument("--counts-only", action="store_true", help="load counts but no posts (right after step P)")
         if name == "export":
             sp.add_argument("--out", required=True, help="a .csv or .json path")
     pk = sub.add_parser("picks", help="read a Done picking / Approve / Download code pasted from the Page")
@@ -2084,7 +2085,7 @@ def _cli(argv=None):
             canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
             if a.apply and not a.canvas:
                 print("page-pool --apply needs --canvas"); return 1
-            payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src)
+            payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src, counts_only=a.counts_only)
             if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
                 print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]}))
                 return 1
@@ -2340,6 +2341,14 @@ def _cli(argv=None):
         assert apply_page_status(fp, "info", "Waiting for X sign-in") != fp
         for stp in sorted(glob.glob(os.path.join(BUNDLE_DIR, "page", "[0-9][0-9].json"))):
             assert "const PAGE_STATUS:" not in "".join(e.get("new_string", "") for e in json.load(open(stp, encoding="utf-8"))), stp
+        # Build flags and early counts: false on the first page, Pick flag true after step P, counts load after P without POOL.
+        assert "const PICK_BUILT:boolean=false" in fp and "const ALL_BUILT:boolean=false" in fp
+        pstep = max(st["step"] for st in page_steps(BUNDLE_DIR)["steps"] if st.get("phase") == "A")
+        at_p = page_expected(pstep)
+        assert "const PICK_BUILT:boolean=true;" in at_p and "const ALL_BUILT:boolean=false" in at_p
+        early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_p, counts_only=True)
+        assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
+        assert normalize_page_boot(_apply_edits(at_p, early["edits"])) == normalize_page_boot(at_p)
         bad = os.path.join(tmp, "no-status.tsx")
         open(bad, "w", encoding="utf-8").write("const X=1;\n")
         assert _cli(["page-status", "--tone", "info", "--lead", "x", "--apply", bad]) == 1 and open(bad).read() == "const X=1;\n"

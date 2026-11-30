@@ -47,6 +47,9 @@ function exprRegion(exact, from, len, stub, phase, kind, why) {
 // Review stays locked until the full page is verified; Pick until phase A is verified.
 exprRegion('id==="run"&&runPhase==="idle"', 0, 'id==="run"&&runPhase==="idle"'.length, '(id==="run"||id==="review")', "B", "expr", "stepper: Review locked");
 exprRegion('disabled={locked}', 'disabled={'.length, "locked".length, 'locked||id==="pick"', "A", "expr", "stepper: Pick locked");
+// Build flags read by the setup banner and the landing step: false until each phase's finish step.
+exprRegion('const PICK_BUILT:boolean=true;', 'const PICK_BUILT:boolean='.length, 4, "false", "A", "expr", "flag: Pick built");
+exprRegion('const ALL_BUILT:boolean=true;', 'const ALL_BUILT:boolean='.length, 4, "false", "B", "expr", "flag: all built");
 exprRegion('disabled:!rulesActive', 'disabled:'.length, '!rulesActive'.length, "true", "B", "expr", "Pick Next button off");
 { const t = 'if(step==="archive"){if(phase==="choose")return null;'; const i = text.indexOf(t); if (i < 0) throw new Error("archive anchor");
   const j = text.indexOf("}", text.indexOf('return{label:"Next: choose what goes →",action:()=>goStep("pick")};return{', i) + 60) ; // end of if-block
@@ -152,6 +155,13 @@ const candRegion = new Map();
 cands.forEach((s, i) => {
   const hit = regions.find((r) => r.start === s.getStart(sf) && r.end === s.end);
   if (hit) candRegion.set(i, hit);
+});
+// Whole-archive counts load right after step P (page-pool --counts-only), so their declarations must be there by then.
+const COUNT_CONSTS = new Set(["ARCHIVE_CAPS", "ARCHIVE_POST_COUNT", "ARCHIVE_YEARS", "LOADED_TOTALS", "LOADED_CARDS", "LOADED_GROUPS"]);
+cands.forEach((s, i) => {
+  if (!ts.isVariableStatement(s) || !s.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && COUNT_CONSTS.has(d.name.text))) return;
+  const r = candRegion.get(i);
+  if (r && r.phase === "B") r.phase = "A";
 });
 let promoted = true;
 while (promoted) {

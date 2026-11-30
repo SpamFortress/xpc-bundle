@@ -5,6 +5,11 @@
 "replace_all": true
 },
 {
+"old_string": "false/*@B*/\n//^",
+"new_string": "",
+"replace_all": true
+},
+{
 "old_string": "{null/*@B*/\n//^",
 "new_string": "",
 "replace_all": true

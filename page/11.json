@@ -10,6 +10,11 @@
 "replace_all": true
 },
 {
+"old_string": "false/*@A*/\n//~",
+"new_string": "",
+"replace_all": true
+},
+{
 "old_string": "{null/*@A*/\n//~",
 "new_string": "",
 "replace_all": true
