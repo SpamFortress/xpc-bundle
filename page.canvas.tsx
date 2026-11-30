@@ -864,12 +864,9 @@ export default function App() {
   const theme = useGrokTheme();
   const pool = POOL;
 
-  // Land on Pick when Sign in and Archive are done, but only once the Pick screen exists.
-  const startStep: Step = !PICK_BUILT && START_STEP !== "signin" ? "archive" : !ALL_BUILT && (START_STEP === "review" || START_STEP === "run") ? "pick" : START_STEP;
-  const [step, setStep] = useState<Step>(startStep);
-  useEffect(() => {
-    if (PICK_BUILT && START_STEP === "pick") setStep((s) => (s === "archive" ? "pick" : s));
-  }, [PICK_BUILT]);
+  // The Page always opens on step 1; finished steps show done and the owner taps forward.
+  // START_STEP stays as a state line for older bot calls but no longer picks the landing step.
+  const [step, setStep] = useState<Step>("signin");
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
   const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
@@ -1824,7 +1821,7 @@ export default function App() {
             ))}
           </aside>
 
-          <main style={{ minWidth: 0 }}>
+          <main style={{ minWidth: 0 }} data-start={START_STEP}>
             {setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>

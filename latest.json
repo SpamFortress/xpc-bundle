@@ -1,6 +1,6 @@
 {
  "version": "1.2.3",
  "tag": "xpc-v1.2.3",
- "manifest_sha256": "c2c5a0a71df311f9d38786c9ede7284df898a479eb4764bcb7f5b15a7d7e61ad",
- "notes": "Shows a setup banner while the Page fills in, and lets you start on Pick before Review and Run are ready."
+ "manifest_sha256": "d19a23668549939cdb95c7970c3ff30d1a2569a7ae142f1cfbefda5554d78a9f",
+ "notes": "Shows a setup banner while the Page fills in, loads counts as soon as Pick is ready, and always opens on step 1."
 }
