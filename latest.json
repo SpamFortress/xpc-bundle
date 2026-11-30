@@ -1,6 +1,6 @@
 {
- "version": "1.1.6",
- "tag": "xpc-v1.1.6",
- "manifest_sha256": "655ea0b639992e831761707f485f7b495776046621637be0fb24c35ff0e05c69",
- "notes": "The first page shows up in about a minute and a half, and big archives load in seconds. Replies-only keeps your threads, kept posts never reach the delete list, and every export masks SSN-shaped numbers."
+ "version": "1.2.1",
+ "tag": "xpc-v1.2.1",
+ "manifest_sha256": "bb123ea340f8b5273cb7912b5e794a4d25770e8af86d6780e26d31c0b9329f4f",
+ "notes": "Big update: reads every archive part, one count everywhere, pick and approve right on the Page with a copy-and-paste code, optional bookmark cleanup, and more than one account."
 }

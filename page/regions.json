@@ -633,30 +633,12 @@
   },
   {
    "start": 26998,
-   "end": 27158,
-   "kind": "stmt",
-   "phase": "A",
-   "stub": "",
-   "tail": "",
-   "why": "const _s3:CSSProperties={fontSize:13,col,const _s4:CSSProperties={fontSize:13,col"
-  },
-  {
-   "start": 27158,
-   "end": 27236,
-   "kind": "stmt",
-   "phase": "B",
-   "stub": "",
-   "tail": "",
-   "why": "const _s5:CSSProperties={fontSize:16,fon"
-  },
-  {
-   "start": 27236,
    "end": 27321,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const _s6:CSSProperties={display:\"flex\","
+   "why": "const _s3:CSSProperties={fontSize:13,col,const _s4:CSSProperties={fontSize:16,fon,const _s5:CSSProperties={fontSize:13,col,const _s6:CSSProperties={display:\"flex\","
   },
   {
    "start": 27402,
@@ -795,12 +777,12 @@
   },
   {
    "start": 29369,
-   "end": 29625,
+   "end": 29555,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const[activeRail,setActiveRail]=useState,const[archTab,setArchTab]=useState(\"data,const[teaserOpen,setTeaserOpen]=useState,const[bookmarksOn,setBookmarksOn]=useSta,const[handoff,setHandoff]=useState<\"\"|\"p"
+   "why": "const[activeRail,setActiveRail]=useState,const[archTab,setArchTab]=useState(\"data,const[teaserOpen,setTeaserOpen]=useState,const[bookmarksOn,setBookmarksOn]=useSta"
   },
   {
    "start": 29625,
@@ -821,8 +803,8 @@
    "why": "const[copied,setCopied]=useState(false);"
   },
   {
-   "start": 29713,
-   "end": 29763,
+   "start": 29751,
+   "end": 29801,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -830,8 +812,8 @@
    "why": "const[addAcctOpen,setAddAcctOpen]=useSta"
   },
   {
-   "start": 29763,
-   "end": 29935,
+   "start": 29801,
+   "end": 29973,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -839,8 +821,8 @@
    "why": "layout effect"
   },
   {
-   "start": 31159,
-   "end": 31475,
+   "start": 31197,
+   "end": 31513,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -848,8 +830,8 @@
    "why": "const archiveReady=phase===\"ready\";,const upd=(patch:Partial<Rules>)=>setRul,const setLikesCap=(t:LikesTarget,n:numbe"
   },
   {
-   "start": 31692,
-   "end": 33537,
+   "start": 31730,
+   "end": 33575,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -857,8 +839,8 @@
    "why": "const toggleSlurPreset=(on:boolean)=>{co,const datedDays=pool.filter((p)=>p.daysA,const oldestYear=ARCHIVE_YEARS.length===,const newestYear=ARCHIVE_YEARS.length===,const eraTo=Math.min(oldestYear+1,newest,const eraYears=Array.from({length:Math.m,const rulesForCard=(id:QAId):Rules=>{con,const qaUnchanged=activeQA!==\"\"&&rulesEq,const qaTitle=qaUnchanged?QUICK.find((q),const verdicts=useMemo(()=>computeVerdic,const qaCounts=useMemo(()=>{const m:Reco,const sortPosts=(list:Post[]):Post[]=>[.,const doomed=useMemo(()=>sortPosts(pool."
   },
   {
-   "start": 33537,
-   "end": 33593,
+   "start": 33575,
+   "end": 33631,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -866,8 +848,8 @@
    "why": "const noDateInPool=pool.filter((p)=>p.da"
   },
   {
-   "start": 33593,
-   "end": 34169,
+   "start": 33631,
+   "end": 34207,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -875,8 +857,8 @@
    "why": "const pinsAsLoaded=sameIds(pins,LOADED_K,const wholeTotals:LoadedTotals|null=!LOA,const countsExact=!LOADED_TOTALS||wholeT,const scanned=LOADED_TOTALS?LOADED_TOTAL,const matched=wholeTotals?wholeTotals.ma,const kept=wholeTotals?wholeTotals.kept:"
   },
   {
-   "start": 34169,
-   "end": 34483,
+   "start": 34207,
+   "end": 34521,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -884,8 +866,8 @@
    "why": "const noDateCount=wholeTotals?wholeTotal,const keptByRule=pool.filter((p)=>verdic,const fastCount=wholeTotals?wholeTotals.,const fmt=(n:number)=>(countsExact?n.toL"
   },
   {
-   "start": 34483,
-   "end": 34622,
+   "start": 34521,
+   "end": 34660,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -893,8 +875,8 @@
    "why": "const groupNums=countsExact&&wholeTotals"
   },
   {
-   "start": 34622,
-   "end": 34986,
+   "start": 34660,
+   "end": 35024,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -902,8 +884,8 @@
    "why": "const fastReposts=Math.max(0,matched-fas,const daily=lane===\"fast\"?4000:dailyCap(,const days=matched===0?0:(lane===\"fast\"?,const fastCost=fastCount*0.01;,const limitUsd=spendLimit===\"\"?Math.ceil"
   },
   {
-   "start": 35025,
-   "end": 35420,
+   "start": 35063,
+   "end": 35458,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -911,8 +893,8 @@
    "why": "const deletedSoFar=LOADED_DELETED;,const verifiedGone=LOADED_VERIFIED;,const leftCount=LOADED_LEFT;,const uncheckedCount=LOADED_UNCHECKED;,const spentSoFar=deletedSoFar*0.01;,const likesTotal=LOADED_LIKES;,const likesDays=days+Math.ceil(likesTota,const bookmarksTotal=LOADED_BOOKMARKS;,const bookmarkDays=(likesOn?likesDays:da"
   },
   {
-   "start": 35420,
-   "end": 37516,
+   "start": 35458,
+   "end": 37554,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -920,8 +902,8 @@
    "why": "const rulesActive=hasActiveRules(rules,a,const foundWordRows=useMemo(()=>{const l,const replyHandles=useMemo(()=>{const s=,const repostHandles=useMemo(()=>{const m,const topReplied=useMemo(()=>{const m=ne,const handoffCode=(kind:\"picks\"|\"approve,const copyCode=(code:string)=>{try{void ,const swearFound=useMemo(()=>SWEAR_PRESE,const threadExtraKept=pool.filter((p)=>v"
   },
   {
-   "start": 37516,
-   "end": 37927,
+   "start": 37554,
+   "end": 37965,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -929,8 +911,8 @@
    "why": "const isFullWipe=archiveReady&&matched>0,const wipePhrase=`DELETE ${matched.toLoc,const wipeMatch=/^DELETE ([\\d, ]+) POSTS,const wipeOk=!!wipeMatch&&Number(wipeMat,useEffect(()=>{setWipeConfirm(\"\");},[matched]);"
   },
   {
-   "start": 37927,
-   "end": 39802,
+   "start": 37965,
+   "end": 39840,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -938,8 +920,8 @@
    "why": "const applyQuick=(id:QAId)=>{if(activeQA,const toggleGroup=(g:GroupId)=>setOpenGr,const togglePin=(id:string)=>setPins(pin,const toggleFoundWord=(word:string)=>{if,const addWord=(kind:\"keep\"|\"delete\")=>{c,const addPinByLink=()=>{const m=pinDraft,const scrollPageTop=()=>{const zero=(el:"
   },
   {
-   "start": 39931,
-   "end": 40068,
+   "start": 39969,
+   "end": 40106,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -947,8 +929,8 @@
    "why": "const jumpToAlwaysKeep=()=>{setOpenGroup"
   },
   {
-   "start": 40107,
-   "end": 40410,
+   "start": 40145,
+   "end": 40448,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -956,8 +938,8 @@
    "why": "layout effect"
   },
   {
-   "start": 40410,
-   "end": 41443,
+   "start": 40448,
+   "end": 41481,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -965,8 +947,8 @@
    "why": "const doExport=()=>{const rows=doomed.ma"
   },
   {
-   "start": 41548,
-   "end": 41755,
+   "start": 41586,
+   "end": 41793,
    "kind": "stmt",
    "phase": "A",
    "stub": "if(step===\"archive\")return null;",
@@ -974,8 +956,8 @@
    "why": "archive Next hidden until Pick is built"
   },
   {
-   "start": 41848,
-   "end": 41860,
+   "start": 41886,
+   "end": 41898,
    "kind": "expr",
    "phase": "B",
    "stub": "true",
@@ -983,8 +965,8 @@
    "why": "Pick Next button off"
   },
   {
-   "start": 42210,
-   "end": 44904,
+   "start": 42248,
+   "end": 44942,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -992,8 +974,8 @@
    "why": "const railItems:Array<[string,string]>=s,rail scroll effect"
   },
   {
-   "start": 45030,
-   "end": 45930,
+   "start": 45068,
+   "end": 45968,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1001,8 +983,8 @@
    "why": "const subhead:CSSProperties={fontSize:17,const subhint:CSSProperties={fontSize:13,const fortressRow=(key:\"phone\"|\"email\",n"
   },
   {
-   "start": 46658,
-   "end": 51525,
+   "start": 46696,
+   "end": 51563,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1010,8 +992,8 @@
    "why": "const dataGoes=(<><div style={subhead}>W,const fortressList=(title:string,items:s,const fortressCard=(<div style={{marginT,const whatToExpect=(<><div style={subhea"
   },
   {
-   "start": 52031,
-   "end": 52907,
+   "start": 52069,
+   "end": 53823,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1019,8 +1001,8 @@
    "why": "const codePanel=(lead:string,code:string"
   },
   {
-   "start": 52907,
-   "end": 53765,
+   "start": 54412,
+   "end": 55270,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1028,8 +1010,8 @@
    "why": "const paceSafetyNote=(<ul style={{margin"
   },
   {
-   "start": 53765,
-   "end": 61822,
+   "start": 55270,
+   "end": 63327,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1037,8 +1019,8 @@
    "why": "const markStyle:CSSProperties={backgroun,const chip=(label:string,onRemove:()=>vo,const timeSummary=rules.timeMode===\"none,const typeList=[rules.posts?\"Posts\":\"\",r,const allTypesCount=ARCHIVE_CAPS.hasQuot,const groupSummary:Record<GroupId,string,const groupLine=(id:GroupId):string=>{if,const deletingKinds=[rules.posts?\"posts\",const keepingKinds=[!rules.posts?\"posts\",const packed:Partial<Record<GroupId,Retu,const groupBox=(id:GroupId,title:string,,const renderRow=(p:Post,i:number)=>{cons,const visiblePosts=sortPosts(pool.filter,const keepFindHits=useMemo(()=>{const q="
   },
   {
-   "start": 61822,
-   "end": 64109,
+   "start": 63327,
+   "end": 65614,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1046,8 +1028,8 @@
    "why": "const numBox=(value:string,label:string,,const countsReady=archiveReady&&step!==\",const finishLine=step===\"run\"?`Done by $,const archiveVsProfileLine=recentOnly?\"R,const archiveVsProfileNote=recentOnly?\"Y,const shortCounts=!archiveReady?\"Counts ,const totalsRows:Array<[string,string,string]>=L,if(!LOADED_TOTALS)totalsRows.push([\"Total\",Strin"
   },
   {
-   "start": 65802,
-   "end": 65831,
+   "start": 67307,
+   "end": 67336,
    "kind": "expr",
    "phase": "B",
    "stub": "(id===\"run\"||id===\"review\")",
@@ -1055,8 +1037,8 @@
    "why": "stepper: Review locked"
   },
   {
-   "start": 66050,
-   "end": 66056,
+   "start": 67555,
+   "end": 67561,
    "kind": "expr",
    "phase": "A",
    "stub": "locked||id===\"pick\"",
@@ -1064,8 +1046,8 @@
    "why": "stepper: Pick locked"
   },
   {
-   "start": 66532,
-   "end": 67210,
+   "start": 68037,
+   "end": 68715,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1073,8 +1055,8 @@
    "why": "section rail"
   },
   {
-   "start": 67540,
-   "end": 67830,
+   "start": 69045,
+   "end": 69335,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1082,8 +1064,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 68190,
-   "end": 68671,
+   "start": 69695,
+   "end": 70176,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1091,8 +1073,8 @@
    "why": "SHOW_SIGNIN_DETAILS"
   },
   {
-   "start": 70837,
-   "end": 71180,
+   "start": 72342,
+   "end": 72685,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1100,8 +1082,8 @@
    "why": "SHOW_WHERE_DATA"
   },
   {
-   "start": 71188,
-   "end": 92206,
+   "start": 72693,
+   "end": 93722,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1109,8 +1091,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 92206,
-   "end": 104636,
+   "start": 93722,
+   "end": 106161,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1118,8 +1100,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 104636,
-   "end": 109915,
+   "start": 106161,
+   "end": 111440,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1127,8 +1109,8 @@
    "why": "step===\"run\""
   },
   {
-   "start": 109922,
-   "end": 112562,
+   "start": 111509,
+   "end": 114149,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1136,8 +1118,8 @@
    "why": "live counts sidebar"
   },
   {
-   "start": 112574,
-   "end": 114278,
+   "start": 114161,
+   "end": 115865,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
