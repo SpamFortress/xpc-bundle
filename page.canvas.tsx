@@ -42,6 +42,8 @@ const START_STEP: Step = "signin";
 const START_PHASE: HomePhase = "choose";
 const START_RUN: RunPhase = "idle";
 const SIGNED_IN_HANDLE: string = "";
+// Set per first write by page-steps (12 hex). The placeholder means "no saved picks to restore".
+const PAGE_ID: string = "000000000000";
 const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
@@ -706,6 +708,8 @@ function likesCapLabel(name: string, n: number): string {
 
 function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: LikesTarget; restore: { posts: number; replies: number }; onFocus: (t: LikesTarget) => void; onChange: (t: LikesTarget, n: number) => void; presets: number[] }) {
   const theme = useGrokTheme();
+  const [touched, setTouched] = useState(false);
+  const anyOn = props.postsCap >= 0 || props.repliesCap >= 0;
   const cap = props.focus === "posts" ? props.postsCap : props.repliesCap;
   const off = cap < 0;
   const apply = (n: number) => {
@@ -734,15 +738,22 @@ function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: Li
   };
   const row = (t: LikesTarget, value: number, name: string) => {
     const on = value >= 0;
-    const selected = props.focus === t;
+    // Nothing looks chosen on first open: the focus ring shows only after a tap or once a cap is set.
+    const selected = props.focus === t && (touched || anyOn);
     return (
       <div
         key={t}
         role="button"
         tabIndex={0}
-        onClick={() => props.onFocus(t)}
+        onClick={() => {
+          setTouched(true);
+          props.onFocus(t);
+        }}
         onKeyDown={(e: { key: string }) => {
-          if (e.key === "Enter" || e.key === " ") props.onFocus(t);
+          if (e.key === "Enter" || e.key === " ") {
+            setTouched(true);
+            props.onFocus(t);
+          }
         }}
         style={{
           display: "flex",
@@ -938,10 +949,12 @@ export default function App() {
     };
   }, [narrow, step]);
 
-  const storeKey = `xpc-picks-${handleOf(SIGNED_IN_HANDLE) || "owner"}`;
+  // Saved picks belong to this one Page: a new Page (new PAGE_ID) starts with nothing selected.
+  const storeKey = `xpc-picks-${PAGE_ID}-${handleOf(SIGNED_IN_HANDLE) || "owner"}`;
   const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT, LOADED_TOTALS ? LOADED_TOTALS.scanned : 0]);
   useEffect(() => {
     try {
+      if (PAGE_ID === "000000000000") return;
       const raw = window.localStorage.getItem(storeKey);
       if (!raw) return;
       const saved = JSON.parse(raw) as { stamp: string; rules: Rules; qa: QAId | ""; pins: string[] };
@@ -1047,7 +1060,9 @@ export default function App() {
   const keptByRule = pool.filter((p) => verdicts.get(p.id)?.kind === "keep").length;
   const fastCount = wholeTotals ? wholeTotals.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
   // Counting: the archive is loaded but the bot hasn't put the whole-archive counts on the Page yet.
-  const counting = phase === "ready" && !LOADED_TOTALS && pool.length === 0;
+  // Unpacking: the bot is still downloading, extracting or reading the archive (it sets LOAD_PROGRESS meanwhile).
+  const unpacking = phase !== "ready" && !!LOAD_PROGRESS;
+  const counting = (phase === "ready" && !LOADED_TOTALS && pool.length === 0) || unpacking;
   const postsPending = phase === "ready" && !!LOADED_TOTALS && LOADED_TOTALS.scanned > 0 && pool.length === 0;
   const fmt = (n: number) => (counting ? "…" : countsExact ? n.toLocaleString("en-US") : "—");
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
@@ -1605,6 +1620,7 @@ export default function App() {
   ];
   const groupLine = (id: GroupId): string => {
     if (counting) return id === "more" ? "" : "Counting…";
+    if (phase !== "ready") return id === "more" ? "" : "Count after archive loads";
     if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
     const n = groupNums[id];
     if (!n) return "";
@@ -1837,6 +1853,20 @@ export default function App() {
                 </div>
               </div>
             )}
+            {unpacking && step !== "signin" && LOAD_PROGRESS && (
+              <div role="status" aria-live="polite" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.fill.accentSubtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
+                <div style={{ fontWeight: 650, color: theme.text.primary }}>Still unpacking your archive.</div>
+                <div>Your rules are saved, and counts and previews fill in automatically when it's done.</div>
+                <div className="xpc-setup-step" style={{ marginTop: 6, fontSize: 12.5 }}>
+                  {[
+                    LOAD_PROGRESS.download >= 0 ? `Download ${Math.round(LOAD_PROGRESS.download)}%` : "",
+                    LOAD_PROGRESS.extract >= 0 ? `Unzip ${Math.round(LOAD_PROGRESS.extract)}%` : "",
+                    LOAD_PROGRESS.read >= 0 ? `Posts read ${Math.round(LOAD_PROGRESS.read)}%` : "",
+                  ].filter(Boolean).join(" · ") || "Working…"}
+                  {LOAD_PROGRESS.note !== "" ? ` · ${maskSsn(LOAD_PROGRESS.note)}` : ""}
+                </div>
+              </div>
+            )}
             {staleWait && setupItems.some((x) => !x.done) && (
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, fontWeight: 650, color: theme.text.accent }}>Signed in. Getting everything ready…</div>
             )}
@@ -2030,7 +2060,7 @@ export default function App() {
                             <span style={{ fontSize: 15, fontWeight: 650 }}>{q.title}</span>
                             <span style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, flex: 1 }}>{q.detail}</span>
                             <span style={{ fontSize: 13, fontWeight: 600, color: on ? theme.text.accent : theme.text.tertiary }}>
-                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : "Count after archive loads"}
+                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : unpacking ? "Counting…" : "Count after archive loads"}
                               {on ? (edited ? " · selected, edited" : " · selected") : ""}
                             </span>
                           </button>
