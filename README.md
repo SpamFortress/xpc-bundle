@@ -8,6 +8,15 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.4
+
+- Signed-in Sign in step: once `SIGNED_IN_HANDLE` is set, the step reads "Signed in to X" / "Your X account is connected. The bot never sees your password.", the three how-to-sign-in rows are hidden, and only the signed-in line, the setup progress and the Where your data goes panel remain.
+- A leftover info status "Waiting for X sign-in" is replaced on the Page by "Signed in. Getting everything ready…" while setup is still running, and hidden once it's done. Warn/error statuses (for example "X needs you to sign in again") still show as set.
+- While the archive is still downloading, unzipping or being read (`LOAD_PROGRESS` set, phase not ready), every step past Sign in shows "Still unpacking your archive. Your rules are saved, and counts and previews fill in automatically when it's done." with the known progress (download / unzip / posts read and the note). Rule edits stay on the Page (saved locally) and go to the bot with Done picking as before. Cards, groups, tabs and the right box show "Counting…" / "…" meanwhile, never 0. The notice goes away when the bot sets `--progress clear --phase ready`.
+- The unpacking notice adds "Reading your archive usually takes 5 to 15 minutes, depending on its size." When the bot knows the ZIP size or post count, it puts a rough estimate for that archive in the progress `note` (shown in the notice), based on a real run: about 1,900 posts took about 10 minutes after the build.
+- Nothing preselected on a new Page: saved picks in the browser are scoped to a per-Page `PAGE_ID` (12 hex, set by `page-steps --show 1 --part 1` and reused for later parts; same length as the placeholder, so parts split the same), so an older Page's picks (for example a selected few-likes card with Posts/Replies ≤ 5) never come back on a fresh Page. The placeholder id restores nothing. The Likes picker shows no focus ring until tapped or a cap is set.
+- Not signed in: unchanged (sign-in prompt, rows and badge). Still opens on step 1, no auto-advance; Review and Run stay gated.
+
 ## What changed in 1.2.3
 
 - Setup banner at the top of the main column while the Page is still being filled in: "Setting things up. This takes a few minutes the first time." plus a thin progress bar and the current step ("Building your Pick screen…", "Counting your posts…", "Adding Review and Run…", "Loading your posts…"). It goes away by itself when everything is in. It ships on the first page.

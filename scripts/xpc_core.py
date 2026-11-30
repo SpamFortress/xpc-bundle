@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.3"
+__version__ = "1.2.4"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -932,6 +932,21 @@ def page_steps(bundle_dir=BUNDLE_DIR):
     return json.load(open(os.path.join(_page_paths(bundle_dir)[1], "plan.json"), encoding="utf-8"))
 
 
+def _page_id(bundle_dir, new=False):
+    """A fresh 12-hex id per first write (made when part 1 prints, reused for later parts), so a new Page
+    never restores picks saved in the browser by an older Page. Same length as the placeholder, so the
+    parts split the same way. No state/ folder (the repo itself): keep the placeholder."""
+    d = os.path.join(bundle_dir, "state")
+    if not os.path.isdir(d):
+        return ""
+    f = os.path.join(d, "page_id")
+    if new or not os.path.exists(f):
+        import secrets
+        _atomic_write(f, secrets.token_hex(6))
+    pid = open(f, encoding="utf-8").read().strip()
+    return pid if re.fullmatch(r"[0-9a-f]{12}", pid) else ""
+
+
 def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, start=None, handle=None, phase=None):
     """Exact text for step n. Step 1 is long, so it prints in parts (--part 1, 2, ...): the
     WriteCanvas contents are the parts joined with nothing between them.
@@ -944,6 +959,10 @@ def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, start=N
         text = apply_page_boot(text, start, handle, phase)
     if n != 1:
         return text
+    if part is not None:
+        pid = _page_id(bundle_dir, new=(part == 1))
+        if pid:
+            text = _set_const_initializer(text, "PAGE_ID", '"' + pid + '"')
     parts, cur, size = [], [], 0
     for ch in text:
         b = len(ch.encode())
@@ -964,6 +983,7 @@ PAGE_BOOT_DEFAULTS = (
     ("START_RUN", '"idle"'),
     ("SIGNED_IN_HANDLE", '""'),
     ("PAGE_STATUS", "null"),
+    ("PAGE_ID", '"000000000000"'),
 )
 PAGE_STATUS_TONES = ("info", "warn", "error", "ok")
 
@@ -2349,6 +2369,10 @@ def _cli(argv=None):
         early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_p, counts_only=True)
         assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
         assert normalize_page_boot(_apply_edits(at_p, early["edits"])) == normalize_page_boot(at_p)
+        assert _page_id(tmp) == "" and 'const PAGE_ID:string="000000000000"' in fp
+        os.makedirs(os.path.join(tmp, "pid", "state"), exist_ok=True)
+        p1 = _page_id(os.path.join(tmp, "pid"), new=True); p2 = _page_id(os.path.join(tmp, "pid"))
+        assert re.fullmatch(r"[0-9a-f]{12}", p1) and p1 == p2 and _page_id(os.path.join(tmp, "pid"), new=True) != p1
         bad = os.path.join(tmp, "no-status.tsx")
         open(bad, "w", encoding="utf-8").write("const X=1;\n")
         assert _cli(["page-status", "--tone", "info", "--lead", "x", "--apply", bad]) == 1 and open(bad).read() == "const X=1;\n"
