@@ -46,6 +46,10 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 const PAGE_STATUS: PageStatus | null = null;
+// Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
+// and the whole Page (step F) land. The setup banner and the landing step read them.
+const PICK_BUILT: boolean = true;
+const ALL_BUILT: boolean = true;
 // Archive load progress, 0-100 per stage (-1 = not known yet). The bot updates it while it downloads, unzips and reads.
 const LOAD_PROGRESS: { download: number; extract: number; read: number; note: string } | null = null;
 const PRICES_CHECKED: string = "2026-11-29";
@@ -860,7 +864,12 @@ export default function App() {
   const theme = useGrokTheme();
   const pool = POOL;
 
-  const [step, setStep] = useState<Step>(START_STEP);
+  // Land on Pick when Sign in and Archive are done, but only once the Pick screen exists.
+  const startStep: Step = !PICK_BUILT && START_STEP !== "signin" ? "archive" : !ALL_BUILT && (START_STEP === "review" || START_STEP === "run") ? "pick" : START_STEP;
+  const [step, setStep] = useState<Step>(startStep);
+  useEffect(() => {
+    if (PICK_BUILT && START_STEP === "pick") setStep((s) => (s === "archive" ? "pick" : s));
+  }, [PICK_BUILT]);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
   const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
@@ -1040,9 +1049,19 @@ export default function App() {
   const noDateCount = wholeTotals ? wholeTotals.noDate : noDateInPool;
   const keptByRule = pool.filter((p) => verdicts.get(p.id)?.kind === "keep").length;
   const fastCount = wholeTotals ? wholeTotals.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
-  const fmt = (n: number) => (countsExact ? n.toLocaleString("en-US") : "—");
+  // Counting: the archive is loaded but the bot hasn't put the whole-archive counts on the Page yet.
+  const counting = phase === "ready" && !LOADED_TOTALS && pool.length === 0;
+  const postsPending = phase === "ready" && !!LOADED_TOTALS && LOADED_TOTALS.scanned > 0 && pool.length === 0;
+  const fmt = (n: number) => (counting ? "…" : countsExact ? n.toLocaleString("en-US") : "—");
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : null;
   const fastReposts = Math.max(0, matched - fastCount);
+  // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
+  const setupItems: Array<{ label: string; done: boolean }> = [
+    { label: "Building your Pick screen…", done: PICK_BUILT },
+    ...(phase === "ready" ? [{ label: "Counting your posts…", done: !counting }] : []),
+    { label: "Adding Review and Run…", done: ALL_BUILT },
+    ...(phase === "ready" ? [{ label: "Loading your posts…", done: !postsPending && !counting }] : []),
+  ];
   const daily = lane === "fast" ? 4000 : dailyCap(speed);
   const days = matched === 0 ? 0 : (lane === "fast" ? Math.max(Math.ceil(fastCount / 4000), Math.ceil(fastReposts / dailyCap(speed))) : Math.ceil(matched / daily)) + (coolOn ? 1 : 0);
   const fastCost = fastCount * 0.01;
@@ -1481,6 +1500,9 @@ export default function App() {
   const codePanel = (lead: string, code: string) => (
     <div id="xpc-code-box" role="status" style={{ ...panel, padding: 18, display: "flex", flexDirection: "column", gap: 10, border: `1.5px solid ${theme.border.focus}`, background: theme.fill.accentSubtle }}>
       <style>{`
+        @keyframes xpc-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+        .xpc-setup-step { animation: xpc-pulse 1.6s ease-in-out infinite; }
+        @media (prefers-reduced-motion: reduce) { .xpc-setup-step { animation: none; } }
         @keyframes xpc-nudge { 0%, 100% { transform: translateY(0); opacity: 0.65; } 50% { transform: translateY(6px); opacity: 1; } }
         .xpc-down { animation: xpc-nudge 1.4s ease-in-out infinite; }
         @media (prefers-reduced-motion: reduce) { .xpc-down { animation: none; } }
@@ -1577,11 +1599,12 @@ export default function App() {
   };
 
   const listViewOptions: SegmentedOption<ListView>[] = [
-    { value: "all", label: "All", count: scanned },
-    { value: "delete", label: "Will delete", count: countsExact ? matched : undefined },
-    { value: "keep", label: "Staying", count: countsExact ? kept : undefined },
+    { value: "all", label: "All", count: counting ? undefined : scanned },
+    { value: "delete", label: "Will delete", count: countsExact && !counting ? matched : undefined },
+    { value: "keep", label: "Staying", count: countsExact && !counting ? kept : undefined },
   ];
   const groupLine = (id: GroupId): string => {
+    if (counting) return id === "more" ? "" : "Counting…";
     if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
     const n = groupNums[id];
     if (!n) return "";
@@ -1802,6 +1825,18 @@ export default function App() {
           </aside>
 
           <main style={{ minWidth: 0 }}>
+            {setupItems.some((x) => !x.done) && (
+              <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
+                <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
+                <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
+                  <div style={{ flex: 1, height: 4, borderRadius: 2, background: theme.border.default, overflow: "hidden" }}>
+                    <div style={{ width: `${Math.round((100 * setupItems.filter((x) => x.done).length) / setupItems.length)}%`, height: "100%", background: theme.text.accent, transition: "width .4s" }} />
+                  </div>
+                  <span className="xpc-setup-step" style={{ fontSize: 12.5, whiteSpace: "nowrap" }}>{(setupItems.find((x) => !x.done) || setupItems[0]).label}</span>
+                </div>
+              </div>
+            )}
             {PAGE_STATUS && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
@@ -1992,7 +2027,7 @@ export default function App() {
                             <span style={{ fontSize: 15, fontWeight: 650 }}>{q.title}</span>
                             <span style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, flex: 1 }}>{q.detail}</span>
                             <span style={{ fontSize: 13, fontWeight: 600, color: on ? theme.text.accent : theme.text.tertiary }}>
-                              {archiveReady ? (q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : "Count after archive loads"}
+                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : "Count after archive loads"}
                               {on ? (edited ? " · selected, edited" : " · selected") : ""}
                             </span>
                           </button>

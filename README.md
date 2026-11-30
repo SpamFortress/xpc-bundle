@@ -8,6 +8,14 @@ latest.json on main names the newest release. Bots only read it to offer an upda
 
 Changes go only through pull requests. Release tags are never moved or deleted.
 
+## What changed in 1.2.3
+
+- Setup banner at the top of the main column while the Page is still being filled in: "Setting things up. This takes a few minutes the first time." plus a thin progress bar and the current step ("Building your Pick screen…", "Counting your posts…", "Adding Review and Run…", "Loading your posts…"). It goes away by itself when everything is in. It ships on the first page.
+- Build flags `PICK_BUILT` and `ALL_BUILT` are `false` on the first page and turn `true` in the finish step of phase A (step P) and phase B (step F). No new bot calls.
+- Early Pick: right after step P the bot runs `page-pool … --counts-only --apply` (whole-archive totals, cards and groups, no `POOL`), so Pick's templates, keep/delete rules and pick-to-keep work before Review and Run exist. Until the counts land, cards, groups, tabs and the right box show "Counting…" / "…" instead of 0. The full `page-pool` (with posts) still runs after step F.
+- `START_STEP: "pick"` is safe from the first page: until Pick is built the Page shows Archive and moves to Pick on its own once step P lands. Review and Run still fall back until the full Page is in, and stay gated on the Approve flow.
+- `stage_plan.js` keeps the count constants (ARCHIVE_*, LOADED_TOTALS/CARDS/GROUPS) in phase A so the counts-only load always finds them.
+
 ## What changed in 1.2.2
 
 - Pick's Your posts tabs use typed `SegmentedOption<ListView>[]` options (the 1.2.1 mixed-shape ternary failed the real canvas type-check at step 11).
