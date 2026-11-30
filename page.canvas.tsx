@@ -1846,6 +1846,11 @@ export default function App() {
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
+                {PICK_BUILT && step !== "pick" && (
+                  <div style={{ marginTop: 10 }}>
+                    <Button label="Go to Pick →" variant="primary" onClick={() => goStep("pick")} />
+                  </div>
+                )}
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
                   <div style={{ flex: 1, height: 4, borderRadius: 2, background: theme.border.default, overflow: "hidden" }}>
                     <div style={{ width: `${Math.round((100 * setupItems.filter((x) => x.done).length) / setupItems.length)}%`, height: "100%", background: theme.text.accent, transition: "width .4s" }} />

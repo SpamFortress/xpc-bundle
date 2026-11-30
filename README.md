@@ -11,6 +11,7 @@ Changes go only through pull requests. Release tags are never moved or deleted.
 ## What changed in 1.2.5
 
 - Less sign-in text once signed in: step 1 shows only the setup progress card and one green line, "Signed in as @HANDLE". The "Signed in to X" heading and its description, the how-to-sign-in panel and the Page's own "Signed in. Getting everything ready…" badge are gone (Where your data goes stays on the Archive step's tab).
+- Once Pick unlocks, the setup card has a primary "Go to Pick →" button that moves to step 3 when tapped (hidden on Pick itself, never shown before Pick unlocks; no auto-advance).
 - Signed in, info statuses are hidden on step 1, and a leftover "Waiting for X sign-in" / "Signed in…" info status is hidden on every step. Warnings such as "X needs you to sign in again" still show. Not signed in: unchanged.
 
 ## What changed in 1.2.4
