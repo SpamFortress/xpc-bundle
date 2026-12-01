@@ -13,10 +13,10 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py selftest
   python3 xpc_core.py page-steps                     # list the Page build steps (first page, then background)
   python3 xpc_core.py page-steps --show 1 --part K   # step 1 (first page) text, part K
-  python3 xpc_core.py page-steps --show 1 --part K --start archive --handle HANDLE
-                                                 # same, already on the archive step with the handle filled
+  python3 xpc_core.py page-steps --show 1 --part K --handle HANDLE --phase grabbing
+                                                 # same, with the handle and archive phase filled
   python3 xpc_core.py page-steps --show N            # step N's EditCanvas edits (JSON), nothing else
-  python3 xpc_core.py page-state --start archive --handle HANDLE --run running
+  python3 xpc_core.py page-state --handle HANDLE --run running
                                                  # exact boot-line edits, including START_RUN
   python3 xpc_core.py page-state --qa era --kept id1,id2 --lane free --pace steady --cooling on
                                                  # load rules, kept ids, lane, pace, cooling-off
@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.7"
+__version__ = "1.2.8"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -884,11 +884,9 @@ def ensure_node_tools():
     return d, ready
 
 
-def apply_page_boot(src, start=None, handle=None, phase=None):
-    """First-write variant: START_STEP, SIGNED_IN_HANDLE, and START_PHASE already set.
+def apply_page_boot(src, handle=None, phase=None):
+    """First-write variant: SIGNED_IN_HANDLE and START_PHASE already set.
     Empty handle leaves the default. phase is grabbing, waiting, or ready while the bot fetches."""
-    if start:
-        src = _set_const_initializer(src, "START_STEP", '"' + start + '"')
     if handle:
         src = _set_const_initializer(src, "SIGNED_IN_HANDLE", _ts_string(mask_ssn(handle)))
     if phase:
@@ -916,10 +914,10 @@ def page_typecheck(bundle_dir=BUNDLE_DIR):
             first = text
     if first is not None:
         path = os.path.join(tmp, "step-01-archive.tsx")
-        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "archive", "example", "grabbing"))
+        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "example", "grabbing"))
         paths.append(path)
         path = os.path.join(tmp, "step-01-ready.tsx")
-        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "archive", "example", "ready"))
+        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "example", "ready"))
         paths.append(path)
     env = os.environ.copy()
     env["XPC_NODE_TOOLS"] = tools
@@ -947,16 +945,16 @@ def _page_id(bundle_dir, new=False):
     return pid if re.fullmatch(r"[0-9a-f]{12}", pid) else ""
 
 
-def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, start=None, handle=None, phase=None):
+def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, handle=None, phase=None):
     """Exact text for step n. Step 1 is long, so it prints in parts (--part 1, 2, ...): the
     WriteCanvas contents are the parts joined with nothing between them.
-    --start, --handle, and --phase rewrite the boot lines before the first page is split,
-    so the first write can open on the archive step already fetching."""
+    --handle and --phase rewrite the boot lines before the first page is split,
+    so the first write already shows the handle and the archive phase (it still opens on step 1)."""
     plan = page_steps(bundle_dir)
     st = plan["steps"][n - 1]
     text = open(os.path.join(bundle_dir, st["file"]), encoding="utf-8").read()
-    if n == 1 and (start or handle or phase):
-        text = apply_page_boot(text, start, handle, phase)
+    if n == 1 and (handle or phase):
+        text = apply_page_boot(text, handle, phase)
     if n != 1:
         return text
     if part is not None:
@@ -978,7 +976,6 @@ def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, start=N
 # Boot lines the bot may rewrite with a one-line edit. page-verify and page-where put them
 # back before comparing, so a status or starting-step edit does not fail the build check.
 PAGE_BOOT_DEFAULTS = (
-    ("START_STEP", '"signin"'),
     ("START_PHASE", '"choose"'),
     ("START_RUN", '"idle"'),
     ("SIGNED_IN_HANDLE", '""'),
@@ -1161,7 +1158,7 @@ def _const_edit(src, name, expr):
     return {"name": name, "old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
-def page_state_edits(start=None, handle=None, phase=None, run=None, rules=None, qa=None, kept=None,
+def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kept=None,
                      lane=None, pace=None, cooling=None, failed=None, deleted=None, verified=None,
                      left=None, unchecked=None, likes=None, totals=None, proof=None, posts=None,
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
@@ -1188,8 +1185,6 @@ def page_state_edits(start=None, handle=None, phase=None, run=None, rules=None, 
         edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
     if profile_label is not None:
         edits.append(_const_edit(src, "PROFILE_POST_COUNT_LABEL", _ts_string(profile_label)))
-    if start:
-        edits.append(_const_edit(src, "START_STEP", '"' + start + '"'))
     if run:
         edits.append(_const_edit(src, "START_RUN", '"' + run + '"'))
     if handle:
@@ -1992,11 +1987,9 @@ def _cli(argv=None):
     ps = sub.add_parser("page-steps", help="the Page build steps")
     ps.add_argument("--show", type=int, help="print only this step's exact text")
     ps.add_argument("--part", type=int, help="step 1 only: which part to print")
-    ps.add_argument("--start", choices=["signin", "archive", "pick", "review", "run"], help="step 1 only: START_STEP already set")
     ps.add_argument("--handle", default="", help="step 1 only: SIGNED_IN_HANDLE already filled")
     ps.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="step 1 only: START_PHASE already set")
     pstate = sub.add_parser("page-state", help="exact boot-line and loaded-data edits")
-    pstate.add_argument("--start", choices=["signin", "archive", "pick", "review", "run"])
     pstate.add_argument("--run", choices=["idle", "running", "done"])
     pstate.add_argument("--handle", default="")
     pstate.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"])
@@ -2077,7 +2070,7 @@ def _cli(argv=None):
         nsteps = len(plan["steps"])
         if a.show < 1 or a.show > nsteps:
             print(f"the plan has {nsteps} steps"); return 1
-        sys.stdout.write(page_show(a.show, a.part, start=a.start, handle=a.handle or None, phase=a.phase)); return 0
+        sys.stdout.write(page_show(a.show, a.part, handle=a.handle or None, phase=a.phase)); return 0
     if a.cmd == "rules":
         posts = _read_posts(a.posts) if a.posts else []
         print(json.dumps(card_rules(a.qa, posts, datetime.now(TZ)), ensure_ascii=False))
@@ -2093,12 +2086,12 @@ def _cli(argv=None):
             print("page-state --apply needs --canvas"); return 1
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
-        if not any([a.start, a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
           edits = page_state_edits(
-            a.start, a.handle or None, a.phase, run=a.run, rules=rules, qa=a.qa, kept=kept,
+            a.handle or None, a.phase, run=a.run, rules=rules, qa=a.qa, kept=kept,
             lane=a.lane, pace=a.pace, cooling=(a.cooling == "on") if a.cooling else None,
             failed=failed, deleted=a.deleted, verified=a.verified, left=a.left,
             unchecked=a.unchecked, likes=a.likes, totals=totals, proof=proof, posts=posts,
@@ -2199,7 +2192,6 @@ def _cli(argv=None):
         assert page_status_expr("info", "", "") == "null"
         base = open(_page_paths()[0], encoding="utf-8").read()
         changed = apply_page_status(base, "error", "123 45 6789", "still here")
-        changed = _set_const_initializer(changed, "START_STEP", '"pick"')
         changed = _set_const_initializer(changed, "SIGNED_IN_HANDLE", '"owner"')
         assert "123 45 6789" not in changed and "***-**-6789" in changed
         assert normalize_page_boot(changed) == base
@@ -2212,18 +2204,15 @@ def _cli(argv=None):
             j, _eq, jend = _const_decl(base, name)
             assert base[j:jend + 1] == f'const {name}:string="{literal}";'
         first = open(os.path.join(_page_paths()[1], "01-first.tsx"), encoding="utf-8").read()
-        booted = apply_page_boot(first, "archive", "example", "grabbing")
-        assert 'const START_STEP:Step="archive";' in booted
+        booted = apply_page_boot(first, "example", "grabbing")
         assert 'const SIGNED_IN_HANDLE:string="example";' in booted
         assert 'const START_PHASE:HomePhase="grabbing";' in booted
         assert normalize_page_boot(booted) == first
-        edits = page_state_edits("archive", "example", "grabbing")
-        assert edits[0]["old_string"] == 'const START_STEP:Step="signin";'
-        assert edits[0]["new_string"] == 'const START_STEP:Step="archive";'
-        assert edits[1]["old_string"] == 'const SIGNED_IN_HANDLE:string="";'
-        assert edits[1]["new_string"] == 'const SIGNED_IN_HANDLE:string="example";'
-        assert edits[2]["old_string"] == 'const START_PHASE:HomePhase="choose";'
-        assert edits[2]["new_string"] == 'const START_PHASE:HomePhase="grabbing";'
+        edits = page_state_edits("example", "grabbing")
+        assert edits[0]["old_string"] == 'const SIGNED_IN_HANDLE:string="";'
+        assert edits[0]["new_string"] == 'const SIGNED_IN_HANDLE:string="example";'
+        assert edits[1]["old_string"] == 'const START_PHASE:HomePhase="choose";'
+        assert edits[1]["new_string"] == 'const START_PHASE:HomePhase="grabbing";'
         man = json.load(open(os.path.join(BUNDLE_DIR, "manifest.json"), encoding="utf-8"))
         listed = {item["path"] for item in man["files"]}
         for rel in man["page_build"]["steps"]:

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.7",
-  "tag": "xpc-v1.2.7",
-  "manifest_sha256": "03df7a56e176f82ab6e6272b3af15b19681e6fb13cafba41507b5304e30bcbe5",
-  "notes": "The Page stays on step 1 until everything is loaded, then Next lights up; first-page layout and Copy buttons fixed; readable title on light backgrounds; one Page card."
+  "version": "1.2.8",
+  "tag": "xpc-v1.2.8",
+  "manifest_sha256": "75b0281cd22ade2a6be66f450bfe448af2a0bd7b8b7426f9ed0a7e482938627d",
+  "notes": "Cleanup release: removes unused code and old notes; nothing changes in how the Page or a cleanup works."
 }

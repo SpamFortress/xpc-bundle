@@ -38,7 +38,6 @@ type GroupId = "when" | "kind" | "engage" | "words" | "keep" | "more";
 type PageTone = "info" | "warn" | "error" | "ok";
 type PageStatus = { tone: PageTone; lead: string; text: string };
 
-const START_STEP: Step = "signin";
 const START_PHASE: HomePhase = "choose";
 const START_RUN: RunPhase = "idle";
 const SIGNED_IN_HANDLE: string = "";
@@ -1017,33 +1016,18 @@ function selectText(id: string): void {
   }
 }
 
-// Remount-safe memory: a window-level map first (the sandboxed frame has no storage), then storage if the host allows it.
+// Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
   if (!w.__xpcMemo) w.__xpcMemo = {};
   return w.__xpcMemo;
 }
 function memoGet(key: string): string {
-  const m = memoMap();
-  if (typeof m[key] === "string") return m[key];
-  try {
-    const v = window.localStorage.getItem(key);
-    if (v !== null) {
-      m[key] = v;
-      return v;
-    }
-  } catch (e) {
-    return "";
-  }
-  return "";
+  const v = memoMap()[key];
+  return typeof v === "string" ? v : "";
 }
 function memoSet(key: string, value: string): void {
   memoMap()[key] = value;
-  try {
-    window.localStorage.setItem(key, value);
-  } catch (e) {
-    return;
-  }
 }
 
 export default function App() {
@@ -1051,8 +1035,8 @@ export default function App() {
   const pool = POOL;
 
   // The Page always opens on step 1 (Sign in) and never moves by itself; the owner taps Next: Archive.
-  // The canvas frame is sandboxed without allow-same-origin, so storage throws there. The window memo keeps a tapped
-  // step only across an in-frame remount; a full reload lands on step 1. START_STEP no longer picks the landing step.
+  // The canvas frame is sandboxed without allow-same-origin (no storage). The window memo keeps a tapped
+  // step only across an in-frame remount; a full reload lands on step 1.
   const stepKey = `xpc-step-${PAGE_ID}`;
   const [step, setStep] = useState<Step>(() => {
     if (PAGE_ID === "000000000000") return "signin";
@@ -1982,7 +1966,7 @@ export default function App() {
             ))}
           </aside>
 
-          <main style={{ minWidth: 0 }} data-start={START_STEP}>
+          <main style={{ minWidth: 0 }}>
             {setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>

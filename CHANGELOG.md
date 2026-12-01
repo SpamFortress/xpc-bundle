@@ -1,0 +1,150 @@
+# Changelog
+
+Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
+
+## 1.2.8
+
+- Cleanup release, no change to what the owner sees.
+- Removed the unused `--start` option from `page-steps` and `page-state`, and the `START_STEP` line from the Page (the Page always opens on step 1 since 1.2.7). `page-verify` and `page-where` no longer reset that line.
+- The Page's remount memory no longer tries browser storage (the sandboxed canvas frame has none); the in-window memory that keeps a tapped step and picks across in-frame redraws stays.
+- Removed a committed Python cache file and added `.gitignore`.
+- README trimmed to the current release; history moved here.
+- Skills (shipped separately, pinned to this release): add-account passes the current list plus the new row (`--accounts` replaces the whole array); stale pointers fixed (Fast-lane guided setup lives in XPC fast lane setup; Live counts card matches the Page); leftover preview and reversal wording removed; repeated rules point to their one home.
+
+## 1.2.7
+
+- First page layout: before the side columns exist, the main content now fills the width (it was squeezed into the 200px left column, so words ran down vertically). Step labels no longer overlap on phones (only the current step's label shows below 520px).
+- Step 1 holds until everything is in: the Page always opens on step 1 and never moves by itself. While the Page builds and the archive loads, step 1 says "Loading. Stay here; this button lights up when everything is in."; once both are done it says "Ready. Your Page and archive are loaded." and Next: Archive turns primary. The canvas frame has no storage (sandboxed), so a refresh lands on step 1; a tapped step and picks survive in-frame redraws only.
+- Copy buttons work: one copy pattern for Add account, "set it up for me" and the code box (direct copy first, clipboard API with a timeout second). If copying is blocked, the text is selected with a one-line hint. Accounts card: one line, "To add another X account, type this in the chat:", then `add account` with Copy.
+- Title readable on light backgrounds: a thin dark outline on "X Post Cleaner" in light theme only; dark theme keeps the glow.
+- Review shows one profile-count note instead of two; the side box on steps 1 and 2 says "Your archive is loaded. Counts show from Pick on." once it is in.
+- Skills (shipped separately, pinned to this release): one Page card per setup, every later update an in-place edit with no re-shared card or status chat; fewer background edits during sign-in and archive load; no `--start` wiring.
+
+## 1.2.6
+
+- Step 1, one sign-in element: a single line "Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.", which becomes "Signed in as @handle". Sign-in info badges are gone (warnings such as "X needs you to sign in again" still show). Step 1 also shows a short "Where your data goes" panel. The Archive step shows only "What to expect" (no tabs) and reads "Your archive is loaded." once it is in.
+- The Page keeps your step and picks: the current step is saved per `PAGE_ID`, so background edits never bounce you back to step 1, and picks survive the archive data arriving. A new Page still opens on step 1 with nothing selected (the few-likes card no longer looks pre-checked).
+- Live counts on every tap: `page-pool` writes `COUNT_INDEX` (the whole archive as time / type / likes rows), so the side box, quick cleanup cards and the When / What kind / Likes lines update as you pick. Text, media and thread rules show "Count updates after Done picking". Era years run from the archive's oldest year to the current year; like shortcuts stop at the highest like count on your own posts.
+- One Next per step: the bottom "Next: Pick your rules" and "Next: Review" buttons are gone; the side box holds Next (the bottom bar on phones).
+- Tidier Pick and Review: "What kind of post" puts Posts / Replies / Reposts in one column with Community on its own row; the duplicate data questions and the other-bots block are removed; the Fast lane options start collapsed and "Set it up for me" says to type "set it up for me" in the chat, with a Copy button; a line explains why the profile count is higher than the archive.
+- Add account: one line, "Adding an account opens an X sign-in in the chat.", with a Copy button.
+- Faster first turn (skills): the sign-in window is raised first, install is one Shell call (parallel downloads, every sha checked), and the first-turn gate is `selftest --no-typecheck` (the strict type-check runs at release time).
+
+## 1.2.5
+
+- Less sign-in text once signed in: step 1 shows only the setup progress card and one green line, "Signed in as @HANDLE". The "Signed in to X" heading and its description, the how-to-sign-in panel and the Page's own "Signed in. Getting everything ready…" badge are gone (Where your data goes stays on the Archive step's tab).
+- Guided order, every move a tap (no auto-advance): step 1 has "Next: Archive →" (in the setup card while setup runs, in the side card after); step 2 has "Next: Pick your rules →" once Pick unlocks; Pick ends with "Your picks are saved. When your archive finishes loading, tap Review to see what goes." and, once Review is open (archive in and full page built), "Next: Review →". Picks stay put between steps (page state plus the per-PAGE_ID saved copy).
+- Signed in, info statuses are hidden on step 1, and a leftover "Waiting for X sign-in" / "Signed in…" info status is hidden on every step. Warnings such as "X needs you to sign in again" still show. Not signed in: unchanged.
+
+## 1.2.4
+
+- Signed-in Sign in step: once `SIGNED_IN_HANDLE` is set, the step reads "Signed in to X" / "Your X account is connected. The bot never sees your password.", the three how-to-sign-in rows are hidden, and only the signed-in line, the setup progress and the Where your data goes panel remain.
+- A leftover info status "Waiting for X sign-in" is replaced on the Page by "Signed in. Getting everything ready…" while setup is still running, and hidden once it's done. Warn/error statuses (for example "X needs you to sign in again") still show as set.
+- While the archive is still downloading, unzipping or being read (`LOAD_PROGRESS` set, phase not ready), every step past Sign in shows "Still unpacking your archive. Your rules are saved, and counts and previews fill in automatically when it's done." with the known progress (download / unzip / posts read and the note). Rule edits stay on the Page (saved locally) and go to the bot with Done picking as before. Cards, groups, tabs and the right box show "Counting…" / "…" meanwhile, never 0. The notice goes away when the bot sets `--progress clear --phase ready`.
+- The unpacking notice adds "Reading your archive usually takes 5 to 15 minutes, depending on its size." When the bot knows the ZIP size or post count, it puts a rough estimate for that archive in the progress `note` (shown in the notice), based on a real run: about 1,900 posts took about 10 minutes after the build.
+- Nothing preselected on a new Page: saved picks in the browser are scoped to a per-Page `PAGE_ID` (12 hex, set by `page-steps --show 1 --part 1` and reused for later parts; same length as the placeholder, so parts split the same), so an older Page's picks (for example a selected few-likes card with Posts/Replies ≤ 5) never come back on a fresh Page. The placeholder id restores nothing. The Likes picker shows no focus ring until tapped or a cap is set.
+- Not signed in: unchanged (sign-in prompt, rows and badge). Still opens on step 1, no auto-advance; Review and Run stay gated.
+
+## 1.2.3
+
+- Setup banner at the top of the main column while the Page is still being filled in: "Setting things up. This takes a few minutes the first time." plus a thin progress bar and the current step ("Building your Pick screen…", "Counting your posts…", "Adding Review and Run…", "Loading your posts…"). It goes away by itself when everything is in. It ships on the first page.
+- Build flags `PICK_BUILT` and `ALL_BUILT` are `false` on the first page and turn `true` in the finish step of phase A (step P) and phase B (step F). No new bot calls.
+- Early Pick: right after step P the bot runs `page-pool … --counts-only --apply` (whole-archive totals, cards and groups, no `POOL`), so Pick's templates, keep/delete rules and pick-to-keep work before Review and Run exist. Until the counts land, cards, groups, tabs and the right box show "Counting…" / "…" instead of 0. The full `page-pool` (with posts) still runs after step F.
+- The Page always opens on step 1 (Sign in). Finished steps show their green done state and the owner taps forward; `START_STEP` no longer picks the landing step (it stays as a state line so older `page-state --start` calls still apply). Pick unlocks as soon as it is built (step P) with the archive loaded; Review and Run stay gated on the full Page plus the existing Approve flow.
+- `stage_plan.js` keeps the count constants (ARCHIVE_*, LOADED_TOTALS/CARDS/GROUPS) in phase A so the counts-only load always finds them.
+
+## 1.2.2
+
+- Pick's Your posts tabs use typed `SegmentedOption<ListView>[]` options (the 1.2.1 mixed-shape ternary failed the real canvas type-check at step 11).
+- `tools/typecheck_page.js` checks against the real canvas kit typings when the box has them (`XPC_KIT_TYPES`, `/exec-daemon/agent-sdk/grok/canvas`, or the canvases `node_modules`); otherwise strict stubs with the kit's generic option types. `XPC_KIT_TYPES=none` forces the stubs.
+- `PAGE_STATUS` and its status box ship on the first page (top of the main column), so `page-status` works from step 1; no later step adds it.
+- `page-status --apply`, `page-state --apply` and `page-pool --apply` validate before writing and write atomically (temp file + rename); a missing declaration returns `ok: false` and leaves the file unchanged.
+
+## 1.2.1
+
+- Done picking, Approve and Download show one clear box: "Copy this and paste it in the chat box below", the code, a Copy button, and a small animated thin-line down-arrow (stroke, currentColor) toward the chat box, so the owner never leaves the Page. The arrow stays hidden until the owner scrolls to the end of the step (sentinel + IntersectionObserver, scroll fallback); nothing auto-scrolls.
+
+## 1.2.0
+
+- Archive reading: whole ZIP parts are read through their central directory (only the post files, never the media, so 30 GB archives are fine); partial parts use a memory-mapped scan. The manifest count is the sum of `dataTypes.tweets.files[].count`, every listed tweets file must be present (`missing_files`), and `ready_for_review` needs at least one post. `parse --progress FILE` writes read progress.
+- One shared count: Scanned, the archive line, cards, the right box, Your posts tabs, Totals and Summary all read the same numbers. `page-pool` now also writes `ARCHIVE_YEARS`, `LOADED_CARDS` (whole-archive totals per quick card) and `LOADED_GROUPS` (per rule box), and `ARCHIVE_POST_COUNT` includes community posts. Community reposts are counted once (Community row only).
+- Picking happens only on the Page. Done picking, Approve and Download make a code (`XPC1.…`) the owner pastes in chat; `python3 scripts/xpc_core.py picks CODE --posts posts.jsonl --handle H` decodes it, recounts the whole archive and checks an Approve count.
+- New Page data: `LOAD_PROGRESS`, `ARCHIVE_SIZE_LABEL`, `PRICES_CHECKED`, `ACCOUNTS`, `LOADED_BOOKMARKS` (page-state `--progress`, `--size-label`, `--accounts`, `--bookmarks`, `--profile-label`). The top status banner is gone; warnings show in the right box.
+- Few-likes card starts at 5 likes or fewer for posts and replies. Past era stays inside the archive's own years. JSON export keeps numbers and booleans typed.
+- `tools/make_manifest.py VERSION` rewrites manifest.json at release time.
+
+## 1.1.2: building the Page (small first page, rest in the background)
+
+A bot has to type every byte of a Page into WriteCanvas and EditCanvas, so a big page is slow to publish. 1.1.2 makes the first page small and fills in the rest afterwards, into the same canvas.
+
+- page.canvas.tsx is the readable design source. page.min.tsx is the same page with comments, indentation and repeated style objects removed (152,355 bytes down to 106,870). It compiles to exactly the same JavaScript as the design source. This is what the canvas holds when the build is done.
+- page/01-first.tsx (14,598 bytes) is the first page a bot types: the same styles, header, stepper, and status banner, the five state lines, a one-line Sign in note, and the Archive view, including the requested-archive line. Pick, Review and Run show as locked steps. The full Sign in steps and both Where your data goes panels are filled in by a later step. It is generated from page.min.tsx, not written by hand. `page-steps --show 1` prints it in two parts; join them with nothing between.
+- page/02.json through the last numbered JSON file are EditCanvas edit lists. `page/plan.json` names each step. Phase A fills in the Pick screen; Pick unlocks when that phase finishes. Phase B fills in Review and Run; the canvas is page.min.tsx exactly when the last step finishes. Every step compiles on its own, because each missing part waits inside a comment.
+- page/plan.json lists every step with the sha256 the canvas must have after it. page/regions.json records which parts of page.min.tsx each phase adds.
+
+Commands:
+
+- `python3 scripts/xpc_core.py page-steps` lists the steps. `page-steps --show 1 --part K` prints the first page in parts (join them with nothing between). `page-steps --show N` prints the edits for step N as JSON. If N is past the last step, it exits non-zero and prints `the plan has N steps`.
+- `python3 scripts/xpc_core.py page-verify <saved ReadCanvas result> [--after N]` checks the canvas against the expected text after step N (no --after: the finished page).
+- `python3 scripts/xpc_core.py page-where <saved ReadCanvas result>` tells which step the canvas is at, so an interrupted build can resume.
+- `python3 scripts/xpc_core.py page-build` regenerates page/ from page.min.tsx and page/regions.json and checks that every step reassembles byte for byte.
+
+Release-time only (bots never need these): `node tools/shrink_page.js page.canvas.tsx page.min.tsx` and `node tools/stage_plan.js page.min.tsx page/regions.json`. They need Node with the typescript and esbuild packages; set XPC_NODE_TOOLS to a folder that has them installed.
+
+## 1.1.5: order (historical; `--start` was removed in 1.2.8)
+
+Sign-in happens first, in parallel with the Page build.
+
+1. The bot's first message.
+2. The X sign-in window opens immediately, while the Page builds in the background.
+3. On sign-in the bot requests the archive itself. There is no grab button and no grab tap card.
+4. The Page card appears. Once the archive is requested (`START_PHASE` `grabbing` or `waiting`), the Archive step shows one plain line: "Your archive has been requested. X usually takes 1 to 3 days. The bot will pull it in automatically and let you know when it's ready. Meanwhile, set up your rules." There is no spinner. The owner can open Pick and set rules while X prepares the file. When the archive is ready, the Page shows the archive-ready view as designed.
+
+The sign-in line on the Page reads the same either way: "Sign in in the X window in the chat. If you already signed in, you're set." There is no Sign in button. A Page button cannot drive the browser.
+
+If sign-in finished before the Page existed, the first write can open on the archive step with the handle already filled. The shipped page still starts at sign-in with an empty handle, so nothing identifies anyone before sign-in.
+
+- `python3 scripts/xpc_core.py page-steps --show 1 --part K --start archive --handle HANDLE --phase grabbing` prints that first page. Join the parts with nothing between them.
+- `python3 scripts/xpc_core.py page-state --start archive --handle HANDLE --phase grabbing` prints the exact `START_STEP`, `SIGNED_IN_HANDLE`, and `START_PHASE` edits. `page-state --phase grabbing` or `--phase waiting` is the one-line edit for the requested-archive line. `page-state --phase ready` is the one-line edit for the archive-ready view.
+
+The full archive is the default. If X is slow, the bot can offer recent posts with a tap card. "Wait for the full archive" stays a tap-card line only on the recent-only view.
+
+`page-verify` and `page-where` put those lines back to the defaults before comparing, so either start still matches the build.
+
+Bot actions are not buttons. A plain line names the tap card in the chat (approve, grab the archive, recent posts, retry, removal requests, and the rest). Buttons that only change the Page, such as rules, filters, Keep on the preview list, sort, and download, stay.
+
+`python3 scripts/xpc_core.py selftest --no-typecheck` is the first-turn fast path: it checks the Python logic and that every file in manifest.json matches its bytes and sha256, and it does not run Node. The full `selftest` is the release gate. It also type-checks every build step. `page-typecheck` looks for typescript and `@types/react` in `XPC_NODE_TOOLS`, or in `/workspace/xpc-node-tools` when that variable is unset. If those packages are missing, the script installs `typescript@5.6.3`, `esbuild@0.28.2`, and `@types/react@18.3.18` there. If that install cannot run, the type-check is skipped and the full selftest still finishes.
+
+## 1.1.6: archive data on the Page
+
+The Page never holds every post. Python computes the totals. The Page shows those totals plus a sample of at most 50 posts (the Worst 50 first). Each EditCanvas payload from `page-pool` is at most 20,000 bytes. `page-steps` parts stay at most 9,500 bytes. `page.min.tsx` in this release is 99,809 bytes. The Pick, Review, and Run controls are still in that file. `page-state --rules` and `--rules` on verdict, page-pool, and export take a file path or JSON that starts with `{`, and a partial object is filled in from the default rules. `export --out` writes CSV or JSON.
+
+- `python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]` prints full-archive counts, the no-date count, and whether Delete everything needs the typed phrase.
+- `python3 scripts/xpc_core.py page-pool posts.jsonl [--qa ...] [--handle HANDLE]` prints the EditCanvas edits for `ARCHIVE_CAPS`, `ARCHIVE_POST_COUNT`, `LOADED_TOTALS`, and `POOL`.
+- `python3 scripts/xpc_core.py export posts.jsonl --out list.csv [--qa ...] [--handle HANDLE]` writes the doomed list. Free-text fields are SSN-masked. Ids are `="..."`.
+- `python3 scripts/xpc_core.py export-check list.csv` prints the row count and the ids unwrapped from `="..."`.
+- `python3 scripts/xpc_core.py rules --qa era [--posts posts.jsonl]` prints that card's rules JSON. `page-state --qa era` writes both `LOADED_QA` and `LOADED_RULES`.
+- `python3 scripts/xpc_core.py page-state --run running` edits `START_RUN`. `--qa`, `--kept`, `--lane`, `--pace`, `--cooling on|off`, `--rules`, `--failed`, `--deleted`, `--verified`, `--left`, `--unchecked`, `--likes`, `--totals`, and `--proof` edit the loadable constants. Pass `--canvas FILE` so the next edit matches the current line, and `--apply` to write it. Clear all rules still uses `BASE`, not those constants.
+- `export-check` prints the row count and the sha256 of the sorted ids. `--ids` adds the full list. `verdict`, `export`, and `page-pool` all take `--pins`, and a kept id is left out of the export and the sample.
+
+Posts with no readable date are left out of deletes and counted. Replies-to-others does not delete replies in your own threads. A past era starts at the oldest year and the year after it. `page-verify` and `page-where` ignore `POOL`, the archive caps, and the loaded constants, so a canvas still matches after data is loaded.
+
+Page 1 is the small file a bot types first: styles, header, stepper, the status banner, the five state lines, a one-line Sign in note, and the Archive view. The full Sign in steps and the Where your data goes panels are filled in by a later step.
+
+## 1.1.3: Page status
+
+The bot can show where things stand without sending a chat message. These top-level lines are the ones it edits:
+
+- `PAGE_STATUS` is `null` when the banner is hidden. Otherwise it is `{tone, lead, text}` with tone `info`, `warn`, `error`, or `ok`. The banner sits under the stepper on every step, including the first page. Empty lead and text stay hidden.
+- `START_STEP`, `START_PHASE`, `START_RUN`, and `SIGNED_IN_HANDLE` are the starting step, archive phase, run phase, and signed-in handle. Each is one line. An empty handle is not shown. The shipped handle line is exactly `const SIGNED_IN_HANDLE:string="";` (the `:string` keeps the canvas type-check from treating it as the literal `""`).
+- `PHONE_FORTRESS_URL` and `EMAIL_FORTRESS_URL` are also annotated `:string`, so comparing them to `""` type-checks. Shipped lines: `const PHONE_FORTRESS_URL:string="https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";` and `const EMAIL_FORTRESS_URL:string="https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym";`.
+- `page-verify` and `page-where` put those five lines back to their defaults before comparing, so a status edit does not fail the build check.
+- `python3 scripts/xpc_core.py page-status --tone info --lead "..." --text "..."` prints one JSON object, `{"old_string","new_string"}`, for EditCanvas. `old_string` is the shipped `const PAGE_STATUS:...=null;` declaration. `new_string` is that same declaration with the initializer replaced. Quotes, backslashes, and newlines are escaped. SSN-shaped numbers are masked as `***-**-NNNN` and the full number is never printed. `--clear` hides the banner. `--apply <file>` writes the initializer into a saved canvas.
+
+`PHONE_FORTRESS_URL` and `EMAIL_FORTRESS_URL` are the share links for Phone Fortress and Email Fortress. Each name is a real external link that opens in a new tab, on the archive step once the Where your data goes panel is restored and on the finished run step. An empty URL would have no link styling and no external-link arrow.
+
+`python3 scripts/xpc_core.py page-typecheck` type-checks the first page, every later build step, and the finished page with `tsc --strict` and the React types. It must pass before a release is tagged.
+
+## 1.1.2: Page controls
+
+A tap on the Page never reaches the bot. Buttons keep their labels and look; a button whose action needs the bot has a short "Opens in the chat" note under it, and the bot offers the same choice in the chat as a tap option. The archive step also links to X's own Download your data page, which opens in the owner's own browser.
