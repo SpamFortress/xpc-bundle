@@ -2,8 +2,8 @@
  "source": "page.min.tsx",
  "regions": [
   {
-   "start": 399,
-   "end": 462,
+   "start": 406,
+   "end": 469,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -11,8 +11,8 @@
    "why": "Speed,Lane"
   },
   {
-   "start": 462,
-   "end": 509,
+   "start": 469,
+   "end": 516,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -20,8 +20,8 @@
    "why": "FastSetup"
   },
   {
-   "start": 509,
-   "end": 544,
+   "start": 516,
+   "end": 551,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -29,8 +29,8 @@
    "why": "Order"
   },
   {
-   "start": 744,
-   "end": 838,
+   "start": 751,
+   "end": 845,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -38,8 +38,8 @@
    "why": "ListView,GroupId"
   },
   {
-   "start": 1073,
-   "end": 1104,
+   "start": 1080,
+   "end": 1111,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -47,8 +47,8 @@
    "why": "const SHOW_SIGNIN_DETAILS=true;"
   },
   {
-   "start": 1104,
-   "end": 1131,
+   "start": 1111,
+   "end": 1138,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -56,8 +56,8 @@
    "why": "const SHOW_WHERE_DATA=true;"
   },
   {
-   "start": 1131,
-   "end": 1156,
+   "start": 1138,
+   "end": 1163,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -65,8 +65,8 @@
    "why": "const SHOW_NEXT_BAR=true;"
   },
   {
-   "start": 1220,
-   "end": 1224,
+   "start": 1227,
+   "end": 1231,
    "kind": "expr",
    "phase": "A",
    "stub": "false",
@@ -74,8 +74,8 @@
    "why": "flag: Pick built"
   },
   {
-   "start": 1249,
-   "end": 1253,
+   "start": 1256,
+   "end": 1260,
    "kind": "expr",
    "phase": "B",
    "stub": "false",
@@ -83,8 +83,8 @@
    "why": "flag: all built"
   },
   {
-   "start": 1279,
-   "end": 1283,
+   "start": 1286,
+   "end": 1290,
    "kind": "expr",
    "phase": "B",
    "stub": "false",
@@ -92,8 +92,8 @@
    "why": "flag: build done"
   },
   {
-   "start": 1463,
-   "end": 1807,
+   "start": 1470,
+   "end": 1814,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -101,8 +101,8 @@
    "why": "const LOAD_PROGRESS:{download:number;ext,const PRICES_CHECKED:string=\"2026-11-29\",const ACCOUNTS:Array<{handle:string;stat,const PHONE_FORTRESS_URL:string=\"https:/,const EMAIL_FORTRESS_URL:string=\"https:/"
   },
   {
-   "start": 2709,
-   "end": 2928,
+   "start": 2716,
+   "end": 2935,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -110,8 +110,8 @@
    "why": "Verdict,const TODAY=new Date();,const ARCHIVE_CAPS={hasPinFlag:false,has,const ARCHIVE_POST_COUNT=0;,const ARCHIVE_YEARS:number[]=[];"
   },
   {
-   "start": 2928,
-   "end": 2969,
+   "start": 2935,
+   "end": 2976,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -119,8 +119,8 @@
    "why": "const PROFILE_POST_COUNT_LABEL:string=\"\""
   },
   {
-   "start": 2969,
-   "end": 3064,
+   "start": 2976,
+   "end": 3071,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -128,8 +128,8 @@
    "why": "const ARCHIVE_SIZE_LABEL:string=\"\";,hasVisual"
   },
   {
-   "start": 3065,
-   "end": 3126,
+   "start": 3072,
+   "end": 3133,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -137,8 +137,8 @@
    "why": "isOwnPost"
   },
   {
-   "start": 3127,
-   "end": 3245,
+   "start": 3134,
+   "end": 3252,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -146,8 +146,8 @@
    "why": "effectiveType"
   },
   {
-   "start": 3246,
-   "end": 3596,
+   "start": 3253,
+   "end": 3603,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -155,8 +155,8 @@
    "why": "verdict helper threadGroupKey"
   },
   {
-   "start": 3597,
-   "end": 3731,
+   "start": 3604,
+   "end": 3738,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -164,8 +164,8 @@
    "why": "yearOf"
   },
   {
-   "start": 3732,
-   "end": 3928,
+   "start": 3739,
+   "end": 3935,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -173,8 +173,8 @@
    "why": "monthYear"
   },
   {
-   "start": 3929,
-   "end": 4114,
+   "start": 3936,
+   "end": 4121,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -182,8 +182,8 @@
    "why": "ageLabel"
   },
   {
-   "start": 4115,
-   "end": 4312,
+   "start": 4122,
+   "end": 4319,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -191,8 +191,8 @@
    "why": "spanLabel"
   },
   {
-   "start": 4313,
-   "end": 4549,
+   "start": 4320,
+   "end": 4556,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -200,8 +200,8 @@
    "why": "const AGE_DAY_OPTIONS=[30,90,180,365,730,monthYearFromDays"
   },
   {
-   "start": 4550,
-   "end": 4635,
+   "start": 4557,
+   "end": 4642,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -209,8 +209,8 @@
    "why": "beforeCutoff"
   },
   {
-   "start": 4636,
-   "end": 4719,
+   "start": 4643,
+   "end": 4726,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -218,8 +218,8 @@
    "why": "sinceCutoff"
   },
   {
-   "start": 4720,
-   "end": 4899,
+   "start": 4727,
+   "end": 4906,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -227,8 +227,8 @@
    "why": "ownLikesCap"
   },
   {
-   "start": 4900,
-   "end": 5128,
+   "start": 4907,
+   "end": 5135,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -236,8 +236,8 @@
    "why": "daysSinceDate"
   },
   {
-   "start": 5129,
-   "end": 5383,
+   "start": 5136,
+   "end": 5390,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -245,8 +245,8 @@
    "why": "formatIsoDate"
   },
   {
-   "start": 5384,
-   "end": 5549,
+   "start": 5391,
+   "end": 5556,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -254,8 +254,8 @@
    "why": "finishDate"
   },
   {
-   "start": 5550,
-   "end": 5676,
+   "start": 5557,
+   "end": 5683,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -263,8 +263,8 @@
    "why": "clampWords"
   },
   {
-   "start": 5677,
-   "end": 5919,
+   "start": 5684,
+   "end": 5926,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -272,8 +272,8 @@
    "why": "downloadText"
   },
   {
-   "start": 5920,
-   "end": 6557,
+   "start": 5927,
+   "end": 6564,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -281,8 +281,8 @@
    "why": "const SWEAR_STRONG=[\"fuck\",\"shit\",\"bitch,const SWEAR_MILD=[\"wtf\",\"damn\",\"hell\",\"g,const SWEAR_PRESET=[...SWEAR_STRONG,...S,const SLUR_WORDS=[\"nigger\",\"nigga\",\"fagg,const ENGAGE_PRESETS=[0,10,100,1000,1000,const LIKES_QUICK_PRESETS=[0,5,10,25,50,,capPresets"
   },
   {
-   "start": 6558,
-   "end": 6593,
+   "start": 6565,
+   "end": 6600,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -290,8 +290,8 @@
    "why": "LikesTarget"
   },
   {
-   "start": 6775,
-   "end": 6988,
+   "start": 6782,
+   "end": 6995,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -299,8 +299,8 @@
    "why": "maskSsn"
   },
   {
-   "start": 6989,
-   "end": 7076,
+   "start": 6996,
+   "end": 7083,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -308,8 +308,8 @@
    "why": "escapeRegExp"
   },
   {
-   "start": 7077,
-   "end": 7411,
+   "start": 7084,
+   "end": 7418,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -317,8 +317,8 @@
    "why": "const LEET:Record<string,string>={\"0\":\"o,const WORD_ENDINGS=[\"\",\"s\",\"es\",\"ed\",\"er,const NAME_LIKE=[\"dick\",\"dyke\",\"coon\",\"c,collapseRepeats"
   },
   {
-   "start": 7412,
-   "end": 7848,
+   "start": 7419,
+   "end": 7855,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -326,8 +326,8 @@
    "why": "normToken"
   },
   {
-   "start": 7849,
-   "end": 9012,
+   "start": 7856,
+   "end": 9019,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -335,8 +335,8 @@
    "why": "wordHit"
   },
   {
-   "start": 9013,
-   "end": 9331,
+   "start": 9020,
+   "end": 9338,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -344,8 +344,8 @@
    "why": "yearOptionList"
   },
   {
-   "start": 9416,
-   "end": 9995,
+   "start": 9423,
+   "end": 10002,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -353,8 +353,8 @@
    "why": "topicTokens"
   },
   {
-   "start": 9996,
-   "end": 10268,
+   "start": 10003,
+   "end": 10275,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -362,8 +362,8 @@
    "why": "topicHit"
   },
   {
-   "start": 10269,
-   "end": 10401,
+   "start": 10276,
+   "end": 10408,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -371,8 +371,8 @@
    "why": "hasTypeFilter"
   },
   {
-   "start": 10402,
-   "end": 10506,
+   "start": 10409,
+   "end": 10513,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -380,8 +380,8 @@
    "why": "hasMediaFilter"
   },
   {
-   "start": 10507,
-   "end": 10717,
+   "start": 10514,
+   "end": 10724,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -389,8 +389,8 @@
    "why": "allTypesOn"
   },
   {
-   "start": 10718,
-   "end": 11026,
+   "start": 10725,
+   "end": 11033,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -398,8 +398,8 @@
    "why": "hasDeleteScope"
   },
   {
-   "start": 11027,
-   "end": 11325,
+   "start": 11034,
+   "end": 11332,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -407,8 +407,8 @@
    "why": "hasActiveRules"
   },
   {
-   "start": 11326,
-   "end": 11439,
+   "start": 11333,
+   "end": 11446,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -416,8 +416,8 @@
    "why": "dailyCap"
   },
   {
-   "start": 11440,
-   "end": 11496,
+   "start": 11447,
+   "end": 11503,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -425,8 +425,8 @@
    "why": "usd"
   },
   {
-   "start": 11610,
-   "end": 11708,
+   "start": 11617,
+   "end": 11715,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -434,8 +434,8 @@
    "why": "const LOADED_LANE:Lane|\"\"=\"\";,const LOADED_PACE:Speed|\"\"=\"\";,const LOADED_COOLING:boolean|null=null;"
   },
   {
-   "start": 11764,
-   "end": 11877,
+   "start": 11771,
+   "end": 11884,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -443,8 +443,8 @@
    "why": "const LOADED_DELETED=0;,const LOADED_VERIFIED=0;,const LOADED_LEFT=0;,const LOADED_UNCHECKED=0;,const LOADED_LIKES=0;"
   },
   {
-   "start": 12050,
-   "end": 12109,
+   "start": 12057,
+   "end": 12116,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -452,8 +452,8 @@
    "why": "const LOADED_PROOF:{recheck:string;final"
   },
   {
-   "start": 12109,
-   "end": 12310,
+   "start": 12116,
+   "end": 12343,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -461,8 +461,8 @@
    "why": "const LOADED_CARDS:Partial<Record<QAId,L,const LOADED_GROUPS:Partial<Record<Group,const COUNT_INDEX:{g:number;maxLikes:num"
   },
   {
-   "start": 12310,
-   "end": 12336,
+   "start": 12343,
+   "end": 12369,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -470,8 +470,8 @@
    "why": "const LOADED_BOOKMARKS=-1;"
   },
   {
-   "start": 12809,
-   "end": 14423,
+   "start": 12842,
+   "end": 14456,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -479,8 +479,8 @@
    "why": "const QUICK:Array<{id:QAId;title:string;,mergeQA"
   },
   {
-   "start": 14424,
-   "end": 14521,
+   "start": 14457,
+   "end": 14554,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -488,8 +488,8 @@
    "why": "keepWordHit"
   },
   {
-   "start": 14522,
-   "end": 14701,
+   "start": 14555,
+   "end": 14734,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -497,8 +497,8 @@
    "why": "isSelfReply"
   },
   {
-   "start": 14702,
-   "end": 14853,
+   "start": 14735,
+   "end": 14886,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -506,8 +506,8 @@
    "why": "statusUrl"
   },
   {
-   "start": 14854,
-   "end": 17708,
+   "start": 14887,
+   "end": 17741,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -515,8 +515,8 @@
    "why": "verdict helper scopeParts"
   },
   {
-   "start": 17709,
-   "end": 18351,
+   "start": 17742,
+   "end": 18384,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -524,8 +524,8 @@
    "why": "verdict helper explicitKeep"
   },
   {
-   "start": 18352,
-   "end": 18603,
+   "start": 18385,
+   "end": 18636,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -533,8 +533,8 @@
    "why": "verdict helper isStrongKeep"
   },
   {
-   "start": 18604,
-   "end": 19283,
+   "start": 18637,
+   "end": 19316,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -542,8 +542,8 @@
    "why": "deleteReason"
   },
   {
-   "start": 19284,
-   "end": 19637,
+   "start": 19317,
+   "end": 19670,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -551,8 +551,8 @@
    "why": "rulesEqual"
   },
   {
-   "start": 19638,
-   "end": 20496,
+   "start": 19671,
+   "end": 20529,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -560,8 +560,8 @@
    "why": "verdict helper computeVerdicts"
   },
   {
-   "start": 20497,
-   "end": 20951,
+   "start": 20530,
+   "end": 21007,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -569,8 +569,8 @@
    "why": "const INDEX_TYPES:PostType[]=[\"post\",\"re,indexCountable"
   },
   {
-   "start": 20952,
-   "end": 21057,
+   "start": 21008,
+   "end": 21113,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -578,8 +578,8 @@
    "why": "typeSlot"
   },
   {
-   "start": 21058,
-   "end": 22070,
+   "start": 21114,
+   "end": 22126,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -587,8 +587,8 @@
    "why": "indexTotals"
   },
   {
-   "start": 22071,
-   "end": 22402,
+   "start": 22127,
+   "end": 22587,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -596,8 +596,8 @@
    "why": "indexRows"
   },
   {
-   "start": 22403,
-   "end": 23673,
+   "start": 22588,
+   "end": 23940,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -605,8 +605,8 @@
    "why": "indexGroupCounts"
   },
   {
-   "start": 23674,
-   "end": 25266,
+   "start": 23941,
+   "end": 25533,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -614,8 +614,8 @@
    "why": "groupCounts"
   },
   {
-   "start": 25267,
-   "end": 25372,
+   "start": 25534,
+   "end": 25639,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -623,8 +623,8 @@
    "why": "sameIds"
   },
   {
-   "start": 25373,
-   "end": 25587,
+   "start": 25640,
+   "end": 25854,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -632,8 +632,8 @@
    "why": "toB64"
   },
   {
-   "start": 26294,
-   "end": 26367,
+   "start": 26561,
+   "end": 26634,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -641,8 +641,8 @@
    "why": "formatEngage"
   },
   {
-   "start": 26368,
-   "end": 26475,
+   "start": 26635,
+   "end": 26742,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -650,8 +650,17 @@
    "why": "likesCapLabel"
   },
   {
-   "start": 26476,
-   "end": 29711,
+   "start": 26743,
+   "end": 27669,
+   "kind": "stmt",
+   "phase": "A",
+   "stub": "",
+   "tail": "",
+   "why": "KindToggle"
+  },
+  {
+   "start": 27670,
+   "end": 30905,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -659,8 +668,8 @@
    "why": "LikesCapPicker"
   },
   {
-   "start": 29712,
-   "end": 30738,
+   "start": 30906,
+   "end": 31932,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -668,8 +677,8 @@
    "why": "HighlightedText"
   },
   {
-   "start": 30739,
-   "end": 31473,
+   "start": 31933,
+   "end": 32667,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -677,8 +686,8 @@
    "why": "copyText"
   },
   {
-   "start": 31474,
-   "end": 31729,
+   "start": 32668,
+   "end": 32923,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -686,8 +695,8 @@
    "why": "selectText"
   },
   {
-   "start": 32106,
-   "end": 32375,
+   "start": 33300,
+   "end": 33569,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -695,35 +704,35 @@
    "why": "const _s0:CSSProperties={fontSize:12.5,c,const _s1:CSSProperties={fontSize:12.5,c,const _s2:CSSProperties={fontSize:13,col"
   },
   {
-   "start": 32518,
-   "end": 32765,
+   "start": 33814,
+   "end": 33976,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const _s5:CSSProperties={fontSize:12.5,c,const _s6:CSSProperties={fontSize:13,col,const _s7:CSSProperties={display:\"flex\","
+   "why": "const _s6:CSSProperties={fontSize:12.5,c,const _s7:CSSProperties={fontSize:13,col"
   },
   {
-   "start": 32845,
-   "end": 32910,
-   "kind": "stmt",
-   "phase": "B",
-   "stub": "",
-   "tail": "",
-   "why": "const _s9:CSSProperties={fontSize:13,col"
-  },
-  {
-   "start": 32981,
-   "end": 33023,
+   "start": 34041,
+   "end": 34126,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const _s11:CSSProperties={marginBottom:6"
+   "why": "const _s9:CSSProperties={display:\"flex\","
   },
   {
-   "start": 34098,
-   "end": 34154,
+   "start": 34360,
+   "end": 34402,
+   "kind": "stmt",
+   "phase": "A",
+   "stub": "",
+   "tail": "",
+   "why": "const _s13:CSSProperties={marginBottom:6"
+  },
+  {
+   "start": 35477,
+   "end": 35533,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -731,8 +740,8 @@
    "why": "const[openGroups,setOpenGroups]=useState"
   },
   {
-   "start": 34206,
-   "end": 34462,
+   "start": 35585,
+   "end": 35841,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -740,8 +749,8 @@
    "why": "const[search,setSearch]=useState(\"\");,const[listView,setListView]=useState<Lis,const[order,setOrder]=useState<Order>(\"o,const[speed,setSpeed]=useState<Speed>(LO,const[lane,setLane]=useState<Lane>(LOADE"
   },
   {
-   "start": 34462,
-   "end": 34520,
+   "start": 35841,
+   "end": 35899,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -749,8 +758,8 @@
    "why": "const[fastSetup,setFastSetup]=useState<F"
   },
   {
-   "start": 34520,
-   "end": 34751,
+   "start": 35899,
+   "end": 36130,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -758,8 +767,8 @@
    "why": "const[keepDraft,setKeepDraft]=useState(\",const[deleteDraft,setDeleteDraft]=useSta,const[pinDraft,setPinDraft]=useState(\"\"),const[keepFind,setKeepFind]=useState(\"\"),const[ignoredWords,setIgnoredWords]=useS"
   },
   {
-   "start": 34751,
-   "end": 34856,
+   "start": 36130,
+   "end": 36235,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -767,8 +776,8 @@
    "why": "const[wipeConfirm,setWipeConfirm]=useSta,const[showFoundSwears,setShowFoundSwears"
   },
   {
-   "start": 34856,
-   "end": 34901,
+   "start": 36235,
+   "end": 36280,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -776,8 +785,8 @@
    "why": "const[replyQuery,setReplyQuery]=useState"
   },
   {
-   "start": 34901,
-   "end": 34992,
+   "start": 36280,
+   "end": 36371,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -785,8 +794,8 @@
    "why": "const[exportFmt,setExportFmt]=useState(\",const[exportNote,setExportNote]=useState"
   },
   {
-   "start": 34992,
-   "end": 35090,
+   "start": 36371,
+   "end": 36469,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -794,8 +803,8 @@
    "why": "const[coolOn,setCoolOn]=useState(LOADED_,const[likesOn,setLikesOn]=useState(false"
   },
   {
-   "start": 35090,
-   "end": 35135,
+   "start": 36469,
+   "end": 36514,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -803,8 +812,8 @@
    "why": "const[spendLimit,setSpendLimit]=useState"
   },
   {
-   "start": 35135,
-   "end": 35198,
+   "start": 36514,
+   "end": 36577,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -812,8 +821,8 @@
    "why": "const[likesFocus,setLikesFocus]=useState"
   },
   {
-   "start": 35258,
-   "end": 35305,
+   "start": 36637,
+   "end": 36684,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -821,8 +830,8 @@
    "why": "const[showFailed,setShowFailed]=useState"
   },
   {
-   "start": 35353,
-   "end": 35407,
+   "start": 36732,
+   "end": 36786,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -830,8 +839,8 @@
    "why": "const[kitDisconnect,setKitDisconnect]=us"
   },
   {
-   "start": 36585,
-   "end": 36630,
+   "start": 37964,
+   "end": 38009,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -839,8 +848,8 @@
    "why": "const[activeRail,setActiveRail]=useState"
   },
   {
-   "start": 36630,
-   "end": 36721,
+   "start": 38009,
+   "end": 38100,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -848,8 +857,8 @@
    "why": "const[archTab,setArchTab]=useState(\"data,const[teaserOpen,setTeaserOpen]=useState"
   },
   {
-   "start": 36721,
-   "end": 36771,
+   "start": 38100,
+   "end": 38150,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -857,8 +866,8 @@
    "why": "const[bookmarksOn,setBookmarksOn]=useSta"
   },
   {
-   "start": 36841,
-   "end": 36889,
+   "start": 38220,
+   "end": 38268,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -866,8 +875,8 @@
    "why": "const[approveAsk,setApproveAsk]=useState"
   },
   {
-   "start": 36927,
-   "end": 37172,
+   "start": 38306,
+   "end": 38551,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -875,8 +884,8 @@
    "why": "const[copyState,setCopyState]=useState<R,layout effect"
   },
   {
-   "start": 38408,
-   "end": 38689,
+   "start": 39787,
+   "end": 40068,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -884,8 +893,8 @@
    "why": "const upd=(patch:Partial<Rules>)=>setRul,const setLikesCap=(t:LikesTarget,n:numbe"
   },
   {
-   "start": 38906,
-   "end": 40809,
+   "start": 40285,
+   "end": 42200,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -893,8 +902,8 @@
    "why": "const toggleSlurPreset=(on:boolean)=>{co,const datedDays=pool.filter((p)=>p.daysA,const oldestYear=ARCHIVE_YEARS.length===,const newestYear=TODAY.getFullYear();,const eraTo=Math.min(oldestYear+1,newest,const eraYears=Array.from({length:Math.m,const rulesForCard=(id:QAId):Rules=>{con,const qaUnchanged=activeQA!==\"\"&&rulesEq,const qaTitle=qaUnchanged?QUICK.find((q),const verdicts=useMemo(()=>computeVerdic,const qaCounts=useMemo(()=>{const m:Reco,const sortPosts=(list:Post[]):Post[]=>[.,const doomed=useMemo(()=>sortPosts(pool."
   },
   {
-   "start": 40809,
-   "end": 40865,
+   "start": 42200,
+   "end": 42256,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -902,35 +911,35 @@
    "why": "const noDateInPool=pool.filter((p)=>p.da"
   },
   {
-   "start": 40865,
-   "end": 41465,
+   "start": 42256,
+   "end": 43114,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
    "tail": "",
-   "why": "const pinsAsLoaded=sameIds(pins,LOADED_K,const wholeTotals:LoadedTotals|null=!LOA,const countsExact=!LOADED_TOTALS||wholeT,const scanned=LOADED_TOTALS?LOADED_TOTAL,const matched=wholeTotals?wholeTotals.ma,const kept=wholeTotals?wholeTotals.kept:"
+   "why": "const pinsAsLoaded=sameIds(pins,LOADED_K,const wholeTotals:LoadedTotals|null=!LOA,const countsExact=!LOADED_TOTALS||wholeT,const lastGoodRef=useRef<LoadedTotals|nu,const shownTotals:LoadedTotals|null=(()=,const countsStale=!!LOADED_TOTALS&&whole,const scanned=LOADED_TOTALS?LOADED_TOTAL,const matched=shownTotals?shownTotals.ma,const kept=shownTotals?shownTotals.kept:"
   },
   {
-   "start": 41465,
-   "end": 41713,
+   "start": 43114,
+   "end": 43362,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
    "tail": "",
-   "why": "const noDateCount=wholeTotals?wholeTotal,const keptByRule=pool.filter((p)=>verdic,const fastCount=wholeTotals?wholeTotals."
+   "why": "const noDateCount=shownTotals?shownTotal,const keptByRule=pool.filter((p)=>verdic,const fastCount=shownTotals?shownTotals."
   },
   {
-   "start": 41935,
-   "end": 42125,
+   "start": 43584,
+   "end": 43787,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
    "tail": "",
-   "why": "const countsApprox=COUNT_INDEX.g>1&&whol,const fmt=(n:number)=>(counting?\"…\":coun"
+   "why": "const countsApprox=COUNT_INDEX.g>1&&show,const fmt=(n:number)=>(counting?\"…\":coun"
   },
   {
-   "start": 42125,
-   "end": 42381,
+   "start": 43787,
+   "end": 44043,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -938,8 +947,8 @@
    "why": "const groupsFromIndex=!(countsExact&&who,const groupNums=countsExact&&wholeTotals"
   },
   {
-   "start": 42381,
-   "end": 42429,
+   "start": 44043,
+   "end": 44091,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -947,8 +956,8 @@
    "why": "const fastReposts=Math.max(0,matched-fas"
   },
   {
-   "start": 42895,
-   "end": 43211,
+   "start": 44557,
+   "end": 44873,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -956,8 +965,8 @@
    "why": "const daily=lane===\"fast\"?4000:dailyCap(,const days=matched===0?0:(lane===\"fast\"?,const fastCost=fastCount*0.01;,const limitUsd=spendLimit===\"\"?Math.ceil"
   },
   {
-   "start": 43250,
-   "end": 43645,
+   "start": 44912,
+   "end": 45307,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -965,8 +974,8 @@
    "why": "const deletedSoFar=LOADED_DELETED;,const verifiedGone=LOADED_VERIFIED;,const leftCount=LOADED_LEFT;,const uncheckedCount=LOADED_UNCHECKED;,const spentSoFar=deletedSoFar*0.01;,const likesTotal=LOADED_LIKES;,const likesDays=days+Math.ceil(likesTota,const bookmarksTotal=LOADED_BOOKMARKS;,const bookmarkDays=(likesOn?likesDays:da"
   },
   {
-   "start": 43645,
-   "end": 45712,
+   "start": 45307,
+   "end": 47374,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -974,8 +983,8 @@
    "why": "const rulesActive=hasActiveRules(rules,a,const foundWordRows=useMemo(()=>{const l,const replyHandles=useMemo(()=>{const s=,const repostHandles=useMemo(()=>{const m,const topReplied=useMemo(()=>{const m=ne,const handoffCode=(kind:\"picks\"|\"approve,const doCopy=(id:string,text:string)=>co,const copyLabel=(id:string,idle:string)=,const copyHint=(id:string)=>copyState[id"
   },
   {
-   "start": 45712,
-   "end": 46122,
+   "start": 47374,
+   "end": 47784,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -983,8 +992,8 @@
    "why": "const phraseBox=(id:string,text:string)="
   },
   {
-   "start": 46122,
-   "end": 46590,
+   "start": 47784,
+   "end": 48252,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -992,8 +1001,8 @@
    "why": "const setCopied=(v:boolean)=>{if(!v)setC,const copied=copyState[\"xpc-code\"]===\"ok,const swearFound=useMemo(()=>SWEAR_PRESE,const threadExtraKept=pool.filter((p)=>v"
   },
   {
-   "start": 46590,
-   "end": 47001,
+   "start": 48252,
+   "end": 48663,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1001,8 +1010,8 @@
    "why": "const isFullWipe=archiveReady&&matched>0,const wipePhrase=`DELETE ${matched.toLoc,const wipeMatch=/^DELETE ([\\d, ]+) POSTS,const wipeOk=!!wipeMatch&&Number(wipeMat,useEffect(()=>{setWipeConfirm(\"\");},[matched]);"
   },
   {
-   "start": 47001,
-   "end": 48876,
+   "start": 48663,
+   "end": 50538,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1010,8 +1019,8 @@
    "why": "const applyQuick=(id:QAId)=>{if(activeQA,const toggleGroup=(g:GroupId)=>setOpenGr,const togglePin=(id:string)=>setPins(pin,const toggleFoundWord=(word:string)=>{if,const addWord=(kind:\"keep\"|\"delete\")=>{c,const addPinByLink=()=>{const m=pinDraft,const scrollPageTop=()=>{const zero=(el:"
   },
   {
-   "start": 49005,
-   "end": 49142,
+   "start": 50667,
+   "end": 50804,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1019,8 +1028,8 @@
    "why": "const jumpToAlwaysKeep=()=>{setOpenGroup"
   },
   {
-   "start": 49381,
-   "end": 49684,
+   "start": 51043,
+   "end": 51346,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1028,8 +1037,8 @@
    "why": "layout effect"
   },
   {
-   "start": 49684,
-   "end": 50717,
+   "start": 51346,
+   "end": 52379,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1037,8 +1046,8 @@
    "why": "const doExport=()=>{const rows=doomed.ma"
   },
   {
-   "start": 51406,
-   "end": 51443,
+   "start": 53026,
+   "end": 53063,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1046,8 +1055,8 @@
    "why": "const signedIn=SIGNED_IN_HANDLE!==\"\";"
   },
   {
-   "start": 51832,
-   "end": 54450,
+   "start": 53452,
+   "end": 56070,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1055,8 +1064,8 @@
    "why": "const railItems:Array<[string,string]>=s,rail scroll effect"
   },
   {
-   "start": 54675,
-   "end": 54777,
+   "start": 56295,
+   "end": 56397,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1064,8 +1073,8 @@
    "why": "const subhint:CSSProperties={fontSize:13"
   },
   {
-   "start": 56455,
-   "end": 57341,
+   "start": 58076,
+   "end": 58962,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1073,8 +1082,8 @@
    "why": "const whatToExpect=(<><div style={subhea"
   },
   {
-   "start": 57341,
-   "end": 57847,
+   "start": 58962,
+   "end": 59394,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1082,8 +1091,8 @@
    "why": "const progressBar=(label:string,pct:numb"
   },
   {
-   "start": 57847,
-   "end": 59848,
+   "start": 59394,
+   "end": 61395,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1091,8 +1100,8 @@
    "why": "const codePanel=(lead:string,code:string"
   },
   {
-   "start": 60437,
-   "end": 61295,
+   "start": 61984,
+   "end": 62842,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1100,8 +1109,8 @@
    "why": "const paceSafetyNote=(<ul style={{margin"
   },
   {
-   "start": 61295,
-   "end": 70077,
+   "start": 62842,
+   "end": 71647,
    "kind": "stmt",
    "phase": "A",
    "stub": "",
@@ -1109,8 +1118,8 @@
    "why": "const markStyle:CSSProperties={backgroun,const chip=(label:string,onRemove:()=>vo,const timeSummary=rules.timeMode===\"none,const typeList=[rules.posts?\"Posts\":\"\",r,const allTypesCount=ARCHIVE_CAPS.hasQuot,const groupSummary:Record<GroupId,string,const listViewOptions:SegmentedOption<Li,const groupLine=(id:GroupId):string=>{if,const deletingKinds=[rules.posts?\"posts\",const keepingKinds=[!rules.posts?\"posts\",const packed:Partial<Record<GroupId,Retu,const groupBox=(id:GroupId,title:string,,const renderRow=(p:Post,i:number)=>{cons,const visiblePosts=sortPosts(pool.filter,const keepFindHits=useMemo(()=>{const q="
   },
   {
-   "start": 70077,
-   "end": 72641,
+   "start": 71647,
+   "end": 74232,
    "kind": "stmt",
    "phase": "B",
    "stub": "",
@@ -1118,8 +1127,8 @@
    "why": "const numBox=(value:string,label:string,,const countsReady=archiveReady&&step!==\",const finishLine=step===\"run\"?`Done by $,const archiveVsProfileLine=recentOnly?\"R,const profileCounterNote=!recentOnly&&PR,const archiveVsProfileNote=recentOnly?\"Y,const shortCounts=!archiveReady?\"Counts ,const totalsRows:Array<[string,string,string]>=L,if(!LOADED_TOTALS)totalsRows.push([\"Total\",Strin"
   },
   {
-   "start": 78389,
-   "end": 78418,
+   "start": 79732,
+   "end": 79761,
    "kind": "expr",
    "phase": "B",
    "stub": "(id===\"run\"||id===\"review\")",
@@ -1127,8 +1136,8 @@
    "why": "stepper: Review locked"
   },
   {
-   "start": 78638,
-   "end": 78644,
+   "start": 79981,
+   "end": 79987,
    "kind": "expr",
    "phase": "A",
    "stub": "locked||id===\"pick\"",
@@ -1136,8 +1145,8 @@
    "why": "stepper: Pick locked"
   },
   {
-   "start": 79120,
-   "end": 79855,
+   "start": 80463,
+   "end": 81198,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1145,8 +1154,8 @@
    "why": "section rail"
   },
   {
-   "start": 82222,
-   "end": 82512,
+   "start": 83600,
+   "end": 83890,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1154,8 +1163,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 87187,
-   "end": 87313,
+   "start": 88525,
+   "end": 88651,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1163,8 +1172,8 @@
    "why": "SHOW_WHERE_DATA"
   },
   {
-   "start": 87321,
-   "end": 108177,
+   "start": 88659,
+   "end": 109549,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1172,8 +1181,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 108177,
-   "end": 121024,
+   "start": 109549,
+   "end": 122409,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1181,8 +1190,8 @@
    "why": "step===\"review\""
   },
   {
-   "start": 121024,
-   "end": 126028,
+   "start": 122409,
+   "end": 127414,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1190,8 +1199,8 @@
    "why": "step===\"run\""
   },
   {
-   "start": 126028,
-   "end": 126351,
+   "start": 127414,
+   "end": 127737,
    "kind": "jsx",
    "phase": "A",
    "stub": "{null",
@@ -1199,8 +1208,8 @@
    "why": "step===\"pick\""
   },
   {
-   "start": 126420,
-   "end": 128894,
+   "start": 127806,
+   "end": 130228,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
@@ -1208,8 +1217,8 @@
    "why": "live counts sidebar"
   },
   {
-   "start": 128906,
-   "end": 130610,
+   "start": 130240,
+   "end": 131944,
    "kind": "jsx",
    "phase": "B",
    "stub": "{null",
