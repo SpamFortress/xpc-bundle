@@ -2503,7 +2503,9 @@ def _cli(argv=None):
         kt = tight[tight.index("functionKindToggle"):]
         kt = kt[:kt.index("functionLikesCapPicker")]
         assert 'whiteSpace:"nowrap"' in kt and 'flex:"0028px"' in kt and "minWidth:0" in kt, "kind toggle label nowrap, switch fixed"
-        assert "repeat(auto-fit,minmax(min(168px,100%),1fr))" in tight, "kind toggles stack when narrow"
+        assert "repeat(auto-fit,minmax(min(max(168px,calc(50%-10px)),100%),1fr))" in tight, "kind toggles stack when narrow, two columns at most"
+        assert "LOADED_TOTALS&&(activeQA!==q.id||qaUnchanged)?LOADED_CARDS[q.id]" in tight, "a modified active card never shows the preset count"
+        assert 'step!=="signin"&&step!=="archive"&&setupItems.some' in tight, "setup banner stays off steps 1 and 2"
         gb = tight[tight.index("id={`rules-${id}`}"):]
         assert "overflow" not in gb[:gb.index("toggleGroup")], "rules card must not clip"
         ci = count_index([{"daysAgo": 5, "type": "post", "likes": 1, "mediaKind": "photo"}, {"daysAgo": 5, "type": "post", "likes": 1}, {"daysAgo": 6, "type": "post", "likes": 0, "gif": True}], "owner")

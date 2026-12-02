@@ -1264,11 +1264,11 @@ export default function App() {
         if (x.kind === "delete") n += 1;
       });
       const live = LOADED_TOTALS ? indexTotals(cardRules, pins, pool) : null;
-      const whole = live || (LOADED_TOTALS ? LOADED_CARDS[q.id] : undefined);
+      const whole = live || (LOADED_TOTALS && (activeQA !== q.id || qaUnchanged) ? LOADED_CARDS[q.id] : undefined);
       m[q.id] = whole ? whole.matched : n;
     }
     return m;
-  }, [pool, rules, activeQA, pins]);
+  }, [pool, rules, activeQA, pins, qaUnchanged]);
 
   const sortPosts = (list: Post[]): Post[] =>
     [...list].sort((a, b) => {
@@ -1557,7 +1557,7 @@ export default function App() {
 
   // Guided order (the user taps every move; no auto-advance): 1 -> 2 anytime; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
-  // Next: Archive is always available (one button, in the side panel or the bottom bar), so the owner can read step 2 and watch the archive load. Pick stays locked until the archive is in.
+  // One Next: Archive button (side panel on wide screens, bottom bar on phones; both are drawn once the full Page lands). Until then the stepper's 2 Archive tab opens step 2. Pick stays locked until the archive is in.
   const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
     if (step === "signin") return { label: "Next: Archive →", action: () => goStep("archive") };
@@ -2109,7 +2109,7 @@ export default function App() {
           </aside>
 
           <main style={{ minWidth: 0 }}>
-            {setupItems.some((x) => !x.done) && (
+            {step !== "signin" && step !== "archive" && setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
@@ -2272,7 +2272,7 @@ export default function App() {
                   .xpc-engage-chips { display: flex; flex-wrap: wrap; gap: 8px; }
                   .xpc-engage-chip { padding: 0 12px; }
                   .xpc-engage-step:disabled, .xpc-engage-chip:disabled, .xpc-engage-num:disabled { cursor: not-allowed; }
-                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr)); gap: 4px 20px; align-items: start; }
+                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(168px, calc(50% - 10px)), 100%), 1fr)); gap: 4px 20px; align-items: start; }
                   .xpc-kinds-grid > div { min-width: 0; }
                   .xpc-kinds-row { grid-column: 1 / -1; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
