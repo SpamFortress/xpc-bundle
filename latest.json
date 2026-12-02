@@ -1,6 +1,6 @@
 {
-  "version": "1.2.8",
-  "tag": "xpc-v1.2.8",
-  "manifest_sha256": "75b0281cd22ade2a6be66f450bfe448af2a0bd7b8b7426f9ed0a7e482938627d",
-  "notes": "Cleanup release: removes unused code and old notes; nothing changes in how the Page or a cleanup works."
+  "version": "1.2.9",
+  "tag": "xpc-v1.2.9",
+  "manifest_sha256": "1f2ece71f273a8448a0075089534c3c5544057050a5900d0b9f85f79a027f3cd",
+  "notes": "The first page opens with a setup overlay you can watch; the Page card is sent as soon as that first page is written. After sign-in the bot requests your archive on its own. Status and a Waiting on you line sit at the top of the Page. While the archive ZIP downloads and unzips, a progress bar and time left show on a compact board; picking rules unlocks after it is in."
 }

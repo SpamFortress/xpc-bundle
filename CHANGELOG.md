@@ -2,6 +2,14 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.9
+
+- The first page now opens with a full-screen loading overlay: "Setting up your page", a progress bar, and "About N min left" (or "Almost there" if the wait has passed). The bar is counted from a start time written into the Page, so a reload does not reset it, and it stays at most 95% until the last build step finishes.
+- Once the Page is built, steps 1 and 2 explain what X Post Cleaner does. A short status line and a "Waiting on you" line sit at the top of every step, plus "Post content never leaves this computer. Nothing is deleted without your Approve." Step 2 uses a compact board (status, progress, time left, last checked, next step) instead of a text wall. The archive progress bar only moves forward. Step 2, before the archive loads, notes that the number on an X profile is a lifetime total (it includes posts deleted over the years) and that the archive only holds posts that still exist, so the review count may be lower. Next: Archive lights up then, so the owner can read and wait on step 2. Pick stays locked until the archive has loaded; Review and Run keep their later gates. Step 1 and 2 copy no longer asks people to set rules while they wait.
+- When the arrived archive starts loading, the bot sets `LOAD_STARTED_MS` and `LOAD_ETA_SEC` once, from the archive ZIP size (download and unzip). Reading posts is near-instant (about 1,908 posts parsed in 0.17 seconds), so the estimate is not based on post count. A roughly 330 MB ZIP is about 10 minutes (`load-eta --bytes`). The Page itself shows a progress bar and time left from those constants. There are no mid-load edits (those would remount the Page back to step 1). One edit when loading finishes carries the counts, marks the archive ready, and sets `OPEN_STEP` to Archive so the remount stays on step 2.
+- New state lines: `BUILD_STARTED_MS`, `BUILD_ETA_MIN` (10 minutes), `BUILD_DONE` (turns true at the last build step), `LOAD_STARTED_MS`, `LOAD_ETA_SEC`, and `OPEN_STEP`, and `LAST_CHECKED_MS`. `page-steps` stamps the build start time when it prints the first page; `page-state` can set the new lines.
+- Skills (shipped separately, pinned to this release): after install the chat is only the first-message line(s) and the Sign in to X window. After sign-in the bot requests the archive on its own (X can take hours or days). The Page card is posted as soon as the first page is written, so the owner can watch the setup overlay. First chat line: "Setting up your X Post Cleaner page. This will take about 10 minutes. Open the Page below to watch the progress."
+
 ## 1.2.8
 
 - Cleanup release, no change to what the owner sees.

@@ -37,7 +37,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.8"
+__version__ = "1.2.9"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -710,6 +710,24 @@ def risk_rank(p):
 # Filled text goes in as line comments ("//~" lines for A, "//^" for B), so every step compiles;
 # each finish removes that phase's stubs, markers and comment prefixes in one EditCanvas call.
 # After phase B the canvas is page.min.tsx byte for byte.
+def load_eta_sec(zip_bytes):
+    """Seconds for download + unzip from the archive ZIP size.
+
+    Reading posts is near-instant (about 1,908 posts parsed in 0.17 s). Scale from a
+    real run: a roughly 330 MB ZIP took about 10 minutes (600 s) to download and unzip.
+    Unknown or empty size uses that same 10-minute default. Floor is 60 seconds.
+    """
+    ref_bytes = 330_000_000
+    ref_sec = 600
+    try:
+        n = int(zip_bytes or 0)
+    except (TypeError, ValueError):
+        n = 0
+    if n <= 0:
+        return ref_sec
+    return max(60, int(round(n / ref_bytes * ref_sec)))
+
+
 PAGE_CHUNK_MAX = 9500  # bytes per step as printed: one Shell or Read view shows it whole
 PAGE_PHASES = {
     "A": {"P": "//~", "N": "//=", "open": "/*@A*/", "close": "/*@@A*/"},
@@ -945,6 +963,24 @@ def _page_id(bundle_dir, new=False):
     return pid if re.fullmatch(r"[0-9a-f]{12}", pid) else ""
 
 
+def _build_started_ms(bundle_dir, new=False, value=None):
+    """Epoch ms stamped on the first-page write (part 1), reused for later parts.
+    Same length-independent number rewrite as other boot lines. No state/ folder
+    (the repo itself): keep the placeholder 0."""
+    d = os.path.join(bundle_dir, "state")
+    if not os.path.isdir(d):
+        return 0
+    f = os.path.join(d, "build_started_ms")
+    if new or not os.path.exists(f):
+        import time
+        ms = int(value if value is not None else (time.time() * 1000))
+        if ms <= 0:
+            return 0
+        _atomic_write(f, str(ms))
+    raw = open(f, encoding="utf-8").read().strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else 0
+
+
 def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, handle=None, phase=None):
     """Exact text for step n. Step 1 is long, so it prints in parts (--part 1, 2, ...): the
     WriteCanvas contents are the parts joined with nothing between them.
@@ -961,6 +997,9 @@ def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, handle=
         pid = _page_id(bundle_dir, new=(part == 1))
         if pid:
             text = _set_const_initializer(text, "PAGE_ID", '"' + pid + '"')
+        started = _build_started_ms(bundle_dir, new=(part == 1))
+        if started:
+            text = _set_const_initializer(text, "BUILD_STARTED_MS", str(started))
     parts, cur, size = [], [], 0
     for ch in text:
         b = len(ch.encode())
@@ -981,6 +1020,11 @@ PAGE_BOOT_DEFAULTS = (
     ("SIGNED_IN_HANDLE", '""'),
     ("PAGE_STATUS", "null"),
     ("PAGE_ID", '"000000000000"'),
+    ("BUILD_STARTED_MS", "0"),
+    ("LOAD_STARTED_MS", "0"),
+    ("LOAD_ETA_SEC", "0"),
+    ("OPEN_STEP", '""'),
+    ("LAST_CHECKED_MS", "0"),
 )
 PAGE_STATUS_TONES = ("info", "warn", "error", "ok")
 
@@ -1162,7 +1206,8 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      lane=None, pace=None, cooling=None, failed=None, deleted=None, verified=None,
                      left=None, unchecked=None, likes=None, totals=None, proof=None, posts=None,
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
-                     accounts=None, size_label=None, profile_label=None):
+                     accounts=None, size_label=None, profile_label=None, build_started_ms=None,
+                     load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1185,6 +1230,19 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
         edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
     if profile_label is not None:
         edits.append(_const_edit(src, "PROFILE_POST_COUNT_LABEL", _ts_string(profile_label)))
+    if build_started_ms is not None:
+        edits.append(_const_edit(src, "BUILD_STARTED_MS", str(int(build_started_ms))))
+    if load_started_ms is not None:
+        edits.append(_const_edit(src, "LOAD_STARTED_MS", str(int(load_started_ms))))
+    if load_eta_sec is not None:
+        edits.append(_const_edit(src, "LOAD_ETA_SEC", str(int(load_eta_sec))))
+    if open_step is not None:
+        step = "" if open_step in ("", "clear") else open_step
+        if step not in ("", "signin", "archive", "pick", "review", "run"):
+            raise ValueError("open_step must be signin, archive, pick, review, run, or clear")
+        edits.append(_const_edit(src, "OPEN_STEP", '""' if step == "" else '"' + step + '"'))
+    if last_checked_ms is not None:
+        edits.append(_const_edit(src, "LAST_CHECKED_MS", str(int(last_checked_ms))))
     if run:
         edits.append(_const_edit(src, "START_RUN", '"' + run + '"'))
     if handle:
@@ -1982,6 +2040,8 @@ def _cli(argv=None):
     pa.add_argument("--out", default="/workspace/xpc/state")
     pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
+    leta = sub.add_parser("load-eta", help="LOAD_ETA_SEC from archive ZIP size (download + unzip)")
+    leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
     stest.add_argument("--no-typecheck", action="store_true", help="skip the Node type-check; first-turn fast path")
     ps = sub.add_parser("page-steps", help="the Page build steps")
@@ -2013,6 +2073,11 @@ def _cli(argv=None):
     pstate.add_argument("--accounts", help='JSON array of {"handle","status","active"}')
     pstate.add_argument("--size-label", help='archive size, e.g. "27.8 GB" (only when known)')
     pstate.add_argument("--profile-label", help='profile post count label, e.g. "11,623"')
+    pstate.add_argument("--build-started-ms", type=int, help="epoch ms when the first page was written (loading screen)")
+    pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
+    pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
+    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="step to open on after this edit (no storage, so a remount would otherwise land on step 1)")
+    pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
     pstate.add_argument("--apply", action="store_true", help="write the edits into --canvas")
     for name, help_ in (
@@ -2086,7 +2151,7 @@ def _cli(argv=None):
             print("page-state --apply needs --canvas"); return 1
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -2097,6 +2162,9 @@ def _cli(argv=None):
             unchecked=a.unchecked, likes=a.likes, totals=totals, proof=proof, posts=posts,
             src=canvas_src, progress=progress, bookmarks=a.bookmarks, accounts=accounts,
             size_label=a.size_label, profile_label=a.profile_label,
+            build_started_ms=a.build_started_ms,
+            load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
+            last_checked_ms=a.last_checked_ms,
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -2174,6 +2242,8 @@ def _cli(argv=None):
         print(json.dumps(edit, ensure_ascii=False)); return 0
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
+    if a.cmd == "load-eta":
+        print(load_eta_sec(a.bytes)); return 0
     if a.cmd == "selftest":
         if not os.environ.get("XPC_SELFTEST_TZ_CHILD"):
             _run_tz_selftests()
@@ -2375,16 +2445,53 @@ def _cli(argv=None):
             assert "const PAGE_STATUS:" not in "".join(e.get("new_string", "") for e in json.load(open(stp, encoding="utf-8"))), stp
         # Build flags and early counts: false on the first page, Pick flag true after step P, counts load after P without POOL.
         assert "const PICK_BUILT:boolean=false" in fp and "const ALL_BUILT:boolean=false" in fp
+        assert "const BUILD_DONE:boolean=false" in fp and "const BUILD_STARTED_MS:number=0;" in fp and "const BUILD_ETA_MIN:number=10;" in fp
+        assert "const LOAD_STARTED_MS:number=0;" in fp and "const LOAD_ETA_SEC:number=0;" in fp
+        assert "const LAST_CHECKED_MS:number=0;" in fp
+        assert "Math.max(prev, raw)" in fp or "Math.max(prev,raw)" in fp.replace(" ", "")
+        assert "Waiting on you:" in fp and "Post content never leaves this computer." in fp
+        assert "Last checked:" in fp
+        assert "const OPEN_STEP:" in fp and '="";' in fp[fp.index("const OPEN_STEP:"):fp.index("const OPEN_STEP:") + 80]
+        assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in fp
         pstep = max(st["step"] for st in page_steps(BUNDLE_DIR)["steps"] if st.get("phase") == "A")
         at_p = page_expected(pstep)
         assert "const PICK_BUILT:boolean=true;" in at_p and "const ALL_BUILT:boolean=false" in at_p
+        assert "const BUILD_DONE:boolean=false" in at_p
+        at_f = page_expected(None)
+        assert "const BUILD_DONE:boolean=true;" in at_f and "const ALL_BUILT:boolean=true;" in at_f
         early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_p, counts_only=True)
         assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
         assert normalize_page_boot(_apply_edits(at_p, early["edits"])) == normalize_page_boot(at_p)
         assert _page_id(tmp) == "" and 'const PAGE_ID:string="000000000000"' in fp
+        assert _build_started_ms(tmp) == 0
         os.makedirs(os.path.join(tmp, "pid", "state"), exist_ok=True)
         p1 = _page_id(os.path.join(tmp, "pid"), new=True); p2 = _page_id(os.path.join(tmp, "pid"))
         assert re.fullmatch(r"[0-9a-f]{12}", p1) and p1 == p2 and _page_id(os.path.join(tmp, "pid"), new=True) != p1
+        os.makedirs(os.path.join(tmp, "bstamp", "state"), exist_ok=True)
+        t1 = _build_started_ms(os.path.join(tmp, "bstamp"), new=True, value=1700000000000)
+        t2 = _build_started_ms(os.path.join(tmp, "bstamp"))
+        assert t1 == 1700000000000 and t1 == t2
+        assert load_eta_sec(0) == 600 and load_eta_sec(None) == 600 and load_eta_sec(-1) == 600
+        assert load_eta_sec(330_000_000) == 600 and load_eta_sec(165_000_000) == 300
+        assert load_eta_sec(1) == 60 and load_eta_sec(660_000_000) == 1200
+        started_edits = page_state_edits(build_started_ms=1700000000000)
+        assert started_edits and started_edits[0]["old_string"] == "const BUILD_STARTED_MS:number=0;"
+        assert started_edits[0]["new_string"] == "const BUILD_STARTED_MS:number=1700000000000;"
+        booted_ms = apply_const_edits(base, started_edits)
+        assert normalize_page_boot(booted_ms) == base
+        load_edits = page_state_edits(load_started_ms=1700000001000, load_eta_sec=600, open_step="archive", last_checked_ms=1700000001000)
+        names = {e["name"] for e in load_edits}
+        assert names == {"LOAD_STARTED_MS", "LOAD_ETA_SEC", "OPEN_STEP", "LAST_CHECKED_MS"}
+        booted_load = apply_const_edits(base, load_edits)
+        assert 'const OPEN_STEP:Step|""="archive";' in booted_load or 'OPEN_STEP:Step|""="archive"' in booted_load
+        assert "const LOAD_STARTED_MS:number=1700000001000;" in booted_load
+        assert "const LOAD_ETA_SEC:number=600;" in booted_load
+        assert "const LAST_CHECKED_MS:number=1700000001000;" in booted_load
+        assert normalize_page_boot(booted_load) == base
+        # Gating: Pick stays locked until the archive is ready (do not weaken).
+        tight = at_f.replace("\n", "").replace(" ", "")
+        assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
+        assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
         bad = os.path.join(tmp, "no-status.tsx")
         open(bad, "w", encoding="utf-8").write("const X=1;\n")
         assert _cli(["page-status", "--tone", "info", "--lead", "x", "--apply", bad]) == 1 and open(bad).read() == "const X=1;\n"

@@ -50,6 +50,7 @@ exprRegion('disabled={locked}', 'disabled={'.length, "locked".length, 'locked||i
 // Build flags read by the setup banner and the landing step: false until each phase's finish step.
 exprRegion('const PICK_BUILT:boolean=true;', 'const PICK_BUILT:boolean='.length, 4, "false", "A", "expr", "flag: Pick built");
 exprRegion('const ALL_BUILT:boolean=true;', 'const ALL_BUILT:boolean='.length, 4, "false", "B", "expr", "flag: all built");
+exprRegion('const BUILD_DONE:boolean=true;', 'const BUILD_DONE:boolean='.length, 4, "false", "B", "expr", "flag: build done");
 // The archive and Pick Next buttons are gated in the source by PICK_BUILT / ALL_BUILT (reviewOpen), so no extra stubs here.
 
 // Post-only helpers: on the first page POOL is empty, so functions that take a single post are never called and
