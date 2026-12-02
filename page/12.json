@@ -17,130 +17,134 @@
 },
 {
 "old_string": "//^@@9@@",
-"new_string": "//^const PRICES_CHECKED:string=\"2026-11-29\";const ACCOUNTS:Array<{handle:string;status:string;active:boolean}>=[];const PHONE_FORTRESS_URL:string=\"https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW\";const EMAIL_FORTRESS_URL:string=\"https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym\";"
+"new_string": "//^true"
 },
 {
-"old_string": "//^@@11@@",
+"old_string": "//^@@10@@",
+"new_string": "//^const LOAD_PROGRESS:{download:number;extract:number;read:number;note:string}|null=null;const PRICES_CHECKED:string=\"2026-11-29\";const ACCOUNTS:Array<{handle:string;status:string;active:boolean}>=[];const PHONE_FORTRESS_URL:string=\"https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW\";const EMAIL_FORTRESS_URL:string=\"https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym\";"
+},
+{
+"old_string": "//^@@12@@",
 "new_string": "//^const PROFILE_POST_COUNT_LABEL:string=\"\";"
 },
 {
-"old_string": "//^@@26@@",
+"old_string": "//^@@27@@",
 "new_string": "//^function finishDate(d:number):string{const t=new Date();t.setDate(t.getDate()+d);return t.toLocaleDateString(\"en-US\",{weekday:\"short\",month:\"short\",day:\"numeric\"});}"
 },
 {
-"old_string": "//^@@28@@",
+"old_string": "//^@@29@@",
 "new_string": "//^function downloadText(filename:string,body:string,mime:string){const blob=new Blob([body],{type:mime});const url=URL.createObjectURL(blob);const a=document.createElement(\"a\");a.href=url;a.download=filename;a.click();URL.revokeObjectURL(url);}"
 },
 {
-"old_string": "//^@@35@@",
+"old_string": "//^@@37@@",
 "new_string": "//^function yearOptionList(extra:number[]):Array<{value:string;label:string}>{const set=new Set<number>();const y0=2006;for(let y=y0;y<=TODAY.getFullYear();y++)set.add(y);for(const y of extra)if(Number.isFinite(y)&&y>=2006)set.add(y);return Array.from(set).sort((a,b)=>a-b).map((y)=>({value:String(y),label:String(y)}));}"
 },
 {
-"old_string": "//^@@43@@",
+"old_string": "//^@@45@@",
 "new_string": "//^function dailyCap(speed:Speed):number{if(speed===\"faster\")return 200;if(speed===\"fastest\")return 350;return 100;}"
 },
 {
-"old_string": "//^@@44@@",
+"old_string": "//^@@46@@",
 "new_string": "//^function usd(n:number):string{return`$${n.toFixed(2)}`;}"
 },
 {
-"old_string": "//^@@46@@",
+"old_string": "//^@@48@@",
 "new_string": "//^const LOADED_DELETED=0;const LOADED_VERIFIED=0;const LOADED_LEFT=0;const LOADED_UNCHECKED=0;const LOADED_LIKES=0;"
 },
 {
-"old_string": "//^@@47@@",
+"old_string": "//^@@49@@",
 "new_string": "//^const LOADED_PROOF:{recheck:string;final:string}|null=null;"
 },
 {
-"old_string": "//^@@49@@",
+"old_string": "//^@@51@@",
 "new_string": "//^const LOADED_BOOKMARKS=-1;"
 },
 {
-"old_string": "//^@@53@@",
+"old_string": "//^@@55@@",
 "new_string": "//^function statusUrl(id:string):string{const h=handleOf(SIGNED_IN_HANDLE);return h?`https://x.com/${h}/status/${id}`:`https://x.com/i/web/status/${id}`;}"
 },
 {
-"old_string": "//^@@76@@",
+"old_string": "//^@@78@@",
 "new_string": "//^const _s9:CSSProperties={fontSize:13,color:theme.text.secondary};"
 },
 {
-"old_string": "//^@@80@@",
+"old_string": "//^@@82@@",
 "new_string": "//^const[fastSetup,setFastSetup]=useState<FastSetup>(\"idle\");"
 },
 {
-"old_string": "//^@@82@@",
+"old_string": "//^@@84@@",
 "new_string": "//^const[wipeConfirm,setWipeConfirm]=useState(\"\");const[showFoundSwears,setShowFoundSwears]=useState(false);"
 },
 {
-"old_string": "//^@@84@@",
+"old_string": "//^@@86@@",
 "new_string": "//^const[exportFmt,setExportFmt]=useState(\"csv\");const[exportNote,setExportNote]=useState(\"\");"
 },
 {
-"old_string": "//^@@86@@",
+"old_string": "//^@@88@@",
 "new_string": "//^const[spendLimit,setSpendLimit]=useState(\"\");"
 },
 {
-"old_string": "//^@@88@@",
+"old_string": "//^@@90@@",
 "new_string": "//^const[showFailed,setShowFailed]=useState(true);"
 },
 {
-"old_string": "//^@@89@@",
+"old_string": "//^@@91@@",
 "new_string": "//^const[kitDisconnect,setKitDisconnect]=useState(false);"
 },
 {
-"old_string": "//^@@91@@",
+"old_string": "//^@@93@@",
 "new_string": "//^const[archTab,setArchTab]=useState(\"data\");const[teaserOpen,setTeaserOpen]=useState(false);"
 },
 {
-"old_string": "//^@@93@@",
+"old_string": "//^@@95@@",
 "new_string": "//^const[approveAsk,setApproveAsk]=useState(false);"
 },
 {
-"old_string": "//^@@97@@",
+"old_string": "//^@@99@@",
 "new_string": "//^const noDateInPool=pool.filter((p)=>p.daysAgo<0).length;"
 },
 {
-"old_string": "//^@@99@@",
+"old_string": "//^@@101@@",
 "new_string": "//^const noDateCount=wholeTotals?wholeTotals.noDate:noDateInPool;const keptByRule=pool.filter((p)=>verdicts.get(p.id)?.kind===\"keep\").length;const fastCount=wholeTotals?wholeTotals.fastCount:doomed.filter((p:Post)=>effectiveType(p)!==\"repost\").length;"
 },
 {
-"old_string": "//^@@100@@",
+"old_string": "//^@@102@@",
 "new_string": "//^const countsApprox=COUNT_INDEX.g>1&&wholeTotals!==null&&wholeTotals!==LOADED_TOTALS;const fmt=(n:number)=>(counting?\"…\":countsExact?`${countsApprox?\"~\":\"\"}${n.toLocaleString(\"en-US\")}`:\"—\");"
 },
 {
-"old_string": "//^@@102@@",
+"old_string": "//^@@104@@",
 "new_string": "//^const fastReposts=Math.max(0,matched-fastCount);"
 },
 {
-"old_string": "//^@@103@@",
+"old_string": "//^@@105@@",
 "new_string": "//^const daily=lane===\"fast\"?4000:dailyCap(speed);const days=matched===0?0:(lane===\"fast\"?Math.max(Math.ceil(fastCount/4000),Math.ceil(fastReposts/dailyCap(speed))):Math.ceil(matched/daily))+(coolOn?1:0);const fastCost=fastCount*0.01;const limitUsd=spendLimit===\"\"?Math.ceil(fastCost):Math.max(0,Number(spendLimit)||0);"
 },
 {
-"old_string": "//^@@104@@",
+"old_string": "//^@@106@@",
 "new_string": "//^const deletedSoFar=LOADED_DELETED;const verifiedGone=LOADED_VERIFIED;const leftCount=LOADED_LEFT;const uncheckedCount=LOADED_UNCHECKED;const spentSoFar=deletedSoFar*0.01;const likesTotal=LOADED_LIKES;const likesDays=days+Math.ceil(likesTotal/dailyCap(speed));const bookmarksTotal=LOADED_BOOKMARKS;const bookmarkDays=(likesOn?likesDays:days)+Math.ceil(Math.max(0,bookmarksTotal)/dailyCap(speed));"
 },
 {
-"old_string": "//^@@106@@",
+"old_string": "//^@@108@@",
 "new_string": "//^const phraseBox=(id:string,text:string)=>(<div style={{display:\"flex\",flexWrap:\"wrap\",alignItems:\"center\",gap:8}}><span id={id} style={{fontFamily:theme.font.mono,fontSize:13,padding:\"4px 10px\",borderRadius:8,border:`1px solid ${theme.border.default}`,background:theme.bg.base,color:theme.text.primary,userSelect:\"all\"}}>{text}</span><Button label={copyLabel(id,\"Copy\")} onClick={()=>doCopy(id,text)}/></div>);"
 },
 {
-"old_string": "//^@@108@@",
+"old_string": "//^@@110@@",
 "new_string": "//^const isFullWipe=archiveReady&&matched>0&&(activeQA===\"everything\"||matched>=10000||matched/Math.max(1,scanned)>0.5);const wipePhrase=`DELETE ${matched.toLocaleString(\"en-US\")} POSTS`;const wipeMatch=/^DELETE ([\\d, ]+) POSTS?$/.exec(wipeConfirm.trim().toUpperCase().replace(/\\s+/g,\" \"));const wipeOk=!!wipeMatch&&Number(wipeMatch[1].replace(/[, ]/g,\"\"))===matched;useEffect(()=>{setWipeConfirm(\"\");},[matched]);"
 },
 {
-"old_string": "//^@@112@@",
+"old_string": "//^@@114@@",
 "new_string": "//^const doExport=()=>{const rows=doomed.map((p)=>({id:p.id,status_url:statusUrl(p.id),posted:monthYear(p.daysAgo),type:p.community?`community ${p.type}`:p.type,likes:p.likes,replies:p.replies,reply_to:maskSsn(p.replyTo||\"\"),matched_rule:maskSsn(verdicts.get(p.id)?.reason||\"\"),about:maskSsn(p.summary),text:maskSsn(p.text),}));if(exportFmt===\"json\"){downloadText(\"xpc-delete-list.json\",JSON.stringify({scanned,kept,to_delete:matched,posts:rows},null,2),\"application/json\");setExportNote(`Downloaded JSON with ${matched} posts.`);} else{const q=(s:string)=>`\"${s.replace(/\"/g,'\"\"')}\"`;const header=\"id,status_url,posted,type,likes,replies,reply_to,matched_rule,about,text\";const safe=(s:string)=>(/^[=+\\-@\\t\\r]/.test(s)?`'${s}`:s);const lines=rows.map((r)=>[`\"=\"\"${r.id}\"\"\"`,r.status_url,r.posted,r.type,r.likes,r.replies,r.reply_to,q(safe(r.matched_rule)),q(safe(r.about)),q(safe(r.text))].join(\",\"));downloadText(\"xpc-delete-list.csv\",[header,...lines].join(\"\\n\"),\"text/csv\");setExportNote(`Downloaded CSV with ${matched} posts.`);}};"
 },
 {
-"old_string": "//^@@113@@",
+"old_string": "//^@@115@@",
 "new_string": "//^const signedIn=SIGNED_IN_HANDLE!==\"\";"
 },
 {
-"old_string": "//^@@118@@",
-"new_string": "//^const paceSafetyNote=(<ul style={{margin:0,paddingLeft:18,fontSize:14,color:theme.text.secondary,lineHeight:1.45}}><li style={_s11}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li><li style={_s11}>But every limit or warning adds to X's record of your account. Repeated ones can turn into temporary locks, phone or ID checks, or a suspension.</li><li style={_s11}>A lock or verification check needs you to step in. We'll tell you right away, and the run resumes after you clear it. A suspension can't be undone by us.</li><li style={_s11}>That's why steady is usually faster overall than fast with stops.</li><li>Pace options: Steady 100/day (default), Faster 200/day, Fastest ~350/day (higher chance of limits and checks).</li></ul>);"
+"old_string": "//^@@119@@",
+"new_string": "//^const progressBar=(label:string,pct:number)=>(<div key={label}><div style={{display:\"flex\",justifyContent:\"space-between\",fontSize:13,color:theme.text.secondary,marginBottom:4}}><span>{label}</span><span>{pct>=100?\"Done\":pct<0?\"Waiting\":`${Math.round(pct)}%`}</span></div><div style={{height:8,borderRadius:999,background:theme.fill.secondary,overflow:\"hidden\"}}><div style={{width:`${Math.max(0,Math.min(100,pct))}%`,height:\"100%\",background:pct>=100?theme.text.success:theme.text.accent}}/></div></div>);"
 },
 {
-"old_string": "//^@@120@@",
-"new_string": "//^const numBox=(value:string,label:string,color:string)=>(<div key={label} style={_s13}><div style={{fontSize:26,fontWeight:650,letterSpacing:\"-0.02em\",color}}>{value}</div><div style={{fontSize:13,color:theme.text.secondary,marginTop:2}}>{label}</div></div>);const countsReady=archiveReady&&step!==\"archive\"&&step!==\"signin\";const finishLine=step===\"run\"?`Done by ${finishDate(Math.max(1,days-1))}`:matched===0?\"Pick a cleanup to see a finish date\":`Done by ${finishDate(days)} · ${lane===\"fast\"?\"about 4,000\":String(daily)} a day`;const archiveVsProfileLine=recentOnly?\"Recent only · not your full history. This list is only about the last 3,200 posts X can show now.\":`${ARCHIVE_POST_COUNT.toLocaleString(\"en-US\")} in your archive${PROFILE_POST_COUNT_LABEL!==\"\"?` · ${PROFILE_POST_COUNT_LABEL} on your profile`:\"\"}.`;const profileCounterNote=!recentOnly&&PROFILE_POST_COUNT_LABEL!==\"\"?\"Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Noth\n//^@@120@@"
+"old_string": "//^@@121@@",
+"new_string": "//^const paceSafetyNote=(<ul style={{margin:0,paddingLeft:18,fontSize:14,color:theme.text.secondary,lineHeight:1.45}}><li style={_s11}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li><li style={_s11}>But every limit or warning adds to X's record of your account. Repeated ones can turn into temporary locks, phone or ID checks, or a suspension.</li><li style={_s11}>A lock or verification check needs you to step in. We'll tell you right away, and the run resumes after you clear it. A suspension can't be undone by us.</li><li style={_s11}>That's why steady is usually faster overall than fast with stops.</li><li>Pace options: Steady 100/day (default), Faster 200/day, Fastest ~350/day (higher chance of limits and checks).</li></ul>);"
 }
 ]
