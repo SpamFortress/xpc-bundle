@@ -18,6 +18,7 @@ import {
   useState,
   useMemo,
   useEffect,
+  useRef,
   useGrokTheme,
 } from "grok/canvas";
 import type { CSSProperties, SegmentedOption } from "grok/canvas";
@@ -443,7 +444,7 @@ const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
 // likes, flags (1 community, 2 self-reply), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
-const COUNT_INDEX: { g: number; maxLikes: number; rows: number[][] } = { g: 0, maxLikes: -1, rows: [] };
+const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 const LOADED_BOOKMARKS = -1;
 
 const BASE: Rules = {
@@ -678,12 +679,11 @@ function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string
 
 const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 
-// Rules the index can count exactly (no text, media, thread or reply-target rules).
+// Rules the index can count exactly (no text, thread or reply-target rules). Media rules count too once the index carries media flags (COUNT_INDEX.media).
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.keepMedia && !r.skipMentions && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs &&
-    !r.mediaText && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText)) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
   );
 }
 
@@ -729,7 +729,7 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
 function indexRows(): [Post, number][] {
   const half = Math.floor(COUNT_INDEX.g / 2);
   return COUNT_INDEX.rows.map((row): [Post, number] => [
-    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: false, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2 },
+    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: (row[3] & 28) !== 0, gif: (row[3] & 16) === 16, mediaKind: (row[3] & 4) === 4 ? "photo" : (row[3] & 8) === 8 ? "video" : (row[3] & 16) === 16 ? "animated_gif" : undefined, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2 },
     row[4] || 0,
   ]);
 }
@@ -745,7 +745,7 @@ function indexGroupCounts(r: Rules): Partial<Record<GroupId, number[]>> | null {
     out.when = [sum((p) => scopeParts(p, all) !== null)];
   }
   const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community };
-  if (hasDeleteScope(kinds) && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText && handleOf(r.repostOf) === "" && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, kinds) !== null)];
+  if (hasDeleteScope(kinds) && (COUNT_INDEX.media || !hasMediaFilter(r)) && handleOf(r.repostOf) === "" && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, { ...kinds, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText }) !== null)];
   if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
     const own = (p: Post) => !p.community && effectiveType(p) !== "repost";
     out.engage = [
@@ -810,6 +810,26 @@ function formatEngage(n: number): string {
 
 function likesCapLabel(name: string, n: number): string {
   return n < 0 ? `${name} —` : `${name} ≤ ${formatEngage(n)}`;
+}
+
+// One switch row for the What kind of post box: the switch keeps its size (flex-shrink 0) and the label stays on one line
+// (white-space nowrap), so "Replies", "Reposts", "Community posts" and "Text only" never wrap or push the switch out of the box.
+function KindToggle(props: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  const theme = useGrokTheme();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={props.value}
+      onClick={() => props.onChange(!props.value)}
+      style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", minWidth: 0, padding: "4px 0", margin: 0, background: "transparent", border: 0, cursor: "pointer", textAlign: "left", fontFamily: theme.font.family, fontSize: 14, color: theme.text.primary }}
+    >
+      <span aria-hidden="true" style={{ flex: "0 0 28px", width: 28, height: 16, borderRadius: 999, background: props.value ? theme.fill.primary : theme.fill.secondary, position: "relative", display: "block" }}>
+        <span style={{ position: "absolute", top: 2, left: props.value ? 14 : 2, width: 12, height: 12, borderRadius: 999, background: props.value ? theme.text.onPrimary : theme.text.tertiary, display: "block" }} />
+      </span>
+      <span style={{ flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap" }}>{props.label}</span>
+    </button>
+  );
 }
 
 function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: LikesTarget; restore: { posts: number; replies: number }; onFocus: (t: LikesTarget) => void; onChange: (t: LikesTarget, n: number) => void; presets: number[] }) {
@@ -1244,7 +1264,7 @@ export default function App() {
         if (x.kind === "delete") n += 1;
       });
       const live = LOADED_TOTALS ? indexTotals(cardRules, pins, pool) : null;
-      const whole = live || (LOADED_TOTALS && (activeQA !== q.id || qaUnchanged) ? LOADED_CARDS[q.id] : undefined);
+      const whole = live || (LOADED_TOTALS ? LOADED_CARDS[q.id] : undefined);
       m[q.id] = whole ? whole.matched : n;
     }
     return m;
@@ -1271,19 +1291,27 @@ export default function App() {
         ? { ...LOADED_TOTALS, ...(LOADED_CARDS[activeQA as QAId] as LoadedTotals), scanned: LOADED_TOTALS.scanned }
         : indexTotals(rules, pins, pool);
   const countsExact = !LOADED_TOTALS || wholeTotals !== null;
+  // Numbers never disappear once the archive is loaded: when a rule can't be counted live (for example a text rule),
+  // the last good numbers stay on screen with a small "updating" note until Done picking recounts the whole archive.
+  const lastGoodRef = useRef<LoadedTotals | null>(null);
+  const shownTotals: LoadedTotals | null = (() => {
+    if (wholeTotals) lastGoodRef.current = wholeTotals;
+    return wholeTotals || (LOADED_TOTALS ? lastGoodRef.current || LOADED_TOTALS : null);
+  })();
+  const countsStale = !!LOADED_TOTALS && wholeTotals === null;
   const scanned = LOADED_TOTALS ? LOADED_TOTALS.scanned : pool.length;
-  const matched = wholeTotals ? wholeTotals.matched : LOADED_TOTALS ? 0 : doomed.length;
-  const kept = wholeTotals ? wholeTotals.kept : scanned - matched;
-  const noDateCount = wholeTotals ? wholeTotals.noDate : noDateInPool;
+  const matched = shownTotals ? shownTotals.matched : doomed.length;
+  const kept = shownTotals ? shownTotals.kept : scanned - matched;
+  const noDateCount = shownTotals ? shownTotals.noDate : noDateInPool;
   const keptByRule = pool.filter((p) => verdicts.get(p.id)?.kind === "keep").length;
-  const fastCount = wholeTotals ? wholeTotals.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
+  const fastCount = shownTotals ? shownTotals.fastCount : doomed.filter((p: Post) => effectiveType(p) !== "repost").length;
   // Counting: the archive is loaded but the bot hasn't put the whole-archive counts on the Page yet.
   // Unpacking: the archive has arrived and the bot is reading it. Progress is counted in the Page from LOAD_STARTED_MS (no mid-load edits).
   const unpacking = phase !== "ready" && LOAD_STARTED_MS > 0;
   const counting = (phase === "ready" && !LOADED_TOTALS && pool.length === 0) || unpacking;
   const postsPending = phase === "ready" && !!LOADED_TOTALS && LOADED_TOTALS.scanned > 0 && pool.length === 0;
-  const countsApprox = COUNT_INDEX.g > 1 && wholeTotals !== null && wholeTotals !== LOADED_TOTALS;
-  const fmt = (n: number) => (counting ? "…" : countsExact ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
+  const countsApprox = COUNT_INDEX.g > 1 && shownTotals !== null && shownTotals !== LOADED_TOTALS;
+  const fmt = (n: number) => (counting ? "…" : countsExact || countsStale ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
   const groupsFromIndex = !(countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS) && !!LOADED_TOTALS;
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : indexGroupCounts(rules);
   const fastReposts = Math.max(0, matched - fastCount);
@@ -1783,8 +1811,8 @@ export default function App() {
 
   const listViewOptions: SegmentedOption<ListView>[] = [
     { value: "all", label: "All", count: counting ? undefined : scanned },
-    { value: "delete", label: "Will delete", count: countsExact && !counting ? matched : undefined },
-    { value: "keep", label: "Staying", count: countsExact && !counting ? kept : undefined },
+    { value: "delete", label: "Will delete", count: (countsExact || countsStale) && !counting ? matched : undefined },
+    { value: "keep", label: "Staying", count: (countsExact || countsStale) && !counting ? kept : undefined },
   ];
   const groupLine = (id: GroupId): string => {
     if (counting) return id === "more" ? "" : "Counting…";
@@ -1806,7 +1834,7 @@ export default function App() {
   const groupBox = (id: GroupId, title: string, body: ReturnType<typeof Text>) => {
     const open = openGroups.includes(id);
     packed[id] = (
-      <div key={id} id={`rules-${id}`} style={{ borderRadius: 14, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, overflow: "hidden" }}>
+      <div key={id} id={`rules-${id}`} style={{ borderRadius: 14, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle }}>
         <button
           type="button"
           onClick={() => toggleGroup(id)}
@@ -1820,7 +1848,7 @@ export default function App() {
             <span style={{ display: "block", fontSize: 13, color: theme.text.secondary, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{groupSummary[id]}</span>
           </span>
         </button>
-        {open && <div style={{ padding: "4px 18px 18px 42px", display: "flex", flexDirection: "column", gap: 14 }}>{body}</div>}
+        {open && <div style={{ padding: "4px 16px 18px 34px", display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>{body}</div>}
       </div>
     );
     return null;
@@ -1928,9 +1956,9 @@ export default function App() {
       : `${fmt(scanned)} scanned · ${fmt(kept)} keep · ${fmt(matched)} delete`;
 
   const totalsRows: Array<[string, string, string]> = LOADED_TOTALS
-    ? wholeTotals
-      ? [...wholeTotals.byType, ["Total", String(matched), String(kept)]]
-      : [["Total", "—", "—"]]
+    ? shownTotals
+      ? [...shownTotals.byType, ["Total", String(matched), String(kept)]]
+      : [["Total", String(matched), String(kept)]]
     : (
     [
       ["Posts", (p: Post) => !p.community && effectiveType(p) === "post"],
@@ -2244,12 +2272,12 @@ export default function App() {
                   .xpc-engage-chips { display: flex; flex-wrap: wrap; gap: 8px; }
                   .xpc-engage-chip { padding: 0 12px; }
                   .xpc-engage-step:disabled, .xpc-engage-chip:disabled, .xpc-engage-num:disabled { cursor: not-allowed; }
-                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 24px; align-items: start; }
+                  .xpc-kinds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr)); gap: 4px 20px; align-items: start; }
                   .xpc-kinds-grid > div { min-width: 0; }
                   .xpc-kinds-row { grid-column: 1 / -1; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                   @media (max-width: 760px) {
-                    .xpc-quick, .xpc-groups, .xpc-likes-pair, .xpc-kinds-grid { grid-template-columns: minmax(0, 1fr); }
+                    .xpc-quick, .xpc-groups, .xpc-likes-pair { grid-template-columns: minmax(0, 1fr); }
                     .xpc-row { grid-template-columns: auto minmax(0, 1fr); }
                     .xpc-verdict { grid-column: 2; text-align: left; }
                   }
@@ -2440,19 +2468,19 @@ export default function App() {
                         <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingKinds.join(", ") || "nothing yet"} · Keeping: ${keepingKinds.join(", ") || "none"}`}</div>
                         <div className="xpc-kinds-grid">
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                            <Toggle label="Posts" value={rules.posts} onChange={(v: boolean) => upd({ posts: v })} />
-                            <Toggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
-                            <Toggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
-                            {ARCHIVE_CAPS.hasQuoteFields && <Toggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
+                            <KindToggle label="Posts" value={rules.posts} onChange={(v: boolean) => upd({ posts: v })} />
+                            <KindToggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
+                            <KindToggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
+                            {ARCHIVE_CAPS.hasQuoteFields && <KindToggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                            <Toggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
-                            <Toggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
-                            <Toggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
-                            <Toggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
+                            <KindToggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
+                            <KindToggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
+                            <KindToggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
+                            <KindToggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
                           </div>
                           <div className="xpc-kinds-row">
-                            <Toggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
+                            <KindToggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                         </div>
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
@@ -2655,7 +2683,7 @@ export default function App() {
                     <div>
                       <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
                     </div>
-                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>You changed the rules here. Tap Done picking and the bot recounts your whole archive.</div>}
+                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Updating: these numbers are from your last count. Tap Done picking and the bot recounts your whole archive.</div>}
                     {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
@@ -2709,7 +2737,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : !countsExact ? "You changed the rules. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
+                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : !countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>

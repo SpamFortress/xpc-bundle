@@ -1,6 +1,6 @@
 {
   "version": "1.2.10",
   "tag": "xpc-v1.2.10",
-  "manifest_sha256": "174f85a3353b33d9e52701c16d72871e0a40e0e85cd70cecb1bf9355b993ee03",
-  "notes": "The Page now always shows the normal steps at once: no setup overlay, a small status line while the later steps build, and one Next: Archive button on step 1. The archive load bar sits in step 2 (and slim at the top), moves forward only, and ends on Archive loaded."
+  "manifest_sha256": "8c46c75048e0b5dd119ab59a0f7802d049797ebd473f3277459f3f59b3874b63",
+  "notes": "The Page now always shows the normal steps at once: no setup overlay, a small status line while the later steps build, and one Next: Archive button on step 1. The archive load bar sits in step 2 (and slim at the top), moves forward only, and ends on Archive loaded. Counts keep showing after you change what kind of post, and the post-type switches no longer wrap."
 }

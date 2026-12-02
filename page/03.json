@@ -21,7 +21,7 @@
 },
 {
 "old_string": "//~@@50@@",
-"new_string": "//~const LOADED_CARDS:Partial<Record<QAId,LoadedTotals>>={};const LOADED_GROUPS:Partial<Record<GroupId,number[]>>={};const COUNT_INDEX:{g:number;maxLikes:number;rows:number[][]}={g:0,maxLikes:-1,rows:[]};"
+"new_string": "//~const LOADED_CARDS:Partial<Record<QAId,LoadedTotals>>={};const LOADED_GROUPS:Partial<Record<GroupId,number[]>>={};const COUNT_INDEX:{g:number;maxLikes:number;media:boolean;rows:number[][]}={g:0,maxLikes:-1,media:false,rows:[]};"
 },
 {
 "old_string": "//~@@52@@",

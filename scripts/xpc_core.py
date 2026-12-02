@@ -1787,7 +1787,7 @@ def group_counts(result, rules, handle="", today=None):
 
 
 def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
-    """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n], identical rows merged, so the
+    """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n] (flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF), identical rows merged, so the
     Page counts any time/type/likes rule live over the whole archive. Days per bucket g grows (1, 7, 30) until the
     edit fits one payload; g > 1 makes the Page show counts as approximate. None if even monthly rows don't fit."""
     me = (handle or "").lstrip("@").lower()
@@ -1800,9 +1800,11 @@ def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
             d = int(p.get("daysAgo", -1))
             t = p.get("type") if p.get("type") in tcode else "post"
             selfr = bool(p.get("selfReply")) or (t == "reply" and me != "" and (p.get("replyTo") or "").lstrip("@").lower() == me)
-            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0))
+            mk = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
+            mbit = 4 if mk == "photo" else 8 if mk == "video" else 16 if mk == "animated_gif" else 0
+            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit)
             rows[key] = rows.get(key, 0) + 1
-        value = {"g": g, "maxLikes": max_likes, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
+        value = {"g": g, "maxLikes": max_likes, "media": True, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
         if len(_ts_value(value)) <= limit:
             return value
     return None
@@ -2492,6 +2494,20 @@ def _cli(argv=None):
         tight = at_f.replace("\n", "").replace(" ", "")
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
         assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
+        # Regression guards (1.2.10): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap.
+        assert "Settingupyourpage" not in tight and 'position:"fixed"' not in tight, "no setup overlay"
+        assert tight.count("Next:Archive→") == 1, "exactly one Next: Archive"
+        assert "lastGoodRef" in tight and "COUNT_INDEX.media" in tight and '[["Total","—","—"]]' not in tight, "counts keep the last numbers"
+        for lab in ("Posts", "Replies", "Reposts", "Quoteposts", "Photos", "Videos", "GIFs", "Textonly", "Communityposts"):
+            assert '<Togglelabel="%s"' % lab not in tight, "kind toggles use KindToggle: " + lab
+        kt = tight[tight.index("functionKindToggle"):]
+        kt = kt[:kt.index("functionLikesCapPicker")]
+        assert 'whiteSpace:"nowrap"' in kt and 'flex:"0028px"' in kt and "minWidth:0" in kt, "kind toggle label nowrap, switch fixed"
+        assert "repeat(auto-fit,minmax(min(168px,100%),1fr))" in tight, "kind toggles stack when narrow"
+        gb = tight[tight.index("id={`rules-${id}`}"):]
+        assert "overflow" not in gb[:gb.index("toggleGroup")], "rules card must not clip"
+        ci = count_index([{"daysAgo": 5, "type": "post", "likes": 1, "mediaKind": "photo"}, {"daysAgo": 5, "type": "post", "likes": 1}, {"daysAgo": 6, "type": "post", "likes": 0, "gif": True}], "owner")
+        assert ci["media"] is True and sorted(r[3] & 28 for r in ci["rows"]) == [0, 4, 16], "COUNT_INDEX carries media flags"
         bad = os.path.join(tmp, "no-status.tsx")
         open(bad, "w", encoding="utf-8").write("const X=1;\n")
         assert _cli(["page-status", "--tone", "info", "--lead", "x", "--apply", bad]) == 1 and open(bad).read() == "const X=1;\n"
