@@ -51,7 +51,7 @@ const PAGE_STATUS: PageStatus | null = null;
 // and the whole Page (step F) land. The setup banner and the landing step read them.
 const PICK_BUILT: boolean = true;
 const ALL_BUILT: boolean = true;
-// Build loading screen: first page ships BUILD_DONE as false; step F sets it true. Progress uses the start time and ETA, so a remount does not reset it.
+// Build status: the first page ships BUILD_DONE as false; step F sets it true. While false, a small strip at the top says the later steps are still building (never an overlay; steps 1 and 2 stay readable). Time left counts from the start time, so a remount does not reset it.
 const BUILD_DONE: boolean = true;
 const BUILD_STARTED_MS: number = 0;
 const BUILD_ETA_MIN: number = 10;
@@ -1529,11 +1529,10 @@ export default function App() {
 
   // Guided order (the user taps every move; no auto-advance): 1 -> 2 anytime; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
-  // Next: Archive lights up once the Page is built, so the owner can read step 2 and watch the archive load. Pick stays locked until the archive is in.
+  // Next: Archive is always available (one button, in the side panel or the bottom bar), so the owner can read step 2 and watch the archive load. Pick stays locked until the archive is in.
   const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
-  const pageReady = ALL_BUILT;
-  const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return pageReady ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
+    const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
+    if (step === "signin") return { label: "Next: Archive →", action: () => goStep("archive") };
     if (step === "archive") {
       if (!archiveReady || !PICK_BUILT) return null;
       return { label: "Next: Pick your rules →", action: () => goStep("pick") };
@@ -1952,7 +1951,6 @@ export default function App() {
 
   const buildElapsed = BUILD_STARTED_MS > 0 ? Math.max(0, buildNow - BUILD_STARTED_MS) : 0;
   const buildTotalMs = BUILD_ETA_MIN * 60 * 1000;
-  const buildPct = BUILD_DONE ? 100 : Math.min(95, buildTotalMs > 0 ? (buildElapsed / buildTotalMs) * 100 : 0);
   const buildRemainMs = buildTotalMs - buildElapsed;
   const buildLeftMin = Math.max(0, Math.ceil(buildRemainMs / 60000));
   const buildEtaPassed = !BUILD_DONE && BUILD_STARTED_MS > 0 && buildRemainMs <= 0;
@@ -2002,22 +2000,6 @@ export default function App() {
       summary="Free. No card. Nothing to cancel. Sign in, get your archive, pick what goes, approve once."
       palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}
     >
-      {!BUILD_DONE && (
-        <div
-          role="progressbar"
-          aria-label="Setting up your page"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(buildPct)}
-          style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 16, padding: 24, boxSizing: "border-box", background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family }}
-        >
-          <div style={{ fontSize: 22, fontWeight: 650, color: theme.text.primary }}>Setting up your page</div>
-          <div style={{ width: "min(420px, 86%)", height: 8, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
-            <div style={{ width: `${Math.max(0, Math.min(100, buildPct))}%`, height: "100%", background: theme.text.accent }} />
-          </div>
-          <div style={{ fontSize: 15, color: theme.text.secondary }}>{buildEtaPassed ? "Almost there" : `About ${buildLeftMin} min left`}</div>
-        </div>
-      )}
       {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
       <style>{`
         .xpc-wrap { max-width: 1440px; margin: 0 auto; padding: 4px 12px 96px; box-sizing: border-box; }
@@ -2050,13 +2032,22 @@ export default function App() {
       `}</style>
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
-        {BUILD_DONE && (
-          <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
-            <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{statusLine}</div>
-            <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
-            <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
-          </div>
-        )}
+        <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{statusLine}</div>
+          {loadActive && (
+            <div role="progressbar" aria-label="Loading your archive" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loadPct)} style={{ display: "flex", alignItems: "center", gap: 10, margin: "2px 0" }}>
+              <div style={{ flex: 1, height: 6, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
+                <div style={{ width: `${Math.max(0, Math.min(100, loadPct))}%`, height: "100%", background: theme.text.accent }} />
+              </div>
+              <span style={{ fontSize: 13, color: theme.text.secondary }}>{loadLeftLabel}</span>
+            </div>
+          )}
+          <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
+          {!BUILD_DONE && (
+            <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page. Steps 1 and 2 are ready to read now." : `Still building the later steps (about ${buildLeftMin} min left). Steps 1 and 2 are ready to read now.`}</div>
+          )}
+          <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
+        </div>
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
           {(["signin", "archive", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
@@ -2139,15 +2130,10 @@ export default function App() {
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own (X can take hours or days). After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
                 </div>
-                {pageReady && (
-                  <div className="xpc-next1" style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
-                    {allLoaded ? (
-                      <div role="status" style={{ fontSize: 14, fontWeight: 650, color: theme.text.success, lineHeight: 1.45 }}>Ready. Your Page and archive are loaded.</div>
-                    ) : (
-                      <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Your page is ready. Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads.</div>
-                    )}
-                    <Button label="Next: Archive →" variant="primary" onClick={() => goStep("archive")} />
-                  </div>
+                {allLoaded ? (
+                  <div role="status" style={{ fontSize: 14, fontWeight: 650, color: theme.text.success, lineHeight: 1.45 }}>Ready. Your Page and archive are loaded.</div>
+                ) : (
+                  <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads.</div>
                 )}
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2212,7 +2198,12 @@ export default function App() {
                           Your recent posts (about the last 3,200 X can show). Older posts are not in this list. Your official archive is still the way to clean your full history.
                         </Callout>
                       ) : (
-                        <div role="status" style={{ alignSelf: "flex-start", padding: "8px 14px", borderRadius: 10, background: theme.fill.successSubtle, color: theme.text.success, fontSize: 14, fontWeight: 650 }}>Archive loaded</div>
+                        <div role="status" style={{ alignSelf: "stretch", padding: "10px 14px", borderRadius: 10, background: theme.fill.successSubtle, color: theme.text.success, fontSize: 14, fontWeight: 650, display: "flex", flexDirection: "column", gap: 8 }}>
+                          <span>Archive loaded · 100%</span>
+                          <div role="progressbar" aria-label="Archive loaded" aria-valuemin={0} aria-valuemax={100} aria-valuenow={100} style={{ height: 8, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
+                            <div style={{ width: "100%", height: "100%", background: theme.text.success }} />
+                          </div>
+                        </div>
                       )}
                       {recentOnly && (
                         <div>

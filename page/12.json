@@ -64,10 +64,6 @@
 "new_string": "//^function statusUrl(id:string):string{const h=handleOf(SIGNED_IN_HANDLE);return h?`https://x.com/${h}/status/${id}`:`https://x.com/i/web/status/${id}`;}"
 },
 {
-"old_string": "//^@@78@@",
-"new_string": "//^const _s9:CSSProperties={fontSize:13,color:theme.text.secondary};"
-},
-{
 "old_string": "//^@@82@@",
 "new_string": "//^const[fastSetup,setFastSetup]=useState<FastSetup>(\"idle\");"
 },
@@ -141,10 +137,10 @@
 },
 {
 "old_string": "//^@@119@@",
-"new_string": "//^const progressBar=(label:string,pct:number)=>(<div key={label}><div style={{display:\"flex\",justifyContent:\"space-between\",fontSize:13,color:theme.text.secondary,marginBottom:4}}><span>{label}</span><span>{pct>=100?\"Done\":pct<0?\"Waiting\":`${Math.round(pct)}%`}</span></div><div style={{height:8,borderRadius:999,background:theme.fill.secondary,overflow:\"hidden\"}}><div style={{width:`${Math.max(0,Math.min(100,pct))}%`,height:\"100%\",background:pct>=100?theme.text.success:theme.text.accent}}/></div></div>);"
+"new_string": "//^const progressBar=(label:string,pct:number)=>(<div key={label}><div style={{display:\"flex\",justifyContent:\"space-between\",fontSize:13,color:theme.text.secondary,marginBottom:4}}><span>{label}</span><span>{pct>=100?\"Done\":pct<0?\"Waiting\":`${Math.round(pct)}%`}</span></div><div style={_s5}><div style={{width:`${Math.max(0,Math.min(100,pct))}%`,height:\"100%\",background:pct>=100?theme.text.success:theme.text.accent}}/></div></div>);"
 },
 {
 "old_string": "//^@@121@@",
-"new_string": "//^const paceSafetyNote=(<ul style={{margin:0,paddingLeft:18,fontSize:14,color:theme.text.secondary,lineHeight:1.45}}><li style={_s11}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li><li style={_s11}>But every limit or warning adds to X's record of your account. Repeated ones can turn into temporary locks, phone or ID checks, or a suspension.</li><li style={_s11}>A lock or verification check needs you to step in. We'll tell you right away, and the run resumes after you clear it. A suspension can't be undone by us.</li><li style={_s11}>That's why steady is usually faster overall than fast with stops.</li><li>Pace options: Steady 100/day (default), Faster 200/day, Fastest ~350/day (higher chance of limits and checks).</li></ul>);"
+"new_string": "//^const paceSafetyNote=(<ul style={{margin:0,paddingLeft:18,fontSize:14,color:theme.text.secondary,lineHeight:1.45}}><li style={_s13}>Soft stops (rate limits, cooldowns) restart on their own, with nothing deleted twice. If that happens twice in one day, the run continues the next day one pace slower.</li><li style={_s13}>But every limit or warning adds to X's record of your account. Repeated ones can turn into temporary locks, phone or ID checks, or a suspension.</li><li style={_s13}>A lock or verification check needs you to step in. We'll tell you right away, and the run resumes after you clear it. A suspension can't be undone by us.</li><li style={_s13}>That's why steady is usually faster overall than fast with stops.</li><li>Pace options: Steady 100/day (default), Faster 200/day, Fastest ~350/day (higher chance of limits and checks).</li></ul>);"
 }
 ]

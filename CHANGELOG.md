@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.10
+
+- The full-screen "Setting up your page" overlay is gone. The Page always shows the normal steps (1 Sign in, 2 Archive, and the rest) at once, including during the build and the archive load. While the later steps are still building, one small line in the top status box says so (about N min left, or "Finishing the last parts"); it disappears when the build ends and the status reads "your archive is loaded".
+- The archive load bar lives in step 2 and also shows slim in the top status box. It only moves forward, stays at most 95% until the archive is in, then step 2 reads "Archive loaded · 100%". An archive that is already loaded when the Page opens lands straight on "Archive loaded" with no loader.
+- Step 1 has one "Next: Archive →" button (side panel on wide screens, bottom bar on phones), not two. Every other step already had one next button. Next: Archive is available from the first paint.
+- Skills (shipped separately, pinned to this release): the chat no longer promises "about 10 minutes" or points at a setup overlay; it points to the Sign in to X window and the Page, and the Page card is the one link to the real Page.
+
 ## 1.2.9
 
 - The first page now opens with a full-screen loading overlay: "Setting up your page", a progress bar, and "About N min left" (or "Almost there" if the wait has passed). The bar is counted from a start time written into the Page, so a reload does not reset it, and it stays at most 95% until the last build step finishes.

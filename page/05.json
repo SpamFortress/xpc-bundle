@@ -21,11 +21,15 @@
 },
 {
 "old_string": "//~@@77@@",
-"new_string": "//~const _s5:CSSProperties={fontSize:12.5,color:theme.text.tertiary,lineHeight:1.45};const _s6:CSSProperties={fontSize:13,color:theme.text.secondary,marginBottom:8};const _s7:CSSProperties={display:\"flex\",gap:8,alignItems:\"flex-end\",flexWrap:\"wrap\"};"
+"new_string": "//~const _s6:CSSProperties={fontSize:12.5,color:theme.text.tertiary,lineHeight:1.45};const _s7:CSSProperties={fontSize:13,color:theme.text.secondary,marginBottom:8};"
+},
+{
+"old_string": "//~@@78@@",
+"new_string": "//~const _s9:CSSProperties={display:\"flex\",gap:8,alignItems:\"flex-end\",flexWrap:\"wrap\"};"
 },
 {
 "old_string": "//~@@79@@",
-"new_string": "//~const _s11:CSSProperties={marginBottom:6};"
+"new_string": "//~const _s13:CSSProperties={marginBottom:6};"
 },
 {
 "old_string": "//~@@80@@",
@@ -81,6 +85,6 @@
 },
 {
 "old_string": "//~@@107@@",
-"new_string": "//~const rulesActive=hasActiveRules(rules,activeQA,pins.length);const foundWordRows=useMemo(()=>{const lookFor=Array.from(new Set([...rules.deleteWords,...ignoredWords]));return lookFor.map((word)=>({word,count:pool.filter((p)=>wordHit(p.text,word)).length,checked:rules.deleteWords.includes(word),})).filter((row)=>row.count>0).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word));},[pool,rules.deleteWords,ignoredWords]);const replyHandles=useMemo(()=>{const s=new Set<string>();for(const p of pool)if(p.type===\"reply\"&&p.replyTo)s.add(p.replyTo);return Array.from(s).sort();},[pool]);const repostHandles=useMemo(()=>{const m=new Map<string,string>();for(const p of pool)if(p.type===\"repost\"&&p.repostOf&&!m.has(handleOf\n//~@@107@@"
+"new_string": "//~const rulesActive=hasActiveRules(rules,activeQA,pins.length);const foundWordRows=useMemo(()=>{const lookFor=Array.from(new Set([...rules.deleteWords,...ignoredWords]));return lookFor.map((word)=>({word,count:pool.filter((p)=>wordHit(p.text,word)).length,checked:rules.deleteWords.includes(word),})).filter((row)=>row.count>0).sort((a,b)=>b.count-a.count||a.word.localeCompare(b.word));},[pool,rules.deleteWords,ignoredWords]);const replyHandles=useMemo(()=>{const s=new Set<string>();for(const p of pool)if(p.type===\"reply\"&&p.replyTo)s.add(p.replyTo);return Array.from(s).sort();},[pool]);const repostHandles=useMemo(()=>{const m=new Map<string,string>();for(const p of \n//~@@107@@"
 }
 ]
