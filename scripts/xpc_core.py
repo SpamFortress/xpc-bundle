@@ -11,11 +11,8 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out /workspace/xpc/state
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
-  python3 xpc_core.py page-steps                     # list the Page build steps (first page, then background)
-  python3 xpc_core.py page-steps --show 1 --part K   # step 1 (first page) text, part K
-  python3 xpc_core.py page-steps --show 1 --part K --handle HANDLE --phase grabbing
-                                                 # same, with the handle and archive phase filled
-  python3 xpc_core.py page-steps --show N            # step N's EditCanvas edits (JSON), nothing else
+  python3 xpc_core.py page-boot [--handle HANDLE] [--phase grabbing|waiting|ready] --out FILE
+                                                 # stamp PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas
   python3 xpc_core.py page-state --handle HANDLE --run running
                                                  # exact boot-line edits, including START_RUN
   python3 xpc_core.py page-state --qa era --kept id1,id2 --lane free --pace steady --cooling on
@@ -26,18 +23,18 @@ CLI (all local, read-only on the archive):
                                                  # EditCanvas payloads, each <= 20000 bytes
   python3 xpc_core.py export posts.jsonl --out list.csv [--qa everything]
   python3 xpc_core.py export-check list.csv      # row count, exact ids, unwrap ="id"
-  python3 xpc_core.py page-verify <file> [--after N] # check a ReadCanvas result against the expected source
-  python3 xpc_core.py page-where <file>              # which step a ReadCanvas result is at (resume)
+  python3 xpc_core.py page-verify <file>            # check a ReadCanvas result against page.min.tsx
+  python3 xpc_core.py page-where <file>              # "full" when the canvas matches page.min.tsx
   python3 xpc_core.py page-status --tone info --lead "..." --text "..."
                                                  # exact PAGE_STATUS edit (SSNs masked); --apply <file> writes it
-  python3 xpc_core.py page-typecheck             # tsc --strict on every build step
+  python3 xpc_core.py page-typecheck             # tsc --strict on page.min.tsx and signed-in / ready boots
 """
 from __future__ import annotations
 import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.10"
+__version__ = "1.2.11"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -912,30 +909,37 @@ def apply_page_boot(src, handle=None, phase=None):
     return src
 
 
+def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None):
+    """Stamp a fresh PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas.
+    Never sets OPEN_STEP: the Page always opens on step 1."""
+    src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    pid = _page_id(bundle_dir, new=True)
+    if pid:
+        src = _set_const_initializer(src, "PAGE_ID", '"' + pid + '"')
+    src = apply_page_boot(src, handle, phase)
+    if out:
+        _atomic_write(out, src)
+    return {"out": out or "", "page_id": pid, "bytes": len(src.encode()), "source": None if out else src}
+
+
 def page_typecheck(bundle_dir=BUNDLE_DIR):
-    """tsc --strict (React types) on every build step, plus a step-1 page that already
-    starts at archive with a handle. Returns (exit_code, output). Skips if the tools
-    cannot be installed."""
+    """tsc --strict (React types) on page.min.tsx and signed-in / archive-ready boots.
+    Returns (exit_code, output). Skips if the tools cannot be installed."""
     import subprocess, tempfile
     tools, ready = ensure_node_tools()
     if not ready:
         return 0, f"page-typecheck skipped: typescript and @types/react are not available in {tools}\n"
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "typecheck_page.js")
-    tmp = tempfile.mkdtemp(prefix="xpc-steps-")
+    tmp = tempfile.mkdtemp(prefix="xpc-page-")
+    src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     paths = []
-    first = None
-    for n, text in page_step_sources(bundle_dir):
-        path = os.path.join(tmp, f"step-{n:02d}.tsx")
+    for name, text in (
+        ("page.min.tsx", src),
+        ("page-signed.tsx", apply_page_boot(src, "example", "grabbing")),
+        ("page-ready.tsx", apply_page_boot(src, "example", "ready")),
+    ):
+        path = os.path.join(tmp, name)
         open(path, "w", encoding="utf-8", newline="").write(text)
-        paths.append(path)
-        if n == 1:
-            first = text
-    if first is not None:
-        path = os.path.join(tmp, "step-01-archive.tsx")
-        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "example", "grabbing"))
-        paths.append(path)
-        path = os.path.join(tmp, "step-01-ready.tsx")
-        open(path, "w", encoding="utf-8", newline="").write(apply_page_boot(first, "example", "ready"))
         paths.append(path)
     env = os.environ.copy()
     env["XPC_NODE_TOOLS"] = tools
@@ -1309,15 +1313,8 @@ def _canvas_source(raw):
 
 
 def page_expected(after=None, bundle_dir=BUNDLE_DIR):
-    """Exact source the canvas should hold after step `after` (None = finished page)."""
-    src_path, d = _page_paths(bundle_dir)
-    if after is None:
-        return open(src_path, encoding="utf-8").read()
-    plan = page_steps(bundle_dir)
-    cur = open(os.path.join(d, "01-first.tsx"), encoding="utf-8").read()
-    for st in plan["steps"][1:after]:
-        cur = _apply_edits(cur, json.load(open(os.path.join(bundle_dir, st["file"]), encoding="utf-8")))
-    return cur
+    """Exact source the canvas should hold (the finished page.min.tsx). `after` is ignored: 1.2.11 writes the full Page once."""
+    return open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
 
 
 def page_verify(path, after=None, bundle_dir=BUNDLE_DIR):
@@ -1337,13 +1334,10 @@ def page_verify(path, after=None, bundle_dir=BUNDLE_DIR):
 
 
 def page_where(path, bundle_dir=BUNDLE_DIR):
-    """Which step the canvas at `path` is at (to resume), or None."""
+    """'full' when the canvas matches page.min.tsx, else None."""
     got = normalize_page_boot(_canvas_source(open(path, encoding="utf-8").read()))
-    plan = page_steps(bundle_dir)
-    for st in reversed(plan["steps"]):
-        if got is not None and page_expected(st["step"], bundle_dir).rstrip() == got:
-            return st["step"]
-    return None
+    want = normalize_page_boot(page_expected(None, bundle_dir)).rstrip()
+    return "full" if got == want else None
 
 # ---------------------------------------------------------------- verdicts shared with the Page
 PAGE_POOL_MAX = 20000  # one EditCanvas payload, old_string + new_string, in bytes
@@ -2046,11 +2040,10 @@ def _cli(argv=None):
     leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
     stest.add_argument("--no-typecheck", action="store_true", help="skip the Node type-check; first-turn fast path")
-    ps = sub.add_parser("page-steps", help="the Page build steps")
-    ps.add_argument("--show", type=int, help="print only this step's exact text")
-    ps.add_argument("--part", type=int, help="step 1 only: which part to print")
-    ps.add_argument("--handle", default="", help="step 1 only: SIGNED_IN_HANDLE already filled")
-    ps.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="step 1 only: START_PHASE already set")
+    pboot = sub.add_parser("page-boot", help="stamp PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas")
+    pboot.add_argument("--handle", default="", help="SIGNED_IN_HANDLE already filled")
+    pboot.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="START_PHASE already set")
+    pboot.add_argument("--out", required=True, help="write the stamped page to this file")
     pstate = sub.add_parser("page-state", help="exact boot-line and loaded-data edits")
     pstate.add_argument("--run", choices=["idle", "running", "done"])
     pstate.add_argument("--handle", default="")
@@ -2078,7 +2071,7 @@ def _cli(argv=None):
     pstate.add_argument("--build-started-ms", type=int, help="epoch ms when the first page was written (loading screen)")
     pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
     pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
-    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="step to open on after this edit (no storage, so a remount would otherwise land on step 1)")
+    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page always opens on step 1 and ignores this for landing")
     pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
     pstate.add_argument("--apply", action="store_true", help="write the edits into --canvas")
@@ -2111,11 +2104,10 @@ def _cli(argv=None):
     rr.add_argument("--posts", help="posts.jsonl, used for the past-era years")
     pv = sub.add_parser("page-verify", help="check a ReadCanvas result")
     pv.add_argument("file")
-    pv.add_argument("--after", type=int, help="check the state after this build step instead of the finished page")
-    pw = sub.add_parser("page-where", help="which build step a saved ReadCanvas result is at")
+    pv.add_argument("--after", type=int, help="ignored: 1.2.11 writes the full Page once")
+    pw = sub.add_parser("page-where", help="prints full when a saved ReadCanvas result matches page.min.tsx")
     pw.add_argument("file")
-    sub.add_parser("page-build", help="release-time: regenerate page/ from page.min.tsx and page/regions.json")
-    sub.add_parser("page-typecheck", help="tsc --strict on every build step, including the first and final page")
+    sub.add_parser("page-typecheck", help="tsc --strict on page.min.tsx and signed-in / ready boots")
     pst = sub.add_parser("page-status", help="exact PAGE_STATUS edit; SSN-shaped numbers are masked")
     pst.add_argument("--tone", choices=list(PAGE_STATUS_TONES))
     pst.add_argument("--lead", default="")
@@ -2123,21 +2115,13 @@ def _cli(argv=None):
     pst.add_argument("--clear", action="store_true", help="hide the banner (PAGE_STATUS = null)")
     pst.add_argument("--apply", metavar="FILE", help="write the edit into this canvas file")
     a = ap.parse_args(argv)
-    if a.cmd == "page-build":
-        plan = page_build_files()
-        print(f"page-build ok: first page {plan['first_page_bytes']} bytes, {len(plan['steps'])} steps, pick ready after step {plan['pick_ready_after']}, full page after step {plan['full_page_after']}"); return 0
+    if a.cmd == "page-boot":
+        info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out)
+        print(json.dumps({k: info[k] for k in ("out", "page_id", "bytes")}, ensure_ascii=False)); return 0
     if a.cmd == "page-typecheck":
         code, out = page_typecheck()
         sys.stdout.write(out)
         return code
-    if a.cmd == "page-steps":
-        plan = page_steps()
-        if a.show is None:
-            print(json.dumps([{k: v for k, v in st.items() if k != "sha256_after"} for st in plan["steps"]], indent=1)); return 0
-        nsteps = len(plan["steps"])
-        if a.show < 1 or a.show > nsteps:
-            print(f"the plan has {nsteps} steps"); return 1
-        sys.stdout.write(page_show(a.show, a.part, handle=a.handle or None, phase=a.phase)); return 0
     if a.cmd == "rules":
         posts = _read_posts(a.posts) if a.posts else []
         print(json.dumps(card_rules(a.qa, posts, datetime.now(TZ)), ensure_ascii=False))
@@ -2225,7 +2209,7 @@ def _cli(argv=None):
         print(f"page-verify ok {detail}" if ok else f"page-verify MISMATCH {detail}"); return 0 if ok else 1
     if a.cmd == "page-where":
         w = page_where(a.file)
-        print(f"page-where step {w}" if w else "page-where unknown (not at any build step)"); return 0 if w else 1
+        print(f"page-where {w}" if w else "page-where unknown (not the full page)"); return 0 if w else 1
     if a.cmd == "page-status":
         if not a.clear and not a.tone and not a.lead and not a.text and not a.apply:
             _src, (i, _eq, end) = _page_status_decl()
@@ -2275,11 +2259,10 @@ def _cli(argv=None):
         ):
             j, _eq, jend = _const_decl(base, name)
             assert base[j:jend + 1] == f'const {name}:string="{literal}";'
-        first = open(os.path.join(_page_paths()[1], "01-first.tsx"), encoding="utf-8").read()
-        booted = apply_page_boot(first, "example", "grabbing")
+        booted = apply_page_boot(base, "example", "grabbing")
         assert 'const SIGNED_IN_HANDLE:string="example";' in booted
         assert 'const START_PHASE:HomePhase="grabbing";' in booted
-        assert normalize_page_boot(booted) == first
+        assert normalize_page_boot(booted) == base
         edits = page_state_edits("example", "grabbing")
         assert edits[0]["old_string"] == 'const SIGNED_IN_HANDLE:string="";'
         assert edits[0]["new_string"] == 'const SIGNED_IN_HANDLE:string="example";'
@@ -2287,9 +2270,10 @@ def _cli(argv=None):
         assert edits[1]["new_string"] == 'const START_PHASE:HomePhase="grabbing";'
         man = json.load(open(os.path.join(BUNDLE_DIR, "manifest.json"), encoding="utf-8"))
         listed = {item["path"] for item in man["files"]}
-        for rel in man["page_build"]["steps"]:
-            assert rel in listed, rel
-            assert os.path.isfile(os.path.join(BUNDLE_DIR, rel)), rel
+        assert "page.min.tsx" in listed and "page.canvas.tsx" in listed
+        assert "page/01-first.tsx" not in listed and "tools/stage_plan.js" not in listed
+        assert not any(p.startswith("page/") and p[5:7].isdigit() for p in listed)
+        assert man["page_build"].get("steps") in (None, [])
         for item in man["files"]:
             data = open(os.path.join(BUNDLE_DIR, item["path"]), "rb").read()
             assert hashlib.sha256(data).hexdigest() == item["sha256"] and len(data) == item["bytes"], item["path"]
@@ -2440,31 +2424,24 @@ def _cli(argv=None):
         edir = os.path.join(tmp, "empty"); os.makedirs(edir, exist_ok=True)
         open(os.path.join(edir, "tweets.js"), "w").write("window.YTD.tweets.part0 = []")
         assert not parse_archive([edir], "1", today=fixed)[1]["ready_for_review"]
-        fp = open(os.path.join(BUNDLE_DIR, "page", "01-first.tsx"), encoding="utf-8").read()
-        assert fp.count("const PAGE_STATUS:") == 1, "PAGE_STATUS must ship on the first page"
-        assert apply_page_status(fp, "info", "Waiting for X sign-in") != fp
-        for stp in sorted(glob.glob(os.path.join(BUNDLE_DIR, "page", "[0-9][0-9].json"))):
-            assert "const PAGE_STATUS:" not in "".join(e.get("new_string", "") for e in json.load(open(stp, encoding="utf-8"))), stp
-        # Build flags and early counts: false on the first page, Pick flag true after step P, counts load after P without POOL.
-        assert "const PICK_BUILT:boolean=false" in fp and "const ALL_BUILT:boolean=false" in fp
-        assert "const BUILD_DONE:boolean=false" in fp and "const BUILD_STARTED_MS:number=0;" in fp and "const BUILD_ETA_MIN:number=10;" in fp
-        assert "const LOAD_STARTED_MS:number=0;" in fp and "const LOAD_ETA_SEC:number=0;" in fp
-        assert "const LAST_CHECKED_MS:number=0;" in fp
-        assert "Math.max(prev, raw)" in fp or "Math.max(prev,raw)" in fp.replace(" ", "")
-        assert "Waiting on you:" in fp and "Post content never leaves this computer." in fp
-        assert "Last checked:" in fp
-        assert "const OPEN_STEP:" in fp and '="";' in fp[fp.index("const OPEN_STEP:"):fp.index("const OPEN_STEP:") + 80]
-        assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in fp
-        pstep = max(st["step"] for st in page_steps(BUNDLE_DIR)["steps"] if st.get("phase") == "A")
-        at_p = page_expected(pstep)
-        assert "const PICK_BUILT:boolean=true;" in at_p and "const ALL_BUILT:boolean=false" in at_p
-        assert "const BUILD_DONE:boolean=false" in at_p
         at_f = page_expected(None)
-        assert "const BUILD_DONE:boolean=true;" in at_f and "const ALL_BUILT:boolean=true;" in at_f
-        early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_p, counts_only=True)
+        assert at_f.count("const PAGE_STATUS:") == 1, "PAGE_STATUS must ship on the Page"
+        assert apply_page_status(at_f, "info", "Waiting for X sign-in") != at_f
+        # The full Page ships in one write, with later screens already present (locked until their gates).
+        assert "const PICK_BUILT:boolean=true;" in at_f and "const ALL_BUILT:boolean=true;" in at_f
+        assert "const BUILD_DONE:boolean=true;" in at_f and "const BUILD_STARTED_MS:number=0;" in at_f and "const BUILD_ETA_MIN:number=10;" in at_f
+        assert "const LOAD_STARTED_MS:number=0;" in at_f and "const LOAD_ETA_SEC:number=0;" in at_f
+        assert "const LAST_CHECKED_MS:number=0;" in at_f
+        assert "Math.max(prev, raw)" in at_f or "Math.max(prev,raw)" in at_f.replace(" ", "")
+        assert "Waiting on you:" in at_f and "Post content never leaves this computer." in at_f
+        assert "Last checked:" in at_f
+        assert "Signing in, initializing" in at_f and "Pulling your archive, this may take a while" in at_f
+        assert "const OPEN_STEP:" in at_f and '="";' in at_f[at_f.index("const OPEN_STEP:"):at_f.index("const OPEN_STEP:") + 80]
+        assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in at_f
+        early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_f, counts_only=True)
         assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
-        assert normalize_page_boot(_apply_edits(at_p, early["edits"])) == normalize_page_boot(at_p)
-        assert _page_id(tmp) == "" and 'const PAGE_ID:string="000000000000"' in fp
+        assert normalize_page_boot(_apply_edits(at_f, early["edits"])) == normalize_page_boot(at_f)
+        assert _page_id(tmp) == "" and 'const PAGE_ID:string="000000000000"' in at_f
         assert _build_started_ms(tmp) == 0
         os.makedirs(os.path.join(tmp, "pid", "state"), exist_ok=True)
         p1 = _page_id(os.path.join(tmp, "pid"), new=True); p2 = _page_id(os.path.join(tmp, "pid"))
@@ -2485,16 +2462,20 @@ def _cli(argv=None):
         names = {e["name"] for e in load_edits}
         assert names == {"LOAD_STARTED_MS", "LOAD_ETA_SEC", "OPEN_STEP", "LAST_CHECKED_MS"}
         booted_load = apply_const_edits(base, load_edits)
+        # page-state can still write OPEN_STEP (compatibility); the Page ignores it for landing.
         assert 'const OPEN_STEP:Step|""="archive";' in booted_load or 'OPEN_STEP:Step|""="archive"' in booted_load
         assert "const LOAD_STARTED_MS:number=1700000001000;" in booted_load
         assert "const LOAD_ETA_SEC:number=600;" in booted_load
         assert "const LAST_CHECKED_MS:number=1700000001000;" in booted_load
         assert normalize_page_boot(booted_load) == base
-        # Gating: Pick stays locked until the archive is ready (do not weaken).
+        # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
+        assert 'useState<Step>("signin")' in tight, "Page always opens on tab 1"
+        assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight
+        assert 'step==="signin")returnSIGNED_IN_HANDLE!==""?{label:"Next:Archive→"' in tight, "Next: Archive only after sign-in"
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
         assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
-        # Regression guards (1.2.10): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap.
+        # Regression guards (1.2.10+): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap, always tab 1.
         assert "Settingupyourpage" not in tight and 'position:"fixed"' not in tight, "no setup overlay"
         assert tight.count("Next:Archive→") == 1, "exactly one Next: Archive"
         assert "lastGoodRef" in tight and "COUNT_INDEX.media" in tight and '[["Total","—","—"]]' not in tight, "counts keep the last numbers"
@@ -2527,8 +2508,7 @@ def _cli(argv=None):
         else:
             tcode, tout = 0, ""
         if not a.no_typecheck and "skipped" not in tout:
-            final = page_steps()["full_page_after"]
-            for label in ("ok step-01.tsx", "ok step-07.tsx", f"ok step-{final:02d}.tsx", "ok step-01-archive.tsx", "ok step-01-ready.tsx"):
+            for label in ("ok page.min.tsx", "ok page-signed.tsx", "ok page-ready.tsx"):
                 assert label in tout, tout
             import subprocess
             applied = apply_const_edits(base, pool["edits"])

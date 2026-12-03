@@ -1,6 +1,6 @@
 {
-  "version": "1.2.10",
-  "tag": "xpc-v1.2.10",
-  "manifest_sha256": "38748516759eb276cfda4d73af62d593e391d37df84980cc2500c418ec1a4723",
-  "notes": "The Page now always shows the normal steps at once: no setup overlay, a small status line while the later steps build, and one Next: Archive button on step 1. The archive load bar sits in step 2 (and slim at the top), moves forward only, and ends on Archive loaded. Counts keep showing after you change what kind of post, and the post-type switches no longer wrap."
+  "version": "1.2.11",
+  "tag": "xpc-v1.2.11",
+  "manifest_sha256": "3b24a011e05495be00a82ebc9a115f22b76e8f7f3056833db259b224ee6d19f8",
+  "notes": "The full Page is written once when you sign in. It always opens on Sign in, so you can read what X Post Cleaner does. Archive unlocks after you sign in and shows a progress bar and time left while you read what to expect. Pick unlocks when your archive is in. Nothing jumps you to another tab."
 }

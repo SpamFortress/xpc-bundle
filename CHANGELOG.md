@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.11
+
+- The full Page is written once, when the sign-in window opens. There is no first-page stub and no 16-step background build. The published bundle is smaller (the staged-build files are gone; `page.canvas.tsx` still ships).
+- The Page always opens on Sign in, including after a remount. It never jumps to Archive on its own. Only a tap moves tabs. After you sign in, Next: Archive lights up and tab 2 unlocks. A small "Archive · loading" hint can appear on the tab label; it does not switch tabs.
+- Tab 1 still has "What this does" and "Where your data goes." It now also shows "Signing in, initializing," then a green "Signed in" (and "Signed in as @handle").
+- Tab 2 still has "Get your archive," the request steps, and "What to expect." While the ZIP downloads it also shows "Pulling your archive, this may take a while," with a progress bar and time left that only move forward, stay at most 95% until the archive is in, then "Archive loaded · 100%."
+- Pick unlocks when the archive is in. Review and Run stay locked until their later gates. Counts, kind switches, and the single Next: Archive button from 1.2.10 are unchanged in spirit.
+- Skills (shipped separately): write `page.min.tsx` once with `page-boot`; one EditCanvas per real event (signed in, load start, archive ready). Do not set a landing step. The install pin stays on 1.2.10 until the 1.2.11 tag exists.
+
 ## 1.2.10
 
 - The full-screen "Setting up your page" overlay is gone. The Page always shows the normal steps (1 Sign in, 2 Archive, and the rest) at once, including during the build and the archive load. While the later steps are still building, one small line in the top status box says so (about N min left, or "Finishing the last parts"); it disappears when the build ends and the status reads "your archive is loaded".
