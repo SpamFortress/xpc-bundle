@@ -1,217 +1,82 @@
 {
  "name": "xpc-bundle",
- "version": "1.2.10",
- "tag": "xpc-v1.2.10",
- "base_url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/",
+ "version": "1.2.11",
+ "tag": "xpc-v1.2.11",
+ "base_url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/",
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "86d6f7b40f1293da2a6f13b89b07e8b9cff70dacb003b2d7fdedf6691ad5c3d2",
-  "first_page": "page/01-first.tsx",
-  "first_page_bytes": 30165,
-  "first_page_sha256": "582c75dca688497c11e0a2cb5cdc12b9b82810a7d23e0fe6776c0e5499fb5895",
-  "steps": [
-   "page/02.json",
-   "page/03.json",
-   "page/04.json",
-   "page/05.json",
-   "page/06.json",
-   "page/07.json",
-   "page/08.json",
-   "page/09.json",
-   "page/10.json",
-   "page/11.json",
-   "page/12.json",
-   "page/13.json",
-   "page/14.json",
-   "page/15.json",
-   "page/16.json"
-  ],
-  "plan": "page/plan.json",
-  "pick_ready_after": 11,
-  "full_page_after": 16
+  "result_sha256": "ec435283a7e0f245c2424cc3dc7b7c8acc6faff47f1bccc280e01d54fef549ce",
+  "steps": [],
+  "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 132069,
-   "sha256": "86d6f7b40f1293da2a6f13b89b07e8b9cff70dacb003b2d7fdedf6691ad5c3d2",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page.min.tsx"
+   "bytes": 132226,
+   "sha256": "ec435283a7e0f245c2424cc3dc7b7c8acc6faff47f1bccc280e01d54fef549ce",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 184497,
-   "sha256": "e5ebe2e517cf1694baf48fcc77bf9e16a48c7d8e59db545f7ac23698f1b9ce89",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page.canvas.tsx"
-  },
-  {
-   "path": "page/plan.json",
-   "bytes": 4317,
-   "sha256": "22965841ada19753ec8f797d9c79c9b6129c0f4eab1b544c360cf309a3ea427c",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/plan.json"
-  },
-  {
-   "path": "page/regions.json",
-   "bytes": 25174,
-   "sha256": "a6fe9c891a4be28242573a25e82d5ab95ab3a38b7feff89207990f5315f5c59a",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/regions.json"
+   "bytes": 184459,
+   "sha256": "e9ac416954cff6e2c774dd76599ef1e145a228b15a18acc6405c25e4ad542fc7",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 133751,
-   "sha256": "c8a943f2d7333214b45b24c9c6e4348323fa99f2ed058da84f1379493ec8b7fa",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/scripts/xpc_core.py"
+   "bytes": 132551,
+   "sha256": "a95aaa2d72dae52c7331b2f7374bd9fe5055e472d8ae579a8bd9afadf389cc99",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/scripts/xpc_core.py"
   },
   {
    "path": "tools/shrink_page.js",
    "bytes": 5932,
    "sha256": "1997ce5274121670fe7cb50e7d6e08519af5e2810224ff41aac4d01c2ed45a6f",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/tools/shrink_page.js"
-  },
-  {
-   "path": "tools/stage_plan.js",
-   "bytes": 12717,
-   "sha256": "c38c0701fef215474f0994aa8c9b691dadf7aa9173bafaa7e31b23b48a99cf22",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/tools/stage_plan.js"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/tools/shrink_page.js"
   },
   {
    "path": ".gitattributes",
    "bytes": 8,
    "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/.gitattributes"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/.gitattributes"
   },
   {
    "path": "README.md",
-   "bytes": 7538,
-   "sha256": "a6e1e5d82453f359c8261cd58a7e71c70b68b73cd7ac60bc70b79536af567010",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/README.md"
+   "bytes": 6394,
+   "sha256": "1480ad7f797fb312f9a6bc9a9851707cf3feb717ac1c5603a39bcba031cecd2b",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/README.md"
   },
   {
    "path": "data/quick-cleanups.json",
    "bytes": 2158,
    "sha256": "c51d5dcd1ebf865348c189f9b9dd7673bb400039109b0841b67f696e15b7e5c9",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/data/quick-cleanups.json"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/data/quick-cleanups.json"
   },
   {
    "path": "data/wordlists.json",
    "bytes": 1409,
    "sha256": "bcb23ce52c4ac097518343eff9f3139ecea54e57f0949f271eb3006016c635f1",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/data/wordlists.json"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/data/wordlists.json"
   },
   {
    "path": "tools/typecheck_page.js",
    "bytes": 4524,
    "sha256": "e831baa4b75a57172bc9f26b213c5349b57f4a8519c0b55c36c8485d1c9d1e0b",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/tools/typecheck_page.js"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/tools/typecheck_page.js"
   },
   {
    "path": "tools/make_manifest.py",
-   "bytes": 1892,
-   "sha256": "d159d0fb3648c6c8f5719ec24b8bdd1301e64749ab1d217d469e884cb84d618f",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/tools/make_manifest.py"
-  },
-  {
-   "path": "page/02.json",
-   "bytes": 8773,
-   "sha256": "f792b98ac7914785e4b7f860d15aafb2e2e00711580a28107a7c19889d074e38",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/02.json"
-  },
-  {
-   "path": "page/03.json",
-   "bytes": 8850,
-   "sha256": "56edb1fad0a1535cf5e599f8d80f0bbaf851a85d63c4330941b848f283b28230",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/03.json"
-  },
-  {
-   "path": "page/04.json",
-   "bytes": 9417,
-   "sha256": "cc793c1c2c017d578b88d297ac3a7f05c041650a93dc91bffc50a050197fb203",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/04.json"
-  },
-  {
-   "path": "page/05.json",
-   "bytes": 8949,
-   "sha256": "3808ba32819080400b4befdf2f54e9615b2ce71e3ecdf0c7e75bfd7c41c0edfb",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/05.json"
-  },
-  {
-   "path": "page/06.json",
-   "bytes": 9201,
-   "sha256": "be7e416698775445d8ea60a843d585804c5c1d261e8b5696f41eb2c074320bf6",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/06.json"
-  },
-  {
-   "path": "page/07.json",
-   "bytes": 9453,
-   "sha256": "20e1f41278920b5861bb99e9df8e461cf7d6ed885bf353aa8ebafe81430ed887",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/07.json"
-  },
-  {
-   "path": "page/08.json",
-   "bytes": 9449,
-   "sha256": "0595d10bd7f777039baed4cef775db8b08ddf13a6228dbd86fb0f9f4679a7e36",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/08.json"
-  },
-  {
-   "path": "page/09.json",
-   "bytes": 9465,
-   "sha256": "92f17c4be4051e20c7b6ed021687f394b6a9027a301da0bfc1331266a92742f8",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/09.json"
-  },
-  {
-   "path": "page/10.json",
-   "bytes": 7184,
-   "sha256": "0fb7081d9b8265eb225fcd87a54ca93f619acdd2e4da1bdff6edf34974f9b380",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/10.json"
-  },
-  {
-   "path": "page/11.json",
-   "bytes": 529,
-   "sha256": "d5a59067fb234d69f963972bff445f8d040f2bee5c781487f31a7a73e65a22a5",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/11.json"
-  },
-  {
-   "path": "page/12.json",
-   "bytes": 8743,
-   "sha256": "8497edfee69d819b5fdc40bc755c4d2d1aa32ffd2f36fe88a5417bcbef02c8d0",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/12.json"
-  },
-  {
-   "path": "page/13.json",
-   "bytes": 9453,
-   "sha256": "778d577c6a1516bae9186ddf72f407e061af4abe1046d118e9b3dfdff33b2a6d",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/13.json"
-  },
-  {
-   "path": "page/14.json",
-   "bytes": 9461,
-   "sha256": "24063d4d7c962f5b401be205585502f065e3e0099831cf83078acf427e19cdfc",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/14.json"
-  },
-  {
-   "path": "page/15.json",
-   "bytes": 7170,
-   "sha256": "bbd3fb5d5c399199bbe622b0bec4b71684e2dee1a8b09c8062345d2baf6d143d",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/15.json"
-  },
-  {
-   "path": "page/16.json",
-   "bytes": 539,
-   "sha256": "c6177eca830942e07246b0a88d4dd4091c51ffdf7e9b7c243b24f26e66a803d3",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/16.json"
-  },
-  {
-   "path": "page/01-first.tsx",
-   "bytes": 30165,
-   "sha256": "582c75dca688497c11e0a2cb5cdc12b9b82810a7d23e0fe6776c0e5499fb5895",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.10/page/01-first.tsx"
+   "bytes": 2064,
+   "sha256": "0bd493ee375fb770f9ccfd623f0eb123b793d95c04b464e741241642ec67734a",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.11/tools/make_manifest.py"
   }
  ],
  "payloads": {
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 132069,
+  "page_min_bytes": 132226,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",

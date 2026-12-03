@@ -52,11 +52,11 @@ const PAGE_STATUS: PageStatus | null = null;
 // and the whole Page (step F) land. The setup banner and the landing step read them.
 const PICK_BUILT: boolean = true;
 const ALL_BUILT: boolean = true;
-// Build status: the first page ships BUILD_DONE as false; step F sets it true. While false, a small strip at the top says the later steps are still building (never an overlay; steps 1 and 2 stay readable). Time left counts from the start time, so a remount does not reset it.
+// The full Page ships in one write, so BUILD_DONE is true. A small strip appears only if a later flag is still false (never an overlay).
 const BUILD_DONE: boolean = true;
 const BUILD_STARTED_MS: number = 0;
 const BUILD_ETA_MIN: number = 10;
-// Which step to open on after a bot edit (the canvas has no storage, so a remount would otherwise land on step 1). Empty means step 1, unless the in-window memo has a still-allowed step.
+// Kept for boot-line compatibility (page-state can still set it). The Page always opens on step 1 and ignores this for landing; only a tap moves tabs.
 const OPEN_STEP: Step | "" = "";
 // Archive unpacking: set once when loading starts. The Page counts progress and time left from these; no mid-load edits.
 const LOAD_STARTED_MS: number = 0;
@@ -1071,28 +1071,17 @@ export default function App() {
   const theme = useGrokTheme();
   const pool = POOL;
 
-  // The Page always opens on step 1 (Sign in) and never moves by itself; the owner taps Next: Archive.
-  // The canvas frame is sandboxed without allow-same-origin (no storage). The window memo keeps a tapped
-  // step only across an in-frame remount; a full reload lands on step 1.
-  const stepKey = `xpc-step-${PAGE_ID}`;
+  // The Page always opens on step 1 (Sign in), including after every remount. Only a tap moves tabs.
+  // OPEN_STEP and the window memo are not used for the landing step (the bot must never jump to Archive).
   const stepAllowed = (id: Step): boolean => {
-    if (id === "signin" || id === "archive") return true;
+    if (id === "signin") return true;
+    if (id === "archive") return SIGNED_IN_HANDLE !== "";
     if (id === "pick") return PICK_BUILT && START_PHASE === "ready";
     if (id === "review") return ALL_BUILT && START_PHASE === "ready";
     if (id === "run") return START_RUN !== "idle";
     return false;
   };
-  const [step, setStep] = useState<Step>(() => {
-    const wanted: Step | "" = OPEN_STEP === "signin" || OPEN_STEP === "archive" || OPEN_STEP === "pick" || OPEN_STEP === "review" || OPEN_STEP === "run"
-      ? OPEN_STEP
-      : PAGE_ID !== "000000000000" ? (memoGet(stepKey) as Step | "") : "";
-    if (wanted && stepAllowed(wanted)) return wanted;
-    if (wanted === "pick" || wanted === "review" || wanted === "run") return "archive";
-    return "signin";
-  });
-  useEffect(() => {
-    if (PAGE_ID !== "000000000000") memoSet(stepKey, step);
-  }, [step]);
+  const [step, setStep] = useState<Step>("signin");
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
   const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
@@ -1504,8 +1493,9 @@ export default function App() {
   };
 
   const goStep = (id: Step) => {
-    // Steps 1 and 2 are always open. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
-    if (id === "signin" || id === "archive") setStep(id);
+    // Tab 2 unlocks after sign-in. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
+    if (id === "signin") setStep(id);
+    else if (id === "archive" && SIGNED_IN_HANDLE !== "") setStep(id);
     else if (id === "pick" && PICK_BUILT && archiveReady) setStep(id);
     else if (id === "review" && ALL_BUILT && archiveReady) setStep(id);
     else if (id === "run" && runPhase !== "idle") setStep(id);
@@ -1555,12 +1545,12 @@ export default function App() {
     }
   };
 
-  // Guided order (the user taps every move; no auto-advance): 1 -> 2 anytime; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
+  // Guided order (the user taps every move; no auto-advance): 1 stays the opening tab; 2 after sign-in; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
-  // One Next: Archive button (side panel on wide screens, bottom bar on phones; both are drawn once the full Page lands). Until then the stepper's 2 Archive tab opens step 2. Pick stays locked until the archive is in.
+  // One Next: Archive button (side panel on wide screens, bottom bar on phones). It lights up after sign-in. Pick stays locked until the archive is in.
   const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return { label: "Next: Archive →", action: () => goStep("archive") };
+    if (step === "signin") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
       if (!archiveReady || !PICK_BUILT) return null;
       return { label: "Next: Pick your rules →", action: () => goStep("pick") };
@@ -2080,13 +2070,14 @@ export default function App() {
           {(["signin", "archive", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
             const active = step === id;
-            const locked = (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle");
-            const label = id === "run" && runPhase === "done" ? "Done" : meta.label;
+            const locked = (id === "archive" && SIGNED_IN_HANDLE === "") || (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle");
+            const signedOk = id === "signin" && SIGNED_IN_HANDLE !== "";
+            const label = id === "run" && runPhase === "done" ? "Done" : id === "archive" && loadActive && !archiveReady ? "Archive · loading" : meta.label;
             return (
               <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < 4 ? 1 : "0 0 auto", minWidth: 0 }}>
                 <button type="button" className="xpc-step" disabled={locked} onClick={() => goStep(id)} aria-current={active ? "step" : undefined}>
-                  <span className="xpc-num" style={{ background: active ? theme.fill.primary : theme.fill.secondary, color: active ? theme.text.onPrimary : theme.text.secondary }}>{meta.n}</span>
-                  <span className="xpc-step-label" style={{ color: active ? theme.text.primary : theme.text.secondary }}>{label}</span>
+                  <span className="xpc-num" style={{ background: signedOk ? theme.fill.successSubtle : active ? theme.fill.primary : theme.fill.secondary, color: signedOk ? theme.text.success : active ? theme.text.onPrimary : theme.text.secondary }}>{meta.n}</span>
+                  <span className="xpc-step-label" style={{ color: signedOk ? theme.text.success : active ? theme.text.primary : theme.text.secondary }}>{label}</span>
                 </button>
                 {i < 4 && <div style={{ flex: 1, height: 1, background: theme.border.default, minWidth: 12 }} />}
               </div>
@@ -2150,9 +2141,15 @@ export default function App() {
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
                 {SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead)) ? (
-                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
+                  <>
+                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>Signed in</div>
+                    <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
+                  </>
                 ) : (
-                  <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
+                  <>
+                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, lineHeight: 1.5 }}>Signing in, initializing</div>
+                    <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
+                  </>
                 )}
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
@@ -2196,7 +2193,7 @@ export default function App() {
                   )}
                   {(phase === "grabbing" || phase === "waiting" || loadActive) && (
                     <div id="arc-board" style={{ ...panel, padding: 18, display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>{loadActive ? "Loading your archive" : "Waiting for your archive"}</div>
+                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>{loadActive ? "Pulling your archive, this may take a while" : "Waiting for your archive"}</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>{loadActive ? "Status: loading your archive." : "Status: waiting for your archive from X."}</div>
                       {loadActive && (
                         <div role="progressbar" aria-label="Loading your archive" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loadPct)}>
