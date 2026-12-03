@@ -1986,17 +1986,7 @@ export default function App() {
   const privacyLine = "Post content never leaves this computer. Nothing is deleted without your Approve.";
   const statusLine = SIGNED_IN_HANDLE === ""
     ? "Status: not signed in yet."
-    : !archiveReady
-      ? loadActive
-        ? "Status: loading your archive."
-        : phase === "waiting" || phase === "grabbing"
-          ? "Status: waiting for your archive from X."
-          : "Status: signed in. The bot requests your archive on its own."
-      : runPhase === "running"
-        ? "Status: running."
-        : runPhase === "done"
-          ? "Status: done."
-          : "Status: your archive is loaded.";
+    : `Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`;
   const waitingLine = SIGNED_IN_HANDLE === ""
     ? "Waiting on you: sign in to X in the window in the chat."
     : !archiveReady
@@ -2051,7 +2041,7 @@ export default function App() {
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
         <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
-          <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{statusLine}</div>
+          <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
           {loadActive && (
             <div role="progressbar" aria-label="Loading your archive" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loadPct)} style={{ display: "flex", alignItems: "center", gap: 10, margin: "2px 0" }}>
               <div style={{ flex: 1, height: 6, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
@@ -2140,11 +2130,9 @@ export default function App() {
 
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-                {SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead)) ? (
-                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
-                ) : (
+                {!(SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead))) && (
                   <>
-                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, lineHeight: 1.5 }}>Signing in, initializing</div>
+                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X</div>
                     <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
                   </>
                 )}

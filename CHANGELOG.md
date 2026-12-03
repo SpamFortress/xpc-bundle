@@ -2,6 +2,31 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.13
+
+- The top status box and step 1 agree. While not signed in, step 1's heading is "Sign in to X" (no "initializing") and the status box says "Status: not signed in yet." After sign-in, the status box becomes the one green "Signed in as @HANDLE" line (not repeated in the step).
+- Skills (apply after this tag; pins stay until then). Raise the sign-in window first, say in chat that you are waiting for sign-in and to tap Done, and post the Page card only after sign-in is confirmed. Exact replacements:
+
+  - xpc-getting-started.md, First turn, item (2): change "in the SAME step, first raise the Sign in to X window, then install if needed and write the full Page once (XPC page build, `page-boot` then one `WriteCanvas`), so they can sign in and read tab 1 while they wait;" to "in the SAME step, first raise the Sign in to X window and say plainly in chat that you are waiting for them to sign in and to tap Done after; install if needed and write the full Page once in the background (XPC page build, `page-boot` then one `WriteCanvas`) if that helps, but do not post or announce the Page card yet;"
+
+  - xpc-getting-started.md, First turn, item (4): change "post the Page card the moment that write returns (there is no overlay and no status strip)." to "post the Page card only after sign-in is confirmed (stamp `page-boot --handle HANDLE` or one `EditCanvas` with the handle first), so the Page already shows Signed in as @HANDLE. There is no overlay and no status strip."
+
+  - xpc-getting-started.md, Very first messages: replace the two exact lines ("Setting up your X Post Cleaner page. Open the Page below to follow along." then "While you wait, let's grab your archive. Sign in to X to get it going.") with exactly "Setting up your X Post Cleaner page." then exactly "Sign in to X in the window below, then tap Done. I'm waiting for that sign-in before we go further." Then raise the Sign in to X window, before install or any executor. Do not mention the Page or "Open the Page below" until sign-in is confirmed.
+
+  - xpc-getting-started.md, "The chat message is the Page card" / "no chat text during setup" / "One Page card, ever.": chat until sign-in is the first-message line(s) and the Sign in to X window; post the one Page card only after sign-in is confirmed, not after the first `WriteCanvas`.
+
+  - xpc-getting-started.md, flow line: "First message → sign-in window first, full Page written once in the same step → Page card as soon as that write returns → after sign-in the archive is requested automatically" becomes "First message → sign-in window first (wait for Done) → full Page may be written in the background → Page card only after sign-in is confirmed → the archive is requested automatically"
+
+  - xpc-getting-started.md, Sign in step spec: change `The Page's Sign in step has ONE line ("Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password." → "Signed in as @handle"); no heading, no button.` to `The Page's Sign in step shows the heading "Sign in to X" and the window sentence while not signed in; once signed in, the top status box is the one green "Signed in as @HANDLE" (not repeated in the step); no button.`
+
+  - xpc-page-build.md, Write once: change "return the `canvas_id` at once, and post the Page card (the only Page card for this setup)." to "return the `canvas_id` at once; the bot posts the Page card only after sign-in is confirmed (the only Page card for this setup)."
+
+  - xpc-page-build.md, Stamp and write: change "the bot posts the Page card (no label) right away, once." to "the bot posts the Page card (no label) only after sign-in is confirmed, once."
+
+  - xpc-page-build.md, Steps: change `plus "Signing in, initializing" then one green "Signed in as @HANDLE."` to `plus the heading "Sign in to X" until sign-in; the top status box then becomes the one green "Signed in as @HANDLE."`
+
+  - xpc-page-build.md, Sign in / Archive: change `After sign-in, step 1 shows one green "Signed in as @HANDLE", no info badges.` to `After sign-in, the top status box shows the one green "Signed in as @HANDLE", no info badges.`
+
 ## 1.2.12
 
 - The setup bar no longer stays on "Loading your posts…" when counts are already in and `POOL` is still empty. `postsPending` clears as soon as `LOADED_TOTALS.scanned > 0`.
