@@ -20,7 +20,9 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py page-state --deleted 10 --verified 8 --left 2 --unchecked 1 --likes 40
   python3 xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything] [--handle HANDLE]
   python3 xpc_core.py page-pool posts.jsonl [--qa everything] [--handle HANDLE]
-                                                 # EditCanvas payloads, each <= 20000 bytes
+                                                 # EditCanvas payloads, each <= 20000 bytes; omit --counts-only so POOL is included
+  python3 xpc_core.py page-finish posts.jsonl --handle HANDLE [--canvas FILE] [--phase ready]
+                                                 # counts + POOL + optional page-state, one EditCanvas list; --counts-only only if POOL exceeds 20 KB
   python3 xpc_core.py export posts.jsonl --out list.csv [--qa everything]
   python3 xpc_core.py export-check list.csv      # row count, exact ids, unwrap ="id"
   python3 xpc_core.py page-verify <file>            # check a ReadCanvas result against page.min.tsx
@@ -34,7 +36,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.11"
+__version__ = "1.2.12"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2089,7 +2091,7 @@ def _cli(argv=None):
         if name == "page-pool":
             sp.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
             sp.add_argument("--apply", action="store_true", help="write the edits into --canvas")
-            sp.add_argument("--counts-only", action="store_true", help="load counts but no posts (right after step P)")
+            sp.add_argument("--counts-only", action="store_true", help="load counts but no POOL; only when the sample would exceed 20 KB")
         if name == "export":
             sp.add_argument("--out", required=True, help="a .csv or .json path")
     pk = sub.add_parser("picks", help="read a Done picking / Approve / Download code pasted from the Page")
@@ -2108,6 +2110,19 @@ def _cli(argv=None):
     pw = sub.add_parser("page-where", help="prints full when a saved ReadCanvas result matches page.min.tsx")
     pw.add_argument("file")
     sub.add_parser("page-typecheck", help="tsc --strict on page.min.tsx and signed-in / ready boots")
+    pfin = sub.add_parser("page-finish", help="counts + POOL and optional page-state as one EditCanvas list")
+    pfin.add_argument("posts")
+    pfin.add_argument("--handle", default="")
+    pfin.add_argument("--pins", default="")
+    pfin.add_argument("--rules")
+    pfin.add_argument("--qa", choices=list(QUICK_IDS))
+    pfin.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
+    pfin.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"])
+    pfin.add_argument("--load-started-ms", type=int)
+    pfin.add_argument("--last-checked-ms", type=int)
+    pfin.add_argument("--profile-label")
+    pfin.add_argument("--kept", default="")
+    pfin.add_argument("--size-label")
     pst = sub.add_parser("page-status", help="exact PAGE_STATUS edit; SSN-shaped numbers are masked")
     pst.add_argument("--tone", choices=list(PAGE_STATUS_TONES))
     pst.add_argument("--lead", default="")
@@ -2122,6 +2137,34 @@ def _cli(argv=None):
         code, out = page_typecheck()
         sys.stdout.write(out)
         return code
+    if a.cmd == "page-finish":
+        posts = _read_posts(a.posts)
+        today = datetime.now(TZ)
+        rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        pins = [x for x in (a.pins or "").split(",") if x]
+        canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
+        payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src, counts_only=False)
+        counts_only = False
+        if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
+            payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src, counts_only=True)
+            counts_only = True
+            if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
+                print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"], "counts_only": True}))
+                return 1
+        edits = list(payload["edits"])
+        kept = [x for x in (a.kept or "").split(",") if x] or None
+        if any([a.phase, a.profile_label is not None, a.load_started_ms is not None, a.last_checked_ms is not None, a.size_label is not None, kept, a.handle]):
+            try:
+                edits.extend(page_state_edits(
+                    a.handle or None, a.phase, qa=a.qa, kept=kept, rules=rules if a.rules or a.qa else None,
+                    posts=posts, src=canvas_src, profile_label=a.profile_label,
+                    load_started_ms=a.load_started_ms, last_checked_ms=a.last_checked_ms,
+                    size_label=a.size_label,
+                ))
+            except ValueError as exc:
+                print(json.dumps({"ok": False, "error": str(exc)})); return 1
+        print(json.dumps({"edits": edits, "counts_only": counts_only, "bytes": payload["bytes"]}, ensure_ascii=False))
+        return 0
     if a.cmd == "rules":
         posts = _read_posts(a.posts) if a.posts else []
         print(json.dumps(card_rules(a.qa, posts, datetime.now(TZ)), ensure_ascii=False))
@@ -2436,6 +2479,9 @@ def _cli(argv=None):
         assert "Waiting on you:" in at_f and "Post content never leaves this computer." in at_f
         assert "Last checked:" in at_f
         assert "Signing in, initializing" in at_f and "Pulling your archive, this may take a while" in at_f
+        assert "Signed in as @" in at_f
+        assert "Ready. Your Page and archive are loaded." not in at_f
+        assert ">Signed in</div>" not in at_f
         assert "const OPEN_STEP:" in at_f and '="";' in at_f[at_f.index("const OPEN_STEP:"):at_f.index("const OPEN_STEP:") + 80]
         assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in at_f
         early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_f, counts_only=True)
@@ -2471,6 +2517,8 @@ def _cli(argv=None):
         # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
         assert 'useState<Step>("signin")' in tight, "Page always opens on tab 1"
+        assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
+        assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
         assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight
         assert 'step==="signin")returnSIGNED_IN_HANDLE!==""?{label:"Next:Archive→"' in tight, "Next: Archive only after sign-in"
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
