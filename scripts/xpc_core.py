@@ -36,7 +36,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.12"
+__version__ = "1.2.13"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2478,7 +2478,8 @@ def _cli(argv=None):
         assert "Math.max(prev, raw)" in at_f or "Math.max(prev,raw)" in at_f.replace(" ", "")
         assert "Waiting on you:" in at_f and "Post content never leaves this computer." in at_f
         assert "Last checked:" in at_f
-        assert "Signing in, initializing" in at_f and "Pulling your archive, this may take a while" in at_f
+        assert "Sign in to X" in at_f and "Pulling your archive, this may take a while" in at_f
+        assert "Signing in, initializing" not in at_f
         assert "Signed in as @" in at_f
         assert "Ready. Your Page and archive are loaded." not in at_f
         assert ">Signed in</div>" not in at_f

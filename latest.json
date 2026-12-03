@@ -1,6 +1,6 @@
 {
-  "version": "1.2.12",
-  "tag": "xpc-v1.2.12",
-  "manifest_sha256": "8aa62d0858578961449860e03270d93cbe94de0146fa0b66c0296f3c872240c0",
-  "notes": "The setup bar no longer gets stuck on Loading your posts after your archive is in. Sign in shows one green line with your handle. The Page still always opens on Sign in."
+  "version": "1.2.13",
+  "tag": "xpc-v1.2.13",
+  "manifest_sha256": "db2b09f1ae0a87eb0e0567495a6b62a9ec7db6817d58a8a42e01c271c7eaceb9",
+  "notes": "Sign in first, then the Page card. The status box and Sign in step agree: Sign in to X until you are signed in, then one green Signed in as @handle line."
 }
