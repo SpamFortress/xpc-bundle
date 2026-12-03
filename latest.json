@@ -1,6 +1,6 @@
 {
-  "version": "1.2.11",
-  "tag": "xpc-v1.2.11",
-  "manifest_sha256": "3b24a011e05495be00a82ebc9a115f22b76e8f7f3056833db259b224ee6d19f8",
-  "notes": "The full Page is written once when you sign in. It always opens on Sign in, so you can read what X Post Cleaner does. Archive unlocks after you sign in and shows a progress bar and time left while you read what to expect. Pick unlocks when your archive is in. Nothing jumps you to another tab."
+  "version": "1.2.12",
+  "tag": "xpc-v1.2.12",
+  "manifest_sha256": "8aa62d0858578961449860e03270d93cbe94de0146fa0b66c0296f3c872240c0",
+  "notes": "The setup bar no longer gets stuck on Loading your posts after your archive is in. Sign in shows one green line with your handle. The Page still always opens on Sign in."
 }

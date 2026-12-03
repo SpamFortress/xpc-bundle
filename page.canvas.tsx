@@ -1298,7 +1298,7 @@ export default function App() {
   // Unpacking: the archive has arrived and the bot is reading it. Progress is counted in the Page from LOAD_STARTED_MS (no mid-load edits).
   const unpacking = phase !== "ready" && LOAD_STARTED_MS > 0;
   const counting = (phase === "ready" && !LOADED_TOTALS && pool.length === 0) || unpacking;
-  const postsPending = phase === "ready" && !!LOADED_TOTALS && LOADED_TOTALS.scanned > 0 && pool.length === 0;
+  const postsPending = phase === "ready" && !(LOADED_TOTALS && LOADED_TOTALS.scanned > 0);
   const countsApprox = COUNT_INDEX.g > 1 && shownTotals !== null && shownTotals !== LOADED_TOTALS;
   const fmt = (n: number) => (counting ? "…" : countsExact || countsStale ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
   const groupsFromIndex = !(countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS) && !!LOADED_TOTALS;
@@ -2141,10 +2141,7 @@ export default function App() {
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
                 {SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead)) ? (
-                  <>
-                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>Signed in</div>
-                    <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
-                  </>
+                  <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.success, lineHeight: 1.5 }}>{`Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</div>
                 ) : (
                   <>
                     <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, lineHeight: 1.5 }}>Signing in, initializing</div>
@@ -2155,9 +2152,7 @@ export default function App() {
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own (X can take hours or days). After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
                 </div>
-                {allLoaded ? (
-                  <div role="status" style={{ fontSize: 14, fontWeight: 650, color: theme.text.success, lineHeight: 1.45 }}>Ready. Your Page and archive are loaded.</div>
-                ) : (
+                {!allLoaded && (
                   <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads.</div>
                 )}
                 <div id="sig-data">

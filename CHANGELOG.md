@@ -2,6 +2,23 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.12
+
+- The setup bar no longer stays on "Loading your posts…" when counts are already in and `POOL` is still empty. `postsPending` clears as soon as `LOADED_TOTALS.scanned > 0`.
+- Sign in shows one green line: "Signed in as @HANDLE." The extra "Signed in" line and "Ready. Your Page and archive are loaded." are gone (the top status card already says when the archive is loaded).
+- `page-finish` prints counts, `POOL`, and optional page-state edits as one list for a single EditCanvas. `page-pool --counts-only` is only for the rare case the `POOL` sample would exceed 20 KB.
+- Skills (apply after this tag; pins stay until then). Finish the archive load in ONE `EditCanvas` that includes counts and `POOL` together (`page-pool` or `page-finish` without `--counts-only`, plus `page-state`; no `--open-step`). Exact replacements:
+
+  - xpc-page-build.md, "Counts after the archive is in." (keep the opening sentences through "do not switch tabs for them." then): When loading finishes, one finish `EditCanvas` (never `--open-step`) carries counts and `POOL` together: run `page-pool /workspace/xpc/state/posts.jsonl --handle H --pins KEPT_IDS --canvas …` without `--counts-only` (and without `--qa` or `--rules` until the owner picks), then `page-state` with `--phase ready`, `--load-started-ms 0`, `--last-checked-ms` (now), `--profile-label`, and the same `--qa`/rules and `--kept` if any, and send every edit from both commands in that one `EditCanvas`. Until the owner picks (a Done picking code or a tap), pass neither `--qa` nor `--rules`: a new Page shows nothing selected; never default to a quick cleanup card. Use `--counts-only` only if that `POOL` payload would exceed 20 KB; otherwise the sample (≤50 posts plus totals) goes in the same finish edit. Every count the bot states comes from `verdict` (same flags), never the sample. If `EditCanvas` rejects them, never hand-fix: `page-status --tone error --lead "Couldn't load your posts. Nothing was deleted."`. Review and Run stay locked until their later gates, and nothing is deleted without Approve.
+
+  - xpc-page-build.md, Steps: change `plus "Signing in, initializing" then a green "Signed in."` to `plus "Signing in, initializing" then one green "Signed in as @HANDLE."`
+
+  - xpc-page-build.md, Sign in / Archive: change `After sign-in, step 1 shows a green "Signed in" and "Signed in as @HANDLE", no info badges.` to `After sign-in, step 1 shows one green "Signed in as @HANDLE", no info badges.`
+
+  - xpc-getting-started.md, Load progress, last sentences: When `parse` says `ready_for_review`, one `EditCanvas` carries every pending change: `page-pool` without `--counts-only` (no `--qa`/`--rules` unless already picked) plus `page-state` `--phase ready`, `--load-started-ms 0`, `--last-checked-ms` (now), `--profile-label`. Use `--counts-only` only if the `POOL` payload would exceed 20 KB. Warnings show in the right box; never an ok banner.
+
+  - xpc-archive-import.md: change "one finish EditCanvas with counts and no --open-step" to "one finish EditCanvas with counts and POOL and no --open-step".
+
 ## 1.2.11
 
 - The full Page is written once, when the sign-in window opens. There is no first-page stub and no 16-step background build. The published bundle is smaller (the staged-build files are gone; `page.canvas.tsx` still ships).
