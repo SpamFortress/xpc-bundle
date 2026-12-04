@@ -257,7 +257,6 @@ const SWEAR_MILD = ["wtf", "damn", "hell", "goddamn"];
 const SWEAR_PRESET = [...SWEAR_STRONG, ...SWEAR_MILD];
 const SLUR_WORDS = ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"];
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
-const LIKES_QUICK_PRESETS = [0, 5, 10, 25, 50, 100];
 // Shortcuts stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
 function capPresets(list: number[]): number[] {
   const top = COUNT_INDEX.maxLikes;
@@ -379,8 +378,28 @@ function hasTypeFilter(r: Rules): boolean {
   return r.posts || r.replies || r.reposts || (ARCHIVE_CAPS.hasQuoteFields && r.quotes) || r.community;
 }
 
+function allContentOn(r: Rules): boolean {
+  return r.mediaPhotos && r.mediaVideos && r.mediaGifs && r.mediaText;
+}
+
 function hasMediaFilter(r: Rules): boolean {
-  return r.mediaPhotos || r.mediaVideos || r.mediaGifs || r.mediaText;
+  return !allContentOn(r);
+}
+
+function contentMatches(p: Post, r: Rules): boolean {
+  const kind = p.mediaKind || (p.gif ? "animated_gif" : "");
+  if (kind === "photo") return r.mediaPhotos;
+  if (kind === "video") return r.mediaVideos;
+  if (kind === "animated_gif") return r.mediaGifs;
+  return r.mediaText;
+}
+
+function contentOnLabels(r: Rules): string[] {
+  return [r.mediaPhotos ? "photos" : "", r.mediaVideos ? "videos" : "", r.mediaGifs ? "GIFs" : "", r.mediaText ? "text only" : ""].filter(Boolean);
+}
+
+function contentOffLabels(r: Rules): string[] {
+  return [!r.mediaPhotos ? "photos" : "", !r.mediaVideos ? "videos" : "", !r.mediaGifs ? "GIFs" : "", !r.mediaText ? "text only" : ""].filter(Boolean);
 }
 
 function allTypesOn(): Pick<Rules, "posts" | "replies" | "selfReplies" | "reposts" | "quotes" | "community"> {
@@ -396,7 +415,6 @@ function hasDeleteScope(r: Rules): boolean {
     r.postsLikesMax >= 0 ||
     r.repliesLikesMax >= 0 ||
     (ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) ||
-    hasMediaFilter(r) ||
     r.replyHandles.length > 0 ||
     r.deleteSlurs ||
     hasTypeFilter(r)
@@ -460,10 +478,10 @@ const BASE: Rules = {
   reposts: false,
   quotes: false,
   community: false,
-  mediaPhotos: false,
-  mediaVideos: false,
-  mediaGifs: false,
-  mediaText: false,
+  mediaPhotos: true,
+  mediaVideos: true,
+  mediaGifs: true,
+  mediaText: true,
   postsLikesMax: -1,
   repliesLikesMax: -1,
   repliesMax: -1,
@@ -486,7 +504,7 @@ const QUICK: Array<{ id: QAId; title: string; detail: string; rules: Partial<Rul
   { id: "era", title: "Delete a past era", detail: "Starts with your oldest two years. Change the range on this card.", rules: { timeMode: "years", yearFrom: 0, yearTo: 0, protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "replies", title: "Delete all my replies", detail: "Your replies on other people's posts. Your own threads stay.", rules: { timeMode: "all", posts: false, replies: true, selfReplies: false, reposts: false, quotes: false, community: false, protectDays: 0, protectDate: "" } },
   { id: "reposts", title: "Undo all reposts", detail: "Removes your reposts only.", rules: { timeMode: "all", posts: false, replies: false, reposts: true, quotes: false, community: false, protectDays: 0, protectDate: "" } },
-  { id: "best", title: "Delete posts and replies with few likes", detail: "Starts at 5 likes or fewer for posts and replies. Change either cap here. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
+  { id: "best", title: "Delete posts and replies with 5 likes or fewer", detail: "Sets the Likes rule to 5 for posts and replies. Change the caps under Adjust rules → Likes. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
 ];
 
 function mergeQA(id: QAId, keepWords: string[]): Rules {
@@ -539,22 +557,8 @@ function scopeParts(p: Post, r: Rules): string[] | null {
     if (r.community) t.push("community");
     parts.push(t.join(" + "));
   }
-  if (hasMediaFilter(r)) {
-    const kind = p.mediaKind || (p.gif ? "animated_gif" : "");
-    const isText = kind === "";
-    const ok =
-      (r.mediaText && isText) ||
-      (r.mediaPhotos && kind === "photo") ||
-      (r.mediaVideos && kind === "video") ||
-      (r.mediaGifs && kind === "animated_gif");
-    if (!ok) return null;
-    const labels: string[] = [];
-    if (r.mediaPhotos) labels.push("photos");
-    if (r.mediaVideos) labels.push("videos");
-    if (r.mediaGifs) labels.push("GIFs");
-    if (r.mediaText) labels.push("text only");
-    parts.push(labels.join(" + "));
-  }
+  if (!contentMatches(p, r)) return null;
+  if (hasMediaFilter(r)) parts.push(contentOnLabels(r).join(" + ") || "no content types");
   if (repostOf) {
     if (p.type !== "repost" || handleOf(p.repostOf || "") !== repostOf) return null;
     parts.push(`reposts of @${p.repostOf || repostOf}`);
@@ -683,7 +687,7 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText)) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && allContentOn(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
   );
 }
 
@@ -1786,7 +1790,7 @@ export default function App() {
   const allTypesCount = ARCHIVE_CAPS.hasQuoteFields ? 5 : 4;
   const groupSummary: Record<GroupId, string> = {
     when: `${timeSummary}${rules.protectDate ? ` · never touch on or after ${formatIsoDate(rules.protectDate)}` : rules.protectDays > 0 ? ` · never the last ${spanLabel(rules.protectDays)}` : ""}`,
-    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${[rules.mediaPhotos ? "photos" : "", rules.mediaVideos ? "videos" : "", rules.mediaGifs ? "GIFs" : "", rules.mediaText ? "text only" : ""].filter(Boolean).join(", ") ? ` · ${[rules.mediaPhotos ? "photos" : "", rules.mediaVideos ? "videos" : "", rules.mediaGifs ? "GIFs" : "", rules.mediaText ? "text only" : ""].filter(Boolean).join(", ")}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
+    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${hasMediaFilter(rules) ? ` · ${contentOnLabels(rules).join(", ") || "no content types"}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
     engage:
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${rules.postsLikesMax.toLocaleString("en-US")} likes`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${rules.repliesLikesMax.toLocaleString("en-US")} likes`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
@@ -1815,6 +1819,8 @@ export default function App() {
   };
   const deletingKinds = [rules.posts ? "posts" : "", rules.replies ? "replies" : "", rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && rules.quotes ? "quote posts" : "", rules.community ? "community posts" : ""].filter(Boolean);
   const keepingKinds = [!rules.posts ? "posts" : "", !rules.replies ? "replies" : "", !rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && !rules.quotes ? "quote posts" : "", !rules.community ? "community posts" : ""].filter(Boolean);
+  const deletingLine = allContentOn(rules) ? deletingKinds : [...deletingKinds, ...contentOnLabels(rules)];
+  const keepingLine = allContentOn(rules) ? keepingKinds : [...keepingKinds, ...contentOffLabels(rules)];
 
   const packed: Partial<Record<GroupId, ReturnType<typeof Text>>> = {};
   const groupBox = (id: GroupId, title: string, body: ReturnType<typeof Text>) => {
@@ -2321,25 +2327,6 @@ export default function App() {
                               <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>Starts with your oldest two years. Change either year here.</div>
                             </div>
                           )}
-                          {q.id === "best" && (
-                            <div onClick={(e: { stopPropagation: () => void }) => e.stopPropagation()}>
-                              <LikesCapPicker
-                                postsCap={on ? rules.postsLikesMax : -1}
-                                repliesCap={on ? rules.repliesLikesMax : -1}
-                                focus={likesFocus}
-                                restore={likesLast}
-                                onFocus={setLikesFocus}
-                                onChange={(t: LikesTarget, n: number) => {
-                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : -1);
-                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : -1);
-                                  if (n >= 0) setLikesLast((prev) => ({ ...prev, [t]: n }));
-                                  setActiveQA("best");
-                                  setRules({ ...mergeQA("best", rules.keepWords), postsLikesMax: postsCap, repliesLikesMax: repliesCap, posts: postsCap >= 0, replies: repliesCap >= 0 });
-                                }}
-                                presets={capPresets(LIKES_QUICK_PRESETS)}
-                              />
-                            </div>
-                          )}
 
                         </div>
                       );
@@ -2437,22 +2424,22 @@ export default function App() {
                       "What kind of post",
                       <>
                         <div style={{ fontSize: 13.5, color: theme.text.primary, lineHeight: 1.45 }}>Turned on means these can be deleted. Turn a type off to keep it.</div>
-                        <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingKinds.join(", ") || "nothing yet"} · Keeping: ${keepingKinds.join(", ") || "none"}`}</div>
+                        <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingLine.join(", ") || "nothing yet"} · Keeping: ${keepingLine.join(", ") || "none"}`}</div>
                         <div className="xpc-kinds-grid">
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Kind</div>
                             <KindToggle label="Posts" value={rules.posts} onChange={(v: boolean) => upd({ posts: v })} />
                             <KindToggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
                             <KindToggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
                             {ARCHIVE_CAPS.hasQuoteFields && <KindToggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
+                            <KindToggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Content</div>
                             <KindToggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
                             <KindToggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
                             <KindToggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
                             <KindToggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
-                          </div>
-                          <div className="xpc-kinds-row">
-                            <KindToggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                         </div>
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}

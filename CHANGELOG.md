@@ -5,6 +5,8 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 ## 1.2.14
 
 - Page copy: removed repeated sentences. Layout, logic, flow, and styling are unchanged.
+- What kind of post is two groups, Kind and Content. A post can be deleted only if its kind and its content type are both on. Photos, Videos, GIFs, and Text only start on, so Posts + Replies + Reposts still matches today's all-kinds-on default. Turning a toggle on never lowers Delete; turning one off never raises it. The header lists the content types that are actually included, and omits them when all four are on.
+- The Quick cleanup card "Delete posts and replies with 5 likes or fewer" is a one-tap preset that fills the Likes rule. Change the caps under Adjust rules → Likes; the card no longer has its own inputs.
 - Tab 1 (Sign in):
   - Removed the paragraph "Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads." (already covered by "What this does").
   - Dropped "(X can take hours or days)" from "What this does." The one timing line now lives on tab 2.

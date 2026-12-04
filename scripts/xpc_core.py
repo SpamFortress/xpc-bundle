@@ -1352,8 +1352,8 @@ def base_rules():
     return {
         "timeMode": "none", "olderDays": 365, "olderDate": "", "yearFrom": 0, "yearTo": 0,
         "protectDays": 0, "protectDate": "", "posts": False, "replies": False, "reposts": False,
-        "quotes": False, "community": False, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False,
-        "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
+        "quotes": False, "community": False, "mediaPhotos": True, "mediaVideos": True, "mediaGifs": True,
+        "mediaText": True, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
         "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "", "topic": "",
         "skipMentions": False, "keepThreads": False, "keepProfilePin": True, "keepMedia": False,
         "selfReplies": False, "deleteSlurs": False,
@@ -1466,6 +1466,21 @@ def _is_self_reply(p, handle):
     return me != "" and _handle(p.get("replyTo") or "") == me
 
 
+def _all_content_on(r):
+    return bool(r.get("mediaPhotos") and r.get("mediaVideos") and r.get("mediaGifs") and r.get("mediaText"))
+
+
+def _content_ok(p, r):
+    kind = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
+    if kind == "photo":
+        return bool(r.get("mediaPhotos"))
+    if kind == "video":
+        return bool(r.get("mediaVideos"))
+    if kind == "animated_gif":
+        return bool(r.get("mediaGifs"))
+    return bool(r.get("mediaText"))
+
+
 def _scope_parts(p, r, handle, today):
     if p["daysAgo"] < 0:
         return None
@@ -1475,7 +1490,6 @@ def _scope_parts(p, r, handle, today):
         r.get("timeMode") not in (None, "none") or r.get("deleteWords") or r.get("deleteSlurs") or topic
         or repost_of or (r.get("postsLikesMax") or -1) >= 0 or (r.get("repliesLikesMax") or -1) >= 0
         or r.get("replyHandles") or r.get("posts") or r.get("replies") or r.get("reposts") or r.get("quotes") or r.get("community")
-        or r.get("mediaPhotos") or r.get("mediaVideos") or r.get("mediaGifs") or r.get("mediaText")
     )
     if not has_scope:
         return None
@@ -1515,6 +1529,8 @@ def _scope_parts(p, r, handle, today):
     else:
         type_ok = bool(r.get("reposts"))
     if not type_ok:
+        return None
+    if not _content_ok(p, r):
         return None
     like_cap = -1
     if typ != "repost" and not p["community"]:
@@ -2485,6 +2501,9 @@ def _cli(argv=None):
         assert ">Signed in</div>" not in at_f
         assert "const OPEN_STEP:" in at_f and '="";' in at_f[at_f.index("const OPEN_STEP:"):at_f.index("const OPEN_STEP:") + 80]
         assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in at_f
+        assert "Delete posts and replies with 5 likes or fewer" in at_f
+        assert "LIKES_QUICK_PRESETS" not in at_f
+        assert "mediaPhotos:true,mediaVideos:true,mediaGifs:true,mediaText:true" in at_f.replace("\n", "").replace(" ", "")
         early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_f, counts_only=True)
         assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
         assert normalize_page_boot(_apply_edits(at_f, early["edits"])) == normalize_page_boot(at_f)
@@ -2551,6 +2570,48 @@ def _cli(argv=None):
         cres = compute_verdicts([{"id": "c1", "type": "repost", "community": True, "text": "RT @x: y", "daysAgo": 5}], rules={**base_rules(), "timeMode": "all", "reposts": True, "community": True}, today=fixed)
         crow = {r[0]: r for r in verdict_totals(cres, {"hasQuoteFields": False})["byType"]}
         assert crow["Reposts"][1:] == ["0", "0"] and crow["Community"][1:] == ["1", "0"], crow
+        # Kind AND content: turning a type on never lowers Delete; turning one off never raises it.
+        fx = []
+        def _add(i, typ, media="", community=False):
+            fx.append({"id": str(i), "type": typ, "daysAgo": 10, "likes": 0, "text": "x", "mediaKind": media, "gif": media == "animated_gif", "community": community})
+        i = 0
+        for typ in ("post", "reply", "repost"):
+            for media in ("photo", "video", "animated_gif", ""):
+                i += 1
+                _add(i, typ, media)
+        i += 1
+        _add(i, "post", "photo", community=True)
+        i += 1
+        _add(i, "quote", "")
+        def _del_count(rules):
+            res = compute_verdicts(fx, rules=rules, today=fixed)
+            return sum(1 for v in res["verdicts"].values() if v["kind"] == "delete")
+        kinds_on = {**base_rules(), "posts": True, "replies": True, "reposts": True}
+        assert base_rules()["mediaPhotos"] and base_rules()["mediaVideos"] and base_rules()["mediaGifs"] and base_rules()["mediaText"]
+        n0 = _del_count(kinds_on)
+        assert n0 == 12, n0  # 3 kinds × 4 content types; community and quotes stay off
+        assert _del_count({**kinds_on, "mediaPhotos": True}) == n0
+        assert _del_count({**kinds_on, "community": True}) >= n0
+        assert _del_count({**kinds_on, "quotes": True}) >= n0
+        n_no_photo = _del_count({**kinds_on, "mediaPhotos": False})
+        assert n_no_photo == 9 and n_no_photo < n0
+        assert _del_count({**kinds_on, "reposts": False}) <= n0
+        r = {**kinds_on, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False, "mediaText": False}
+        prev = _del_count(r)
+        assert prev == 0
+        for key in ("mediaPhotos", "mediaVideos", "mediaGifs", "mediaText"):
+            r = {**r, key: True}
+            now = _del_count(r)
+            assert now >= prev, (key, prev, now)
+            prev = now
+        assert prev == n0
+        r = {**kinds_on}
+        prev = n0
+        for key in ("posts", "replies", "reposts"):
+            r = {**r, key: False}
+            now = _del_count(r)
+            assert now <= prev, (key, prev, now)
+            prev = now
         if not a.no_typecheck:
             tcode, tout = page_typecheck()
             assert tcode == 0, tout
