@@ -2,6 +2,28 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.14
+
+- Page copy: removed repeated sentences. Layout, logic, flow, and styling are unchanged.
+- Tab 1 (Sign in):
+  - Removed the paragraph "Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads." (already covered by "What this does").
+  - Dropped "(X can take hours or days)" from "What this does." The one timing line now lives on tab 2.
+  - Cleared the Sign in tab hint ("You sign in once, yourself, in the bot's own browser. The bot never sees your password.") because the window sentence already says you sign in yourself and the bot never sees your password.
+  - Folded the unique media fact into "Where your data goes": posts that include photos or videos can still be in your cleanup list, "and those photos and videos are deleted with the post."
+- Tab 2 (Archive):
+  - Timing is said once, in "What to expect": "X usually takes a few hours to a couple of days to get your archive ready."
+  - The subtitle no longer says "X emails the file in about 1–3 days"; it is now "The bot requests the file and loads it for you."
+  - The Wait step no longer repeats the timing or "Picking rules unlocks after your archive loads."
+  - The waiting box no longer says "X can take hours or days" or "Next: picking rules unlocks after your archive loads."
+  - Kept the profile lifetime-total note once, in the tab 2 intro. Removed it from "What to expect" and from the unused Review fallback.
+  - Removed "Big archives can be huge because they include all your photos and videos..." from "What to expect" (media is covered on tab 1). If an archive size is known, "Yours is …" now sits on the progress-bar bullet.
+  - Removed "Photos and videos in a post are deleted with the post" from "What to expect" (merged into tab 1 "Where your data goes").
+- Review, sidebar, and the code panel:
+  - Review no longer repeats "Counts appear once your archive loads." (the sidebar already says it; the Totals subhint only appears once counts are in).
+  - Review no longer repeats the lifetime-total paragraph (kept on tab 2).
+  - The right sidebar no longer repeats archive-vs-profile notes on Review (those stay under Totals; Pick still shows them in the sidebar).
+  - The "Copy this into the chat" panel no longer ends with "Nothing is deleted without your Approve." (already in the always-visible privacy line).
+
 ## 1.2.13
 
 - The top status box and step 1 agree. While not signed in, step 1's heading is "Sign in to X" (no "initializing") and the status box says "Status: not signed in yet." After sign-in, the status box becomes the one green "Signed in as @HANDLE" line (not repeated in the step).

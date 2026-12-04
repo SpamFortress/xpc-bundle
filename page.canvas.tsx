@@ -797,8 +797,8 @@ function toB64(text: string): string {
 }
 
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = {
-  signin: { n: 1, label: "Sign in", heading: "Sign in to X", hint: "You sign in once, yourself, in the bot's own browser. The bot never sees your password." },
-  archive: { n: 2, label: "Archive", heading: "Get your archive", hint: "X emails the file in about 1–3 days, and the bot loads it for you." },
+  signin: { n: 1, label: "Sign in", heading: "Sign in to X", hint: "" },
+  archive: { n: 2, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
   pick: { n: 3, label: "Pick", heading: "Pick what goes", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
@@ -1548,7 +1548,6 @@ export default function App() {
   // Guided order (the user taps every move; no auto-advance): 1 stays the opening tab; 2 after sign-in; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
   // One Next: Archive button (side panel on wide screens, bottom bar on phones). It lights up after sign-in. Pick stays locked until the archive is in.
-  const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
     if (step === "signin") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
@@ -1669,7 +1668,7 @@ export default function App() {
   );
   const dataGoesItems = [
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
-          { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list." },
+          { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else." },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
@@ -1679,10 +1678,7 @@ export default function App() {
       <div style={subhead}>What to expect</div>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
         <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
-        <li style={{ marginBottom: 6 }}>{`Big archives can be huge because they include all your photos and videos. The bot only reads the post files, so it doesn't need to open the media.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
-        <li style={{ marginBottom: 6 }}>Photos and videos in a post are deleted with the post.</li>
-        <li style={{ marginBottom: 6 }}>The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower.</li>
-        <li style={{ marginBottom: 6 }}>When the bot starts loading your archive, a progress bar here shows how much time is left.</li>
+        <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
       </ul>
     </>
   );
@@ -1708,7 +1704,7 @@ export default function App() {
         @media (prefers-reduced-motion: reduce) { .xpc-down { animation: none; } }
       `}</style>
       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Copy this and paste it in the chat box below</div>
-      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks. Nothing is deleted without your Approve.`}</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks.`}</div>
       <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }} id="xpc-code">{code}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Button label={copyLabel("xpc-code", "Copy")} variant="primary" onClick={() => doCopy("xpc-code", code)} />
@@ -1936,7 +1932,7 @@ export default function App() {
   const profileCounterNote = !recentOnly && PROFILE_POST_COUNT_LABEL !== "" ? "Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load." : "";
   const archiveVsProfileNote = recentOnly
     ? "Your official archive is still the way to clean your full history."
-    : "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower.";
+    : "";
   const shortCounts = !archiveReady
     ? "Counts appear once your archive loads"
     : step === "run"
@@ -2138,11 +2134,8 @@ export default function App() {
                 )}
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own (X can take hours or days). After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
                 </div>
-                {!allLoaded && (
-                  <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads.</div>
-                )}
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
                   <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
@@ -2162,7 +2155,7 @@ export default function App() {
                         <Rows
                           rows={[
                             { title: "1. Request", detail: "The bot taps Download your data on X, in its own signed-in browser." },
-                            { title: "2. Wait", detail: "X emails a link. That can take hours or days. You can stay on this step and read what happens next. Picking rules unlocks after your archive loads." },
+                            { title: "2. Wait", detail: "X emails a link. You can stay on this step and read what happens next." },
                             { title: "3. Load", detail: "The bot downloads the file and loads it here. You never handle the ZIP." },
                           ]}
                         />
@@ -2186,9 +2179,8 @@ export default function App() {
                           <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 8 }}>{loadLeftLabel}</div>
                         </div>
                       )}
-                      {!loadActive && <div style={{ fontSize: 14, color: theme.text.secondary }}>X can take hours or days. The bot will pull it in automatically.</div>}
+                      {!loadActive && <div style={{ fontSize: 14, color: theme.text.secondary }}>The bot will pull it in automatically.</div>}
                       {lastCheckedText !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary }}>Last checked: {lastCheckedText}</div>}
-                      <div style={{ fontSize: 14, color: theme.text.secondary }}>Next: picking rules unlocks after your archive loads.</div>
                     </div>
                   )}
                   {phase === "manual" && (
@@ -2717,7 +2709,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : !countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -2771,9 +2763,9 @@ export default function App() {
                     <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Quotes are not available from this archive, so that row is left out of the type counts. Posts, replies, reposts, community, and the total still add up.</div>
                   )}
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 10, lineHeight: 1.5 }}>
-                    <div>{archiveReady ? archiveVsProfileLine : "Counts appear once your archive loads."}</div>
+                    {archiveReady && <div>{archiveVsProfileLine}</div>}
                     {archiveReady && profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{profileCounterNote}</div>}
-                    {(recentOnly || profileCounterNote === "") && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
+                    {recentOnly && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
                   </div>
                 </div>
 
@@ -3064,7 +3056,7 @@ export default function App() {
                       : [numBox(String(deletedSoFar), "Deleted", theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary), numBox(String(failedCount), "Failed", failedCount ? theme.text.warning : theme.text.primary)]
                     : [numBox(fmt(scanned), "Scanned", theme.text.primary), numBox(fmt(kept), "Keep", theme.text.success), numBox(fmt(matched), "Delete", matched ? theme.text.warning : theme.text.primary)]}
                 </div>
-                {step !== "run" && (
+                {step === "pick" && (
                   <>
                   <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: 12, lineHeight: 1.45 }}>{archiveVsProfileLine}</div>
                   {profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4, lineHeight: 1.45 }}>{profileCounterNote}</div>}
