@@ -257,7 +257,6 @@ const SWEAR_MILD = ["wtf", "damn", "hell", "goddamn"];
 const SWEAR_PRESET = [...SWEAR_STRONG, ...SWEAR_MILD];
 const SLUR_WORDS = ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"];
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
-const LIKES_QUICK_PRESETS = [0, 5, 10, 25, 50, 100];
 // Shortcuts stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
 function capPresets(list: number[]): number[] {
   const top = COUNT_INDEX.maxLikes;
@@ -379,8 +378,28 @@ function hasTypeFilter(r: Rules): boolean {
   return r.posts || r.replies || r.reposts || (ARCHIVE_CAPS.hasQuoteFields && r.quotes) || r.community;
 }
 
+function allContentOn(r: Rules): boolean {
+  return r.mediaPhotos && r.mediaVideos && r.mediaGifs && r.mediaText;
+}
+
 function hasMediaFilter(r: Rules): boolean {
-  return r.mediaPhotos || r.mediaVideos || r.mediaGifs || r.mediaText;
+  return !allContentOn(r);
+}
+
+function contentMatches(p: Post, r: Rules): boolean {
+  const kind = p.mediaKind || (p.gif ? "animated_gif" : "");
+  if (kind === "photo") return r.mediaPhotos;
+  if (kind === "video") return r.mediaVideos;
+  if (kind === "animated_gif") return r.mediaGifs;
+  return r.mediaText;
+}
+
+function contentOnLabels(r: Rules): string[] {
+  return [r.mediaPhotos ? "photos" : "", r.mediaVideos ? "videos" : "", r.mediaGifs ? "GIFs" : "", r.mediaText ? "text only" : ""].filter(Boolean);
+}
+
+function contentOffLabels(r: Rules): string[] {
+  return [!r.mediaPhotos ? "photos" : "", !r.mediaVideos ? "videos" : "", !r.mediaGifs ? "GIFs" : "", !r.mediaText ? "text only" : ""].filter(Boolean);
 }
 
 function allTypesOn(): Pick<Rules, "posts" | "replies" | "selfReplies" | "reposts" | "quotes" | "community"> {
@@ -396,7 +415,6 @@ function hasDeleteScope(r: Rules): boolean {
     r.postsLikesMax >= 0 ||
     r.repliesLikesMax >= 0 ||
     (ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) ||
-    hasMediaFilter(r) ||
     r.replyHandles.length > 0 ||
     r.deleteSlurs ||
     hasTypeFilter(r)
@@ -460,10 +478,10 @@ const BASE: Rules = {
   reposts: false,
   quotes: false,
   community: false,
-  mediaPhotos: false,
-  mediaVideos: false,
-  mediaGifs: false,
-  mediaText: false,
+  mediaPhotos: true,
+  mediaVideos: true,
+  mediaGifs: true,
+  mediaText: true,
   postsLikesMax: -1,
   repliesLikesMax: -1,
   repliesMax: -1,
@@ -486,7 +504,7 @@ const QUICK: Array<{ id: QAId; title: string; detail: string; rules: Partial<Rul
   { id: "era", title: "Delete a past era", detail: "Starts with your oldest two years. Change the range on this card.", rules: { timeMode: "years", yearFrom: 0, yearTo: 0, protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "replies", title: "Delete all my replies", detail: "Your replies on other people's posts. Your own threads stay.", rules: { timeMode: "all", posts: false, replies: true, selfReplies: false, reposts: false, quotes: false, community: false, protectDays: 0, protectDate: "" } },
   { id: "reposts", title: "Undo all reposts", detail: "Removes your reposts only.", rules: { timeMode: "all", posts: false, replies: false, reposts: true, quotes: false, community: false, protectDays: 0, protectDate: "" } },
-  { id: "best", title: "Delete posts and replies with few likes", detail: "Starts at 5 likes or fewer for posts and replies. Change either cap here. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
+  { id: "best", title: "Delete posts and replies with 5 likes or fewer", detail: "Sets the Likes rule to 5 for posts and replies. Change the caps under Adjust rules → Likes. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
 ];
 
 function mergeQA(id: QAId, keepWords: string[]): Rules {
@@ -539,22 +557,8 @@ function scopeParts(p: Post, r: Rules): string[] | null {
     if (r.community) t.push("community");
     parts.push(t.join(" + "));
   }
-  if (hasMediaFilter(r)) {
-    const kind = p.mediaKind || (p.gif ? "animated_gif" : "");
-    const isText = kind === "";
-    const ok =
-      (r.mediaText && isText) ||
-      (r.mediaPhotos && kind === "photo") ||
-      (r.mediaVideos && kind === "video") ||
-      (r.mediaGifs && kind === "animated_gif");
-    if (!ok) return null;
-    const labels: string[] = [];
-    if (r.mediaPhotos) labels.push("photos");
-    if (r.mediaVideos) labels.push("videos");
-    if (r.mediaGifs) labels.push("GIFs");
-    if (r.mediaText) labels.push("text only");
-    parts.push(labels.join(" + "));
-  }
+  if (!contentMatches(p, r)) return null;
+  if (hasMediaFilter(r)) parts.push(contentOnLabels(r).join(" + ") || "no content types");
   if (repostOf) {
     if (p.type !== "repost" || handleOf(p.repostOf || "") !== repostOf) return null;
     parts.push(`reposts of @${p.repostOf || repostOf}`);
@@ -683,7 +687,7 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText)) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && allContentOn(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
   );
 }
 
@@ -797,8 +801,8 @@ function toB64(text: string): string {
 }
 
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = {
-  signin: { n: 1, label: "Sign in", heading: "Sign in to X", hint: "You sign in once, yourself, in the bot's own browser. The bot never sees your password." },
-  archive: { n: 2, label: "Archive", heading: "Get your archive", hint: "X emails the file in about 1–3 days, and the bot loads it for you." },
+  signin: { n: 1, label: "Sign in", heading: "Sign in to X", hint: "" },
+  archive: { n: 2, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
   pick: { n: 3, label: "Pick", heading: "Pick what goes", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
@@ -1548,7 +1552,6 @@ export default function App() {
   // Guided order (the user taps every move; no auto-advance): 1 stays the opening tab; 2 after sign-in; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
   // One Next: Archive button (side panel on wide screens, bottom bar on phones). It lights up after sign-in. Pick stays locked until the archive is in.
-  const allLoaded = SIGNED_IN_HANDLE !== "" && ALL_BUILT && archiveReady && !setupItems.some((x) => !x.done);
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
     if (step === "signin") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
     if (step === "archive") {
@@ -1669,7 +1672,7 @@ export default function App() {
   );
   const dataGoesItems = [
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
-          { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list." },
+          { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else." },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
@@ -1679,10 +1682,7 @@ export default function App() {
       <div style={subhead}>What to expect</div>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
         <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
-        <li style={{ marginBottom: 6 }}>{`Big archives can be huge because they include all your photos and videos. The bot only reads the post files, so it doesn't need to open the media.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
-        <li style={{ marginBottom: 6 }}>Photos and videos in a post are deleted with the post.</li>
-        <li style={{ marginBottom: 6 }}>The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower.</li>
-        <li style={{ marginBottom: 6 }}>When the bot starts loading your archive, a progress bar here shows how much time is left.</li>
+        <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
       </ul>
     </>
   );
@@ -1708,7 +1708,7 @@ export default function App() {
         @media (prefers-reduced-motion: reduce) { .xpc-down { animation: none; } }
       `}</style>
       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Copy this and paste it in the chat box below</div>
-      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks. Nothing is deleted without your Approve.`}</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks.`}</div>
       <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }} id="xpc-code">{code}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Button label={copyLabel("xpc-code", "Copy")} variant="primary" onClick={() => doCopy("xpc-code", code)} />
@@ -1790,7 +1790,7 @@ export default function App() {
   const allTypesCount = ARCHIVE_CAPS.hasQuoteFields ? 5 : 4;
   const groupSummary: Record<GroupId, string> = {
     when: `${timeSummary}${rules.protectDate ? ` · never touch on or after ${formatIsoDate(rules.protectDate)}` : rules.protectDays > 0 ? ` · never the last ${spanLabel(rules.protectDays)}` : ""}`,
-    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${[rules.mediaPhotos ? "photos" : "", rules.mediaVideos ? "videos" : "", rules.mediaGifs ? "GIFs" : "", rules.mediaText ? "text only" : ""].filter(Boolean).join(", ") ? ` · ${[rules.mediaPhotos ? "photos" : "", rules.mediaVideos ? "videos" : "", rules.mediaGifs ? "GIFs" : "", rules.mediaText ? "text only" : ""].filter(Boolean).join(", ")}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
+    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${hasMediaFilter(rules) ? ` · ${contentOnLabels(rules).join(", ") || "no content types"}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
     engage:
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${rules.postsLikesMax.toLocaleString("en-US")} likes`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${rules.repliesLikesMax.toLocaleString("en-US")} likes`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
@@ -1819,6 +1819,8 @@ export default function App() {
   };
   const deletingKinds = [rules.posts ? "posts" : "", rules.replies ? "replies" : "", rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && rules.quotes ? "quote posts" : "", rules.community ? "community posts" : ""].filter(Boolean);
   const keepingKinds = [!rules.posts ? "posts" : "", !rules.replies ? "replies" : "", !rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && !rules.quotes ? "quote posts" : "", !rules.community ? "community posts" : ""].filter(Boolean);
+  const deletingLine = allContentOn(rules) ? deletingKinds : [...deletingKinds, ...contentOnLabels(rules)];
+  const keepingLine = allContentOn(rules) ? keepingKinds : [...keepingKinds, ...contentOffLabels(rules)];
 
   const packed: Partial<Record<GroupId, ReturnType<typeof Text>>> = {};
   const groupBox = (id: GroupId, title: string, body: ReturnType<typeof Text>) => {
@@ -1936,7 +1938,7 @@ export default function App() {
   const profileCounterNote = !recentOnly && PROFILE_POST_COUNT_LABEL !== "" ? "Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load." : "";
   const archiveVsProfileNote = recentOnly
     ? "Your official archive is still the way to clean your full history."
-    : "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower.";
+    : "";
   const shortCounts = !archiveReady
     ? "Counts appear once your archive loads"
     : step === "run"
@@ -2138,11 +2140,8 @@ export default function App() {
                 )}
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own (X can take hours or days). After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
                 </div>
-                {!allLoaded && (
-                  <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>Next is your archive. After you sign in, the bot requests it on its own. X can take hours or days. Picking rules unlocks after your archive loads.</div>
-                )}
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
                   <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
@@ -2162,7 +2161,7 @@ export default function App() {
                         <Rows
                           rows={[
                             { title: "1. Request", detail: "The bot taps Download your data on X, in its own signed-in browser." },
-                            { title: "2. Wait", detail: "X emails a link. That can take hours or days. You can stay on this step and read what happens next. Picking rules unlocks after your archive loads." },
+                            { title: "2. Wait", detail: "X emails a link. You can stay on this step and read what happens next." },
                             { title: "3. Load", detail: "The bot downloads the file and loads it here. You never handle the ZIP." },
                           ]}
                         />
@@ -2186,9 +2185,8 @@ export default function App() {
                           <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 8 }}>{loadLeftLabel}</div>
                         </div>
                       )}
-                      {!loadActive && <div style={{ fontSize: 14, color: theme.text.secondary }}>X can take hours or days. The bot will pull it in automatically.</div>}
+                      {!loadActive && <div style={{ fontSize: 14, color: theme.text.secondary }}>The bot will pull it in automatically.</div>}
                       {lastCheckedText !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary }}>Last checked: {lastCheckedText}</div>}
-                      <div style={{ fontSize: 14, color: theme.text.secondary }}>Next: picking rules unlocks after your archive loads.</div>
                     </div>
                   )}
                   {phase === "manual" && (
@@ -2329,25 +2327,6 @@ export default function App() {
                               <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>Starts with your oldest two years. Change either year here.</div>
                             </div>
                           )}
-                          {q.id === "best" && (
-                            <div onClick={(e: { stopPropagation: () => void }) => e.stopPropagation()}>
-                              <LikesCapPicker
-                                postsCap={on ? rules.postsLikesMax : -1}
-                                repliesCap={on ? rules.repliesLikesMax : -1}
-                                focus={likesFocus}
-                                restore={likesLast}
-                                onFocus={setLikesFocus}
-                                onChange={(t: LikesTarget, n: number) => {
-                                  const postsCap = t === "posts" ? n : (on ? rules.postsLikesMax : -1);
-                                  const repliesCap = t === "replies" ? n : (on ? rules.repliesLikesMax : -1);
-                                  if (n >= 0) setLikesLast((prev) => ({ ...prev, [t]: n }));
-                                  setActiveQA("best");
-                                  setRules({ ...mergeQA("best", rules.keepWords), postsLikesMax: postsCap, repliesLikesMax: repliesCap, posts: postsCap >= 0, replies: repliesCap >= 0 });
-                                }}
-                                presets={capPresets(LIKES_QUICK_PRESETS)}
-                              />
-                            </div>
-                          )}
 
                         </div>
                       );
@@ -2445,22 +2424,22 @@ export default function App() {
                       "What kind of post",
                       <>
                         <div style={{ fontSize: 13.5, color: theme.text.primary, lineHeight: 1.45 }}>Turned on means these can be deleted. Turn a type off to keep it.</div>
-                        <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingKinds.join(", ") || "nothing yet"} · Keeping: ${keepingKinds.join(", ") || "none"}`}</div>
+                        <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: -6, lineHeight: 1.45 }}>{`Deleting: ${deletingLine.join(", ") || "nothing yet"} · Keeping: ${keepingLine.join(", ") || "none"}`}</div>
                         <div className="xpc-kinds-grid">
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Kind</div>
                             <KindToggle label="Posts" value={rules.posts} onChange={(v: boolean) => upd({ posts: v })} />
                             <KindToggle label="Replies" value={rules.replies} onChange={(v: boolean) => upd({ replies: v })} />
                             <KindToggle label="Reposts" value={rules.reposts} onChange={(v: boolean) => upd({ reposts: v })} />
                             {ARCHIVE_CAPS.hasQuoteFields && <KindToggle label="Quote posts" value={rules.quotes} onChange={(v: boolean) => upd({ quotes: v })} />}
+                            <KindToggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Content</div>
                             <KindToggle label="Photos" value={rules.mediaPhotos} onChange={(v: boolean) => upd({ mediaPhotos: v })} />
                             <KindToggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
                             <KindToggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
                             <KindToggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
-                          </div>
-                          <div className="xpc-kinds-row">
-                            <KindToggle label="Community posts" value={rules.community} onChange={(v: boolean) => upd({ community: v })} />
                           </div>
                         </div>
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
@@ -2717,7 +2696,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  <div style={subhint}>{!archiveReady ? "Counts appear once your archive loads." : !countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -2771,9 +2750,9 @@ export default function App() {
                     <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Quotes are not available from this archive, so that row is left out of the type counts. Posts, replies, reposts, community, and the total still add up.</div>
                   )}
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 10, lineHeight: 1.5 }}>
-                    <div>{archiveReady ? archiveVsProfileLine : "Counts appear once your archive loads."}</div>
+                    {archiveReady && <div>{archiveVsProfileLine}</div>}
                     {archiveReady && profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{profileCounterNote}</div>}
-                    {(recentOnly || profileCounterNote === "") && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
+                    {recentOnly && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
                   </div>
                 </div>
 
@@ -3064,7 +3043,7 @@ export default function App() {
                       : [numBox(String(deletedSoFar), "Deleted", theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary), numBox(String(failedCount), "Failed", failedCount ? theme.text.warning : theme.text.primary)]
                     : [numBox(fmt(scanned), "Scanned", theme.text.primary), numBox(fmt(kept), "Keep", theme.text.success), numBox(fmt(matched), "Delete", matched ? theme.text.warning : theme.text.primary)]}
                 </div>
-                {step !== "run" && (
+                {step === "pick" && (
                   <>
                   <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: 12, lineHeight: 1.45 }}>{archiveVsProfileLine}</div>
                   {profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4, lineHeight: 1.45 }}>{profileCounterNote}</div>}

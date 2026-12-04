@@ -57,22 +57,14 @@
   },
   {
    "id": "few_likes",
-   "title": "Delete posts and replies with few likes",
-   "detail": "Set a like cap for posts, replies, or both. A dash means that type is left alone. Reposts are not affected.",
+   "title": "Delete posts and replies with 5 likes or fewer",
+   "detail": "Sets the Likes rule to 5 for posts and replies. Change the caps under Adjust rules \u2192 Likes. Reposts are not affected.",
    "rule": {
     "likes_at_most": {
-     "post": null,
-     "reply": null
+     "post": 5,
+     "reply": 5
     }
-   },
-   "like_cap_presets": [
-    0,
-    5,
-    10,
-    25,
-    50,
-    100
-   ]
+   }
   }
  ],
  "rolling_windows_days": [
