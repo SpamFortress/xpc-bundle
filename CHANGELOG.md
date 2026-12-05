@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.17
+
+Two code fixes from the 1.2.16 sandbox test. No Page change (`page.min.tsx` and `page.canvas.tsx` are unchanged), so no Page rebuild is needed.
+
+- Long posts: `match_notes` now strips the leading @names from a reply (X puts every thread name first) before comparing its text with the note text, and ignores leading names on the note too. A reply keeps its own leading names after the merge. On the test archive this merges 18 of 19 long posts instead of 7, so delete and keep word matching sees the full text. A selftest case covers a reply with leading names and a plain post at the same second.
+- Picks: a keep id in a picks code that is not in the archive is still kept (it can never match), and `picks --posts` now reports it as `unknown_kept` with a `warning` so the bot can tell the owner. Nothing else about the parser changed.
+
 ## 1.2.16
 
 Only the fixes from the review of the 1.2.15 fresh install (a second bot on the same computer wrote into the first bot's install, and started a second 30 GB archive download). The earlier 1.2.16 home and archive-find work stays. These two Adjust rules fixes are added on top.

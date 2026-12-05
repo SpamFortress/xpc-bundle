@@ -36,7 +36,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.16"
+__version__ = "1.2.17"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -428,12 +428,18 @@ def match_notes(posts, notes):
         if not dt:
             unmatched.append(nt.get("noteTweetId")); continue
         cands = []
+        ncmp = LEADING_NAMES_RE.sub("", ntext, count=1)
         for d in range(-2, 3):
             for p in by_sec.get(int(dt.timestamp()) + d, []):
                 core = re.sub(r"\s*https://t\.co/\w+\s*$", "", p["text"]).rstrip("….").strip()
-                if core and ntext.startswith(core[:80]):
+                if p.get("type") in ("reply", "self_reply"):
+                    core = LEADING_NAMES_RE.sub("", core, count=1)  # X puts every thread name first; the note text may not
+                if core and ncmp.startswith(core[:80]):
                     cands.append(p)
         if len(cands) == 1:
+            lead = LEADING_NAMES_RE.match(cands[0]["text"]) if cands[0].get("type") in ("reply", "self_reply") else None
+            if lead and not LEADING_NAMES_RE.match(ntext):
+                ntext = lead.group(0) + ntext  # keep the reply's own leading names
             cands[0]["text"] = ntext; cands[0]["note_tweet_id"] = str(nt.get("noteTweetId")); merged.append(cands[0]["id"])
         elif len(cands) > 1:
             ambiguous.append(str(nt.get("noteTweetId")))
@@ -2142,6 +2148,11 @@ def decode_picks(code, posts=None, handle="", today=None):
         out["matched"] = res["matched"]
         out["needs_typed_confirm"] = res["needs_typed_confirm"]
         out["approve_matches"] = out["kind"] == "approve" and out["approve_count"] == res["matched"]
+        have = {p["id"] for p in posts}
+        unknown = [k for k in out["kept"] if k not in have]
+        if unknown:
+            out["unknown_kept"] = unknown
+            out["warning"] = f"{len(unknown)} kept id(s) are not in the archive"
     return out
 
 
@@ -2827,6 +2838,16 @@ def _cli(argv=None):
         pcode = "XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "h": "owner", "q": "", "r": {"timeMode": "all", "posts": True}, "k": ["11"], "l": "free", "p": "steady", "c": False, "lk": False, "bm": True, "a": 2, "x": 0}).encode()).decode().rstrip("=")
         pk = decode_picks("here: " + pcode, mposts, handle="owner", today=fixed)
         assert pk["kind"] == "approve" and pk["rules"]["posts"] and pk["kept"] == ["11"] and pk["bookmarks"] and pk["matched"] == 1 and not pk["approve_matches"], pk
+        pk2 = decode_picks("XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "h": "owner", "k": ["11", "99999"]}).encode()).decode().rstrip("="), mposts, handle="owner", today=fixed)
+        assert pk2["unknown_kept"] == ["99999"] and "not in the archive" in pk2["warning"] and "unknown_kept" not in pk, (pk2, pk)
+        n0 = datetime(2023, 1, 2, 10, 0, 0, tzinfo=timezone.utc)
+        np_posts = [{"id": "n1", "type": "reply", "text": "@a @b first part of a long reply…", "created_at_dt": n0},
+                    {"id": "n2", "type": "post", "text": "plain start of a long post", "created_at_dt": n0}]
+        np_notes = [{"noteTweet": {"noteTweetId": "1", "createdAt": "Mon Jan 02 10:00:00 +0000 2023", "core": {"text": "first part of a long reply and then the rest"}}},
+                    {"noteTweet": {"noteTweetId": "2", "createdAt": "Mon Jan 02 10:00:00 +0000 2023", "core": {"text": "plain start of a long post and more"}}}]
+        nrep = match_notes(np_posts, np_notes)
+        assert nrep["merged"] == ["n1", "n2"] and not nrep["unmatched"] and not nrep["ambiguous"], nrep
+        assert np_posts[0]["text"] == "@a @b first part of a long reply and then the rest" and np_posts[1]["text"] == "plain start of a long post and more", np_posts
         cres = compute_verdicts([{"id": "c1", "type": "repost", "community": True, "text": "RT @x: y", "daysAgo": 5}], rules={**base_rules(), "timeMode": "all", "reposts": True, "community": True}, today=fixed)
         crow = {r[0]: r for r in verdict_totals(cres, {"hasQuoteFields": False})["byType"]}
         assert crow["Reposts"][1:] == ["0", "0"] and crow["Community"][1:] == ["1", "0"], crow
