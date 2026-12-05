@@ -6,7 +6,7 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 
 Two code fixes from the 1.2.16 sandbox test. No Page change (`page.min.tsx` and `page.canvas.tsx` are unchanged), so no Page rebuild is needed.
 
-- Long posts: `match_notes` now strips the leading @names from a reply (X puts every thread name first) before comparing its text with the note text, and ignores leading names on the note too. A reply keeps its own leading names after the merge. On the test archive this merges 18 of 19 long posts instead of 7, so delete and keep word matching sees the full text. A selftest case covers a reply with leading names and a plain post at the same second.
+- Long posts: `match_notes` now strips the leading @names from a reply (X puts every thread name first) before comparing its text with the note text, and ignores leading names on the note too. A reply keeps its own leading names after the merge. The compare also runs `html.unescape` on both sides, so a tweets.js post that stores `&gt;` still matches a note that starts with `>`. Stored and merged text is left as-is. On the test archive this merges all 19 long posts (was 7), so delete and keep word matching sees the full text. Selftest cases cover a reply with leading names, a plain post at the same second, and an HTML-escaped `>`.
 - Picks: a keep id in a picks code that is not in the archive is still kept (it can never match), and `picks --posts` now reports it as `unknown_kept` with a `warning` so the bot can tell the owner. Nothing else about the parser changed.
 
 ## 1.2.16

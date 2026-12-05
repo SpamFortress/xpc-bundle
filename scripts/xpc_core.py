@@ -32,7 +32,7 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py page-typecheck             # tsc --strict on page.min.tsx and signed-in / ready boots
 """
 from __future__ import annotations
-import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
+import csv, glob, hashlib, html, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -434,7 +434,9 @@ def match_notes(posts, notes):
                 core = re.sub(r"\s*https://t\.co/\w+\s*$", "", p["text"]).rstrip("….").strip()
                 if p.get("type") in ("reply", "self_reply"):
                     core = LEADING_NAMES_RE.sub("", core, count=1)  # X puts every thread name first; the note text may not
-                if core and ncmp.startswith(core[:80]):
+                # tweets.js may HTML-escape the post ("&gt;"); note text is raw. Compare unescaped; leave stored text as-is.
+                core, ncmp_u = html.unescape(core), html.unescape(ncmp)
+                if core and ncmp_u.startswith(core[:80]):
                     cands.append(p)
         if len(cands) == 1:
             lead = LEADING_NAMES_RE.match(cands[0]["text"]) if cands[0].get("type") in ("reply", "self_reply") else None
@@ -2848,6 +2850,12 @@ def _cli(argv=None):
         nrep = match_notes(np_posts, np_notes)
         assert nrep["merged"] == ["n1", "n2"] and not nrep["unmatched"] and not nrep["ambiguous"], nrep
         assert np_posts[0]["text"] == "@a @b first part of a long reply and then the rest" and np_posts[1]["text"] == "plain start of a long post and more", np_posts
+        n1 = datetime(2023, 1, 2, 10, 0, 1, tzinfo=timezone.utc)
+        esc_posts = [{"id": "2117353554361123127", "type": "reply", "text": "@swshakib2x &gt; Built-in phone filters…", "created_at_dt": n1}]
+        esc_notes = [{"noteTweet": {"noteTweetId": "2117353554268893184", "createdAt": "Mon Jan 02 10:00:01 +0000 2023", "core": {"text": "> Built-in phone filters and the rest"}}}]
+        erep = match_notes(esc_posts, esc_notes)
+        assert erep["merged"] == ["2117353554361123127"] and not erep["unmatched"] and not erep["ambiguous"], erep
+        assert esc_posts[0]["text"] == "@swshakib2x > Built-in phone filters and the rest", esc_posts
         cres = compute_verdicts([{"id": "c1", "type": "repost", "community": True, "text": "RT @x: y", "daysAgo": 5}], rules={**base_rules(), "timeMode": "all", "reposts": True, "community": True}, today=fixed)
         crow = {r[0]: r for r in verdict_totals(cres, {"hasQuoteFields": False})["byType"]}
         assert crow["Reposts"][1:] == ["0", "0"] and crow["Community"][1:] == ["1", "0"], crow

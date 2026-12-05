@@ -1,6 +1,6 @@
 {
   "version": "1.2.17",
   "tag": "xpc-v1.2.17",
-  "manifest_sha256": "bb68f647c061a4f3a19ac2a0ba8c545875cfd5254a71318253462276db031d4c",
-  "notes": "Long posts now match their full text more often, so word matching sees all of it. Picks warn about kept ids that are not in the archive."
+  "manifest_sha256": "83aca558380ba99e8e4b482d418460631b1ee19fb1195a928d235e930ca70399",
+  "notes": "Long posts now match their full text, including HTML-escaped posts, so word matching sees all of it. Picks warn about kept ids that are not in the archive."
 }
