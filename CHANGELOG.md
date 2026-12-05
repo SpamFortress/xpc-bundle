@@ -2,6 +2,160 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.16
+
+Only the fixes from the review of the 1.2.15 fresh install (a second bot on the same computer wrote into the first bot's install, and started a second 30 GB archive download). The earlier 1.2.16 home and archive-find work stays. These two Adjust rules fixes are added on top.
+
+- Own folder (XPC home): a bot never writes into another XPC bot's install. New `home --agent-id ID [--canvas-id CID ...]` prints which folder is this bot's: `/workspace/xpc` when no XPC install is there or it is already this bot's (`state/bundle.json` or `state/page.json` carries `owner` = the first 8 hex characters of its agent id, or `page.json` names one of its Pages), else `/workspace/xpc-<first 8 of the agent id>`; it stops (exit 1) when neither can be proven this bot's. It writes nothing. `parse` and `prices-date` now default to the `state/` of the `scripts/` they run from (`$XPC_HOME` overrides) instead of a fixed `/workspace/xpc/state`. The skills carry the same check inline (it runs before any file is installed) and every skill path becomes `<home>`.
+- Existing archive: new `archive-find (--own-id ID | --handle H)` lists archives already on the computer (`twitter-*.zip` in `~/Downloads`, and `archive/` in every `/workspace/xpc*` home) and names the one to use: same account, whole (not partial, ZIP at least 99% of the size X listed), generated within 30 days. Read-only; it opens only `manifest.js`. `.crdownload` and `.part` files are ignored.
+- Likes gap (not a count bug): the Replies likes rule still counts only replies to other people, same as the "Delete all my replies" card, so replies to your own posts stay out. Community posts stay out too (they have their own Kind). The Likes helper now says the Posts option only counts your own original posts (reposts and community posts stay out), and the Replies option only counts replies to other people, so your own threads stay. The leftover count lines are unchanged. The number buttons under the cap are no longer called shortcuts: the helper names them "number buttons," and the last one by its live value (for example 16,533) or "the last button" if there is no max.
+- Content defaults: Photos, Videos, GIFs and Text only now start off. Nothing on (or all four on, including a saved choice) means no content filter, so every content type matches. Turning one or more on deletes only those. Helper text under the switches says this.
+- Skills: a Step 0 before any archive request or download uses it, so a bot that finds a matching archive parses it read-only and skips the download; X showing 'ready' with no local match downloads once, and never a second time. Fast path step 4 cancels only a download the run started. The sign-in window opens X's Download-your-data page so X's password re-check happens in the same handoff. The silent bot never narrates a correction or cancel.
+- Skills (apply after this tag; pins stay until then). Apply the exact replacements first, in order, then the path sweep.
+
+  - xpc-bundle-install.md: insert the text between the lines `----8<----` and `---->8----` (below) directly before the line `## Bundle (install on the first turn, before the Page)`.
+
+````text
+----8<----
+## Home (this bot's own folder, found before any write)
+A bot never writes into another XPC bot's install. In every xpc-* skill `<home>` means this bot's own folder. Find it before the first install, and on any later turn that does not already know it, with ONE read-only Shell call (`python3 - <<'EOF'`):
+
+```python
+import json, os, re
+def pick_home(agent_id, canvas_ids=(), root='/workspace'):
+    me = re.sub('[^0-9a-fA-F]', '', str(agent_id or '')).lower()[:8]
+    if len(me) < 8:
+        return {'ok': False, 'error': "need this bot's agent id (at least 8 hex characters)"}
+    mine = [str(c) for c in canvas_ids or () if c]
+
+    def read(path):
+        try:
+            v = json.load(open(path, encoding='utf-8'))
+            return v if isinstance(v, dict) else {}
+        except Exception:
+            return {}
+
+    def status(d):
+        """empty | mine | foreign"""
+        st = os.path.join(d, 'state')
+        used = [os.path.join(d, 'manifest.json')] + [os.path.join(st, n) for n in ('bundle.json', 'page.json', 'posts.jsonl', 'account.json')]
+        if not any((os.path.exists(f) for f in used)):
+            return 'empty'
+        b, pg = (read(os.path.join(st, 'bundle.json')), read(os.path.join(st, 'page.json')))
+        if me in (str(b.get('owner') or ''), str(pg.get('owner') or '')) or str(pg.get('canvas_id') or '') in mine:
+            return 'mine'
+        return 'foreign'
+    default = os.path.join(root, 'xpc')
+    own = os.path.join(root, 'xpc-' + me)
+    sd, so = (status(default), status(own))
+    if sd in ('empty', 'mine'):
+        return {'ok': True, 'home': default, 'reason': 'default folder is ' + ('empty' if sd == 'empty' else "this bot's own")}
+    if so in ('empty', 'mine'):
+        return {'ok': True, 'home': own, 'reason': 'another XPC install is in ' + default + "; using this bot's own folder"}
+    return {'ok': False, 'error': 'both ' + default + ' and ' + own + ' hold installs this bot cannot prove are its own'}
+print(json.dumps(pick_home("AGENT_ID", ["CANVAS_ID"])))
+```
+
+Pass your own agent id (your Agent profile has it) and the `canvas_id` of every Page this bot made (from your notes; none on a new bot). It prints `{ok, home, reason}`: `/workspace/xpc` when no XPC install is there or it is already yours (its `state/bundle.json` or `state/page.json` has `owner` = the first 8 hex characters of your agent id, or `page.json` names one of your Pages), else `/workspace/xpc-<first 8 of your agent id>`. Write one line in your notes, `XPC home: <path>`, and put that path in every executor and browser brief; no helper picks a folder on its own. If `ok` is false, stop before any write and tell the owner in one line: "X Post Cleaner found another cleanup bot's files and stopped before changing them. The bot's creator needs to check." (a Page `page-status --tone warn` if the Page exists). Never write to, move, or delete anything in a folder that is not yours; another bot's `archive/` may be read, never changed. Your folder carries your mark: `state/bundle.json` and `state/page.json` hold `owner`. Core commands default to the `state/` of the `scripts/` they run from, so run them as `<home>/scripts/xpc_core.py`.
+---->8----
+````
+
+  - xpc-bundle-install.md: change
+
+    `- **Install (ONE Shell call, an inline `python3 - <<'EOF'` script):**`
+
+    to
+
+    `- **Install (ONE Shell call, an inline `python3 - <<'EOF'` script, only into `<home>` from Home above):**`
+
+  - xpc-bundle-install.md: change
+
+    `checking `bytes` and `sha256`; print `install ok`.`
+
+    to
+
+    `checking `bytes` and `sha256`; write `state/bundle.json` (`tag`, `manifest_sha256`, `installed_at`, `owner`); print `install ok`.`
+
+  - xpc-bundle-install.md: change
+
+    `and write `/workspace/xpc/state/bundle.json` (`tag`, `manifest_sha256`, `installed_at`).`
+
+    to
+
+    `and write `/workspace/xpc/state/bundle.json` (`tag`, `manifest_sha256`, `installed_at`, `owner`).`
+
+  - xpc-page-build.md: change
+
+    `(`canvas_id`, `built_step: full`, `verified: false`)`
+
+    to
+
+    `(`canvas_id`, `built_step: full`, `verified: false`, `owner`: the first 8 hex characters of this bot's agent id)`
+
+  - xpc-archive-import.md: insert the text between the lines `----8<----` and `---->8----` (below) directly before the line `## Primary path — bot grab`.
+
+````text
+----8<----
+## Step 0: an archive already on this computer (before requesting or downloading)
+Once sign-in is confirmed, before any archive request or download, run `python3 <home>/scripts/xpc_core.py archive-find --handle HANDLE` (add `--own-id ID` when the numeric id is known). It is read-only. It looks at `twitter-*.zip` in `~/Downloads` and `archive/` in every XPC home, including another bot's, opening only `manifest.js`. The executor that installs the bundle runs it first and puts `use` (or "none") at the top of its report; the browser step starts only after that report.
+- `use` is set (same account, a whole archive, generated within 30 days): parse it read-only with `parse <its path> --own-id ID --out <home>/state`. Never copy, move, rename or delete it, and never copy a ZIP into your `archive/`; write `state/archive_source.json` (`path`, `generated`). No request, no download, no tab or click in X. No mid-load Page edit; one finish `EditCanvas` as in Load progress. Posts after its date use the recent-only pass below.
+- `use` is none (nothing matches, or only another account, partial, unfinished or stale files): go on with the Primary path. If X already shows **Download archive** (ready), download it once; never request a new archive then.
+- Never start a second download of the same file. Before clicking **Download archive**, look in the browser's downloads list and `~/Downloads` for that file name (also with " (1)") or a `.crdownload`; if one is finished or running, use or wait for it and do not click again.
+---->8----
+````
+
+  - xpc-archive-import.md: change
+
+    `1. Right after the sign-in hand-back, with no button or card (XPC getting started): signed-in X → Settings → Download an archive of your data → request.`
+
+    to
+
+    `1. Right after the sign-in hand-back, with no button or card (XPC getting started), and only when Step 0 found no archive: X's Download-your-data page is already open from the sign-in window → request. (Ready on X with no local match is Step 0's download-once case.)`
+
+  - xpc-archive-import.md: change
+
+    `and one tap card when the owner must send a missing part.`
+
+    to
+
+    `and one tap card when the owner must send a missing part. Never narrate a correction, cancel, restore, retry or duplicate in chat (for example "I canceled the second download"); fix it quietly.`
+
+  - xpc-archive-import.md: change
+
+    `4. Then cancel the download and delete the partial. Media is never needed: deleting a post removes its media from X.`
+
+    to
+
+    `4. Then cancel the download THIS run started and delete only its partial. Cancel or delete nothing else: not a finished ZIP, not another bot's archive, not a download you did not start. With a Step 0 match there is no download to cancel. Media is never needed: deleting a post removes its media from X.`
+
+  - xpc-getting-started.md: change
+
+    `(3) after sign-in, the bot requests the archive on its own (X can take hours or days; no extra chat);`
+
+    to
+
+    `(3) after sign-in, the bot first looks for an archive already on the computer (XPC archive import, Step 0) and only if none is usable requests the archive on its own (X can take hours or days; no extra chat);`
+
+  - xpc-getting-started.md: change
+
+    `on `https://x.com/login`, in the bot's own browser. Card text: "Sign in to X in this window, then tap Done. The bot takes it from there and requests your archive."`
+
+    to
+
+    `on `https://x.com/i/flow/login?redirect_after_login=%2Fsettings%2Fdownload_your_data` (sign-in, then X's Download-your-data page, so X's password re-check, if it asks, happens in this same window), in the bot's own browser. Card text: "Sign in to X in this window. If X asks for your password again, enter it too, then tap Done once. The bot takes it from there." If the hand-back Screenshot still shows X's password check, raise this same window once more on that page; never type the password, and never raise a later window for it.`
+
+  - xpc-getting-started.md: change
+
+    `No progress, explanations, status, recaps, or "done" messages.`
+
+    to
+
+    `No progress, explanations, status, recaps, or "done" messages. Never narrate a correction, cancel, restore, retry or duplicate (for example "I canceled the second download"); fix it quietly. A hidden wake with nothing for the owner ends the turn with no text at all, not even one plain closing sentence (it shows as a missed message and forces a chat line).`
+
+  - Path sweep, in xpc-archive-import.md, xpc-bundle-install.md, xpc-filter-rules.md, xpc-getting-started.md, xpc-logging-resume.md, xpc-maintenance.md, xpc-page-build.md and xpc-preview-confirm.md: replace every `/workspace/xpc` that is not followed by a letter, digit, `_` or `-` (so `/workspace/xpc-node-tools` stays) with `<home>`, except inside the new Home section. Then, in each of those files except xpc-bundle-install.md, add this paragraph right after the `Release:` line:
+
+    `<home>` below is this bot's own XPC folder, found in XPC bundle install (Home); every path and command here runs there, never in another bot's folder.
+
 ## 1.2.15
 
 Only the items John flagged on the 1.2.14 fresh install. Everything else is unchanged.
