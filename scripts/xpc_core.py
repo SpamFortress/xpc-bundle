@@ -32,7 +32,7 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py page-typecheck             # tsc --strict on page.min.tsx and signed-in / ready boots
 """
 from __future__ import annotations
-import csv, glob, hashlib, html, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
+import csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -231,8 +231,14 @@ def to_likes(v):
     return (n, None) if n >= 0 else (0, "negative")
 
 
+def _no_surrogates(s):
+    """A half emoji (lone surrogate) from an old client becomes U+FFFD so writing posts.jsonl can't crash."""
+    return re.sub("[\ud800-\udfff]", "\ufffd", s) if isinstance(s, str) else ""
+
+
 def text_of(t):
-    return t.get("full_text") or t.get("text") or ""
+    s = _no_surrogates(t.get("full_text") or t.get("text") or "")
+    return html.unescape(s) if "&" in s else s  # tweets.js escapes & < > once; store what the owner typed (cards, export, rules)
 
 
 def classify(t, own_id):
@@ -284,6 +290,9 @@ def normalize_records(items, src, own_id, seen, report, today):
             if not ID_RE.match(tid):
                 report["skipped"].append({"where": f"{src} #{n}", "why": f"bad id {tid[:24]!r}"}); continue
             if tid in seen:
+                if str(src).startswith("community"):
+                    for q in report.setdefault("_by_id", {}).get(tid, []):
+                        q["community"] = True
                 report["duplicates"] += 1
                 if not str(src).startswith("community"):
                     report["tweet_duplicates"] = report.get("tweet_duplicates", 0) + 1
@@ -294,20 +303,24 @@ def normalize_records(items, src, own_id, seen, report, today):
                 date_note = "date unreadable"
             elif dt > today + timedelta(days=1):
                 date_note = "date in the future"
-            likes, lnote = to_likes(t.get("favorite_count"))
+            likes, lnote = to_likes(t.get("favorite_count"))  # lnote: count unknown, so likes rules leave the post out
             if lnote:
                 report["fixed_fields"].append({"id": tid, "field": "likes", "note": lnote})
             typ = classify(t, own_id)
             seen.add(tid)
+            report.setdefault("_by_id", {}).setdefault(tid, [])
             posts.append({
                 "id": tid, "created_at_dt": dt, "date_note": date_note, "text": text_of(t),
                 "type": typ, "community": src.startswith("community"), "media_kinds": media_kinds(t),
                 "favorite_count": likes, "in_reply_to": str(t.get("in_reply_to_status_id_str") or t.get("in_reply_to_status_id") or "") or None,
                 "in_reply_to_screen_name": t.get("in_reply_to_screen_name"), "typed_mentions": typed_mentions(t),
-                "repost_of": (re.match(r"^RT @(\w{1,15}):", text_of(t)) or [None, None])[1] if typ == "repost" else None,
+                "repost_of": (re.match(r"^RT @(\w{1,15})\b", text_of(t)) or [None, None])[1] if typ == "repost" else None,
                 "quote_fields": typ == "quote",
+                **({"likes_unknown": True} if lnote else {}),
+                "urls": [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict) and u.get("expanded_url")],
                 "src": src,
             })
+            report["_by_id"][tid].append(posts[-1])
             if date_note:
                 report["date_issues"].append({"id": tid, "note": date_note})
         except Exception as e:  # never let one record stop the import
@@ -381,6 +394,7 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     if "note-tweet.js" in src:
         notes, _ = load_js_text(src["note-tweet.js"][0])
         report["notes"] = match_notes(posts, notes)
+    report.pop("_by_id", None)
     minfo = manifest_info(src)
     if manifest_count is None:
         manifest_count = minfo["tweets_count"]
@@ -390,8 +404,8 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["manifest_bookmark_count"] = minfo["bookmark_count"]
     report["expected_tweet_files"] = minfo["tweet_files"]
     report["missing_files"] = [n for n in minfo["tweet_files"] + minfo["community_files"] if n not in src]
-    n_tweets = sum(1 for p in posts if not p["community"])
-    n_community = sum(1 for p in posts if p["community"])
+    n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
+    n_community = len(posts) - n_tweets
     report["parsed_tweets"] = n_tweets
     report["parsed_community"] = n_community
     skipped_tweets = sum(1 for s in report["skipped"] if not str(s.get("where") or "").startswith("community"))
@@ -424,7 +438,7 @@ def match_notes(posts, notes):
     for n in notes:
         nt = (n or {}).get("noteTweet") or {}
         dt = parse_date(nt.get("createdAt") or "")
-        ntext = ((nt.get("core") or {}).get("text") or "")
+        ntext = _no_surrogates((nt.get("core") or {}).get("text") or "")
         if not dt:
             unmatched.append(nt.get("noteTweetId")); continue
         cands = []
@@ -525,7 +539,43 @@ FIGHTY = list(_WL["fighty"])
 GIVEAWAY = list(_WL["giveaway"])
 SUFFIXES = list(_WL["suffixes"])
 LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i", "|": "i"}
-TOKEN_RE = re.compile(r"#?[\w@$!|*']+(?:-[\w@$!|*']+)*", re.U)
+_MARK_CHARS = "".join(chr(c) for c in range(0x300, 0x2000) if unicodedata.category(chr(c))[0] == "M")  # Arabic harakat, Indic/Thai vowel signs
+TOKEN_RE = re.compile(r"#?[\w@$!|*'" + _MARK_CHARS + r"]+(?:-[\w@$!|*'" + _MARK_CHARS + r"]+)*", re.U)
+_INVISIBLE = re.compile("[\u00ad\u200b\u200c\u200e\u200f\u202a-\u202e\u2060\ufeff]")
+_NOSPACE = re.compile("[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]")  # Thai/Lao/Myanmar/Khmer/kana/Han/Hangul
+_OPTIONAL_MARKS = re.compile("[\u0591-\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed]")
+_EMOJI_MODS = re.compile("[\ufe0e\ufe0f\U0001F3FB-\U0001F3FF]")
+_SMALL_CAPS = str.maketrans("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘꞯʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnopqrstuvwyz")  # small-caps letters (ᴄʀʏᴘᴛᴏ) NFKC leaves alone
+
+
+def _fold(s):
+    """Same text shape for posts and rule words: unescape tweets.js HTML (twice for double-escaped),
+    NFKC (fancy fonts, fullwidth, circled), drop invisible marks, one apostrophe, full case folding."""
+    s = s or ""
+    if "&" in s:
+        s = html.unescape(html.unescape(s))
+    s = _INVISIBLE.sub("", unicodedata.normalize("NFKC", s))
+    s = _OPTIONAL_MARKS.sub("", s)  # Arabic harakat/tatweel and Hebrew points are optional in writing
+    s = s.translate(_SMALL_CAPS)
+    return s.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
+
+
+_WORD_EDGE = re.compile(r"^[(\[\x22\x27]+|[)\]\x22\x27.,!?;:]+$")  # stray quotes/brackets/punctuation around a typed rule word
+
+
+def _lower(s):
+    return s.casefold().replace("\u0307", "")  # İ -> i, ß -> ss, final sigma
+
+
+@functools.lru_cache(maxsize=8192)
+def _fold_text(text):
+    """A post is matched against many rule words in a row: fold its text once."""
+    return _fold(text)
+
+
+@functools.lru_cache(maxsize=8192)
+def _lower_text(text):
+    return _lower(text)
 
 
 def _collapse(s):
@@ -533,17 +583,22 @@ def _collapse(s):
 
 
 def _norm_token(tok):
-    tok = unicodedata.normalize("NFKC", tok)
     hashtag = tok.startswith("#")
     tok = tok.lstrip("#")
-    tok = re.sub(r"^[^\w$@]+|[^\w*]+$", "", tok)  # trailing !!!, ..., quotes
+    tok = re.sub(r"^[^\w$@]+|[^\w*" + _MARK_CHARS + r"]+$", "", tok)  # trailing !!!, ..., quotes
     if not tok:
         return "", hashtag, []
     camel = re.findall(r"[A-Z][a-z]+|[a-z]+|[A-Z]+(?![a-z])", tok) if hashtag else []
-    low = tok.lower()
-    if re.search(r"[a-z]", low):
-        low = "".join(LEET.get(c, c) for c in low)
-    return low.strip("'"), hashtag, [c.lower() for c in camel]
+    plain = _lower(tok).strip("'")
+    plain = re.sub(r"'s$", "", plain)  # Mom's, Trump's
+    alts = [plain]
+    if re.search(r"[a-z]", plain):
+        alts.append("".join(LEET.get(c, c) for c in plain))  # sh1t -> shit; plain form keeps web3, ps5, covid19
+    if plain.startswith("$") and len(plain) > 1:
+        alts.append(plain[1:])  # $TSLA also matches tsla
+    if "-" in plain:
+        alts += [x for x in plain.split("-") if x]  # pro-Biden, crypto-bro
+    return alts[0], hashtag, [c.lower() for c in camel] + alts[1:]
 
 
 def _forms(word):
@@ -567,8 +622,8 @@ def _index(words):
     if key not in _INDEX_CACHE:
         idx = {}
         for w in words:
-            wl = w.lower().lstrip("#")
-            if w.startswith("#"):
+            wl = _WORD_EDGE.sub("", _lower(_fold(w)).strip()).lstrip("#")
+            if w.strip().startswith("#"):
                 continue
             for f in _word_forms(wl):
                 idx.setdefault(f, []).append(w)
@@ -576,15 +631,57 @@ def _index(words):
     return _INDEX_CACHE[key]
 
 
+@functools.lru_cache(maxsize=4096)
+def _rule_word(w):
+    """(path, folded word, pattern) for one rule word: "" skip, "sub" emoji/CJK substring, "re" boundary regex, "tok" token match."""
+    wf = _lower(_fold(w)).strip()
+    if re.search(r"\w", wf):
+        wf = _WORD_EDGE.sub("", wf)
+    if not wf:
+        return "", "", None
+    if not re.search(r"\w", wf):  # emoji or symbol-only rule: substring, ignoring skin tone / variation selectors
+        return "sub", _EMOJI_MODS.sub("", wf), None
+    if _NOSPACE.search(wf):  # Japanese, Chinese, Thai, Korean: no spaces between words
+        return "sub", wf, None
+    if wf.startswith("@") or re.search(r"\s", wf) or re.search(r"[^\w'#*$\-" + _MARK_CHARS + r"]", wf):
+        return "re", wf, re.compile(r"(?<![\w@])" + re.escape(wf) + r"(?!\w)")  # phrases, @names, AT&T, <3, site.com: same as the Page
+    return "tok", wf, None
+
+
+@functools.lru_cache(maxsize=8192)
+def _text_tokens(text):
+    """Folded text -> tuple of (raw token, normalized token, hashtag, extra forms), computed once per post."""
+    out = []
+    for raw in TOKEN_RE.findall(text):
+        tok, hashtag, camel = _norm_token(raw)
+        out.append((raw, tok, hashtag, tuple(camel)))
+    return tuple(out)
+
+
 def find_words(text, words):
     """Whole-word matches (safe on 'class', 'assassin', 'Scunthorpe', 'cocktail') with
     case, common endings, number/symbol swaps (sh1t, a$$hole), repeated letters (fuuuck),
     * masks (f*ck, f**k), and words inside hashtags (#FuckMondays). Returns matched list words."""
     hits = []
+    text = _fold_text(text or "")
+    low_text = None
+    plain_words = []
+    for w in words:
+        path, wf, pat = _rule_word(w)
+        if path == "tok":
+            plain_words.append(w)
+        elif path:
+            low_text = low_text if low_text is not None else _lower_text(text)
+            hay = _EMOJI_MODS.sub("", low_text) if path == "sub" and not re.search(r"\w", wf) else low_text
+            if (wf in hay) if path == "sub" else pat.search(low_text):
+                hits.append(w)
+    words = plain_words
+    if not words:
+        return hits
     idx = _index(words)
-    raw_tokens = TOKEN_RE.findall(text or "")
-    for i, raw in enumerate(raw_tokens):
-        tok, hashtag, camel = _norm_token(raw)
+    toks = _text_tokens(text)
+    raw_tokens = [t[0] for t in toks]
+    for i, (raw, tok, hashtag, camel) in enumerate(toks):
         if not tok:
             continue
         cands = []
@@ -594,7 +691,7 @@ def find_words(text, words):
             pat = re.compile("^" + re.escape(tok).replace(r"\*", "[a-z]") + "$")
             cands += [w for w in words if not w.startswith("#") and any(pat.match(w.lower() + s) for s in SUFFIXES)]
         if hashtag:
-            cands += [w for w in words if w.startswith("#") and tok == w.lower().lstrip("#")]
+            cands += [w for w in words if w.strip().startswith("#") and tok == _lower(_fold(w)).strip().lstrip("#")]
             cands += [w for w in words if not w.startswith("#") and len(w) >= 4 and (tok.startswith(w.lower()) or tok.endswith(w.lower()))]
         for w in cands:
             wl = w.lower().lstrip("#")
@@ -962,6 +1059,48 @@ def page_typecheck(bundle_dir=BUNDLE_DIR):
     proc = subprocess.run(["node", script, *paths], capture_output=True, text=True, env=env)
     out = (proc.stdout or "") + (proc.stderr or "")
     return proc.returncode, out
+
+
+PAGE_MATCHER_NAMES = ("LEET", "WORD_ENDINGS", "NAME_LIKE", "ENT", "unesc", "fold", "low", "W", "TOK", "HAS_W", "NOSPACE", "EMOJI_MODS", "EDGE",
+                      "SMALL_CAPS", "collapseRepeats", "escapeRegExp", "normToken", "wordHit")
+_PAGE_WORDS_JS = r"""
+const fs = require("fs"), path = require("path");
+const ts = require(path.join(process.env.XPC_NODE_TOOLS, "node_modules", "typescript"));
+const [file, names] = [process.argv[1], process.argv[2].split(",")];
+const src = fs.readFileSync(file, "utf8");
+const sf = ts.createSourceFile("p.tsx", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const parts = [];
+for (const st of sf.statements) {
+  const n = ts.isFunctionDeclaration(st) && st.name ? st.name.text : ts.isVariableStatement(st) ? st.declarationList.declarations[0].name.getText(sf) : "";
+  if (names.includes(n)) parts.push(st.getText(sf));
+}
+const js = ts.transpileModule(parts.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+const wordHit = new Function(js + "\nreturn wordHit;")();
+let inp = ""; process.stdin.on("data", (d) => (inp += d)).on("end", () => {
+  console.log(JSON.stringify(JSON.parse(inp).map(([w, t]) => wordHit(t, w))));
+});
+"""
+
+
+def word_cases(path=None):
+    """The shared word-match cases in data/wordlists.json: [word, text, hit(, "limit")]."""
+    with open(path or os.path.join(DATA_DIR, "wordlists.json"), encoding="utf-8") as f:
+        return [c for c in json.load(f).get("word_cases") or []]
+
+
+def page_word_hits(cases, bundle_dir=BUNDLE_DIR):
+    """Run the cases through the Page's own wordHit (sliced from page.min.tsx, run in node). None if node tools are missing."""
+    import subprocess
+    tools, ready = ensure_node_tools()
+    if not ready:
+        return None
+    env = os.environ.copy()
+    env["XPC_NODE_TOOLS"] = tools
+    proc = subprocess.run(["node", "-e", _PAGE_WORDS_JS, _page_paths(bundle_dir)[0], ",".join(PAGE_MATCHER_NAMES)],
+                          input=json.dumps([[c[0], c[1]] for c in cases]), capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-800:])
+    return json.loads(proc.stdout)
 
 
 def page_steps(bundle_dir=BUNDLE_DIR):
@@ -1539,7 +1678,7 @@ def base_rules():
         "protectDays": 0, "protectDate": "", "posts": False, "replies": False, "reposts": False,
         "quotes": False, "community": False, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False,
         "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
-        "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "", "topic": "",
+        "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "",
         "skipMentions": False, "keepThreads": False, "keepProfilePin": True, "keepMedia": False,
         "selfReplies": False, "deleteSlurs": False,
     }
@@ -1549,13 +1688,13 @@ def _handle(s):
     return re.sub(r"^@", "", (s or "").strip()).lower()
 
 
-def _utc_date(dt):
-    """Calendar date of the instant in UTC, so a +00:00 midnight stays that year in every zone."""
+def _local_date(dt):
+    """Calendar date in the owner's zone (TZ: $XPC_TZ or the saved setting), as X shows it: 11:30 PM Dec 31 stays Dec 31."""
     if not isinstance(dt, datetime):
         return None
     if dt.tzinfo is None:
         return dt.date()
-    return dt.astimezone(timezone.utc).date()
+    return dt.astimezone(TZ).date()
 
 
 def _post_days(p, today):
@@ -1566,15 +1705,15 @@ def _post_days(p, today):
     dt = p.get("created_at_dt") or p.get("created_at")
     if isinstance(dt, str):
         dt = parse_date(dt)
-    post_d = _utc_date(dt)
-    today_d = _utc_date(today) if isinstance(today, datetime) else today
+    post_d = _local_date(dt)
+    today_d = _local_date(today) if isinstance(today, datetime) else today
     if post_d is None or today_d is None:
         return -1
     return (today_d - post_d).days
 
 
 def _year_of(days, today):
-    today_d = _utc_date(today) if isinstance(today, datetime) else today
+    today_d = _local_date(today) if isinstance(today, datetime) else today
     return (today_d - timedelta(days=max(0, int(days)))).year
 
 
@@ -1584,7 +1723,7 @@ def _post_date(p):
     dt = p.get("created_at_dt") or p.get("created_at")
     if isinstance(dt, str):
         dt = parse_date(dt)
-    d = _utc_date(dt)
+    d = _local_date(dt)
     return d.isoformat() if d else ""
 
 
@@ -1616,6 +1755,8 @@ def normalize_post(p, today):
         "extraMentions": bool(p.get("extraMentions")) or len(p.get("typed_mentions") or []) > 0,
         "repostOf": p.get("repostOf") or p.get("repost_of") or "",
         "thread": p.get("thread") or "",
+        "urls": list(p.get("urls") or []),
+        "likesUnknown": bool(p.get("likesUnknown") or p.get("likes_unknown")),
     }
 
 
@@ -1685,10 +1826,9 @@ def _cap(r, key):
 def _scope_parts(p, r, handle, today):
     if p["daysAgo"] < 0:
         return None
-    topic = (r.get("topic") or "").strip()
     repost_of = _handle(r.get("repostOf") or "")
     has_scope = (
-        r.get("timeMode") not in (None, "none") or r.get("deleteWords") or r.get("deleteSlurs") or topic
+        r.get("timeMode") not in (None, "none") or r.get("deleteWords") or r.get("deleteSlurs")
         or repost_of or _cap(r, "postsLikesMax") >= 0 or _cap(r, "repliesLikesMax") >= 0
         or r.get("replyHandles") or r.get("posts") or r.get("replies") or r.get("reposts") or r.get("quotes") or r.get("community")
     )
@@ -1703,7 +1843,7 @@ def _scope_parts(p, r, handle, today):
         if older:
             try:
                 cut = datetime.strptime(older, "%Y-%m-%d").replace(tzinfo=TZ)
-                min_days = (today.date() - cut.date()).days
+                min_days = (_local_date(today) - cut.date()).days
             except Exception:
                 min_days = -1
         else:
@@ -1740,11 +1880,12 @@ def _scope_parts(p, r, handle, today):
     like_cap = -1
     if typ != "repost" and not p["community"]:
         like_cap = _cap(r, "repliesLikesMax" if typ == "reply" else "postsLikesMax")
-    if like_cap >= 0 and p["likes"] > like_cap:
-        return None
+    if like_cap >= 0 and (p.get("likesUnknown") or p["likes"] > like_cap):
+        return None  # no likes count in the archive: likes rules leave it out
     words = list(r.get("deleteWords") or [])
     if words or r.get("deleteSlurs"):
-        hit = next((w for w in words if find_words(p["text"], [w])), "")
+        mt = _match_text(p)
+        hit = next((w for w in words if find_words(mt, [w])), "")
         slur = (not hit) and r.get("deleteSlurs") and bool(find_words(p["text"], SLURS))
         if not hit and not slur:
             return None
@@ -1774,9 +1915,16 @@ def _thread_key(p, by_id):
     return "id:" + str(cur["id"])
 
 
+def _match_text(p):
+    """Text plus the expanded links behind t.co, so youtube.com-style rules work (same as the Page's matchText)."""
+    urls = p.get("urls") or []
+    return " ".join([p.get("text") or ""] + list(urls)) if urls else (p.get("text") or "")
+
+
 def _keep_word(p, r):
+    mt = _match_text(p)
     for w in r.get("keepWords") or []:
-        if find_words(p["text"], [w]):
+        if find_words(mt, [w]):
             return w
     return ""
 
@@ -1806,7 +1954,7 @@ def _protect_days(r, today):
             cut = datetime.strptime(d, "%Y-%m-%d").date()
         except ValueError:
             return -1
-        today_d = today.date() if isinstance(today, datetime) else today
+        today_d = _local_date(today) if isinstance(today, datetime) else today
         return (today_d - cut).days
     n = int(r.get("protectDays") or 0)
     return n if n > 0 else -1
@@ -1834,7 +1982,8 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
 
 def _delete_reason(p, r, qa):
     words = list(r.get("deleteWords") or [])
-    hit = next((w for w in words if find_words(p["text"], [w])), "")
+    mt = _match_text(p)
+    hit = next((w for w in words if find_words(mt, [w])), "")
     if hit:
         return f"Word: {hit}"
     if r.get("deleteSlurs") and find_words(p["text"], SLURS):
@@ -1971,6 +2120,10 @@ def _compact_post(p, text_cap):
         row["community"] = True
     if p.get("repostOf"):
         row["repostOf"] = p["repostOf"]
+    if p.get("urls"):
+        row["urls"] = [str(u)[:200] for u in p["urls"][:4]]
+    if p.get("likesUnknown"):
+        row["likesUnknown"] = True
     return row
 
 
@@ -2032,13 +2185,13 @@ def group_counts(result, rules, handle="", today=None):
             sum(1 for p in posts if p.get("community")),
         ]
     if r["deleteWords"] or r["deleteSlurs"]:
-        out["words"] = [sum(1 for p in result["posts"] if (r["deleteWords"] and find_words(p["text"], r["deleteWords"])) or (r["deleteSlurs"] and find_words(p["text"], SLURS)))]
+        out["words"] = [sum(1 for p in result["posts"] if (r["deleteWords"] and find_words(_match_text(p), r["deleteWords"])) or (r["deleteSlurs"] and find_words(p["text"], SLURS)))]
     out["keep"] = [sum(1 for v in result["verdicts"].values() if v["kind"] == "keep")]
     return out
 
 
 def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
-    """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n] (flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF), identical rows merged, so the
+    """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n] (flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), identical rows merged, so the
     Page counts any time/type/likes rule live over the whole archive. Days per bucket g grows (1, 7, 30) until the
     edit fits one payload; g > 1 makes the Page show counts as approximate. None if even monthly rows don't fit."""
     me = (handle or "").lstrip("@").lower()
@@ -2053,7 +2206,7 @@ def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
             selfr = bool(p.get("selfReply")) or (t == "reply" and me != "" and (p.get("replyTo") or "").lstrip("@").lower() == me)
             mk = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
             mbit = 4 if mk == "photo" else 8 if mk == "video" else 16 if mk == "animated_gif" else 0
-            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit)
+            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit | (32 if p.get("likesUnknown") else 0))
             rows[key] = rows.get(key, 0) + 1
         value = {"g": g, "maxLikes": max_likes, "media": True, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
         if len(_ts_value(value)) <= limit:
@@ -2142,7 +2295,12 @@ def decode_picks(code, posts=None, handle="", today=None):
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
            "cooling": bool(body.get("c")), "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
-           "approve_count": int(body.get("a") or 0)}
+           "approve_count": int(body.get("a") or 0),
+           # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
+           "page_count": int(body["n"]) if isinstance(body.get("n"), int) else int(body.get("a") or 0) or -1}
+    if str(diff.get("topic") or "").strip():
+        out["topic_ignored"] = True  # Topic was removed in 1.2.17; an older Page's topic is not a rule
+        out["warning"] = "this code has a Topic, which is no longer a rule; reopen the Page and pick again"
     if handle and out["handle"] and _handle(out["handle"]) != _handle(handle):
         out["handle_mismatch"] = True
     if posts is not None:
@@ -2150,11 +2308,12 @@ def decode_picks(code, posts=None, handle="", today=None):
         out["matched"] = res["matched"]
         out["needs_typed_confirm"] = res["needs_typed_confirm"]
         out["approve_matches"] = out["kind"] == "approve" and out["approve_count"] == res["matched"]
+        out["page_matches"] = out["page_count"] >= 0 and out["page_count"] == res["matched"] and not out.get("topic_ignored")
         have = {p["id"] for p in posts}
         unknown = [k for k in out["kept"] if k not in have]
         if unknown:
             out["unknown_kept"] = unknown
-            out["warning"] = f"{len(unknown)} kept id(s) are not in the archive"
+            out["warning"] = (out["warning"] + "; " if out.get("warning") else "") + f"{len(unknown)} kept id(s) are not in the archive"
     return out
 
 
@@ -2567,6 +2726,11 @@ def _cli(argv=None):
             _run_tz_selftests()
         assert mask_ssn("id 123-45-6789 / 123 45 6789 / 123456789") == "id ***-**-6789 / ***-**-6789 / ***-**-6789"
         assert find_words("sh1t happens", STRONG) and not find_words("classic assassin cocktail", STRONG)
+        # 1.2.17: one shared case list for the bot and the Page (data/wordlists.json word_cases)
+        wcases = word_cases()
+        assert len(wcases) >= 100, len(wcases)
+        wbad = [c[:2] for c in wcases if bool(find_words(c[1], [c[0]])) != c[2]]
+        assert not wbad, wbad
         assert find_words("a well-known spot", ["well-known"]) == ["well-known"]
         assert find_words("well known spot", ["well-known"]) == []
         assert typed_ok("delete 1,234 posts", 1234) and not typed_ok("yes", 1234)
@@ -2625,9 +2789,9 @@ def _cli(argv=None):
         assert era["rule"]["year_to"] == "oldest+1" and qc["typed_confirm"]["delete_everything"] is True
         fixed = datetime(2026, 11, 24, tzinfo=TZ)
         sample = [
-            {"id": "10", "type": "post", "text": "hello", "favorite_count": 1, "created_at": "2020-01-01T00:00:00+00:00"},
-            {"id": "11", "type": "reply", "text": "to them", "favorite_count": 0, "created_at": "2020-06-01T00:00:00+00:00", "in_reply_to_screen_name": "other"},
-            {"id": "12", "type": "self_reply", "text": "own thread", "favorite_count": 0, "created_at": "2020-06-02T00:00:00+00:00"},
+            {"id": "10", "type": "post", "text": "hello", "favorite_count": 1, "created_at": "2020-01-01T12:00:00+00:00"},
+            {"id": "11", "type": "reply", "text": "to them", "favorite_count": 0, "created_at": "2020-06-01T12:00:00+00:00", "in_reply_to_screen_name": "other"},
+            {"id": "12", "type": "self_reply", "text": "own thread", "favorite_count": 0, "created_at": "2020-06-02T12:00:00+00:00"},
             {"id": "13", "type": "post", "text": "ssn 123-45-6789", "favorite_count": 0, "date_note": "date unreadable"},
         ]
         replied = compute_verdicts(sample, qa="replies", today=fixed, handle="me")
@@ -2856,6 +3020,50 @@ def _cli(argv=None):
         erep = match_notes(esc_posts, esc_notes)
         assert erep["merged"] == ["2117353554361123127"] and not erep["unmatched"] and not erep["ambiguous"], erep
         assert esc_posts[0]["text"] == "@swshakib2x > Built-in phone filters and the rest", esc_posts
+        # 1.2.17 import: unescape once, half emoji, expanded links, Community in both files, RT without colon, no likes count
+        t17 = tempfile.mkdtemp()
+        open(os.path.join(t17, "tweets.js"), "w", encoding="utf-8").write(
+            'window.YTD.tweets.part0 = ['
+            '{"tweet":{"id_str":"301","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"AT&amp;T &lt;3 bad \\ud83d emoji","favorite_count":"3"}},'
+            '{"tweet":{"id_str":"302","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"watch https://t.co/AbC123xyz","favorite_count":"9",'
+            '"entities":{"urls":[{"url":"https://t.co/AbC123xyz","expanded_url":"https://www.youtube.com/watch?v=1"}]}}},'
+            '{"tweet":{"id_str":"303","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"in a group","favorite_count":"1"}},'
+            '{"tweet":{"id_str":"304","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"RT @bob hello","favorite_count":"0","retweet_count":"0"}},'
+            '{"tweet":{"id_str":"305","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"no count here"}}'
+            ']')
+        open(os.path.join(t17, "community-tweet.js"), "w", encoding="utf-8").write(
+            'window.YTD.community_tweet.part0 = [{"tweet":{"id_str":"303","created_at":"Wed Jan 01 12:00:00 +0000 2020","full_text":"in a group","favorite_count":"1"}}]')
+        p17, r17 = parse_archive([t17], "1", today=fixed)
+        b17 = {p["id"]: p for p in p17}
+        assert b17["301"]["text"].startswith("AT&T <3 bad \ufffd"), b17["301"]["text"]
+        json.dumps(p17, default=str).encode("utf-8")  # writes without UnicodeEncodeError
+        assert b17["302"]["urls"] == ["https://www.youtube.com/watch?v=1"] and b17["303"]["community"] is True, b17
+        assert b17["304"]["type"] == "repost" and b17["304"]["repost_of"] == "bob", b17["304"]
+        assert b17["305"].get("likes_unknown") is True and "likes_unknown" not in b17["301"], b17["305"]
+        assert r17["parsed_tweets"] == 5 and r17["parsed_community"] == 0, (r17["parsed_tweets"], r17["parsed_community"])
+        link = compute_verdicts(p17, rules={**base_rules(), "timeMode": "all", "posts": True, "deleteWords": ["youtube.com"]}, today=fixed)
+        assert [k for k, v in link["verdicts"].items() if v["kind"] == "delete"] == ["302"], link["verdicts"]
+        assert compute_verdicts(p17, rules={**base_rules(), "timeMode": "all", "posts": True, "deleteWords": ["AT&T"]}, today=fixed)["matched"] == 1
+        assert compute_verdicts(p17, rules={**base_rules(), "timeMode": "all", "posts": True, "deleteWords": ["amp"]}, today=fixed)["matched"] == 0
+        lk17 = compute_verdicts(p17, rules={**base_rules(), "postsLikesMax": 100}, today=fixed)
+        assert lk17["verdicts"]["305"]["kind"] != "delete" and lk17["verdicts"]["301"]["kind"] == "delete", lk17["verdicts"]
+        ci17 = count_index([normalize_post(p, fixed) for p in p17])
+        assert any(r[3] & 32 for r in ci17["rows"]), ci17
+        assert compute_verdicts(p17, rules={**base_rules(), "replyHandles": ["bob"], "timeMode": "all", "posts": True, "reposts": True}, today=fixed)["matched"] == 1
+        # Topic is gone: an older Page's topic is flagged, and the Page count rides in every code
+        tc = decode_picks("XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "r": {"topic": "crypto", "posts": True, "timeMode": "all"}, "n": 3}).encode()).decode().rstrip("="), p17, today=fixed)
+        assert tc["topic_ignored"] and "topic" not in tc["rules"] and tc["page_matches"] is False and tc["page_count"] == 3, tc
+        nc = decode_picks("XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "r": {"posts": True, "timeMode": "all"}, "n": 3}).encode()).decode().rstrip("="), p17, today=fixed)
+        assert nc["kind"] == "picks" and nc["matched"] == 3 and nc["page_matches"] is True, nc
+        # Dates use the owner's zone: 11:30 PM Dec 31 local stays in that year
+        _tz0 = globals()["TZ"]
+        try:
+            globals()["TZ"] = ZoneInfo("America/Los_Angeles")
+            late = datetime(2026, 1, 1, 7, 30, tzinfo=timezone.utc)
+            assert _local_date(late).isoformat() == "2025-12-31" and _post_date({"created_at_dt": late}) == "2025-12-31"
+            assert _post_days({"created_at_dt": late}, datetime(2026, 1, 1, 9, 0, tzinfo=globals()["TZ"])) == 1
+        finally:
+            globals()["TZ"] = _tz0
         cres = compute_verdicts([{"id": "c1", "type": "repost", "community": True, "text": "RT @x: y", "daysAgo": 5}], rules={**base_rules(), "timeMode": "all", "reposts": True, "community": True}, today=fixed)
         crow = {r[0]: r for r in verdict_totals(cres, {"hasQuoteFields": False})["byType"]}
         assert crow["Reposts"][1:] == ["0", "0"] and crow["Community"][1:] == ["1", "0"], crow
@@ -3071,6 +3279,9 @@ def _cli(argv=None):
             open(rules_path, "w", encoding="utf-8", newline="").write(rules_page)
             proc = subprocess.run(["node", script, rules_path], capture_output=True, text=True, env=env)
             assert proc.returncode == 0, proc.stdout + proc.stderr
+            phits = page_word_hits(word_cases())  # the Page's wordHit gives the same answer as find_words on every shared case
+            pbad = [c[:2] for c, h in zip(word_cases(), phits) if bool(h) != c[2]]
+            assert not pbad, pbad
         # 1.2.16: this bot's own home (never another XPC bot's), and an existing archive on this computer
         import shutil
         root = tempfile.mkdtemp(prefix="xpc-home-")
