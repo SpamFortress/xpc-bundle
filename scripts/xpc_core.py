@@ -36,7 +36,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.14"
+__version__ = "1.2.15"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -911,7 +911,7 @@ def apply_page_boot(src, handle=None, phase=None):
     return src
 
 
-def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None):
+def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None, prices_checked=None):
     """Stamp a fresh PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas.
     Never sets OPEN_STEP: the Page always opens on step 1."""
     src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
@@ -919,6 +919,8 @@ def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None):
     if pid:
         src = _set_const_initializer(src, "PAGE_ID", '"' + pid + '"')
     src = apply_page_boot(src, handle, phase)
+    if prices_checked:
+        src = _set_const_initializer(src, "PRICES_CHECKED", _ts_string(_iso_date(prices_checked)))
     if out:
         _atomic_write(out, src)
     return {"out": out or "", "page_id": pid, "bytes": len(src.encode()), "source": None if out else src}
@@ -1097,7 +1099,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX",
+    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "PRICES_CHECKED",
 )
 
 
@@ -1213,7 +1215,8 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      left=None, unchecked=None, likes=None, totals=None, proof=None, posts=None,
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
                      accounts=None, size_label=None, profile_label=None, build_started_ms=None,
-                     load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None):
+                     load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None,
+                     prices_checked=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1249,10 +1252,15 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
         edits.append(_const_edit(src, "OPEN_STEP", '""' if step == "" else '"' + step + '"'))
     if last_checked_ms is not None:
         edits.append(_const_edit(src, "LAST_CHECKED_MS", str(int(last_checked_ms))))
+    if prices_checked is not None:
+        edits.append(_const_edit(src, "PRICES_CHECKED", _ts_string(_iso_date(prices_checked))))
     if run:
         edits.append(_const_edit(src, "START_RUN", '"' + run + '"'))
     if handle:
         edits.append(_const_edit(src, "SIGNED_IN_HANDLE", _ts_string(mask_ssn(handle))))
+        # The bot knows the owner is signed in: drop a leftover sign-in warning so the Page stops waiting on it.
+        if _sign_in_warning(src):
+            edits.append(_const_edit(src, "PAGE_STATUS", "null"))
     if phase:
         edits.append(_const_edit(src, "START_PHASE", '"' + phase + '"'))
     if rules is not None:
@@ -1284,6 +1292,44 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if proof is not None:
         edits.append(_const_edit(src, "LOADED_PROOF", _ts_value(proof)))
     return [e for e in edits if e["old_string"] != e["new_string"]]
+
+
+def _iso_date(s):
+    s = (s or "").strip()
+    datetime.strptime(s, "%Y-%m-%d")
+    return s
+
+
+def _sign_in_warning(src):
+    """True when the canvas PAGE_STATUS is a warn/error about signing in (the Page shows it as Waiting to sign in)."""
+    span = _const_decl(src or "", "PAGE_STATUS")
+    if span is None:
+        return False
+    expr = src[span[1] + 1:span[2]]
+    m = re.search(r'tone:"(\w+)"', expr)
+    return bool(m) and m.group(1) in ("warn", "error") and re.search(r"sign[\s-]?in", expr, re.I) is not None
+
+
+def prices_date(state_dir="/workspace/xpc/state", ok=None, bundle_dir=BUNDLE_DIR):
+    """Last good X prices/limits check. ok=YYYY-MM-DD records a successful live check; with no ok
+    (or a failed check) the last good date is kept. Falls back to the date the Page ships with."""
+    path = os.path.join(state_dir, "prices.json")
+    saved = {}
+    if os.path.exists(path):
+        try:
+            saved = json.load(open(path, encoding="utf-8"))
+        except Exception:
+            saved = {}
+    if ok:
+        saved = {"last_good": _iso_date(ok)}
+        os.makedirs(state_dir, exist_ok=True)
+        _atomic_write(path, json.dumps(saved) + "\n")
+    last = saved.get("last_good") or ""
+    if not last:
+        src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+        m = re.search(r'const PRICES_CHECKED:\s*string\s*=\s*"([0-9-]+)"', src)
+        last = m.group(1) if m else ""
+    return {"last_good": last, "recorded": bool(ok)}
 
 
 def apply_const_edits(src, edits):
@@ -1453,7 +1499,7 @@ def card_rules(qa, posts, today):
     elif qa == "reposts":
         r.update(timeMode="all", posts=False, replies=False, selfReplies=False, reposts=True, quotes=False, community=False, protectDays=0, protectDate="")
     elif qa == "best":
-        r.update(timeMode="all", posts=True, replies=True, selfReplies=False, reposts=False, quotes=False, community=False, postsLikesMax=5, repliesLikesMax=5, keepThreads=False, protectDays=0, protectDate="")
+        r.update(timeMode="all", posts=False, replies=False, selfReplies=False, reposts=False, quotes=False, community=False, postsLikesMax=5, repliesLikesMax=5, keepThreads=False, protectDays=0, protectDate="")
     return r
 
 
@@ -1481,6 +1527,11 @@ def _content_ok(p, r):
     return bool(r.get("mediaText"))
 
 
+def _cap(r, key):
+    v = r.get(key)
+    return -1 if v is None or v == "" else int(v)
+
+
 def _scope_parts(p, r, handle, today):
     if p["daysAgo"] < 0:
         return None
@@ -1488,7 +1539,7 @@ def _scope_parts(p, r, handle, today):
     repost_of = _handle(r.get("repostOf") or "")
     has_scope = (
         r.get("timeMode") not in (None, "none") or r.get("deleteWords") or r.get("deleteSlurs") or topic
-        or repost_of or (r.get("postsLikesMax") or -1) >= 0 or (r.get("repliesLikesMax") or -1) >= 0
+        or repost_of or _cap(r, "postsLikesMax") >= 0 or _cap(r, "repliesLikesMax") >= 0
         or r.get("replyHandles") or r.get("posts") or r.get("replies") or r.get("reposts") or r.get("quotes") or r.get("community")
     )
     if not has_scope:
@@ -1516,9 +1567,10 @@ def _scope_parts(p, r, handle, today):
             return None
         parts.append("years")
     typ = p["type"]
+    self_reply = _is_self_reply(p, handle)
     if p["community"]:
         type_ok = bool(r.get("community"))
-    elif _is_self_reply(p, handle):
+    elif self_reply:
         type_ok = bool(r.get("selfReplies"))
     elif typ == "post":
         type_ok = bool(r.get("posts"))
@@ -1528,13 +1580,16 @@ def _scope_parts(p, r, handle, today):
         type_ok = bool(r.get("quotes"))
     else:
         type_ok = bool(r.get("reposts"))
-    if not type_ok:
+    # A checked Likes type brings its own posts in (own posts, not community; replies to others), even with that Kind off.
+    likes_in = (not p["community"] and typ != "repost"
+                and (_cap(r, "repliesLikesMax") >= 0 and not self_reply if typ == "reply" else _cap(r, "postsLikesMax") >= 0))
+    if not type_ok and not likes_in:
         return None
     if not _content_ok(p, r):
         return None
     like_cap = -1
     if typ != "repost" and not p["community"]:
-        like_cap = int(r.get("repliesLikesMax") if typ == "reply" else r.get("postsLikesMax") or -1)
+        like_cap = _cap(r, "repliesLikesMax" if typ == "reply" else "postsLikesMax")
     if like_cap >= 0 and p["likes"] > like_cap:
         return None
     words = list(r.get("deleteWords") or [])
@@ -1576,24 +1631,54 @@ def _keep_word(p, r):
     return ""
 
 
-def _strong_keep(p, r, pins):
+def _has_visual(p):
+    """Same as the Page's hasVisual: a photo, video, or GIF (gif alone still counts)."""
+    return bool(p.get("media") or p.get("gif"))
+
+
+def _strong_keep(p, r, pins, has_pin_flag=False):
     if p["id"] in pins:
+        return True
+    if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
         return True
     if _keep_word(p, r):
         return True
-    if r.get("keepMedia") and p.get("media"):
+    if r.get("keepMedia") and _has_visual(p):
         return True
     return False
 
 
-def _keep_reason(p, r, pins):
+def _protect_days(r, today):
+    """Days back that "Never touch the last" protects (the Page's explicitKeep): a custom date wins over a span."""
+    d = (r.get("protectDate") or "").strip()
+    if d:
+        try:
+            cut = datetime.strptime(d, "%Y-%m-%d").date()
+        except ValueError:
+            return -1
+        today_d = today.date() if isinstance(today, datetime) else today
+        return (today_d - cut).days
+    n = int(r.get("protectDays") or 0)
+    return n if n > 0 else -1
+
+
+def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     if p["id"] in pins:
         return "Kept by you"
+    # Same order and meaning as the Page's explicitKeep: pin, Never touch the last, keep word, photos/art, skip mentions.
+    if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
+        return "Keep rule: your pinned profile post"
+    if today is not None:
+        days = _protect_days(r, today)
+        if days >= 0 and p["daysAgo"] < days:
+            return "Keep rule: " + (f'on or after {r.get("protectDate")}' if (r.get("protectDate") or "").strip() else f'newer than {days} days')
     word = _keep_word(p, r)
     if word:
         return f'Keep rule: keep word "{word}"'
-    if r.get("keepMedia") and p.get("media"):
+    if r.get("keepMedia") and _has_visual(p):
         return "Keep rule: your photos/art"
+    if r.get("skipMentions") and p.get("extraMentions"):
+        return "Keep rule: mentions someone else"
     return ""
 
 
@@ -1633,10 +1718,11 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
             rules["yearFrom"], rules["yearTo"] = oldest, oldest + 1
     norm = [normalize_post(p, today) for p in posts]
     by_id = {p["id"]: p for p in norm}
+    has_pin_flag = any(p.get("profilePin") for p in norm)
     kept_threads = set()
     if rules.get("keepThreads"):
         for p in norm:
-            if _strong_keep(p, rules, pins):
+            if _strong_keep(p, rules, pins, has_pin_flag):
                 kept_threads.add(_thread_key(p, by_id))
     out = {}
     for p in norm:
@@ -1650,7 +1736,7 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
         if not parts:
             out[p["id"]] = {"kind": "none", "reason": ""}
             continue
-        why = _keep_reason(p, rules, pins)
+        why = _keep_reason(p, rules, pins, today, has_pin_flag)
         if why:
             out[p["id"]] = {"kind": "keep", "reason": why}
             continue
@@ -1786,11 +1872,12 @@ def group_counts(result, rules, handle="", today=None):
     k = {**base_rules(), "timeMode": "all", **{x: r[x] for x in kk}}
     if any(k[x] for x in ("posts", "replies", "selfReplies", "reposts", "quotes", "community")):
         out["kind"] = [sum(1 for p in posts if _scope_parts(p, k, handle, today) is not None)]
-    if r["postsLikesMax"] >= 0 or r["repliesLikesMax"] >= 0:
-        own = [p for p in posts if not p["community"] and p["type"] != "repost"]
+    if _cap(r, "postsLikesMax") >= 0 or _cap(r, "repliesLikesMax") >= 0:
+        lp = {**base_rules(), "postsLikesMax": _cap(r, "postsLikesMax")}
+        lr = {**base_rules(), "repliesLikesMax": _cap(r, "repliesLikesMax")}
         out["engage"] = [
-            sum(1 for p in own if p["type"] != "reply" and p["likes"] <= r["postsLikesMax"]) if r["postsLikesMax"] >= 0 else -1,
-            sum(1 for p in own if p["type"] == "reply" and not p["selfReply"] and p["likes"] <= r["repliesLikesMax"]) if r["repliesLikesMax"] >= 0 else -1,
+            sum(1 for p in posts if _scope_parts(p, lp, handle, today) is not None) if lp["postsLikesMax"] >= 0 else -1,
+            sum(1 for p in posts if _scope_parts(p, lr, handle, today) is not None) if lr["repliesLikesMax"] >= 0 else -1,
         ]
     if r["deleteWords"] or r["deleteSlurs"]:
         out["words"] = [sum(1 for p in result["posts"] if (r["deleteWords"] and find_words(p["text"], r["deleteWords"])) or (r["deleteSlurs"] and find_words(p["text"], SLURS)))]
@@ -2054,6 +2141,9 @@ def _cli(argv=None):
     pa.add_argument("--out", default="/workspace/xpc/state")
     pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
+    pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
+    pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
+    pdate.add_argument("--state", default="/workspace/xpc/state")
     leta = sub.add_parser("load-eta", help="LOAD_ETA_SEC from archive ZIP size (download + unzip)")
     leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
@@ -2062,6 +2152,7 @@ def _cli(argv=None):
     pboot.add_argument("--handle", default="", help="SIGNED_IN_HANDLE already filled")
     pboot.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="START_PHASE already set")
     pboot.add_argument("--out", required=True, help="write the stamped page to this file")
+    pboot.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate = sub.add_parser("page-state", help="exact boot-line and loaded-data edits")
     pstate.add_argument("--run", choices=["idle", "running", "done"])
     pstate.add_argument("--handle", default="")
@@ -2090,6 +2181,7 @@ def _cli(argv=None):
     pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
     pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
     pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page always opens on step 1 and ignores this for landing")
+    pstate.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
     pstate.add_argument("--apply", action="store_true", help="write the edits into --canvas")
@@ -2147,7 +2239,7 @@ def _cli(argv=None):
     pst.add_argument("--apply", metavar="FILE", help="write the edit into this canvas file")
     a = ap.parse_args(argv)
     if a.cmd == "page-boot":
-        info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out)
+        info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out, prices_checked=a.prices_checked)
         print(json.dumps({k: info[k] for k in ("out", "page_id", "bytes")}, ensure_ascii=False)); return 0
     if a.cmd == "page-typecheck":
         code, out = page_typecheck()
@@ -2196,7 +2288,7 @@ def _cli(argv=None):
             print("page-state --apply needs --canvas"); return 1
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -2209,7 +2301,7 @@ def _cli(argv=None):
             size_label=a.size_label, profile_label=a.profile_label,
             build_started_ms=a.build_started_ms,
             load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
-            last_checked_ms=a.last_checked_ms,
+            last_checked_ms=a.last_checked_ms, prices_checked=a.prices_checked,
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -2287,6 +2379,11 @@ def _cli(argv=None):
         print(json.dumps(edit, ensure_ascii=False)); return 0
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
+    if a.cmd == "prices-date":
+        try:
+            print(json.dumps(prices_date(a.state, a.ok))); return 0
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
     if a.cmd == "load-eta":
         print(load_eta_sec(a.bytes)); return 0
     if a.cmd == "selftest":
@@ -2612,6 +2709,130 @@ def _cli(argv=None):
             now = _del_count(r)
             assert now <= prev, (key, prev, now)
             prev = now
+        # 1.2.15 fixes.
+        def _dels(fx, rules, handle="owner"):
+            res = compute_verdicts(fx, rules=rules, today=fixed, handle=handle)
+            return sorted(i for i, v in res["verdicts"].items() if v["kind"] == "delete")
+        lf = [
+            {"id": "p1", "type": "post", "daysAgo": 10, "likes": 2, "text": "a"},
+            {"id": "p2", "type": "post", "daysAgo": 10, "likes": 9, "text": "b"},
+            {"id": "p3", "type": "post", "daysAgo": 800, "likes": 0, "text": "c"},
+            {"id": "r1", "type": "reply", "daysAgo": 10, "likes": 1, "text": "d", "replyTo": "someone"},
+            {"id": "r2", "type": "reply", "daysAgo": 900, "likes": 40, "text": "e", "replyTo": "someone"},
+            {"id": "s1", "type": "reply", "daysAgo": 10, "likes": 0, "text": "f", "replyTo": "owner"},
+            {"id": "t1", "type": "repost", "daysAgo": 10, "likes": 0, "text": "RT @x: g"},
+            {"id": "c1", "type": "post", "daysAgo": 10, "likes": 0, "text": "h", "community": True},
+        ]
+        B = base_rules()
+        # Bug 6, Likes: nothing checked contributes nothing; checking/unchecking is deterministic and never leaves a Kind on.
+        assert _dels(lf, B) == []
+        lp = {**B, "postsLikesMax": 5}
+        lr = {**B, "repliesLikesMax": 5}
+        both = {**B, "postsLikesMax": 5, "repliesLikesMax": 5}
+        assert _dels(lf, lp) == ["p1", "p3"], _dels(lf, lp)
+        assert _dels(lf, {**lp, "postsLikesMax": -1}) == []
+        assert _dels(lf, lr) == ["r1"], _dels(lf, lr)
+        assert _dels(lf, {**lr, "repliesLikesMax": -1}) == []
+        assert _dels(lf, both) == ["p1", "p3", "r1"]
+        assert _dels(lf, {**both, "postsLikesMax": -1}) == _dels(lf, lr)
+        assert _dels(lf, {**both, "repliesLikesMax": -1}) == _dels(lf, lp)
+        assert _dels(lf, {**B, "postsLikesMax": 0}) == ["p3"], "a cap of 0 is a real cap"
+        assert _dels(lf, {**B, "posts": True, "postsLikesMax": 5}) == ["p1", "p3"], "Kind on + cap narrows to the cap"
+        best = card_rules("best", lf, fixed)
+        assert not best["posts"] and not best["replies"] and best["postsLikesMax"] == 5 and best["repliesLikesMax"] == 5
+        assert _dels(lf, best) == ["p1", "p3", "r1"]
+        cleared = {**best, **{k: v for k, v in B.items() if k != "keepWords"}}
+        assert cleared == {**B, "keepWords": best["keepWords"]} and _dels(lf, cleared) == [], "Clear all after the preset leaves nothing"
+        gres = compute_verdicts(lf, rules=both, today=fixed, handle="owner")
+        assert group_counts(gres, both, "owner", fixed)["engage"] == [2, 1], "Likes card counts match the Likes rule"
+        # Bug 3, time: a time range alone (the Page turns every Kind on when nothing else picks a type) counts like the When card.
+        allk = {**B, "posts": True, "replies": True, "selfReplies": True, "reposts": True, "quotes": True, "community": True}
+        t_all = {**allk, "timeMode": "all"}
+        assert _dels(lf, t_all) == sorted(p["id"] for p in lf)
+        assert group_counts(compute_verdicts(lf, rules=t_all, today=fixed), t_all, "owner", fixed)["when"] == [len(_dels(lf, t_all))]
+        t_old = {**allk, "timeMode": "older", "olderDays": 730}
+        assert _dels(lf, t_old) == ["p3", "r2"]
+        assert _dels(lf, {**t_old, "replies": False}) == ["p3"], "time AND kind"
+        assert _dels(lf, {**B, "timeMode": "older", "olderDays": 730, "postsLikesMax": 5}) == ["p3"], "time AND likes"
+        assert _dels(lf, {**t_old, "mediaText": False}) == [], "time AND content"
+        # Bug 4, Never touch the last: a span or a custom date keeps newer posts, in the core too.
+        assert _dels(lf, {**t_all, "protectDays": 365}) == ["p3", "r2"]
+        cdate = (fixed.date() - timedelta(days=100)).isoformat()
+        assert _dels(lf, {**t_all, "protectDate": cdate}) == ["p3", "r2"]
+        assert _dels(lf, {**t_all, "protectDate": "not-a-date"}) == _dels(lf, t_all)
+        # Older than → Custom date: the Page now keeps the date field open (same as Never touch the last); the core already used olderDate.
+        cut = (fixed.date() - timedelta(days=100)).isoformat()
+        t_cut = {**allk, "timeMode": "older", "olderDate": cut}
+        assert _dels(lf, t_cut) == ["p3", "r2"], _dels(lf, t_cut)
+        assert _dels(lf, {**allk, "timeMode": "older", "olderDate": "not-a-date"}) == []
+        # Keep my pinned post and Skip posts that mention someone: Page and core now agree; keep rules win.
+        pinned = {**t_all, "keepProfilePin": True}
+        lf_pin = lf + [{"id": "pin1", "type": "post", "daysAgo": 10, "likes": 0, "text": "pinned", "profilePin": True}]
+        assert "pin1" not in _dels(lf_pin, pinned) and compute_verdicts(lf_pin, rules=pinned, today=fixed)["verdicts"]["pin1"]["kind"] == "keep"
+        assert compute_verdicts(lf_pin, rules=pinned, today=fixed)["verdicts"]["pin1"]["reason"] == "Keep rule: your pinned profile post"
+        assert "pin1" in _dels(lf_pin, {**t_all, "keepProfilePin": False})
+        mention = {**t_all, "skipMentions": True}
+        lf_m = lf + [{"id": "m1", "type": "post", "daysAgo": 10, "likes": 0, "text": "hi @x", "extraMentions": True}]
+        assert "m1" not in _dels(lf_m, mention) and compute_verdicts(lf_m, rules=mention, today=fixed)["verdicts"]["m1"]["reason"] == "Keep rule: mentions someone else"
+        assert "m1" in _dels(lf_m, t_all)
+        # Keep photos/art: a GIF-only post (gif set, media unset) is kept, same as the Page's hasVisual.
+        art = {**t_all, "keepMedia": True}
+        lf_g = lf + [{"id": "g1", "type": "post", "daysAgo": 10, "likes": 0, "text": "gif", "gif": True}]
+        assert "g1" not in _dels(lf_g, art) and compute_verdicts(lf_g, rules=art, today=fixed)["verdicts"]["g1"]["reason"] == "Keep rule: your photos/art"
+        assert "g1" in _dels(lf_g, t_all)
+        # A pinned post in a kept thread keeps its siblings (same as the Page's isStrongKeep).
+        chain = [
+            {"id": "root", "type": "post", "daysAgo": 10, "likes": 0, "text": "root", "profilePin": True},
+            {"id": "kid", "type": "reply", "daysAgo": 10, "likes": 0, "text": "kid", "inReplyToId": "root", "replyTo": "owner"},
+        ]
+        th = {**t_all, "keepProfilePin": True, "keepThreads": True}
+        tres = compute_verdicts(chain, rules=th, today=fixed, handle="owner")
+        assert tres["verdicts"]["root"]["kind"] == "keep" and tres["verdicts"]["kid"]["kind"] == "keep"
+        # Fix 8, prices date: a good check is recorded; a failed check keeps the last good date; the Page gets it on boot or by edit.
+        pdir = os.path.join(tmp, "prices-state")
+        shipped = prices_date(pdir)["last_good"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", shipped)
+        assert prices_date(pdir, ok="2026-12-04")["last_good"] == "2026-12-04" and prices_date(pdir)["last_good"] == "2026-12-04"
+        pe = page_state_edits(prices_checked="2026-12-04", src=at_f)
+        assert len(pe) == 1 and pe[0]["new_string"] == 'const PRICES_CHECKED:string="2026-12-04";', pe
+        assert normalize_page_boot(apply_const_edits(at_f, pe)) == normalize_page_boot(at_f), "page-verify ignores the prices date"
+        try:
+            page_state_edits(prices_checked="12/04/2026", src=at_f); raise AssertionError("bad date accepted")
+        except ValueError:
+            pass
+        # Fix 1, sign-in: one neutral yellow line, never "sign in again"; stamping the handle clears a leftover sign-in warning.
+        warned = apply_page_status(at_f, "warn", "X needs you to sign in again")
+        sw = page_state_edits(handle="owner", src=warned)
+        assert any(e["name"] == "PAGE_STATUS" and e["new_string"].endswith("=null;") for e in sw), sw
+        other = apply_page_status(at_f, "warn", "Couldn't load your posts. Nothing was deleted.")
+        assert not any(e["name"] == "PAGE_STATUS" for e in page_state_edits(handle="owner", src=other))
+        assert "Waiting to sign in" in at_f and "needs you to sign in again" not in at_f.replace("// Warnings such as", "")
+        assert "Sign in to X in the window in the chat. You sign in yourself" not in at_f
+        tight15 = at_f.replace("\n", "").replace(" ", "")
+        assert "signInWarn||(step===\"signin\"&&SIGNED_IN_HANDLE===\"\")" in tight15
+        assert "!staleWait&&!signInWarn&&" in tight15
+        # Fix 2, era copy; Fix 7, likes help; Fix 4/3, Page controls; Fix 5, toggle color; Fix 9, readable ink.
+        assert "Choose a year range on this card." in at_f and "Starts with your oldest two years" not in at_f
+        assert "The years run from your first post to your most recent post" in at_f
+        assert "The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set." in at_f
+        assert 'value={protectCustom||rules.protectDate?"custom"' in tight15 and "(protectCustom||rules.protectDate!==\"\")&&<Input" in tight15
+        assert 'value={olderCustom||rules.olderDate?"custom"' in tight15 and "(olderCustom||rules.olderDate!==\"\")&&<Input" in tight15
+        assert "constkindsAuto=mode!==\"none\"&&noScope?allTypesOn():{}" in tight15
+        assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
+        assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
+        assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 4
+        def _lum(h):
+            c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        def _ratio(ink, paper, alpha):
+            mix = "#" + "".join("%02x" % round(alpha * int(ink[i:i + 2], 16) + (1 - alpha) * int(paper[i:i + 2], 16)) for i in (1, 3, 5))
+            a_, b_ = sorted((_lum(mix), _lum(paper)), reverse=True)
+            return (a_ + 0.05) / (b_ + 0.05)
+        for ink, papers in (("#ffffff", ("#000000", "#141414", "#1f1f1f", "#2a2a2a")), ("#000000", ("#ffffff", "#f7f7f7", "#efefef", "#e6e6e6"))):
+            for paper in papers:
+                assert _ratio(ink, paper, 0x99 / 255) >= 4.5 and _ratio(ink, paper, 0xB8 / 255) >= 4.5, (ink, paper)
         if not a.no_typecheck:
             tcode, tout = page_typecheck()
             assert tcode == 0, tout

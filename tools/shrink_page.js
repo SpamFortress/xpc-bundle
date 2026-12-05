@@ -80,9 +80,10 @@ function cssMinify(s) {
 
 // 3. dedupe repeated theme-only style objects inside App
 function dedupe(s) {
-  const anchor = "export default function App(){const theme=useGrokTheme();";
-  const at = s.indexOf(anchor);
-  if (at < 0) throw new Error("App anchor not found");
+  const am = /export default function App\(\)\{const theme=use(?:Grok|Xpc)Theme\(\);/.exec(s);
+  if (!am) throw new Error("App anchor not found");
+  const anchor = am[0];
+  const at = am.index;
   const head = s.slice(0, at + anchor.length), body = s.slice(at + anchor.length);
   const counts = new Map();
   for (const m of body.matchAll(/style=\{\{([^{}]*)\}\}/g)) {

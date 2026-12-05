@@ -2,6 +2,34 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.15
+
+Only the items John flagged on the 1.2.14 fresh install. Everything else is unchanged.
+
+- Sign in (step 1): one yellow "Waiting to sign in" line replaces the "X needs you to sign in again" banner, the "Sign in to X" heading, and the "Sign in to X in the window in the chat…" line. It shows until a handle is stamped. Any sign-in warning (step 2 included) shows as that same neutral line, so the Page never says "sign in again". `page-state --handle` now also clears a leftover sign-in warning, so the Page stops waiting once the bot knows the owner is signed in.
+- Delete a past era: the card says "Choose a year range on this card." The note under the year pickers says the years run from your first post to your most recent post. The pickers now end at the most recent post's year, as the core already did.
+- Bug: a time range alone ("From the beginning") left Delete at 0. Cause: no Kind was on, and a post must match a Kind (or a checked Likes type), so the time rule matched nothing while the When card counted every kind. Picking a time range when nothing else picks a type now turns every Kind on, like the quick cards. Setting it back to Not set turns them off again if they are unchanged. Time ANDs with Kind, Content and Likes.
+- Bug: Never touch the last → Custom date snapped back. Cause: choosing it left the date empty, so the dropdown fell back to the old value and the date field (shown only for a non-empty date) never appeared. Custom date now stays chosen and opens the date field. The core now honors Never touch the last (span or custom date) when it builds the delete list; before, only the Page did. The same snap-back in When it was posted → Older than → Custom date is fixed the same way (the core already used the custom date).
+- The Python core now applies Keep my pinned post and Skip posts that mention someone when it builds the delete list, matching the Page. Keep photos/art now also keeps a GIF-only post (media or a GIF), same as the Page. Keep rules still always win. A pinned post also keeps the rest of its thread when Keep my whole threads is on, same as the Page.
+- What kind of post: an ON toggle uses the Delete number's color. OFF stays gray.
+- Bug: Likes. Cause: checking a Likes type also turned its Kind on, and unchecking left that Kind on (as did the 5-likes preset), so "nothing checked" still deleted every post and reply, and unchecking Posts raised Delete. Now the Likes rule only sets its own caps: a checked type brings in its own posts with at most that many likes (posts, not community; replies to others), nothing checked adds nothing, and a Kind that is also on is narrowed by the cap. The 5-likes preset sets only the caps. Clear all rules also resets the Likes memory, focus, and custom-date state. A cap of 0 now counts in the core (it was dropped).
+- Likes help: the shortcut sentence now says the top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.
+- X prices and limits date: new `prices-date` (records a good live check; a failed check keeps the last good date) and `--prices-checked` on `page-boot` and `page-state`. `page-verify` ignores the date.
+- Secondary and caption ink is now 72% / 60% of the body ink (was 60% / 40%), so help text, notes, the last checked line and card subtitles meet WCAG AA on dark and light. Color only.
+- Skills (apply after this tag; pins stay until then). Exact replacements:
+
+  - xpc-archive-import.md, item 4: change `page-status --tone warn --lead "X needs you to sign in again"` to `page-status --tone warn --lead "Waiting to sign in"`, and after "then resume" add " (the next `page-state --handle HANDLE --canvas …` clears that warning)".
+
+  - xpc-getting-started.md, All status goes on the Page: change `only the warn "X needs you to sign in again"` to `only the warn "Waiting to sign in"`.
+
+  - xpc-getting-started.md, Progress, accounts, prices: replace the **Prices:** line with "**Prices:** read X's API pricing page once (data only) when XPC is first installed, each time the Page is built (before `page-boot`), and when the owner opens the run setup (sends the Review code or asks to run). On success run `python3 /workspace/xpc/scripts/xpc_core.py prices-date --ok YYYY-MM-DD` (today); on failure run `prices-date` with no `--ok` (keeps the last good date). Put its `last_good` on the Page with `page-boot --prices-checked` or, on an existing Page, one `page-state --prices-checked` edit. One line to the owner only if the delete price changed. No routine."
+
+  - xpc-page-build.md, Stamp and write: after "or `--phase waiting|ready`)" add "; always add `--prices-checked DATE` with DATE from `prices-date`".
+
+  - xpc-page-build.md, Steps: change `plus the heading "Sign in to X" until sign-in;` to `plus one yellow "Waiting to sign in" line until sign-in (the Page never says "sign in again");`.
+
+  - xpc-filter-rules.md and xpc-preview-confirm.md: no change.
+
 ## 1.2.14
 
 - Page copy: removed repeated sentences. Layout, logic, flow, and styling are unchanged.
