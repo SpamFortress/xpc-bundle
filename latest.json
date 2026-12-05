@@ -1,6 +1,6 @@
 {
-  "version": "1.2.15",
-  "tag": "xpc-v1.2.15",
-  "manifest_sha256": "fd424c6c5658b7703cec21d566935eeaf001ded591f54d904282985fd93ea287",
-  "notes": "Sign in shows one Waiting to sign in line. Time range, Never touch the last custom date, and Likes count correctly. Era copy, toggle color, readable secondary text, current prices date. Older-than custom date and the pin/mentions keep rules now match the Page."
+  "version": "1.2.16",
+  "tag": "xpc-v1.2.16",
+  "manifest_sha256": "1b01e92cdfeedca60962357cd4ff7070c21660ce2ba160f496a215d796f11aa8",
+  "notes": "A new bot now works in its own folder and never writes into another bot's install. Before asking X for an archive it looks for one already on the computer for the same account, and it downloads at most once. Sign-in opens X's Download-your-data page so the password re-check happens in the same step. No chat narration of corrections."
 }

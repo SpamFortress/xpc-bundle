@@ -8,7 +8,7 @@ as a counted group). Dates use the owner's time zone: $XPC_TZ if set, otherwise
 the computer's local zone.
 
 CLI (all local, read-only on the archive):
-  python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out /workspace/xpc/state
+  python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out <home>/state
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
   python3 xpc_core.py page-boot [--handle HANDLE] [--phase grabbing|waiting|ready] --out FILE
@@ -36,7 +36,7 @@ import csv, glob, hashlib, io, json, math, mmap, os, re, struct, unicodedata, zi
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.15"
+__version__ = "1.2.16"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -734,6 +734,10 @@ PAGE_PHASES = {
 }
 PAGE_RESERVED = ("\n//", "@@", "/*@", "\u2028", "\u2029", "\r")
 BUNDLE_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+# This bot's own folder (XPC_HOME). The scripts live in <home>/scripts, so a script run from a home
+# keeps its state in that same home, never in another bot's folder. $XPC_HOME overrides it.
+XPC_HOME = os.path.normpath(os.environ.get("XPC_HOME") or BUNDLE_DIR)
+DEFAULT_STATE_DIR = os.path.join(XPC_HOME, "state")
 
 
 def _page_paths(bundle_dir=BUNDLE_DIR):
@@ -1310,9 +1314,10 @@ def _sign_in_warning(src):
     return bool(m) and m.group(1) in ("warn", "error") and re.search(r"sign[\s-]?in", expr, re.I) is not None
 
 
-def prices_date(state_dir="/workspace/xpc/state", ok=None, bundle_dir=BUNDLE_DIR):
+def prices_date(state_dir=None, ok=None, bundle_dir=BUNDLE_DIR):
     """Last good X prices/limits check. ok=YYYY-MM-DD records a successful live check; with no ok
     (or a failed check) the last good date is kept. Falls back to the date the Page ships with."""
+    state_dir = state_dir or DEFAULT_STATE_DIR
     path = os.path.join(state_dir, "prices.json")
     saved = {}
     if os.path.exists(path):
@@ -1330,6 +1335,132 @@ def prices_date(state_dir="/workspace/xpc/state", ok=None, bundle_dir=BUNDLE_DIR
         m = re.search(r'const PRICES_CHECKED:\s*string\s*=\s*"([0-9-]+)"', src)
         last = m.group(1) if m else ""
     return {"last_good": last, "recorded": bool(ok)}
+
+
+def pick_home(agent_id, canvas_ids=(), root="/workspace"):
+    """Which folder is THIS bot's XPC home. Never returns another XPC bot's folder.
+    Order: `<root>/xpc` when it holds no XPC install yet or is already this bot's, else
+    `<root>/xpc-<first 8 hex of agent_id>` (when that is empty or this bot's too).
+    "This bot's" means state/bundle.json or state/page.json carries `owner` = the 8 hex, or
+    page.json's canvas_id is one of canvas_ids (the Pages this bot made; for installs older than 1.2.16).
+    Returns {"ok": True, "home", "reason"} or {"ok": False, "error"}. Writes nothing."""
+    me = re.sub(r"[^0-9a-fA-F]", "", str(agent_id or "")).lower()[:8]
+    if len(me) < 8:
+        return {"ok": False, "error": "need this bot's agent id (at least 8 hex characters)"}
+    mine = [str(c) for c in (canvas_ids or ()) if c]
+
+    def read(path):
+        try:
+            v = json.load(open(path, encoding="utf-8"))
+            return v if isinstance(v, dict) else {}
+        except Exception:
+            return {}
+
+    def status(d):
+        """empty | mine | foreign"""
+        st = os.path.join(d, "state")
+        used = [os.path.join(d, "manifest.json")] + [os.path.join(st, n) for n in ("bundle.json", "page.json", "posts.jsonl", "account.json")]
+        if not any(os.path.exists(f) for f in used):
+            return "empty"
+        b, pg = read(os.path.join(st, "bundle.json")), read(os.path.join(st, "page.json"))
+        if me in (str(b.get("owner") or ""), str(pg.get("owner") or "")) or str(pg.get("canvas_id") or "") in mine:
+            return "mine"
+        return "foreign"
+
+    default = os.path.join(root, "xpc")
+    own = os.path.join(root, "xpc-" + me)
+    sd, so = status(default), status(own)
+    if sd in ("empty", "mine"):
+        return {"ok": True, "home": default, "reason": "default folder is " + ("empty" if sd == "empty" else "this bot's own")}
+    if so in ("empty", "mine"):
+        return {"ok": True, "home": own, "reason": "another XPC install is in " + default + "; using this bot's own folder"}
+    return {"ok": False, "error": "both " + default + " and " + own + " hold installs this bot cannot prove are its own"}
+
+
+def find_archives(own_id="", roots=None, downloads=None, max_age_days=30, now=None, handle=""):
+    """Existing X archives on this computer for ONE account. Read-only: opens only data/manifest.js
+    (a ZIP's central directory, or an extracted folder). Looks at twitter-*.zip in ~/Downloads and at
+    `archive/` in every XPC home (/workspace/xpc*). A candidate is usable when its manifest names
+    own_id (or, when only a handle is known, that @handle), it is a whole archive (not partial; ZIP at least the size X listed; the post files are
+    there), and it was generated within max_age_days. Ignores .crdownload and .part files.
+    Returns a list, newest first; the first `usable` one is the one to parse."""
+    own_id = str(own_id or "").strip()
+    handle = str(handle or "").strip().lstrip("@").lower()
+    if not own_id and not handle:
+        raise ValueError("need the signed-in account's numeric id or handle")
+    now = now or datetime.now(timezone.utc)
+    downloads = [downloads] if isinstance(downloads, str) else list(downloads or [os.path.expanduser("~/Downloads")])
+    roots = [roots] if isinstance(roots, str) else list(roots or ["/workspace"])
+    cands = []
+    for d in downloads:
+        cands += [("zip", f) for f in sorted(glob.glob(os.path.join(d, "twitter-*.zip")))]
+    for r in roots:
+        for home in sorted(glob.glob(os.path.join(r, "xpc*"))):
+            arch = os.path.join(home, "archive")
+            if not os.path.isdir(arch):
+                continue
+            cands += [("zip", f) for f in sorted(glob.glob(os.path.join(arch, "*.zip")))]
+            for sub in [arch] + sorted(g for g in glob.glob(os.path.join(arch, "*")) if os.path.isdir(g)):
+                if os.path.exists(os.path.join(sub, "manifest.js")) or os.path.exists(os.path.join(sub, "data", "manifest.js")):
+                    cands.append(("folder", sub))
+    out, seen = [], set()
+    for kind, path in cands:
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        row = {"kind": kind, "path": path, "usable": False, "reason": ""}
+        try:
+            if kind == "zip":
+                row["bytes"] = os.path.getsize(path)
+                src = scan_zip_path(path, ("data/manifest.js",))
+            else:
+                row["bytes"] = None
+                src = collect_sources([path])
+                src = {k: v for k, v in src.items() if k == "manifest.js"}
+            raw = (src.get("data/manifest.js") or src.get("manifest.js") or ("", False))[0]
+            m = re.search(r'"accountId"\s*:\s*"(\d+)"', raw)
+            g = re.search(r'"generationDate"\s*:\s*"([^"]+)"', raw)
+            un = re.search(r'"userName"\s*:\s*"([^"]+)"', raw)
+            sz = re.search(r'"sizeBytes"\s*:\s*"(\d+)"', raw)
+            partial = re.search(r'"isPartialArchive"\s*:\s*true', raw) is not None
+        except Exception as exc:
+            row["reason"] = "unreadable: " + str(exc)[:80]
+            out.append(row); continue
+        if not raw or not m:
+            row["reason"] = "no readable manifest"
+            out.append(row); continue
+        row["account_id"] = m.group(1)
+        row["user_name"] = un.group(1) if un else ""
+        row["expected_bytes"] = int(sz.group(1)) if sz else None
+        gen = None
+        if g:
+            try:
+                gen = datetime.fromisoformat(g.group(1).replace("Z", "+00:00"))
+                row["generated"] = gen.astimezone(TZ).isoformat(timespec="minutes")
+                row["age_days"] = round((now - gen).total_seconds() / 86400, 1)
+            except ValueError:
+                gen = None
+        if (own_id and row["account_id"] != own_id) or (not own_id and row["user_name"].lower() != handle):
+            row["reason"] = "different account"
+        elif partial:
+            row["reason"] = "partial archive"
+        elif gen is None:
+            row["reason"] = "no generation date"
+        elif row["age_days"] > max_age_days:
+            row["reason"] = "older than %d days" % max_age_days
+        elif row["age_days"] < -1:
+            row["reason"] = "generation date is in the future"
+        elif kind == "zip" and row["expected_bytes"] and row["bytes"] < row["expected_bytes"] * 0.99:
+            row["reason"] = "ZIP smaller than the size X listed (unfinished)"
+        elif kind == "folder" and not any(TWEET_FILE_RE.match(os.path.basename(f)) for f in glob.glob(os.path.join(path, "*.js")) + glob.glob(os.path.join(path, "data", "*.js"))):
+            row["reason"] = "no post files"
+        else:
+            row["usable"] = True
+            row["reason"] = "matches the signed-in account, whole, generated %s days ago" % row["age_days"]
+        out.append(row)
+    out.sort(key=lambda r: (not r["usable"], -(datetime.fromisoformat(r["generated"]).timestamp() if r.get("generated") else 0), r["kind"] != "folder"))
+    return out
 
 
 def apply_const_edits(src, edits):
@@ -2138,12 +2269,22 @@ def _cli(argv=None):
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")
     pa.add_argument("paths", nargs="+")
     pa.add_argument("--own-id", required=True, help="the signed-in account's numeric X id")
-    pa.add_argument("--out", default="/workspace/xpc/state")
+    pa.add_argument("--out", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
     pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
     pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
-    pdate.add_argument("--state", default="/workspace/xpc/state")
+    pdate.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
+    hm = sub.add_parser("home", help="which folder is this bot's own XPC home (never another bot's); writes nothing")
+    hm.add_argument("--agent-id", required=True, help="this bot's agent id; the first 8 hex characters name its folder")
+    hm.add_argument("--canvas-id", action="append", default=[], help="a Page this bot made (repeat); marks an older install as its own")
+    hm.add_argument("--root", default="/workspace")
+    af = sub.add_parser("archive-find", help="look for an existing archive for this account on this computer (read-only)")
+    af.add_argument("--own-id", default="", help="the signed-in account's numeric X id")
+    af.add_argument("--handle", default="", help="the signed-in @handle, when the numeric id is not known yet")
+    af.add_argument("--downloads", action="append", help="folder with twitter-*.zip (default ~/Downloads)")
+    af.add_argument("--root", action="append", help="folder holding XPC homes (default /workspace)")
+    af.add_argument("--max-age-days", type=int, default=30)
     leta = sub.add_parser("load-eta", help="LOAD_ETA_SEC from archive ZIP size (download + unzip)")
     leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
@@ -2384,6 +2525,15 @@ def _cli(argv=None):
             print(json.dumps(prices_date(a.state, a.ok))); return 0
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc)})); return 1
+    if a.cmd == "home":
+        r = pick_home(a.agent_id, a.canvas_id, a.root)
+        print(json.dumps(r)); return 0 if r["ok"] else 1
+    if a.cmd == "archive-find":
+        if not a.own_id and not a.handle:
+            print(json.dumps({"ok": False, "error": "pass --own-id or --handle"})); return 1
+        rows = find_archives(a.own_id, a.root, a.downloads, a.max_age_days, handle=a.handle)
+        use = next((r for r in rows if r["usable"]), None)
+        print(json.dumps({"use": use, "found": rows}, indent=1)); return 0
     if a.cmd == "load-eta":
         print(load_eta_sec(a.bytes)); return 0
     if a.cmd == "selftest":
@@ -2856,6 +3006,68 @@ def _cli(argv=None):
             open(rules_path, "w", encoding="utf-8", newline="").write(rules_page)
             proc = subprocess.run(["node", script, rules_path], capture_output=True, text=True, env=env)
             assert proc.returncode == 0, proc.stdout + proc.stderr
+        # 1.2.16: this bot's own home (never another XPC bot's), and an existing archive on this computer
+        import shutil
+        root = tempfile.mkdtemp(prefix="xpc-home-")
+        try:
+            aid = "9cec8cbe-206d-41c3-b1fd-85a8267c548a"
+            def _put(path, obj):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w", encoding="utf-8").write(json.dumps(obj))
+            h = pick_home(aid, root=root)
+            assert h["ok"] and h["home"] == os.path.join(root, "xpc"), h  # nothing installed: the default folder
+            assert pick_home("abc", root=root)["ok"] is False and pick_home("", root=root)["ok"] is False
+            x = os.path.join(root, "xpc")
+            _put(os.path.join(x, "state", "bundle.json"), {"tag": "xpc-v1.2.14"})
+            _put(os.path.join(x, "state", "page.json"), {"canvas_id": "bbf03416-aaaa"})
+            h = pick_home(aid, root=root)  # another bot's install (no owner, canvas not ours)
+            assert h["ok"] and h["home"] == os.path.join(root, "xpc-9cec8cbe"), h
+            assert pick_home(aid, ["bbf03416-aaaa"], root=root)["home"] == x  # an older install of THIS bot (its canvas)
+            _put(os.path.join(x, "state", "bundle.json"), {"tag": "xpc-v1.2.16", "owner": "9cec8cbe"})
+            assert pick_home(aid, root=root)["home"] == x  # stamped as this bot's
+            assert pick_home("44b4cf72-2c54-448d-8713-938e18083cb5", root=root)["home"] == os.path.join(root, "xpc-44b4cf72")
+            _put(os.path.join(root, "xpc-44b4cf72", "state", "bundle.json"), {"owner": "deadbeef"})
+            assert pick_home("44b4cf72-2c54-448d-8713-938e18083cb5", root=root)["ok"] is False  # both folders foreign: stop
+            assert os.path.join(XPC_HOME, "state") == DEFAULT_STATE_DIR
+            # archive-find
+            dl = os.path.join(root, "Downloads"); os.makedirs(dl)
+            def _manifest(acct, gen, size, partial=False):
+                return ('window.__THAR_CONFIG = {"userInfo":{"accountId":"%s","userName":"u"},"archiveInfo":{"sizeBytes":"%s","generationDate":"%s","isPartialArchive":%s},'
+                        '"dataTypes":{"tweets":{"files":[{"fileName":"data/tweets.js","count":"1"}]}}}' % (acct, size, gen, "true" if partial else "false"))
+            def _zip(path, acct, gen, partial=False, expected=None):
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                    z.writestr("data/tweets.js", 'window.YTD.tweets.part0 = [{"tweet":{"id_str":"1","full_text":"hi","created_at":"Mon Jan 02 10:00:00 +0000 2023"}}]')
+                    z.writestr("data/manifest.js", _manifest(acct, gen, expected if expected else 1, partial))
+            now = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+            _zip(os.path.join(dl, "twitter-2026-12-04-aaa.zip"), "111", "2026-12-03T06:50:38.923Z")
+            _zip(os.path.join(dl, "twitter-2026-12-04-bbb.zip"), "222", "2026-12-04T06:50:38.923Z")           # another account
+            _zip(os.path.join(dl, "twitter-2026-10-01-ccc.zip"), "111", "2026-10-01T06:50:38.923Z")           # too old
+            _zip(os.path.join(dl, "twitter-2026-12-04-ddd.zip"), "111", "2026-12-04T06:50:38.923Z", expected=10**9)  # unfinished
+            _zip(os.path.join(dl, "twitter-2026-12-04-eee.zip"), "111", "2026-12-04T06:50:38.923Z", partial=True)
+            open(os.path.join(dl, "twitter-2026-12-04-fff.zip.crdownload"), "wb").write(b"PK\x03\x04")  # a running download is ignored
+            open(os.path.join(dl, "twitter-2026-12-04-ggg.zip"), "wb").write(b"not a zip")
+            rows = find_archives("111", roots=os.path.join(root, "none"), downloads=dl, now=now)
+            by = {os.path.basename(r["path"]): r for r in rows}
+            assert by["twitter-2026-12-04-aaa.zip"]["usable"] and rows[0]["path"].endswith("aaa.zip"), rows
+            assert not by["twitter-2026-12-04-bbb.zip"]["usable"] and by["twitter-2026-12-04-bbb.zip"]["reason"] == "different account"
+            assert by["twitter-2026-10-01-ccc.zip"]["reason"].startswith("older than")
+            assert "unfinished" in by["twitter-2026-12-04-ddd.zip"]["reason"] and by["twitter-2026-12-04-eee.zip"]["reason"] == "partial archive"
+            assert not by["twitter-2026-12-04-ggg.zip"]["usable"] and not any("crdownload" in k for k in by)
+            assert find_archives("", roots=os.path.join(root, "none"), downloads=dl, now=now, handle="@U")[0]["path"].endswith("twitter-2026-12-04-bbb.zip")  # handle match (userName "u"), newest first
+            assert not any(r["usable"] for r in find_archives("", roots=os.path.join(root, "none"), downloads=dl, now=now, handle="someone_else"))
+            try:
+                find_archives("", downloads=dl); raise AssertionError("needs an id or a handle")
+            except ValueError:
+                pass
+            assert [r["path"] for r in find_archives("999", roots=os.path.join(root, "none"), downloads=dl, now=now) if r["usable"]] == []
+            ex = os.path.join(root, "xpc-9cec8cbe", "archive"); os.makedirs(ex, exist_ok=True)
+            open(os.path.join(ex, "manifest.js"), "w").write(_manifest("111", "2026-12-04T06:50:38.923Z", 1))
+            open(os.path.join(ex, "tweets.js"), "w").write('window.YTD.tweets.part0 = []')
+            rows = find_archives("111", roots=root, downloads=os.path.join(root, "nodl"), now=now)
+            assert len(rows) == 1 and rows[0]["kind"] == "folder" and rows[0]["usable"], rows  # an XPC home's extracted archive/
+            assert find_archives("111", roots=root, downloads=[], now=now)[0]["path"] == ex
+        finally:
+            shutil.rmtree(root, ignore_errors=True)
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):
