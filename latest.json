@@ -1,6 +1,6 @@
 {
   "version": "1.2.15",
   "tag": "xpc-v1.2.15",
-  "manifest_sha256": "a5f198df65a6531fd98052f999048c6f151e438897d62275e105e7155a12e4d0",
-  "notes": "Sign in shows one Waiting to sign in line. Time range, Never touch the last custom date, and Likes count correctly. Era copy, toggle color, readable secondary text, current prices date."
+  "manifest_sha256": "b0015b579636ba8b0a44deb2f35886a07be960de19a4842510a961d2523afe09",
+  "notes": "Sign in shows one Waiting to sign in line. Time range, Never touch the last custom date, and Likes count correctly. Era copy, toggle color, readable secondary text, current prices date. Older-than custom date and the pin/mentions keep rules now match the Page."
 }

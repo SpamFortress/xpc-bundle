@@ -1631,8 +1631,10 @@ def _keep_word(p, r):
     return ""
 
 
-def _strong_keep(p, r, pins):
+def _strong_keep(p, r, pins, has_pin_flag=False):
     if p["id"] in pins:
+        return True
+    if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
         return True
     if _keep_word(p, r):
         return True
@@ -1655,9 +1657,12 @@ def _protect_days(r, today):
     return n if n > 0 else -1
 
 
-def _keep_reason(p, r, pins, today=None):
+def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     if p["id"] in pins:
         return "Kept by you"
+    # Same order and meaning as the Page's explicitKeep: pin, Never touch the last, keep word, photos/art, skip mentions.
+    if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
+        return "Keep rule: your pinned profile post"
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
@@ -1667,6 +1672,8 @@ def _keep_reason(p, r, pins, today=None):
         return f'Keep rule: keep word "{word}"'
     if r.get("keepMedia") and p.get("media"):
         return "Keep rule: your photos/art"
+    if r.get("skipMentions") and p.get("extraMentions"):
+        return "Keep rule: mentions someone else"
     return ""
 
 
@@ -1706,10 +1713,11 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
             rules["yearFrom"], rules["yearTo"] = oldest, oldest + 1
     norm = [normalize_post(p, today) for p in posts]
     by_id = {p["id"]: p for p in norm}
+    has_pin_flag = any(p.get("profilePin") for p in norm)
     kept_threads = set()
     if rules.get("keepThreads"):
         for p in norm:
-            if _strong_keep(p, rules, pins):
+            if _strong_keep(p, rules, pins, has_pin_flag):
                 kept_threads.add(_thread_key(p, by_id))
     out = {}
     for p in norm:
@@ -1723,7 +1731,7 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
         if not parts:
             out[p["id"]] = {"kind": "none", "reason": ""}
             continue
-        why = _keep_reason(p, rules, pins, today)
+        why = _keep_reason(p, rules, pins, today, has_pin_flag)
         if why:
             out[p["id"]] = {"kind": "keep", "reason": why}
             continue
@@ -2747,6 +2755,29 @@ def _cli(argv=None):
         cdate = (fixed.date() - timedelta(days=100)).isoformat()
         assert _dels(lf, {**t_all, "protectDate": cdate}) == ["p3", "r2"]
         assert _dels(lf, {**t_all, "protectDate": "not-a-date"}) == _dels(lf, t_all)
+        # Older than → Custom date: the Page now keeps the date field open (same as Never touch the last); the core already used olderDate.
+        cut = (fixed.date() - timedelta(days=100)).isoformat()
+        t_cut = {**allk, "timeMode": "older", "olderDate": cut}
+        assert _dels(lf, t_cut) == ["p3", "r2"], _dels(lf, t_cut)
+        assert _dels(lf, {**allk, "timeMode": "older", "olderDate": "not-a-date"}) == []
+        # Keep my pinned post and Skip posts that mention someone: Page and core now agree; keep rules win.
+        pinned = {**t_all, "keepProfilePin": True}
+        lf_pin = lf + [{"id": "pin1", "type": "post", "daysAgo": 10, "likes": 0, "text": "pinned", "profilePin": True}]
+        assert "pin1" not in _dels(lf_pin, pinned) and compute_verdicts(lf_pin, rules=pinned, today=fixed)["verdicts"]["pin1"]["kind"] == "keep"
+        assert compute_verdicts(lf_pin, rules=pinned, today=fixed)["verdicts"]["pin1"]["reason"] == "Keep rule: your pinned profile post"
+        assert "pin1" in _dels(lf_pin, {**t_all, "keepProfilePin": False})
+        mention = {**t_all, "skipMentions": True}
+        lf_m = lf + [{"id": "m1", "type": "post", "daysAgo": 10, "likes": 0, "text": "hi @x", "extraMentions": True}]
+        assert "m1" not in _dels(lf_m, mention) and compute_verdicts(lf_m, rules=mention, today=fixed)["verdicts"]["m1"]["reason"] == "Keep rule: mentions someone else"
+        assert "m1" in _dels(lf_m, t_all)
+        # A pinned post in a kept thread keeps its siblings (same as the Page's isStrongKeep).
+        chain = [
+            {"id": "root", "type": "post", "daysAgo": 10, "likes": 0, "text": "root", "profilePin": True},
+            {"id": "kid", "type": "reply", "daysAgo": 10, "likes": 0, "text": "kid", "inReplyToId": "root", "replyTo": "owner"},
+        ]
+        th = {**t_all, "keepProfilePin": True, "keepThreads": True}
+        tres = compute_verdicts(chain, rules=th, today=fixed, handle="owner")
+        assert tres["verdicts"]["root"]["kind"] == "keep" and tres["verdicts"]["kid"]["kind"] == "keep"
         # Fix 8, prices date: a good check is recorded; a failed check keeps the last good date; the Page gets it on boot or by edit.
         pdir = os.path.join(tmp, "prices-state")
         shipped = prices_date(pdir)["last_good"]
@@ -2775,6 +2806,7 @@ def _cli(argv=None):
         assert "The years run from your first post to your most recent post" in at_f
         assert "The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set." in at_f
         assert 'value={protectCustom||rules.protectDate?"custom"' in tight15 and "(protectCustom||rules.protectDate!==\"\")&&<Input" in tight15
+        assert 'value={olderCustom||rules.olderDate?"custom"' in tight15 and "(olderCustom||rules.olderDate!==\"\")&&<Input" in tight15
         assert "constkindsAuto=mode!==\"none\"&&noScope?allTypesOn():{}" in tight15
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"

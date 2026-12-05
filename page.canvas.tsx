@@ -1124,6 +1124,7 @@ export default function App() {
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
   const [protectCustom, setProtectCustom] = useState(false);
+  const [olderCustom, setOlderCustom] = useState(false);
   const [timeKindsAuto, setTimeKindsAuto] = useState(false);
   const [showFailed, setShowFailed] = useState(true);
   const [recentOnly, setRecentOnly] = useState(false);
@@ -1438,6 +1439,7 @@ export default function App() {
 
   const applyQuick = (id: QAId) => {
     setProtectCustom(false);
+    setOlderCustom(false);
     setTimeKindsAuto(false);
     if (activeQA === id) {
       setActiveQA("");
@@ -2376,6 +2378,7 @@ export default function App() {
                           setLikesLast({ posts: 5, replies: 5 });
                           setLikesFocus("posts");
                           setProtectCustom(false);
+                          setOlderCustom(false);
                           setTimeKindsAuto(false);
                           setRules({ ...BASE, keepWords: rules.keepWords });
                         }}
@@ -2411,8 +2414,9 @@ export default function App() {
                           <>
                             <Select
                               label="Older than"
-                              value={rules.olderDate ? "custom" : String(rules.olderDays)}
+                              value={olderCustom || rules.olderDate ? "custom" : String(rules.olderDays)}
                               onChange={(v: string) => {
+                                setOlderCustom(v === "custom");
                                 if (v === "custom") upd({ olderDate: rules.olderDate || "" });
                                 else upd({ olderDays: Number(v), olderDate: "" });
                               }}
@@ -2421,7 +2425,7 @@ export default function App() {
                                 { value: "custom", label: "Custom date" },
                               ]}
                             />
-                            {rules.olderDate !== "" && <Input label="Custom date" value={rules.olderDate} onChange={(v: string) => upd({ olderDate: v })} placeholder="YYYY-MM-DD" />}
+                            {(olderCustom || rules.olderDate !== "") && <Input label="Custom date" value={rules.olderDate} onChange={(v: string) => upd({ olderDate: v.trim() })} placeholder="YYYY-MM-DD" />}
                           </>
                         )}
                         {rules.timeMode === "years" && (
