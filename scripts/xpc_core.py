@@ -1631,6 +1631,11 @@ def _keep_word(p, r):
     return ""
 
 
+def _has_visual(p):
+    """Same as the Page's hasVisual: a photo, video, or GIF (gif alone still counts)."""
+    return bool(p.get("media") or p.get("gif"))
+
+
 def _strong_keep(p, r, pins, has_pin_flag=False):
     if p["id"] in pins:
         return True
@@ -1638,7 +1643,7 @@ def _strong_keep(p, r, pins, has_pin_flag=False):
         return True
     if _keep_word(p, r):
         return True
-    if r.get("keepMedia") and p.get("media"):
+    if r.get("keepMedia") and _has_visual(p):
         return True
     return False
 
@@ -1670,7 +1675,7 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     word = _keep_word(p, r)
     if word:
         return f'Keep rule: keep word "{word}"'
-    if r.get("keepMedia") and p.get("media"):
+    if r.get("keepMedia") and _has_visual(p):
         return "Keep rule: your photos/art"
     if r.get("skipMentions") and p.get("extraMentions"):
         return "Keep rule: mentions someone else"
@@ -2770,6 +2775,11 @@ def _cli(argv=None):
         lf_m = lf + [{"id": "m1", "type": "post", "daysAgo": 10, "likes": 0, "text": "hi @x", "extraMentions": True}]
         assert "m1" not in _dels(lf_m, mention) and compute_verdicts(lf_m, rules=mention, today=fixed)["verdicts"]["m1"]["reason"] == "Keep rule: mentions someone else"
         assert "m1" in _dels(lf_m, t_all)
+        # Keep photos/art: a GIF-only post (gif set, media unset) is kept, same as the Page's hasVisual.
+        art = {**t_all, "keepMedia": True}
+        lf_g = lf + [{"id": "g1", "type": "post", "daysAgo": 10, "likes": 0, "text": "gif", "gif": True}]
+        assert "g1" not in _dels(lf_g, art) and compute_verdicts(lf_g, rules=art, today=fixed)["verdicts"]["g1"]["reason"] == "Keep rule: your photos/art"
+        assert "g1" in _dels(lf_g, t_all)
         # A pinned post in a kept thread keeps its siblings (same as the Page's isStrongKeep).
         chain = [
             {"id": "root", "type": "post", "daysAgo": 10, "likes": 0, "text": "root", "profilePin": True},
