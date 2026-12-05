@@ -212,7 +212,7 @@ function sinceCutoff(days: number): string {
 
 function ownLikesCap(p: Post, r: Rules): number {
   const typ = effectiveType(p);
-  if (!isOwnPost(p) || typ === "repost") return -1;
+  if (!isOwnPost(p) || typ === "repost" || p.community) return -1;
   if (typ === "reply") return r.repliesLikesMax;
   return r.postsLikesMax;
 }
@@ -501,10 +501,10 @@ const BASE: Rules = {
 const QUICK: Array<{ id: QAId; title: string; detail: string; rules: Partial<Rules> }> = [
   { id: "everything", title: "Delete everything", detail: "Every post, reply, quote post and repost, except posts you mark Keep.", rules: { timeMode: "all", protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "oldest", title: "Delete my oldest posts (older than 2 years)", detail: "Everything older than 2 years. Newer posts stay.", rules: { timeMode: "older", olderDays: 730, olderDate: "", protectDays: 0, protectDate: "", ...allTypesOn() } },
-  { id: "era", title: "Delete a past era", detail: "Starts with your oldest two years. Change the range on this card.", rules: { timeMode: "years", yearFrom: 0, yearTo: 0, protectDays: 0, protectDate: "", ...allTypesOn() } },
+  { id: "era", title: "Delete a past era", detail: "Choose a year range on this card.", rules: { timeMode: "years", yearFrom: 0, yearTo: 0, protectDays: 0, protectDate: "", ...allTypesOn() } },
   { id: "replies", title: "Delete all my replies", detail: "Your replies on other people's posts. Your own threads stay.", rules: { timeMode: "all", posts: false, replies: true, selfReplies: false, reposts: false, quotes: false, community: false, protectDays: 0, protectDate: "" } },
   { id: "reposts", title: "Undo all reposts", detail: "Removes your reposts only.", rules: { timeMode: "all", posts: false, replies: false, reposts: true, quotes: false, community: false, protectDays: 0, protectDate: "" } },
-  { id: "best", title: "Delete posts and replies with 5 likes or fewer", detail: "Sets the Likes rule to 5 for posts and replies. Change the caps under Adjust rules → Likes. Reposts are not affected.", rules: { timeMode: "all", posts: true, replies: true, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
+  { id: "best", title: "Delete posts and replies with 5 likes or fewer", detail: "Sets the Likes rule to 5 for posts and replies. Change the caps under Adjust rules → Likes. Reposts are not affected.", rules: { timeMode: "all", posts: false, replies: false, reposts: false, quotes: false, community: false, postsLikesMax: 5, repliesLikesMax: 5, keepThreads: false, protectDays: 0, protectDate: "" } },
 ];
 
 function mergeQA(id: QAId, keepWords: string[]): Rules {
@@ -546,8 +546,10 @@ function scopeParts(p: Post, r: Rules): string[] | null {
     parts.push(r.yearFrom === r.yearTo ? `from ${r.yearFrom}` : `${r.yearFrom}–${r.yearTo}`);
   }
   const typ = effectiveType(p);
-  const typeOk = p.community ? r.community : isSelfReply(p) ? r.selfReplies : typ === "post" ? r.posts : typ === "reply" ? r.replies : typ === "quote" ? r.quotes : r.reposts;
-  if (!typeOk) return null;
+  const kindOn = p.community ? r.community : isSelfReply(p) ? r.selfReplies : typ === "post" ? r.posts : typ === "reply" ? r.replies : typ === "quote" ? r.quotes : r.reposts;
+  // A checked Likes type brings its own posts in (own posts, not community; replies to others), even with that Kind off.
+  const likesIn = !p.community && isOwnPost(p) && (typ === "reply" ? !isSelfReply(p) && r.repliesLikesMax >= 0 : r.postsLikesMax >= 0);
+  if (!kindOn && !likesIn) return null;
   if (!(r.posts && r.replies && r.reposts && r.quotes && r.community)) {
     const t: string[] = [];
     if (r.posts) t.push("posts");
@@ -751,10 +753,9 @@ function indexGroupCounts(r: Rules): Partial<Record<GroupId, number[]>> | null {
   const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community };
   if (hasDeleteScope(kinds) && (COUNT_INDEX.media || !hasMediaFilter(r)) && handleOf(r.repostOf) === "" && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, { ...kinds, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText }) !== null)];
   if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
-    const own = (p: Post) => !p.community && effectiveType(p) !== "repost";
     out.engage = [
-      r.postsLikesMax >= 0 ? sum((p) => own(p) && effectiveType(p) !== "reply" && p.likes <= r.postsLikesMax) : -1,
-      r.repliesLikesMax >= 0 ? sum((p) => own(p) && effectiveType(p) === "reply" && !isSelfReply(p) && p.likes <= r.repliesLikesMax) : -1,
+      r.postsLikesMax >= 0 ? sum((p) => scopeParts(p, { ...BASE, postsLikesMax: r.postsLikesMax }) !== null) : -1,
+      r.repliesLikesMax >= 0 ? sum((p) => scopeParts(p, { ...BASE, repliesLikesMax: r.repliesLikesMax }) !== null) : -1,
     ];
   }
   return out;
@@ -770,10 +771,9 @@ function groupCounts(pool: Post[], r: Rules, verdicts: Map<string, Verdict>): Pa
   const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText, repostOf: r.repostOf, replyHandles: r.replyHandles };
   if (hasDeleteScope(kinds)) out.kind = [dated.filter((p) => scopeParts(p, kinds) !== null).length];
   if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
-    const own = dated.filter((p) => !p.community && effectiveType(p) !== "repost");
     out.engage = [
-      r.postsLikesMax >= 0 ? own.filter((p) => effectiveType(p) !== "reply" && p.likes <= r.postsLikesMax).length : -1,
-      r.repliesLikesMax >= 0 ? own.filter((p) => effectiveType(p) === "reply" && !isSelfReply(p) && p.likes <= r.repliesLikesMax).length : -1,
+      r.postsLikesMax >= 0 ? dated.filter((p) => scopeParts(p, { ...BASE, postsLikesMax: r.postsLikesMax }) !== null).length : -1,
+      r.repliesLikesMax >= 0 ? dated.filter((p) => scopeParts(p, { ...BASE, repliesLikesMax: r.repliesLikesMax }) !== null).length : -1,
     ];
   }
   if (r.deleteWords.length > 0 || r.deleteSlurs || r.topic.trim() !== "") {
@@ -818,8 +818,18 @@ function likesCapLabel(name: string, n: number): string {
 
 // One switch row for the What kind of post box: the switch keeps its size (flex-shrink 0) and the label stays on one line
 // (white-space nowrap), so "Replies", "Reposts", "Community posts" and "Text only" never wrap or push the switch out of the box.
+// Secondary ink at 72% and tertiary at 60% of the primary ink (kit: 60% / 40%), so help text, notes and
+// captions meet WCAG AA (4.5:1) on dark and light paper and still read as secondary to body text.
+function inkAt(primary: string, alphaHex: string, fallback: string): string {
+  return /^#[0-9a-fA-F]{6}$/.test(primary) ? `${primary}${alphaHex}` : fallback;
+}
+function useXpcTheme() {
+  const base = useGrokTheme();
+  return { ...base, text: { ...base.text, secondary: inkAt(base.text.primary, "B8", base.text.secondary), tertiary: inkAt(base.text.primary, "99", base.text.secondary) } };
+}
+
 function KindToggle(props: { label: string; value: boolean; onChange: (v: boolean) => void }) {
-  const theme = useGrokTheme();
+  const theme = useXpcTheme();
   return (
     <button
       type="button"
@@ -828,7 +838,7 @@ function KindToggle(props: { label: string; value: boolean; onChange: (v: boolea
       onClick={() => props.onChange(!props.value)}
       style={{ display: "flex", alignItems: "center", gap: 8, width: "100%", minWidth: 0, padding: "4px 0", margin: 0, background: "transparent", border: 0, cursor: "pointer", textAlign: "left", fontFamily: theme.font.family, fontSize: 14, color: theme.text.primary }}
     >
-      <span aria-hidden="true" style={{ flex: "0 0 28px", width: 28, height: 16, borderRadius: 999, background: props.value ? theme.fill.primary : theme.fill.secondary, position: "relative", display: "block" }}>
+      <span aria-hidden="true" style={{ flex: "0 0 28px", width: 28, height: 16, borderRadius: 999, background: props.value ? theme.text.warning : theme.fill.secondary, position: "relative", display: "block" }}>
         <span style={{ position: "absolute", top: 2, left: props.value ? 14 : 2, width: 12, height: 12, borderRadius: 999, background: props.value ? theme.text.onPrimary : theme.text.tertiary, display: "block" }} />
       </span>
       <span style={{ flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap" }}>{props.label}</span>
@@ -837,7 +847,7 @@ function KindToggle(props: { label: string; value: boolean; onChange: (v: boolea
 }
 
 function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: LikesTarget; restore: { posts: number; replies: number }; onFocus: (t: LikesTarget) => void; onChange: (t: LikesTarget, n: number) => void; presets: number[] }) {
-  const theme = useGrokTheme();
+  const theme = useXpcTheme();
   const [touched, setTouched] = useState(false);
   const anyOn = props.postsCap >= 0 || props.repliesCap >= 0;
   const cap = props.focus === "posts" ? props.postsCap : props.repliesCap;
@@ -1072,7 +1082,7 @@ function memoSet(key: string, value: string): void {
 }
 
 export default function App() {
-  const theme = useGrokTheme();
+  const theme = useXpcTheme();
   const pool = POOL;
 
   // The Page always opens on step 1 (Sign in), including after every remount. Only a tap moves tabs.
@@ -1113,6 +1123,8 @@ export default function App() {
   const [spendLimit, setSpendLimit] = useState("");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
+  const [protectCustom, setProtectCustom] = useState(false);
+  const [timeKindsAuto, setTimeKindsAuto] = useState(false);
   const [showFailed, setShowFailed] = useState(true);
   const [recentOnly, setRecentOnly] = useState(false);
   const [kitDisconnect, setKitDisconnect] = useState(false);
@@ -1204,10 +1216,11 @@ export default function App() {
 
   const archiveReady = phase === "ready";
   const upd = (patch: Partial<Rules>) => setRules({ ...rules, ...patch });
+  // The Likes rule only sets its own cap. It never turns a Kind on, so unchecking it can't leave a Kind behind.
   const setLikesCap = (t: LikesTarget, n: number) => {
     if (n >= 0) setLikesLast((prev) => ({ ...prev, [t]: n }));
-    if (t === "posts") upd({ postsLikesMax: n, ...(n >= 0 ? { posts: true } : {}) });
-    else upd({ repliesLikesMax: n, ...(n >= 0 ? { replies: true } : {}) });
+    if (t === "posts") upd({ postsLikesMax: n });
+    else upd({ repliesLikesMax: n });
   };
 
   useEffect(() => {
@@ -1230,8 +1243,8 @@ export default function App() {
 
   const datedDays = pool.filter((p) => p.daysAgo >= 0).map((p) => p.daysAgo);
   const oldestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[0] : datedDays.length > 0 ? yearOf(Math.max(...datedDays)) : TODAY.getFullYear();
-  // Era pickers span the oldest archive year to the current year.
-  const newestYear = TODAY.getFullYear();
+  // Era pickers span your first post's year to your most recent post's year (the current year until the archive loads).
+  const newestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[1] : TODAY.getFullYear();
   const eraTo = Math.min(oldestYear+1, newestYear);
   const eraYears = Array.from({ length: Math.max(1, newestYear - oldestYear + 1) }, (_, i) => ({ value: String(oldestYear + i), label: String(oldestYear + i) }));
   const rulesForCard = (id: QAId): Rules => {
@@ -1313,6 +1326,10 @@ export default function App() {
   // Step 1 has ONE sign-in element (the line below the setup card), so info statuses never show there; sign-in info
   // statuses ("Sign in to X…", "Waiting for X sign-in", "Signed in…") are hidden on every step. Warnings still show.
   const staleWait = !!PAGE_STATUS && PAGE_STATUS.tone === "info" && (step === "signin" || /^(Sign in to X|Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
+  // Any sign-in warning shows as the neutral "Waiting to sign in" (the Page can't tell a stale one from a new one),
+  // and step 1 shows the same line until a handle is stamped. The Page never says "sign in again".
+  const signInWarn = !!PAGE_STATUS && PAGE_STATUS.tone !== "info" && PAGE_STATUS.tone !== "ok" && /sign[\s-]?in/i.test(`${PAGE_STATUS.lead} ${PAGE_STATUS.text}`);
+  const waitSignIn = signInWarn || (step === "signin" && SIGNED_IN_HANDLE === "");
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
     { label: "Building your Pick screen…", done: PICK_BUILT },
@@ -1420,6 +1437,8 @@ export default function App() {
   }, [matched]);
 
   const applyQuick = (id: QAId) => {
+    setProtectCustom(false);
+    setTimeKindsAuto(false);
     if (activeQA === id) {
       setActiveQA("");
       setRules({ ...BASE, keepWords: rules.keepWords });
@@ -2110,7 +2129,12 @@ export default function App() {
                 <div>{loadLeftLabel}. Counts and previews fill in automatically when it is done.</div>
               </div>
             )}
-            {PAGE_STATUS && !staleWait && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
+            {waitSignIn && (
+              <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
+                <div style={{ fontWeight: 650, color: theme.text.warning }}>Waiting to sign in</div>
+              </div>
+            )}
+            {PAGE_STATUS && !staleWait && !signInWarn && PAGE_STATUS.tone !== "ok" && (PAGE_STATUS.lead !== "" || PAGE_STATUS.text !== "") && (
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
                 {PAGE_STATUS.text}
@@ -2132,12 +2156,6 @@ export default function App() {
 
             {step === "signin" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-                {!(SIGNED_IN_HANDLE !== "" && !(PAGE_STATUS && PAGE_STATUS.tone !== "info" && /sign in again/i.test(PAGE_STATUS.lead))) && (
-                  <>
-                    <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X</div>
-                    <div style={{ fontSize: 15, color: theme.text.primary, lineHeight: 1.5 }}>Sign in to X in the window in the chat. You sign in yourself; the bot never sees your password.</div>
-                  </>
-                )}
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
@@ -2324,7 +2342,7 @@ export default function App() {
                                 onChange={(v: string) => setEraYear(on ? rules.yearFrom : oldestYear, Number(v))}
                                 options={eraYears}
                               />
-                              <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>Starts with your oldest two years. Change either year here.</div>
+                              <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>The years run from your first post to your most recent post, so years with no posts before or after that don't show.</div>
                             </div>
                           )}
 
@@ -2355,6 +2373,10 @@ export default function App() {
                         onClick={() => {
                           setActiveQA("");
                           setIgnoredWords([]);
+                          setLikesLast({ posts: 5, replies: 5 });
+                          setLikesFocus("posts");
+                          setProtectCustom(false);
+                          setTimeKindsAuto(false);
                           setRules({ ...BASE, keepWords: rules.keepWords });
                         }}
                       />
@@ -2370,8 +2392,13 @@ export default function App() {
                           label="Time range"
                           value={rules.timeMode as string}
                           onChange={(v: string) => {
-                            if (v === "years" && (rules.yearFrom === 0 || rules.yearTo === 0)) upd({ timeMode: "years", yearFrom: oldestYear, yearTo: eraTo });
-                            else upd({ timeMode: v as TimeMode });
+                            const mode = v as TimeMode;
+                            const noScope = !hasTypeFilter(rules) && !rules.selfReplies && rules.postsLikesMax < 0 && rules.repliesLikesMax < 0 && handleOf(rules.repostOf) === "" && rules.replyHandles.length === 0;
+                            const kindsAuto = mode !== "none" && noScope ? allTypesOn() : {};
+                            const kindsBack = mode === "none" && timeKindsAuto && rulesEqual({ ...rules, ...allTypesOn() }, rules) ? { posts: false, replies: false, selfReplies: false, reposts: false, quotes: false, community: false } : {};
+                            setTimeKindsAuto(mode !== "none" && (noScope || timeKindsAuto));
+                            if (mode === "years" && (rules.yearFrom === 0 || rules.yearTo === 0)) upd({ timeMode: "years", yearFrom: oldestYear, yearTo: eraTo, ...kindsAuto });
+                            else upd({ timeMode: mode, ...kindsAuto, ...kindsBack });
                           }}
                           options={[
                             { value: "none", label: "Not set" },
@@ -2405,8 +2432,9 @@ export default function App() {
                         )}
                         <Select
                           label="Never touch the last"
-                          value={rules.protectDate ? "custom" : String(rules.protectDays)}
+                          value={protectCustom || rules.protectDate ? "custom" : String(rules.protectDays)}
                           onChange={(v: string) => {
+                            setProtectCustom(v === "custom");
                             if (v === "custom") upd({ protectDate: rules.protectDate || "", protectDays: 0 });
                             else upd({ protectDays: Number(v), protectDate: "" });
                           }}
@@ -2416,7 +2444,7 @@ export default function App() {
                             { value: "custom", label: "Custom date" },
                           ]}
                         />
-                        {rules.protectDate !== "" && <Input label="Custom date" value={rules.protectDate} onChange={(v: string) => upd({ protectDate: v, protectDays: 0 })} placeholder="YYYY-MM-DD" />}
+                        {(protectCustom || rules.protectDate !== "") && <Input label="Custom date" value={rules.protectDate} onChange={(v: string) => upd({ protectDate: v.trim(), protectDays: 0 })} placeholder="YYYY-MM-DD" />}
                       </>
                     )}
                     {groupBox(
@@ -2506,7 +2534,7 @@ export default function App() {
                           onChange={setLikesCap}
                           presets={capPresets(ENGAGE_PRESETS)}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. Shortcuts go up to the highest like count on your own posts.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
                       </>
                     )}
                     {groupBox(

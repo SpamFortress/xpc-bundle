@@ -29,7 +29,7 @@
   {
    "id": "past_era",
    "title": "Delete a past era",
-   "detail": "Starts with your oldest two years. Change the range on this card.",
+   "detail": "Choose a year range on this card.",
    "rule": {
     "year_from": "oldest",
     "year_to": "oldest+1"

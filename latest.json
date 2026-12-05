@@ -1,6 +1,6 @@
 {
-  "version": "1.2.14",
-  "tag": "xpc-v1.2.14",
-  "manifest_sha256": "23bab59aa611d6d356b83ef7d279274af8b05ca5fe84a487de03397cff7b9041",
-  "notes": "Page copy: removed repeated sentences. Kind and Content are two groups (AND, content starts on, monotonic). The few-likes quick card is a preset for the Likes rule."
+  "version": "1.2.15",
+  "tag": "xpc-v1.2.15",
+  "manifest_sha256": "a5f198df65a6531fd98052f999048c6f151e438897d62275e105e7155a12e4d0",
+  "notes": "Sign in shows one Waiting to sign in line. Time range, Never touch the last custom date, and Likes count correctly. Era copy, toggle color, readable secondary text, current prices date."
 }
