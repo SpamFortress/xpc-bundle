@@ -1,6 +1,6 @@
 {
   "version": "1.2.16",
   "tag": "xpc-v1.2.16",
-  "manifest_sha256": "ec588b368e2c3cf4ac3f982527fbc110bc98828c6396a281718e871c4fa828cc",
+  "manifest_sha256": "cd99da57da98d84364fd32aa18352af908741ac80fd0747d0a8657a4a0567eef",
   "notes": "A new bot works in its own folder and reuses an archive already on the computer. Content switches start off (nothing on means every content type). The Likes box says replies to you and community posts are not in its count."
 }

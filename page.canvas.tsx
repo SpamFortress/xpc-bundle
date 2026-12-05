@@ -257,7 +257,7 @@ const SWEAR_MILD = ["wtf", "damn", "hell", "goddamn"];
 const SWEAR_PRESET = [...SWEAR_STRONG, ...SWEAR_MILD];
 const SLUR_WORDS = ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"];
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
-// Shortcuts stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
+// Number buttons stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
 function capPresets(list: number[]): number[] {
   const top = COUNT_INDEX.maxLikes;
   if (top < 0) return list;
@@ -2553,7 +2553,7 @@ export default function App() {
                           onChange={setLikesCap}
                           presets={capPresets(ENGAGE_PRESETS)}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. The Posts option only counts your own original posts. Reposts are skipped because their likes belong to the original author, and community posts are under What kind of post. The Replies option only counts replies to other people, so your own threads (replies to your own posts) stay. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>{`Select Posts or Replies, then set the number. The Posts option only counts your own original posts. Reposts are skipped because their likes belong to the original author, and community posts are under What kind of post. The Replies option only counts replies to other people, so your own threads (replies to your own posts) stay. Type a number, use + or −, or tap one of the number buttons below. The ${COUNT_INDEX.maxLikes > 0 ? formatEngage(COUNT_INDEX.maxLikes) : "last"} button is the most likes any of your own posts has, so it's the highest you can set.`}</div>
                       </>
                     )}
                     {groupBox(

@@ -2997,7 +2997,10 @@ def _cli(argv=None):
         # Fix 2, era copy; Fix 7, likes help; Fix 4/3, Page controls; Fix 5, toggle color; Fix 9, readable ink.
         assert "Choose a year range on this card." in at_f and "Starts with your oldest two years" not in at_f
         assert "The years run from your first post to your most recent post" in at_f
-        assert "The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set." in at_f
+        assert "tap one of the number buttons below" in at_f
+        assert "button is the most likes any of your own posts has, so it's the highest you can set." in at_f
+        assert "The last button" in at_f or 'COUNT_INDEX.maxLikes' in at_f
+        assert "top shortcut" not in at_f and "shortcut below" not in at_f
         assert 'value={protectCustom||rules.protectDate?"custom"' in tight15 and "(protectCustom||rules.protectDate!==\"\")&&<Input" in tight15
         assert 'value={olderCustom||rules.olderDate?"custom"' in tight15 and "(olderCustom||rules.olderDate!==\"\")&&<Input" in tight15
         assert "constkindsAuto=mode!==\"none\"&&noScope?allTypesOn():{}" in tight15
