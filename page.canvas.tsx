@@ -382,11 +382,20 @@ function allContentOn(r: Rules): boolean {
   return r.mediaPhotos && r.mediaVideos && r.mediaGifs && r.mediaText;
 }
 
+function allContentOff(r: Rules): boolean {
+  return !r.mediaPhotos && !r.mediaVideos && !r.mediaGifs && !r.mediaText;
+}
+
+function noContentFilter(r: Rules): boolean {
+  return allContentOn(r) || allContentOff(r);
+}
+
 function hasMediaFilter(r: Rules): boolean {
-  return !allContentOn(r);
+  return !noContentFilter(r);
 }
 
 function contentMatches(p: Post, r: Rules): boolean {
+  if (noContentFilter(r)) return true;
   const kind = p.mediaKind || (p.gif ? "animated_gif" : "");
   if (kind === "photo") return r.mediaPhotos;
   if (kind === "video") return r.mediaVideos;
@@ -478,10 +487,10 @@ const BASE: Rules = {
   reposts: false,
   quotes: false,
   community: false,
-  mediaPhotos: true,
-  mediaVideos: true,
-  mediaGifs: true,
-  mediaText: true,
+  mediaPhotos: false,
+  mediaVideos: false,
+  mediaGifs: false,
+  mediaText: false,
   postsLikesMax: -1,
   repliesLikesMax: -1,
   repliesMax: -1,
@@ -689,7 +698,7 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && allContentOn(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
   );
 }
 
@@ -756,6 +765,8 @@ function indexGroupCounts(r: Rules): Partial<Record<GroupId, number[]>> | null {
     out.engage = [
       r.postsLikesMax >= 0 ? sum((p) => scopeParts(p, { ...BASE, postsLikesMax: r.postsLikesMax }) !== null) : -1,
       r.repliesLikesMax >= 0 ? sum((p) => scopeParts(p, { ...BASE, repliesLikesMax: r.repliesLikesMax }) !== null) : -1,
+      sum((p) => !!p.selfReply && !p.community),
+      sum((p) => !!p.community),
     ];
   }
   return out;
@@ -774,6 +785,8 @@ function groupCounts(pool: Post[], r: Rules, verdicts: Map<string, Verdict>): Pa
     out.engage = [
       r.postsLikesMax >= 0 ? dated.filter((p) => scopeParts(p, { ...BASE, postsLikesMax: r.postsLikesMax }) !== null).length : -1,
       r.repliesLikesMax >= 0 ? dated.filter((p) => scopeParts(p, { ...BASE, repliesLikesMax: r.repliesLikesMax }) !== null).length : -1,
+      dated.filter((p) => !!p.selfReply && !p.community).length,
+      dated.filter((p) => !!p.community).length,
     ];
   }
   if (r.deleteWords.length > 0 || r.deleteSlurs || r.topic.trim() !== "") {
@@ -1833,15 +1846,16 @@ export default function App() {
     if (!n) return groupsFromIndex && ((id === "words" && (rules.deleteWords.length > 0 || rules.deleteSlurs || rules.topic.trim() !== "")) || (id === "kind" && hasDeleteScope({ ...BASE, timeMode: "all", posts: rules.posts, replies: rules.replies, selfReplies: rules.selfReplies, reposts: rules.reposts, quotes: rules.quotes, community: rules.community }))) ? "Count updates after Done picking" : "";
     if (id === "engage") {
       const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
-      return parts.length ? `${parts.join(" · ")} match` : "";
+      const extra = [n[1] >= 0 && (n[2] || 0) > 0 ? `${n[2].toLocaleString("en-US")} replies to you aren't in this count` : "", (n[0] >= 0 || n[1] >= 0) && (n[3] || 0) > 0 ? `${n[3].toLocaleString("en-US")} community posts aren't in this count` : ""].filter(Boolean);
+      return [...(parts.length ? [`${parts.join(" · ")} match`] : []), ...extra].join(" · ");
     }
     if (id === "keep") return `${n[0].toLocaleString("en-US")} posts kept`;
     return `${n[0].toLocaleString("en-US")} posts match`;
   };
   const deletingKinds = [rules.posts ? "posts" : "", rules.replies ? "replies" : "", rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && rules.quotes ? "quote posts" : "", rules.community ? "community posts" : ""].filter(Boolean);
   const keepingKinds = [!rules.posts ? "posts" : "", !rules.replies ? "replies" : "", !rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && !rules.quotes ? "quote posts" : "", !rules.community ? "community posts" : ""].filter(Boolean);
-  const deletingLine = allContentOn(rules) ? deletingKinds : [...deletingKinds, ...contentOnLabels(rules)];
-  const keepingLine = allContentOn(rules) ? keepingKinds : [...keepingKinds, ...contentOffLabels(rules)];
+  const deletingLine = noContentFilter(rules) ? deletingKinds : [...deletingKinds, ...contentOnLabels(rules)];
+  const keepingLine = noContentFilter(rules) ? keepingKinds : [...keepingKinds, ...contentOffLabels(rules)];
 
   const packed: Partial<Record<GroupId, ReturnType<typeof Text>>> = {};
   const groupBox = (id: GroupId, title: string, body: ReturnType<typeof Text>) => {
@@ -2472,6 +2486,7 @@ export default function App() {
                             <KindToggle label="Videos" value={rules.mediaVideos} onChange={(v: boolean) => upd({ mediaVideos: v })} />
                             <KindToggle label="GIFs" value={rules.mediaGifs} onChange={(v: boolean) => upd({ mediaGifs: v })} />
                             <KindToggle label="Text only" value={rules.mediaText} onChange={(v: boolean) => upd({ mediaText: v })} />
+                            <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Leave all four off to include every kind of content. Turn one or more on to delete only those.</div>
                           </div>
                         </div>
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
@@ -2538,7 +2553,7 @@ export default function App() {
                           onChange={setLikesCap}
                           presets={capPresets(ENGAGE_PRESETS)}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. Replies means replies to other people, not replies to your own posts. Community posts aren't in this count — use What kind of post → Community posts if you want those in. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
                       </>
                     )}
                     {groupBox(

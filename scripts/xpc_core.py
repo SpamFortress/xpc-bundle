@@ -1529,8 +1529,8 @@ def base_rules():
     return {
         "timeMode": "none", "olderDays": 365, "olderDate": "", "yearFrom": 0, "yearTo": 0,
         "protectDays": 0, "protectDate": "", "posts": False, "replies": False, "reposts": False,
-        "quotes": False, "community": False, "mediaPhotos": True, "mediaVideos": True, "mediaGifs": True,
-        "mediaText": True, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
+        "quotes": False, "community": False, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False,
+        "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
         "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "", "topic": "",
         "skipMentions": False, "keepThreads": False, "keepProfilePin": True, "keepMedia": False,
         "selfReplies": False, "deleteSlurs": False,
@@ -1647,7 +1647,18 @@ def _all_content_on(r):
     return bool(r.get("mediaPhotos") and r.get("mediaVideos") and r.get("mediaGifs") and r.get("mediaText"))
 
 
+def _all_content_off(r):
+    return not r.get("mediaPhotos") and not r.get("mediaVideos") and not r.get("mediaGifs") and not r.get("mediaText")
+
+
+def _no_content_filter(r):
+    """Nothing on, or all four on: every content type matches. One or more (but not all) on: only those types."""
+    return _all_content_on(r) or _all_content_off(r)
+
+
 def _content_ok(p, r):
+    if _no_content_filter(r):
+        return True
     kind = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
     if kind == "photo":
         return bool(r.get("mediaPhotos"))
@@ -2009,6 +2020,8 @@ def group_counts(result, rules, handle="", today=None):
         out["engage"] = [
             sum(1 for p in posts if _scope_parts(p, lp, handle, today) is not None) if lp["postsLikesMax"] >= 0 else -1,
             sum(1 for p in posts if _scope_parts(p, lr, handle, today) is not None) if lr["repliesLikesMax"] >= 0 else -1,
+            sum(1 for p in posts if _is_self_reply(p, handle) and not p.get("community")),
+            sum(1 for p in posts if p.get("community")),
         ]
     if r["deleteWords"] or r["deleteSlurs"]:
         out["words"] = [sum(1 for p in result["posts"] if (r["deleteWords"] and find_words(p["text"], r["deleteWords"])) or (r["deleteSlurs"] and find_words(p["text"], SLURS)))]
@@ -2750,7 +2763,7 @@ def _cli(argv=None):
         assert "The number on your X profile is a lifetime total and includes posts deleted over the years. Your archive only holds the posts that still exist, so your review count may be lower." in at_f
         assert "Delete posts and replies with 5 likes or fewer" in at_f
         assert "LIKES_QUICK_PRESETS" not in at_f
-        assert "mediaPhotos:true,mediaVideos:true,mediaGifs:true,mediaText:true" in at_f.replace("\n", "").replace(" ", "")
+        assert "mediaPhotos:false,mediaVideos:false,mediaGifs:false,mediaText:false" in at_f.replace("\n", "").replace(" ", "")
         early = page_pool_payloads(mposts, base_rules(), handle="owner", today=fixed, src=at_f, counts_only=True)
         assert early["edits"] and not any(e["old_string"].startswith("const POOL") for e in early["edits"])
         assert normalize_page_boot(_apply_edits(at_f, early["edits"])) == normalize_page_boot(at_f)
@@ -2834,19 +2847,20 @@ def _cli(argv=None):
             res = compute_verdicts(fx, rules=rules, today=fixed)
             return sum(1 for v in res["verdicts"].values() if v["kind"] == "delete")
         kinds_on = {**base_rules(), "posts": True, "replies": True, "reposts": True}
-        assert base_rules()["mediaPhotos"] and base_rules()["mediaVideos"] and base_rules()["mediaGifs"] and base_rules()["mediaText"]
+        assert not any(base_rules()[k] for k in ("mediaPhotos", "mediaVideos", "mediaGifs", "mediaText"))
         n0 = _del_count(kinds_on)
-        assert n0 == 12, n0  # 3 kinds × 4 content types; community and quotes stay off
-        assert _del_count({**kinds_on, "mediaPhotos": True}) == n0
+        assert n0 == 12, n0  # 3 kinds × 4 content types; all content off = no content filter; community and quotes stay off
+        assert _del_count({**kinds_on, "mediaPhotos": True, "mediaVideos": True, "mediaGifs": True, "mediaText": True}) == n0  # saved all-on still no filter
         assert _del_count({**kinds_on, "community": True}) >= n0
         assert _del_count({**kinds_on, "quotes": True}) >= n0
-        n_no_photo = _del_count({**kinds_on, "mediaPhotos": False})
-        assert n_no_photo == 9 and n_no_photo < n0
+        assert _del_count({**kinds_on, "mediaPhotos": True}) == 3  # only photos
+        assert _del_count({**kinds_on, "mediaPhotos": True, "mediaVideos": True}) == 6
         assert _del_count({**kinds_on, "reposts": False}) <= n0
-        r = {**kinds_on, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False, "mediaText": False}
+        # Turning the first content type on starts a filter (Delete can drop); adding more never lowers it; all four on is no filter again.
+        r = {**kinds_on, "mediaPhotos": True}
         prev = _del_count(r)
-        assert prev == 0
-        for key in ("mediaPhotos", "mediaVideos", "mediaGifs", "mediaText"):
+        assert prev == 3
+        for key in ("mediaVideos", "mediaGifs", "mediaText"):
             r = {**r, key: True}
             now = _del_count(r)
             assert now >= prev, (key, prev, now)
@@ -2859,6 +2873,25 @@ def _cli(argv=None):
             now = _del_count(r)
             assert now <= prev, (key, prev, now)
             prev = now
+        # 1.2.16: Content starts all off (= no filter). Likes Replies is replies to others, not self-replies or community.
+        assert _no_content_filter(base_rules()) and _all_content_off(base_rules())
+        assert _no_content_filter({**base_rules(), "mediaPhotos": True, "mediaVideos": True, "mediaGifs": True, "mediaText": True})
+        assert not _no_content_filter({**base_rules(), "mediaPhotos": True})
+        photo = {"id": "ph", "type": "post", "daysAgo": 10, "likes": 0, "text": "x", "mediaKind": "photo"}
+        textp = {"id": "tx", "type": "post", "daysAgo": 10, "likes": 0, "text": "x"}
+        assert _content_ok(photo, base_rules()) and _content_ok(textp, base_rules())
+        only_photo = {**base_rules(), "mediaPhotos": True}
+        assert _content_ok(photo, only_photo) and not _content_ok(textp, only_photo)
+        likes_fx = [
+            {"id": "p1", "type": "post", "daysAgo": 10, "likes": 2, "text": "a"},
+            {"id": "r1", "type": "reply", "daysAgo": 10, "likes": 1, "text": "b", "in_reply_to_screen_name": "other"},
+            {"id": "s1", "type": "self_reply", "daysAgo": 10, "likes": 1, "text": "c", "in_reply_to_screen_name": "owner"},
+            {"id": "c1", "type": "reply", "daysAgo": 10, "likes": 1, "text": "d", "community": True, "in_reply_to_screen_name": "other"},
+        ]
+        likes_r = {**base_rules(), "postsLikesMax": 16533, "repliesLikesMax": 16533}
+        _lv = compute_verdicts(likes_fx, rules=likes_r, today=fixed, handle="owner")
+        likes_del = set(i for i, v in _lv["verdicts"].items() if v["kind"] == "delete")
+        assert likes_del == {"p1", "r1"}, likes_del  # self-reply and community stay out of the Likes rule
         # 1.2.15 fixes.
         def _dels(fx, rules, handle="owner"):
             res = compute_verdicts(fx, rules=rules, today=fixed, handle=handle)
@@ -2894,7 +2927,7 @@ def _cli(argv=None):
         cleared = {**best, **{k: v for k, v in B.items() if k != "keepWords"}}
         assert cleared == {**B, "keepWords": best["keepWords"]} and _dels(lf, cleared) == [], "Clear all after the preset leaves nothing"
         gres = compute_verdicts(lf, rules=both, today=fixed, handle="owner")
-        assert group_counts(gres, both, "owner", fixed)["engage"] == [2, 1], "Likes card counts match the Likes rule"
+        assert group_counts(gres, both, "owner", fixed)["engage"] == [2, 1, 1, 1], "Likes card counts match the Likes rule; leftover self-replies and community"
         # Bug 3, time: a time range alone (the Page turns every Kind on when nothing else picks a type) counts like the When card.
         allk = {**B, "posts": True, "replies": True, "selfReplies": True, "reposts": True, "quotes": True, "community": True}
         t_all = {**allk, "timeMode": "all"}
@@ -2904,7 +2937,7 @@ def _cli(argv=None):
         assert _dels(lf, t_old) == ["p3", "r2"]
         assert _dels(lf, {**t_old, "replies": False}) == ["p3"], "time AND kind"
         assert _dels(lf, {**B, "timeMode": "older", "olderDays": 730, "postsLikesMax": 5}) == ["p3"], "time AND likes"
-        assert _dels(lf, {**t_old, "mediaText": False}) == [], "time AND content"
+        assert _dels(lf, {**t_old, "mediaPhotos": True}) == [], "time AND content"
         # Bug 4, Never touch the last: a span or a custom date keeps newer posts, in the core too.
         assert _dels(lf, {**t_all, "protectDays": 365}) == ["p3", "r2"]
         cdate = (fixed.date() - timedelta(days=100)).isoformat()
