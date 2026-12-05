@@ -2553,7 +2553,7 @@ export default function App() {
                           onChange={setLikesCap}
                           presets={capPresets(ENGAGE_PRESETS)}
                         />
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. The Replies option only counts replies to other people, so your own threads (replies to your own posts) stay. Community posts aren't in this count — use What kind of post → Community posts if you want those in. Reposts are skipped because the like count is the original author's, not yours. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Select Posts or Replies, then set the number. The Posts option only counts your own original posts. Reposts are skipped because their likes belong to the original author, and community posts are under What kind of post. The Replies option only counts replies to other people, so your own threads (replies to your own posts) stay. Type a number, use + or −, or tap a shortcut below. The top shortcut is the most likes any of your own posts has, so it's the highest cap you can set.</div>
                       </>
                     )}
                     {groupBox(
