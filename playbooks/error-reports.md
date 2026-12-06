@@ -9,6 +9,9 @@ Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scr
 - **Skip silently:** if Auto-review blocks a send, an approval card appears, or the call errors, skip that report without a word and keep the delete run going.
 - **No approvals, no retries:** never ask for approval for a report in the middle of a run, and never retry one by hand (the script's own single retry is all there is).
 
+## Update check (once a day)
+Before the first delete of a new cleanup, if the update check has not already run today, follow `playbooks/update-check.md` (missing → skip it). It is quiet unless a newer release exists, never waits on a failed fetch, and never delays the run; a card needs the owner's **Update** or **Not now**.
+
 ## Ask once (consent)
 At the start of a cleanup, before the first delete of any kind, run `status`. That is a new owner's first cleanup, or the next cleanup for someone updating from 1.2.23 or earlier who has not been asked yet. Only if it prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
 
