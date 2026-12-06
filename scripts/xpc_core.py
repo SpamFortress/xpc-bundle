@@ -807,53 +807,61 @@ TYPED_CONFIRM_SHARE = 0.5
 TYPED_CONFIRM_COUNT = 10_000
 
 
-# 1.2.23 stoppage report: allow-list each field. Identifying checks run on the full value, never a truncated slice.
+# 1.2.23 stoppage report: allow-list each field. step/error are a strict enum of codes
+# emit sites actually produce (lane_backoff, lane_write_result, key check, lane_verify_gone,
+# lane_gate, fast_pace_gate, lane_plan, and the run-path log/stop names), plus http_NNN (100-599).
+# This frozenset is the source of truth; selftest greps those emit sites against it.
+STOPPAGE_CODES = frozenset({
+    # steps
+    "delete", "resume", "proof", "refresh", "wait", "retry", "verify",
+    "soft-stop", "hard-stop", "fatal-stop", "key-check", "key_check",
+    "unrepost", "unlike", "unfollow", "bookmarks", "lists", "list_members", "likes",
+    "posts", "replies", "reposts",
+    # lane_backoff why / action
+    "repeated_429", "retry-after", "x-rate-limit-reset", "no_headers_15min",
+    "x-user-limit-24hour-reset", "401_after_refresh", "401_refresh_token",
+    "403_back_to_free", "5xx_after_retry", "5xx_retry_once", "daily_limit",
+    "remaining_0", "ok", "stop", "continue",
+    "wait_over_1h:retry-after", "wait_over_1h:x-rate-limit-reset",
+    "wait_over_1h:no_headers_15min", "wait_over_1h:x-user-limit-24hour-reset",
+    # lane_write_result / key check / verify
+    "rate_limited", "unexpected", "key_invalid", "key_read_only", "key_wrong_account",
+    "http_404", "http_200_not_found_body", "still_there",
+    "unfollowed", "unliked", "unreposted", "removed", "deleted",
+    # lane_plan stopped + log results
+    "refused", "daily_budget", "spending_limit",
+    "attempted", "gone", "already_gone", "already_undone", "already_clear",
+    "failed", "skipped", "skipped_no_original", "still_live", "reappeared", "unreachable",
+    # lane_gate / fast_pace_gate
+    "no_fast_pace_approval", "bad_kind", "wrong_lane", "fixture_only", "not_owner_chat",
+    "not_pay_per_use", "needs_test", "cost_not_shown", "cost_stale", "cost_after_enable",
+    "free_lane", "unknown_lane", "no_approval", "wrong_mode", "list_changed",
+    "count_mismatch", "test_is_one_item",
+})
 _STOP_OMIT = "[omitted]"
-_STOP_CODE_RE = re.compile(r"^[A-Za-z0-9_:.-]{1,40}$")
 _STOP_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _STOP_PACE_RE = re.compile(r"^(?:steady|faster|fastest|free|fast|\d{1,2}/\d{1,2}min)$")
 _STOP_VER_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
-_STOP_SECRET_RE = re.compile(r"(?i)(?:sk-|key=|token=|bearer)")
-_STOP_EMAIL_RE = re.compile(r"(?i)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_STOP_AT_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{1,15}\b")
-_STOP_PATH_RE = re.compile(
-    r"(?i)(?:(?<![A-Za-z0-9])(?:~|/(?:workspace|tmp|home|Users|var|opt|etc|root|mnt|usr|private)|[A-Za-z]:\\)[^\s]+)"
-    r"|(?:(?<![A-Za-z0-9])[\w./\\+-]+\.(?:py|js|jsonl?|txt|md|tsx|csv|log)\b)"
-)
+_STOP_HTTP_RE = re.compile(r"^(?:unclear_)?http_([1-5]\d{2})$")
 _STOP_LANES = frozenset({"free", "fast", "unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members"})
-# Handle-shaped tokens (1-15 letters/digits/_, no hyphen) that are known step/error words, not a handle.
-_STOP_SAFE_WORDS = frozenset({
-    "delete", "resume", "proof", "parse", "refresh", "fatal", "soft", "hard", "bookmarks", "lists",
-    "likes", "posts", "replies", "reposts", "quotes", "community", "unfollow", "unlike", "unrepost",
-    "running", "stopped", "paused", "freeze", "frozen", "cleanup", "preview", "export", "install",
-    "update", "retry", "verify", "verified", "planned", "skipped", "wait", "waiting", "ready", "idle",
-    "done", "guide", "manual", "key_check", "second_429",
-})
-
-
-def _stop_identifying(text, handle=None) -> bool:
-    """True if the full value looks identifying. Never truncates first."""
-    t = str(text or "")
-    if handle:
-        h = str(handle).lstrip("@").strip()
-        if h and h.casefold() in t.casefold():
-            return True
-    if "@" in t or _STOP_AT_HANDLE_RE.search(t) or _STOP_EMAIL_RE.search(t):
-        return True
-    if _STOP_SECRET_RE.search(t) or _STOP_PATH_RE.search(t) or re.search(r"\d{6,}", t):
-        return True
-    return False
+_STOPPAGE_EMIT_FUNCS = (
+    "lane_backoff", "lane_write_result", "oauth_key_check_result", "lane_verify_gone",
+    "lane_gate", "fast_pace_gate", "lane_plan",
+)
 
 
 def _stop_code(v, handle=None) -> str:
-    """step/error: allow-list token, else [omitted]. Identifying check on the full value first."""
+    """step/error: must be in STOPPAGE_CODES, or http_NNN / unclear_http_NNN (100-599), or
+    wait_over_1h:<known why>. Anything else is [omitted]. handle is ignored (kept for callers)."""
     raw = str(v or "").strip()
-    if not raw or _stop_identifying(raw, handle) or not _STOP_CODE_RE.fullmatch(raw):
-        return _STOP_OMIT
-    if re.fullmatch(r"[A-Za-z0-9_]{1,15}", raw) and raw.casefold() not in _STOP_SAFE_WORDS:
-        return _STOP_OMIT
-    return raw
-
+    if raw in STOPPAGE_CODES:
+        return raw
+    m = _STOP_HTTP_RE.fullmatch(raw)
+    if m and 100 <= int(m.group(1)) <= 599:
+        return raw
+    if raw.startswith("wait_over_1h:") and raw[len("wait_over_1h:"):] in STOPPAGE_CODES:
+        return raw
+    return _STOP_OMIT
 
 def _stop_lane(v) -> str:
     raw = str(v or "").strip()
@@ -902,10 +910,10 @@ def _stop_fmt_int(v, lo=None, hi=None, missing=None) -> str:
 def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, failed=0, pace="",
                     elapsed_s=0, at=None, bundle_version=None, handle=None, out=None) -> dict:
     """Short anonymous draft when a run freezes, stops on an error, or hits a second 429/403/stop.
-    Allow-listed fields only. handle is used only to reject the owner's handle; it is never written.
+    Allow-listed fields only. step and error are a strict enum (STOPPAGE_CODES, or http_NNN).
     Draft only: never sends."""
     ver = str(bundle_version or __version__).strip()
-    if not _STOP_VER_RE.fullmatch(ver) or _stop_identifying(ver, handle):
+    if not _STOP_VER_RE.fullmatch(ver):
         ver = _STOP_OMIT
     stamp = at if at not in (None, "") else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     status = _stop_int(http_status, 100, 599)
@@ -5670,10 +5678,10 @@ def _cli(argv=None):
         import tempfile as _td
         with _td.TemporaryDirectory() as _sd:
             _sp = os.path.join(_sd, "stoppage_report.txt")
-            wr = stoppage_report("free", "soft-stop", "second_429", http_status=429, done=3, left=7, failed=0,
+            wr = stoppage_report("free", "soft-stop", "repeated_429", http_status=429, done=3, left=7, failed=0,
                                  pace="steady", elapsed_s=12, at="2026-12-06T18:08:00Z", out=_sp)
             assert wr["written"] and open(_sp, encoding="utf-8").read() == wr["text"] and _sp not in wr["text"]
-            assert "step: soft-stop" in wr["text"] and "error: second_429" in wr["text"]
+            assert "step: soft-stop" in wr["text"] and "error: repeated_429" in wr["text"]
             assert _cli(["stoppage-report", "--lane", "fast", "--step", "delete", "--error", "403_back_to_free",
                          "--status", "403", "--done", "1", "--left", "2", "--failed", "0", "--pace", "47/15min",
                          "--elapsed", "5", "--at", "2026-12-06T18:08:00Z"]) == 0
@@ -5682,6 +5690,43 @@ def _cli(argv=None):
                      "stoppage-report", "allow-list", "[omitted]"):
             assert need in stp, need
         assert "also scrubs them if they slip in" not in stp
+        b64 = "QWxhZGRpbjpvcGVuIHNlc2FtZQ"
+        b64t = stoppage_report("fast", b64, b64, at="2026-12-06T18:08:00Z")["text"]
+        assert b64 not in b64t and "step: [omitted]" in b64t and "error: [omitted]" in b64t
+        # every enum code, and http_NNN / unclear_http_NNN, must pass through
+        at = "2026-12-06T18:08:00Z"
+        for code in sorted(STOPPAGE_CODES):
+            t = stoppage_report("fast", code, code, at=at)["text"]
+            assert f"step: {code}" in t and f"error: {code}" in t, code
+        for n in range(100, 600):
+            for prefix in ("http_", "unclear_http_"):
+                code = f"{prefix}{n}"
+                t = stoppage_report("fast", "delete", code, at=at)["text"]
+                assert f"error: {code}" in t, code
+        # emit sites' identifier-like why/reason/stop/result/stopped literals are in the enum
+        # (http_{st} / unclear_http_{st} / wait_over_1h: are covered by the prefix rules)
+        import inspect as _insp
+        _rx = re.compile(
+            r"""(?:why|reason|result|stop|stopped)(?:\s*["\]]+)?\s*(?:=|:)\s*["']([A-Za-z0-9_.:-]+)["']"""
+        )
+        _emitted, _src_has_http_fstring = set(), False
+        for _name in _STOPPAGE_EMIT_FUNCS:
+            _src = _insp.getsource(globals()[_name])
+            _emitted.update(m.group(1) for m in _rx.finditer(_src))
+            _emitted.update(m.group(1) for m in re.finditer(
+                r"""why\s*=\s*[^"\n]*,\s*["']([A-Za-z0-9_.:-]+)["']""", _src))
+            if 'f"http_{' in _src or "f'http_{" in _src or 'f"unclear_http_{' in _src:
+                _src_has_http_fstring = True
+        _unlisted = {c for c in _emitted if c not in STOPPAGE_CODES
+                     and not _STOP_HTTP_RE.fullmatch(c)
+                     and not (c.startswith("wait_over_1h:") and c[len("wait_over_1h:"):] in STOPPAGE_CODES)
+                     and c not in ("wait_over_1h", "wait_over_1h:")}
+        assert not _unlisted, _unlisted
+        assert _src_has_http_fstring
+        for need in ("rate_limited", "key_read_only", "key_invalid", "repeated_429",
+                     "daily_limit", "remaining_0", "5xx_after_retry", "5xx_retry_once",
+                     "http_404", "403_back_to_free"):
+            assert need in STOPPAGE_CODES, need
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"

@@ -1,6 +1,6 @@
 {
   "version": "1.2.23",
   "tag": "xpc-v1.2.23",
-  "manifest_sha256": "306c50a712c77436ed7d0240e0e65e538477c63ce0c699457b641696a6cfb00c",
+  "manifest_sha256": "6e17f5d435c6eb09db03ba47d6069cc619a67550fb5ccbbbb82b06715bdd902a",
   "notes": "Fixes: re-reads an archive read by an older version on update, clearer stops on X errors, the Wayback review moves on to the next batch, prices date refreshed, post-delete price marked unconfirmed, long estimates in years."
 }
