@@ -14,7 +14,7 @@ Only: bundle version, lane, step, error code or type, X's HTTP status (or `none`
 No handle, user id, post ids or text, archive or file paths, tokens, or anything else identifying. Do not pass those in the arguments. Each field is allow-listed: lane must be a known lane name; step and error must be a known run code or `http_NNN` (100-599); pace must be `steady`, `faster`, `fastest`, `free`, `fast`, or `NN/NNmin`; counts, HTTP status and elapsed must be integers; `at` must be a strict UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`). Anything else is `[omitted]`.
 
 ## Where it goes
-Draft only, saved locally and shown to the owner. The Fortress bug-report inbox is not used: sending from the owner's own email would identify them, and the bundle has no anonymous send path. Offer a one-tap card (Send · Not now) only if the owner asks to send the exact draft themselves; never auto-send, never add extra detail.
+Draft only, saved locally and shown to the owner. The Fortress bug-report inbox is not used: sending from the owner's own email would identify them, and the bundle has no anonymous send path. 1.2.24: automatic sending exists only through `playbooks/error-reports.md`, after the owner's one-time yes; this draft stays the path for owners who have not said yes. Offer a one-tap card (Send · Not now) only if the owner asks to send the exact draft themselves; never auto-send, never add extra detail.
 
 ## After
 The draft does not resume the run. Keep following the Slowdown policy in XPC paced delete.

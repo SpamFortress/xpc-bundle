@@ -316,7 +316,7 @@ def parse_cdx_json(raw) -> list[dict]:
 
 
 # ---------------------------------------------------------------- 1.2.22 opt-in older Wayback copies review
-# Off by default (John's go 2026-12-05 11:37 PM PT). Only on the owner's own ask after a cleanup. Read-only GET lookups of
+# Off by default (the owner's go 2026-12-05 11:37 PM PT). Only on the owner's own ask after a cleanup. Read-only GET lookups of
 # the Wayback CDX API (fallback: the availability API) for the exact status URLs of posts logged as deleted in
 # deleted_ids.jsonl; lists the copies found, oldest first, with the archive.org removal-request path; prepares request
 # text the owner sends. Never sends, never posts a form, never calls Save Page Now, never a wildcard. Ids stay text.
@@ -679,7 +679,7 @@ def _selftest_wayback_review():
     """1.2.22: off by default, read-only (GET only, never a send), polite pace and caps, receipts, ids as text, no promise words."""
     import inspect, io, contextlib, tempfile, shutil
     assert WAYBACK_REVIEW_DEFAULT_ON is False
-    big = "2129457264742322432"
+    big = "1000000000000001000"
     calls = []
     def boom(url):
         calls.append(url); raise AssertionError("no lookup while off")
@@ -692,7 +692,7 @@ def _selftest_wayback_review():
         json.dump({"on": True, "source": "page_tap"}, open(p, "w")); assert not review_opted_in(p)
         json.dump({"on": "yes", "source": "owner_chat"}, open(p, "w")); assert not review_opted_in(p)
         ids = os.path.join(d, "deleted_ids.jsonl")
-        open(ids, "w").write('{"id":"%s","src":"proof"}\n{"id":%s,"src":"archive"}\n{"id":2.1294572647423224e18}\n' % (big, int(big) + 1))
+        open(ids, "w").write('{"id":"%s","src":"proof"}\n{"id":%s,"src":"archive"}\n{"id":1.2345678901234568e18}\n' % (big, int(big) + 1))
         assert load_ids(ids) == [big, str(int(big) + 1)]  # JSON numbers that kept every digit read back as text; floats dropped
         out = os.path.join(d, "review.json")
         with contextlib.redirect_stdout(io.StringIO()):

@@ -2,7 +2,8 @@
 /workspace/xpc/scripts/xpc_core.py by the xpc-getting-started skill.
 
 Implements the rules written in the xpc-* skills. No network access, no X calls,
-no deletes, no owner data inside. Word lists live in ../data/wordlists.json
+no deletes, no owner data inside. (1.2.24: the opt-in anonymous error reports are the only
+send path, and they live in xpc_report.py, never here.) Word lists live in ../data/wordlists.json
 (uncensored on purpose: matching needs the real words; the Page shows slurs only
 as a counted group). Dates use the owner's time zone: $XPC_TZ if set, otherwise
 the computer's local zone.
@@ -44,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.23"
+__version__ = "1.2.24"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -936,7 +937,7 @@ def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, fail
         f"at: {_stop_at(stamp)}\n"
     )
     rec = {"ok": True, "text": text, "sent": False, "destination": "draft_only",
-           "note": "Draft only. No anonymous send path in the bundle. Show the owner this text; send only after a one-tap yes."}
+           "note": "Draft only; this command never sends (opt-in automatic reports are xpc_report.py, playbooks/error-reports.md). Show the owner this text; send only after a one-tap yes."}
     if out:
         os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
         _atomic_write(out, text)
@@ -3043,7 +3044,7 @@ def _run_oauth_selftests():
 # Daily caps are not published for these writes (likes: 1,000/24h), so every lane defaults to the Free pace
 # (DAILY_ACTIONS) until an owner-approved test proves otherwise.
 LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
-OWN_LISTS_ONLY = ("lists", "list_members")  # John, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
+OWN_LISTS_ONLY = ("lists", "list_members")  # Owner, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
 LANE_MODES = ("free", "fast")
 # Log results that count as done (selftest: every value is in STOPPAGE_CODES).
 LANE_DONE = ("skipped_no_original", "skipped", "unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
@@ -3106,13 +3107,13 @@ LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
 
 # ---------------------------------------------------------------- 1.2.22 opt-in Fast pace for the extras
-# John's go 2026-12-05 11:37 PM PT ("A and C", Spam Fortress relay). The default stays the Free pace: LANE_FAST_PACE is
+# the owner's go 2026-12-05 11:37 PM PT ("A and C", Spam Fortress relay). The default stays the Free pace: LANE_FAST_PACE is
 # the default and stays False. An owner turns the Fast pace on per lane with its own Approve
 # (<home>/state/approved_<lane>_fastpace.json, kind "fast_pace"), only on a Pay Per Use app, only after that lane's
 # one-item test passed, and only after the per-item cost and the estimate for the exact list were shown (lane-pace-offer).
 # X's documented per-user limits (docs.x.com rate-limits, checked 2026-12-05 and again 2026-12-05 23:45 PT):
 # 50 per 15 min for unfollow, unlike, unrepost and bookmark removal; 300 per 15 min for list delete and member removal;
-# unlike also 1,000 per 24 h. The Fast pace uses at most 95% of each window (John, 2026-12-06 12:05 AM PT); where X publishes
+# unlike also 1,000 per 24 h. The Fast pace uses at most 95% of each window (the owner, 2026-12-06 12:05 AM PT); where X publishes
 # no daily cap the 15-minute pace is the only limit (47 per 15 min is about 4,500 a day), so there is no daily ceiling.
 X_LANE_LIMITS = {"unfollow": (50, None), "unlike": (50, 1000), "unrepost": (50, None), "bookmarks": (50, None),
                  "lists": (300, None), "list_members": (300, None)}
@@ -3749,7 +3750,7 @@ def _run_lane_selftests():
         assert lane_request("bookmarks", {"id": "800"}, "1")["url"] == "https://api.x.com/2/users/1/bookmarks/800"
         assert lane_request("lists", {"list_id": "900"}, "1")["url"] == "https://api.x.com/2/lists/900"
         assert lane_request("list_members", {"list_id": "901", "user_id": "12"}, "1")["url"] == "https://api.x.com/2/lists/901/members/12"
-        # 1.2.20 (John): lists = OWN lists only; delete-list and remove-member are separate lanes with separate Approves
+        # 1.2.20 (owner): lists = OWN lists only; delete-list and remove-member are separate lanes with separate Approves
         try:
             lane_request("lists", {"list_id": "901", "user_id": "12"}, "1"); assert False
         except ValueError:
@@ -3804,11 +3805,11 @@ _CMDLINE_TOKEN_RES = (
     re.compile(r"(?i)\b(refresh_token|access_token|code_verifier)=\$\{?[A-Za-z_]"),
     re.compile(r"""(?i)--header\s*["']?\s*Authorization"""),
 )
-# Live one-item tests on @John_wintersIV, 2026-12-05 22:33 PT, each with John's own go: all HTTP 200 with the expected
+# Live one-item tests on @example_user, 2026-12-05 22:33 PT, each with the owner's own go: all HTTP 200 with the expected
 # body; X charged $0.04 of free credits in total; buckets 50/15 min (user actions) and 300/15 min (lists).
-# Pace stays Free: John did not approve a faster pace for the extras (LANE_FAST_PACE stays False).
+# Pace stays Free: the owner did not approve a faster pace for the extras (LANE_FAST_PACE stays False).
 LANE_LIVE_TESTS = {
-    "at": "2026-12-05T22:33:00-08:00", "account": "@John_wintersIV", "charged_usd": "0.04", "pace": "free (faster not approved)",
+    "at": "2026-12-05T22:33:00-08:00", "account": "@example_user", "charged_usd": "0.04", "pace": "free (faster not approved)",
     "results": {
         "unfollow": {"http": 200, "body": {"data": {"following": False}}, "per_15min": 50},
         "unlike": {"http": 200, "body": {"data": {"liked": False}}, "per_15min": 50},
@@ -4012,7 +4013,7 @@ def _run_fastpace_selftests():
     assert lane_cost_estimate("list_members", 10, reads=10)["read_mills"] == 100
     # cost is shown before the owner can turn it on
     passed = {ln: {"passed": True, "at": "2026-12-05T22:33:00-08:00"} for ln in LANE_NAMES}
-    items = [{"id": str(2129457264742322432 + n)} for n in range(1200)]
+    items = [{"id": str(1000000000000001000 + n)} for n in range(1200)]
     keys = [_lane_item_key("unlike", it) for it in items]
     run = {"lane": "unlike", "mode": "fast", "kind": "run", "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "source": "owner_chat", "fixture": True}
     offer = lane_pace_offer("unlike", items, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))
@@ -4119,14 +4120,14 @@ def _run_token_selftests():
                 write_auth_header_file(bad, dir=td); assert False, "bad token accepted"
             except ValueError:
                 pass
-        owner = "1286871130855231488"
-        items = {"unfollow": {"id": "22703645"}, "unlike": {"id": "2129457264742322432"}, "unrepost": {"original_id": "2126582384187654522"},
-                 "bookmarks": {"id": "1861510068229091616"}, "lists": {"list_id": "2129463104413352187", "owner_id": owner},
-                 "list_members": {"list_id": "2129463104413352187", "user_id": "22703645", "owner_id": owner}}
+        owner = "1234567890123456789"
+        items = {"unfollow": {"id": "10000001"}, "unlike": {"id": "1000000000000001000"}, "unrepost": {"original_id": "1000000000000002000"},
+                 "bookmarks": {"id": "1000000000000003000"}, "lists": {"list_id": "1000000000000004000", "owner_id": owner},
+                 "list_members": {"list_id": "1000000000000004000", "user_id": "10000001", "owner_id": owner}}
         argvs = [lane_curl_argv(ln, items[ln], owner, h, os.path.join(td, "resp_headers.txt")) for ln in LANE_NAMES]
         argvs += [oauth_delete_curl_argv("123", h), oauth_me_curl_argv(h, os.path.join(td, "me_headers.txt")),
                   oauth_token_curl_argv(rb), oauth_token_curl_argv(eb), oauth_token_curl_argv("-"),
-                  verify_get_curl_argv("https://api.x.com/2/lists/2129463104413352187", h)]
+                  verify_get_curl_argv("https://api.x.com/2/lists/1000000000000004000", h)]
         assert len(argvs) == len(LANE_NAMES) + 6
         for av in argvs:
             joined = shlex.join(av)
@@ -4134,7 +4135,7 @@ def _run_token_selftests():
                 assert needle not in joined, (needle, av[:4])
             assert av[0] == "curl" and argv_token_safe(av, (SENT, RSENT, CSENT)), av[:4]
             assert ("-H" in av and av[av.index("-H") + 1].startswith("@")) or "--data" in av
-        assert lane_curl_argv("lists", items["lists"], owner, h)[-1] == "https://api.x.com/2/lists/2129463104413352187"
+        assert lane_curl_argv("lists", items["lists"], owner, h)[-1] == "https://api.x.com/2/lists/1000000000000004000"
         assert oauth_token_curl_argv("-")[oauth_token_curl_argv("-").index("--data") + 1] == "@-"
         # the guard refuses anything that would put a token in argv
         for bad in (["curl", "-H", "Authorization: Bearer " + SENT, "u"], ["curl", "--data", "refresh_token=" + RSENT, "u"],
@@ -4168,7 +4169,7 @@ def _run_token_selftests():
         itf = os.path.join(td, "item.json"); open(itf, "w").write(json.dumps(items["bookmarks"]))
         p = cli("oauth", "curl-argv", "--lane", "bookmarks", "--item-file", itf, "--owner-id", owner, "--header-file", hp, "--headers-out", os.path.join(td, "d.txt"))
         av = json.loads(p.stdout)["argv"]
-        assert p.returncode == 0 and av[av.index("-H") + 1] == "@" + hp and av[-1].endswith("/bookmarks/1861510068229091616")
+        assert p.returncode == 0 and av[av.index("-H") + 1] == "@" + hp and av[-1].endswith("/bookmarks/1000000000000003000")
         p = cli("oauth", "curl-argv", "--kind", "me", "--header-file", hp)
         assert p.returncode == 0 and json.loads(p.stdout)["argv"][-1] == FAST_OAUTH_ME
         ro = os.path.join(td, "refresh.json")
@@ -4203,8 +4204,8 @@ def _run_token_selftests():
                    "Never an app-only bearer, never a third-party deleter's credentials."):
             assert not token_scan_text(ok), ok
         # verify: a deleted list's GET is HTTP 200 + "Not Found Error" body (live 2026-12-05), not only a 404
-        nf = {"errors": [{"value": "2129463104413352187", "detail": "Could not find list with id: [2129463104413352187].", "title": "Not Found Error",
-                          "resource_type": "list", "parameter": "id", "resource_id": "2129463104413352187", "type": "https://api.twitter.com/2/problems/resource-not-found"}]}
+        nf = {"errors": [{"value": "1000000000000004000", "detail": "Could not find list with id: [1000000000000004000].", "title": "Not Found Error",
+                          "resource_type": "list", "parameter": "id", "resource_id": "1000000000000004000", "type": "https://api.twitter.com/2/problems/resource-not-found"}]}
         assert lane_verify_gone(200, nf) == {"gone": True, "why": "http_200_not_found_body"}
         assert lane_verify_gone(404, {})["gone"] is True
         assert lane_verify_gone(200, {"data": {"id": "1", "name": "test"}})["gone"] is False
@@ -4230,12 +4231,12 @@ def _run_token_selftests():
                 assert "`<home>/" + pb + "`" in stext and moved not in stext, (skill, pb)
                 assert "missing → stop, reinstall" in stext
         # list items without owner_id are skipped with a clear reason (never planned)
-        noown = {"list_id": "2129463104413352187"}
+        noown = {"list_id": "1000000000000004000"}
         appr2 = dict(appr, ids_sha256=lane_ids_sha256([_lane_item_key("lists", noown)]))
         p2 = lane_plan("lists", "fast", [noown], appr2, owner_id=owner, allow_fixture=True)
         assert p2["planned_count"] == 0 and "owner_id missing" in p2["skipped"][0]["why"]
         # unrepost: the original id alone plans the call (no lookup when the owner gives the original link)
-        assert lane_request("unrepost", {"original_id": "2126582384187654522"}, owner)["url"].endswith("/retweets/2126582384187654522")
+        assert lane_request("unrepost", {"original_id": "1000000000000002000"}, owner)["url"].endswith("/retweets/1000000000000002000")
         # the builders never run anything and make no network calls
         src = "".join(inspect.getsource(f) for f in (curl_argv, lane_curl_argv, oauth_delete_curl_argv, oauth_me_curl_argv, oauth_token_curl_argv,
                                                      verify_get_curl_argv, write_auth_header_file, write_token_body_file, lane_verify_gone, lane_write_result))
@@ -5137,11 +5138,11 @@ def _cli(argv=None):
         assert nrep["merged"] == ["n1", "n2"] and not nrep["unmatched"] and not nrep["ambiguous"], nrep
         assert np_posts[0]["text"] == "@a @b first part of a long reply and then the rest" and np_posts[1]["text"] == "plain start of a long post and more", np_posts
         n1 = datetime(2023, 1, 2, 10, 0, 1, tzinfo=timezone.utc)
-        esc_posts = [{"id": "2117353554361123127", "type": "reply", "text": "@swshakib2x &gt; Built-in phone filters…", "created_at_dt": n1}]
-        esc_notes = [{"noteTweet": {"noteTweetId": "2117353554268893184", "createdAt": "Mon Jan 02 10:00:01 +0000 2023", "core": {"text": "> Built-in phone filters and the rest"}}}]
+        esc_posts = [{"id": "1000000000000000001", "type": "reply", "text": "@example_user &gt; Built-in phone filters…", "created_at_dt": n1}]
+        esc_notes = [{"noteTweet": {"noteTweetId": "1000000000000000002", "createdAt": "Mon Jan 02 10:00:01 +0000 2023", "core": {"text": "> Built-in phone filters and the rest"}}}]
         erep = match_notes(esc_posts, esc_notes)
-        assert erep["merged"] == ["2117353554361123127"] and not erep["unmatched"] and not erep["ambiguous"], erep
-        assert esc_posts[0]["text"] == "@swshakib2x > Built-in phone filters and the rest", esc_posts
+        assert erep["merged"] == ["1000000000000000001"] and not erep["unmatched"] and not erep["ambiguous"], erep
+        assert esc_posts[0]["text"] == "@example_user > Built-in phone filters and the rest", esc_posts
         # 1.2.17 import: unescape once, half emoji, expanded links, Community in both files, RT without colon, no likes count
         t17 = tempfile.mkdtemp()
         open(os.path.join(t17, "tweets.js"), "w", encoding="utf-8").write(
@@ -5646,19 +5647,19 @@ def _cli(argv=None):
         assert "pace: 47/15min" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
         assert clean["destination"] == "draft_only" and clean["sent"] is False
         assert "Linux" not in t and "Darwin" not in t and "platform" not in t.lower() and "uname" not in t
-        uid, hnd = "1286871130855123456", "John_wintersIV"
+        uid, hnd = "1234567890123456789", "example_user"
         leaks = stoppage_report(
-            "fast @John_wintersIV", ("x" * 70) + hnd, ("y" * 70) + uid,
+            "fast @example_user", ("x" * 70) + hnd, ("y" * 70) + uid,
             http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
             at="2026-12-06T18:08:00Z", bundle_version="1.2.23", handle=hnd,
         )["text"]
-        for leak in (uid, "1286871130855", hnd, "John_winter", "@John_wintersIV"):
+        for leak in (uid, "1234567890123", hnd, "example_us", "@example_user"):
             assert leak not in leaks, leak
         assert "lane: [omitted]" in leaks and "step: [omitted]" in leaks and "error: [omitted]" in leaks
-        bare = stoppage_report("fast", "John_wintersIV", "John_winter", handle="John_wintersIV",
+        bare = stoppage_report("fast", "example_user", "example_us", handle="example_user",
                                at="2026-12-06T18:08:00Z")["text"]
-        assert "John_winter" not in bare and "John_wintersIV" not in bare
-        assert "John_wintersIV" not in stoppage_report("fast", "John_wintersIV", "delete",
+        assert "example_us" not in bare and "example_user" not in bare
+        assert "example_user" not in stoppage_report("fast", "example_user", "delete",
                                                       at="2026-12-06T18:08:00Z")["text"]
         post = stoppage_report("fast", "delete", "Everything about her is fake",
                                at="2026-12-06T18:08:00Z")["text"]
@@ -5667,8 +5668,8 @@ def _cli(argv=None):
         assert "1234567890" not in ten
         sk = stoppage_report("fast", "sk-live-abc123", "sk-live-abc123", at="2026-12-06T18:08:00Z")["text"]
         assert "sk-live-abc123" not in sk and "sk-live" not in sk
-        em = stoppage_report("fast", "john@example.com", "john@example.com", at="2026-12-06T18:08:00Z")["text"]
-        assert "john@example.com" not in em and "john@" not in em and "john@example" not in em
+        em = stoppage_report("fast", "user@example.com", "user@example.com", at="2026-12-06T18:08:00Z")["text"]
+        assert "user@example.com" not in em and "user@" not in em and "user@example" not in em
         ky = stoppage_report("fast", "key=0123456789abcdef", "key=0123456789abcdef",
                              at="2026-12-06T18:08:00Z")["text"]
         assert "key=0123456789abcdef" not in ky and "0123456789abcdef" not in ky and "key=" not in ky
@@ -5744,6 +5745,15 @@ def _cli(argv=None):
         assert not _missing, _missing
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
+        # 1.2.24: opt-in error reports (scripts/xpc_report.py): allow-list, buckets, signing, caps, retry-once, consent-off,
+        # log; local stub server only, the report host is never contacted.
+        import importlib.util as _ilu
+        _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_report.py")
+        _spec = _ilu.spec_from_file_location("xpc_report_selftest", _rp)
+        _xr = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_xr)
+        assert _xr.BUNDLE == __version__ and set(_xr.LANES) == set(_STOP_LANES)
+        assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
+        _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
         if a.log:
             with open(a.log, "a", encoding="utf-8") as _lf:
