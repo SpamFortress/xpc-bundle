@@ -1,6 +1,6 @@
 {
-  "version": "1.2.17",
-  "tag": "xpc-v1.2.17",
-  "manifest_sha256": "e6f6e31f6bf6c5f563b76899e1f551e20e98765f7791e1b7de778b387225cffd",
-  "notes": "Word matching works across languages and matches the Page exactly; post text is unescaped at import; t.co links match by site; Topic is removed; dates use your local date; long posts match their full text."
+  "version": "1.2.18",
+  "tag": "xpc-v1.2.18",
+  "manifest_sha256": "2c615d66365351406bf1c5285a538b30e425bcc636be3823902ebfac99862965",
+  "notes": "Fast lane uses OAuth 2.0 PKCE (Native App, vaulted rotating refresh tokens). The after-cleanup kit confirms deletes with oEmbed, uses Wayback CDX, and hands Google a full URL list. The Page now explains likes, bookmarks, rolling auto-delete, the proof pass, and the kit on Sign-in and Archive."
 }

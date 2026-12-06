@@ -1699,6 +1699,10 @@ export default function App() {
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
         <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
         <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+        <li style={{ marginBottom: 6 }}>Likes and bookmarks: optional cleanup, off until you turn it on. They run in the slower browser lane, not the Fast API lane.</li>
+        <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
+        <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
+        <li style={{ marginBottom: 6 }}>After-cleanup kit: optional help with Google Remove Outdated Content and a Wayback request. We prepare the list and the draft; you sign in to Google and you hit Send. No outcome is guaranteed.</li>
       </ul>
     </>
   );
@@ -2157,6 +2161,7 @@ export default function App() {
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
+                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>After your archive loads, this Page also covers likes and bookmarks, an optional rolling auto-delete, a proof pass after deletes, and an after-cleanup kit for Google and Wayback.</div>
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2834,8 +2839,8 @@ export default function App() {
                       {fastSetup === "guide" && (
                       <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>Set it up for me: about 2 minutes of your time (sign in, accept X's terms, add credits)</div>
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create the project and app, set read and write permissions, create the user access token, and save the keys to your vault.</div>
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, and add your card or credits on X.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open Keys and tokens → User authentication settings → Set up, and fill in Native App, the loopback callback, and the tweet.read, tweet.write, users.read and offline.access scopes. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, confirm Save, and add your card or credits on X.</div>
                         {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
                         {phraseBox("xpc-copy-fast", "set it up for me")}
                         {copyHint("xpc-copy-fast")}
@@ -2848,7 +2853,7 @@ export default function App() {
                       {fastSetup === "manual" && (
                         <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>I'll do it myself: about 10–15 minutes</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app with read and write access, then a user access token. 4. Add a card or credits on X. 5. Tell the bot you're done. It saves the keys to your vault. Never paste keys in chat.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then User authentication settings → Set up: Native App, callback http://127.0.0.1:18787/callback, and scopes tweet.read, tweet.write, users.read, offline.access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
                         </div>
                       )}
                     </div>

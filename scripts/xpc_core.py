@@ -7,8 +7,9 @@ no deletes, no owner data inside. Word lists live in ../data/wordlists.json
 as a counted group). Dates use the owner's time zone: $XPC_TZ if set, otherwise
 the computer's local zone.
 
-CLI (all local, read-only on the archive):
+CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no network):
   python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out <home>/state
+  python3 xpc_core.py oauth start --client-id ID --out FILE
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
   python3 xpc_core.py page-boot [--handle HANDLE] [--phase grabbing|waiting|ready] --out FILE
@@ -32,11 +33,12 @@ CLI (all local, read-only on the archive):
   python3 xpc_core.py page-typecheck             # tsc --strict on page.min.tsx and signed-in / ready boots
 """
 from __future__ import annotations
-import csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, struct, unicodedata, zipfile, zlib
+import base64, csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, secrets, struct, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.17"
+__version__ = "1.2.18"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -194,6 +196,61 @@ def tweet_files(sources):
         m = re.search(r"part(\d+)", n)
         return int(m.group(1)) if m else 0
     return sorted([n for n in sources if TWEET_FILE_RE.match(n)], key=order)
+
+
+def extract_deleted_ids(src) -> list:
+    """Tweet ids from deleted-tweets.js (any common id field). Ids only, no post text."""
+    ids, seen = [], set()
+    for name, (text, _ok) in (src or {}).items():
+        if "deleted-tweet" not in name.lower():
+            continue
+        items, _warn = load_js_text(text)
+        def walk(obj):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in ("tweetId", "tweet_id", "id_str") or k == "id":
+                        val = str(v or "").strip()
+                        if ID_RE.match(val) and val not in seen:
+                            seen.add(val)
+                            ids.append(val)
+                    else:
+                        walk(v)
+            elif isinstance(obj, list):
+                for x in obj:
+                    walk(x)
+        for rec in items:
+            walk(rec)
+    return ids
+
+
+def append_deleted_ids(path, ids, src="archive") -> int:
+    """Append unique {id,src} rows to state/deleted_ids.jsonl. No post text."""
+    have = set()
+    if os.path.isfile(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                rec = json.loads(line)
+                val = str((rec or {}).get("id") or "")
+            except Exception:
+                val = line
+            if ID_RE.match(val):
+                have.add(val)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    added = 0
+    with open(path, "a", encoding="utf-8") as f:
+        for i in ids:
+            i = str(i).strip()
+            if not ID_RE.match(i) or i in have:
+                continue
+            f.write(json.dumps({"id": i, "src": src}, separators=(",", ":")) + "\n")
+            have.add(i)
+            added += 1
+    return added
 
 
 # ---------------------------------------------------------------- record fields
@@ -423,6 +480,9 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
                                   and not report["missing_files"] and len(posts) > 0)
     if progress:
         progress({"stage": "done" if report["ready_for_review"] else "check", "files_done": len(names), "files_total": len(names), "posts_read": len(posts)})
+    deleted_ids = extract_deleted_ids(src)
+    report["deleted_id_count"] = len(deleted_ids)
+    report["_deleted_ids"] = deleted_ids
     return posts, report
 
 
@@ -2447,6 +2507,195 @@ def _post_row(p):
     return r
 
 
+
+# ---------------------------------------------------------------- Fast-lane OAuth 2.0 PKCE (helper only: no network, never prints secrets)
+FAST_OAUTH_SCOPES = ("tweet.read", "tweet.write", "users.read", "offline.access")
+FAST_OAUTH_CALLBACK = "http://127.0.0.1:18787/callback"
+FAST_OAUTH_AUTHORIZE = "https://x.com/i/oauth2/authorize"
+FAST_OAUTH_TOKEN = "https://api.x.com/2/oauth2/token"
+FAST_OAUTH_ME = "https://api.x.com/2/users/me"
+FAST_OAUTH_DELETE = "https://api.x.com/2/tweets/{id}"
+FAST_OAUTH_ACCESS_TTL = 7200  # 2 hours, from the X OAuth 2.0 docs
+FAST_OAUTH_REQUIRED = ("tweet.read", "tweet.write", "users.read")
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def pkce_challenge(verifier: str) -> str:
+    """S256 code_challenge = BASE64URL(SHA256(verifier)), RFC 7636."""
+    return _b64url(hashlib.sha256(verifier.encode("ascii")).digest())
+
+
+def new_pkce_verifier() -> str:
+    return _b64url(secrets.token_bytes(32))
+
+
+def oauth_start(client_id: str, callback: str = FAST_OAUTH_CALLBACK, verifier: str | None = None, state: str | None = None) -> dict:
+    """Native App (public PKCE client). Returns authorize_url plus secrets for the bot to store, not print."""
+    if not (client_id or "").strip():
+        raise ValueError("client_id is required")
+    callback = callback or FAST_OAUTH_CALLBACK
+    verifier = verifier or new_pkce_verifier()
+    state = state or _b64url(secrets.token_bytes(16))
+    challenge = pkce_challenge(verifier)
+    scope = " ".join(FAST_OAUTH_SCOPES)
+    query = urlencode({
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": callback,
+        "scope": scope,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return {
+        "app_type": "Native App",
+        "client": "public",
+        "client_id": client_id,
+        "callback": callback,
+        "scope": scope,
+        "verifier": verifier,
+        "state": state,
+        "challenge": challenge,
+        "authorize_url": FAST_OAUTH_AUTHORIZE + "?" + query,
+        "token_url": FAST_OAUTH_TOKEN,
+        "access_ttl_sec": FAST_OAUTH_ACCESS_TTL,
+    }
+
+
+def oauth_exchange_body(client_id: str, code: str, verifier: str, callback: str = FAST_OAUTH_CALLBACK) -> dict:
+    return {
+        "url": FAST_OAUTH_TOKEN,
+        "method": "POST",
+        "data": {
+            "grant_type": "authorization_code",
+            "client_id": client_id,
+            "code": code,
+            "redirect_uri": callback,
+            "code_verifier": verifier,
+        },
+    }
+
+
+def oauth_refresh_body(client_id: str, refresh_token: str) -> dict:
+    return {
+        "url": FAST_OAUTH_TOKEN,
+        "method": "POST",
+        "data": {
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+        },
+    }
+
+
+def oauth_scopes_ok(scope) -> bool:
+    have = set(str(scope or "").split())
+    return all(s in have for s in FAST_OAUTH_REQUIRED)
+
+
+def oauth_merge_tokens(existing, body) -> dict:
+    """Apply a token response. A new refresh_token always replaces the old one (rotation, single-use)."""
+    out = dict(existing or {})
+    if not isinstance(body, dict):
+        raise ValueError("token response must be an object")
+    if body.get("access_token"):
+        out["access_token"] = body["access_token"]
+    if body.get("refresh_token"):
+        out["refresh_token"] = body["refresh_token"]
+    if body.get("scope") is not None:
+        out["scope"] = body["scope"]
+    if body.get("expires_in") is not None:
+        out["expires_in"] = int(body["expires_in"])
+    elif "expires_in" not in out:
+        out["expires_in"] = FAST_OAUTH_ACCESS_TTL
+    out["token_type"] = body.get("token_type") or out.get("token_type") or "bearer"
+    return out
+
+
+def oauth_delete_request(post_id: str) -> dict:
+    """Headers and URL for DELETE /2/tweets/:id with the user token. No network."""
+    i = str(post_id).strip()
+    if not ID_RE.match(i):
+        raise ValueError("post id")
+    return {
+        "method": "DELETE",
+        "url": FAST_OAUTH_DELETE.format(id=i),
+        "auth": "OAuth2UserToken",
+        "header": "Authorization: Bearer <access_token>",
+    }
+
+
+def oauth_key_check_result(status, body, saved_scopes, owner_id=None) -> dict:
+    """Map GET /2/users/me to a key-check result. 401 means refresh once, then key_invalid."""
+    status = int(status)
+    rec = body if isinstance(body, dict) else {}
+    if status == 401:
+        return {"ok": False, "reason": "key_invalid", "status": status, "refresh_once": True}
+    if status in (403, 429, 500, 502, 503, 504):
+        return {"ok": False, "reason": "key_invalid", "status": status}
+    if status != 200:
+        return {"ok": False, "reason": "key_invalid", "status": status}
+    if not oauth_scopes_ok(saved_scopes):
+        return {"ok": False, "reason": "key_read_only", "status": status, "scope": saved_scopes}
+    got_id = str(((rec.get("data") or {}).get("id")) or rec.get("id") or "")
+    if owner_id and got_id and got_id != str(owner_id):
+        return {"ok": False, "reason": "key_wrong_account", "status": status, "id": got_id}
+    return {"ok": True, "reason": "ok", "status": status, "id": got_id}
+
+
+def _oauth_public(d: dict, drop=("verifier", "code", "refresh_token", "access_token", "code_verifier")) -> dict:
+    return {k: v for k, v in d.items() if k not in drop}
+
+
+def _run_oauth_selftests():
+    # RFC 7636 Appendix B
+    ver = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    assert pkce_challenge(ver) == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    started = oauth_start("CLIENT", verifier=ver, state="st")
+    assert started["app_type"] == "Native App" and started["client"] == "public"
+    assert started["callback"] == FAST_OAUTH_CALLBACK
+    q = parse_qs(urlparse(started["authorize_url"]).query)
+    assert q["response_type"] == ["code"] and q["client_id"] == ["CLIENT"]
+    assert q["redirect_uri"] == [FAST_OAUTH_CALLBACK]
+    assert q["code_challenge_method"] == ["S256"]
+    assert q["code_challenge"] == [started["challenge"]]
+    assert q["state"] == ["st"]
+    got_scopes = set(q["scope"][0].split())
+    assert set(FAST_OAUTH_SCOPES) <= got_scopes
+    assert oauth_scopes_ok("tweet.read tweet.write users.read offline.access")
+    assert not oauth_scopes_ok("tweet.read users.read offline.access")  # no tweet.write
+    assert not oauth_scopes_ok("")
+    body = oauth_exchange_body("CLIENT", "CODE", ver)
+    assert body["data"]["grant_type"] == "authorization_code" and body["data"]["code_verifier"] == ver
+    rb = oauth_refresh_body("CLIENT", "OLD_REFRESH")
+    assert rb["data"]["grant_type"] == "refresh_token"
+    merged = oauth_merge_tokens({"refresh_token": "OLD", "access_token": "A1"}, {"access_token": "A2", "refresh_token": "NEW", "expires_in": 7200, "scope": "tweet.read tweet.write users.read offline.access"})
+    assert merged["refresh_token"] == "NEW" and merged["access_token"] == "A2"
+    req = oauth_delete_request("123")
+    assert req["method"] == "DELETE" and req["url"].endswith("/2/tweets/123") and req["auth"] == "OAuth2UserToken"
+    assert oauth_key_check_result(401, {}, "tweet.read tweet.write users.read")["refresh_once"]
+    assert oauth_key_check_result(200, {"data": {"id": "1"}}, "tweet.read users.read")["reason"] == "key_read_only"
+    assert oauth_key_check_result(200, {"data": {"id": "9"}}, "tweet.read tweet.write users.read", owner_id="1")["reason"] == "key_wrong_account"
+    assert oauth_key_check_result(200, {"data": {"id": "1"}}, "tweet.read tweet.write users.read", owner_id="1")["ok"]
+    # CLI start: stdout has the authorize URL, not the verifier
+    import tempfile, subprocess, sys, shutil
+    d = tempfile.mkdtemp(prefix="xpc-oauth-")
+    outp = os.path.join(d, "start.json")
+    p = subprocess.run([sys.executable, os.path.abspath(__file__), "oauth", "start", "--client-id", "CLIENT", "--out", outp], capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    pub = json.loads(p.stdout)
+    saved = json.load(open(outp, encoding="utf-8"))
+    assert "authorize_url" in pub and pub.get("ok") is True
+    assert "verifier" not in pub and "verifier" not in p.stdout and "verifier" not in p.stderr
+    assert saved["verifier"] and saved["authorize_url"] == pub["authorize_url"]
+    assert parse_qs(urlparse(pub["authorize_url"]).query)["redirect_uri"] == [FAST_OAUTH_CALLBACK]
+    assert pub.get("callback") == FAST_OAUTH_CALLBACK
+    shutil.rmtree(d, ignore_errors=True)
+
+
 def _cli(argv=None):
     import argparse, sys
     ap = argparse.ArgumentParser(prog="xpc_core.py")
@@ -2456,6 +2705,35 @@ def _cli(argv=None):
     pa.add_argument("--own-id", required=True, help="the signed-in account's numeric X id")
     pa.add_argument("--out", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
     pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
+    po = sub.add_parser("oauth", help="Fast-lane OAuth 2.0 PKCE helper (no network, never prints secrets)")
+    pso = po.add_subparsers(dest="oauth_cmd", required=True)
+    ps = pso.add_parser("start")
+    ps.add_argument("--client-id", required=True)
+    ps.add_argument("--callback", default=FAST_OAUTH_CALLBACK)
+    ps.add_argument("--out", required=True, help="write the full start record (including verifier) here")
+    pex = pso.add_parser("exchange-body")
+    pex.add_argument("--client-id", required=True)
+    pex.add_argument("--code", required=True)
+    pex.add_argument("--verifier-file", required=True, help="JSON from oauth start, or a file containing only the verifier")
+    pex.add_argument("--callback", default=FAST_OAUTH_CALLBACK)
+    pex.add_argument("--out", required=True)
+    prf = pso.add_parser("refresh-body")
+    prf.add_argument("--client-id", required=True)
+    prf.add_argument("--refresh-file", required=True, help="file containing the refresh token, or JSON with refresh_token")
+    prf.add_argument("--out", required=True)
+    psc = pso.add_parser("scopes-ok")
+    psc.add_argument("--scope", required=True)
+    pdel = pso.add_parser("delete-req")
+    pdel.add_argument("--id", required=True)
+    pkc = pso.add_parser("key-check")
+    pkc.add_argument("--status", type=int, required=True)
+    pkc.add_argument("--body-file")
+    pkc.add_argument("--scope", default="")
+    pkc.add_argument("--owner-id")
+    pmg = pso.add_parser("merge-tokens")
+    pmg.add_argument("--existing-file", required=True)
+    pmg.add_argument("--response-file", required=True)
+    pmg.add_argument("--out", required=True)
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
     pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
@@ -2703,6 +2981,54 @@ def _cli(argv=None):
                 print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.apply})); return 1
             _atomic_write(a.apply, new_src)
         print(json.dumps(edit, ensure_ascii=False)); return 0
+    if a.cmd == "oauth":
+        def _read_secret_field(path, field):
+            raw = open(path, encoding="utf-8").read().strip()
+            try:
+                rec = json.loads(raw)
+            except Exception:
+                return raw
+            if isinstance(rec, dict) and rec.get(field):
+                return rec[field]
+            return raw
+        if a.oauth_cmd == "start":
+            rec = oauth_start(a.client_id, callback=a.callback)
+            parent = os.path.dirname(a.out)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            print(json.dumps({"ok": True, "out": a.out, **_oauth_public(rec)}, ensure_ascii=False))
+            return 0
+        if a.oauth_cmd == "exchange-body":
+            rec = oauth_exchange_body(a.client_id, a.code, _read_secret_field(a.verifier_file, "verifier"), callback=a.callback)
+            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            print(json.dumps({"ok": True, "out": a.out, "url": rec["url"]}))
+            return 0
+        if a.oauth_cmd == "refresh-body":
+            rec = oauth_refresh_body(a.client_id, _read_secret_field(a.refresh_file, "refresh_token"))
+            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            print(json.dumps({"ok": True, "out": a.out, "url": rec["url"]}))
+            return 0
+        if a.oauth_cmd == "scopes-ok":
+            ok = oauth_scopes_ok(a.scope)
+            print(json.dumps({"ok": ok}))
+            return 0 if ok else 1
+        if a.oauth_cmd == "delete-req":
+            print(json.dumps(oauth_delete_request(a.id), ensure_ascii=False))
+            return 0
+        if a.oauth_cmd == "key-check":
+            body = {}
+            if a.body_file:
+                body = json.load(open(a.body_file, encoding="utf-8"))
+            rec = oauth_key_check_result(a.status, body, a.scope, a.owner_id)
+            print(json.dumps(rec, ensure_ascii=False))
+            return 0 if rec["ok"] else 1
+        if a.oauth_cmd == "merge-tokens":
+            merged = oauth_merge_tokens(json.load(open(a.existing_file, encoding="utf-8")), json.load(open(a.response_file, encoding="utf-8")))
+            open(a.out, "w", encoding="utf-8").write(json.dumps(merged, indent=1) + "\n")
+            print(json.dumps({"ok": True, "out": a.out, "has_refresh": bool(merged.get("refresh_token"))}))
+            return 0
+        return 1
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
     if a.cmd == "prices-date":
@@ -3344,6 +3670,29 @@ def _cli(argv=None):
             assert find_archives("111", roots=root, downloads=[], now=now)[0]["path"] == ex
         finally:
             shutil.rmtree(root, ignore_errors=True)
+        _run_oauth_selftests()
+        # deleted-tweets.js ids land in state/deleted_ids.jsonl (ids only)
+        import tempfile
+        _td = tempfile.mkdtemp(prefix="xpc-delids-")
+        try:
+            open(os.path.join(_td, "deleted-tweets.js"), "w", encoding="utf-8").write(
+                'window.YTD.deleted_tweets.part0 = [{"deletedTweet":{"tweetId":"200"}},{"deletedTweet":{"tweetId":"201"}}]')
+            _ids = extract_deleted_ids(collect_sources([_td]))
+            assert _ids == ["200", "201"]
+            _log = os.path.join(_td, "state", "deleted_ids.jsonl")
+            assert append_deleted_ids(_log, _ids) == 2
+            assert append_deleted_ids(_log, ["200", "202"]) == 1
+            assert "hello" not in open(_log, encoding="utf-8").read()
+        finally:
+            shutil.rmtree(_td, ignore_errors=True)
+        # Page show-off copy (Sign-in + Archive) and Fast-lane OAuth 2.0 wording
+        assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
+        assert "likes and bookmarks" in at_f.lower()
+        assert "User authentication settings" in at_f
+        assert "$30" not in at_f
+        from importlib.machinery import SourceFileLoader
+        _kit = SourceFileLoader("xpc_kit", os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_kit.py")).load_module()
+        _kit.selftest()
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):
@@ -3360,6 +3709,9 @@ def _cli(argv=None):
     for p in posts:
         k = "community" if p["community"] else p["type"]
         counts[k] = counts.get(k, 0) + 1
+    deleted_ids = report.pop("_deleted_ids", [])
+    added = append_deleted_ids(os.path.join(a.out, "deleted_ids.jsonl"), deleted_ids, src="archive")
+    report["deleted_ids_appended"] = added
     meta = {"xpc_core": __version__, "parsed_at": datetime.now(TZ).isoformat(), "tz": str(TZ),
             "counts_by_type": counts, "total": len(posts),
             "own_media": sum(1 for p in posts if p["media_kinds"] and p["type"] != "repost"), **report}
