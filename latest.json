@@ -1,6 +1,6 @@
 {
   "version": "1.2.24",
   "tag": "xpc-v1.2.24",
-  "manifest_sha256": "04568c80da23266e0fc03314233a228b56631e93b14fea946173be1336bfcb7e",
-  "notes": "Opt-in anonymous error reports: asked once at setup, then a short bucketed report when a run stops and a tiny note when it finishes, never blocking deletes. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
+  "manifest_sha256": "9056687750ce4e32030a1213c22a90698c1472c68aad563d88e1436817f56c6d",
+  "notes": "Opt-in anonymous error reports: asked once at your first cleanup, then a short bucketed report when a run stops and a tiny note when it finishes, never blocking deletes. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
 }

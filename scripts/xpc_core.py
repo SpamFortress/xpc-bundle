@@ -4013,7 +4013,7 @@ def _run_fastpace_selftests():
     assert lane_cost_estimate("list_members", 10, reads=10)["read_mills"] == 100
     # cost is shown before the owner can turn it on
     passed = {ln: {"passed": True, "at": "2026-12-05T22:33:00-08:00"} for ln in LANE_NAMES}
-    items = [{"id": str(2129457264742322432 + n)} for n in range(1200)]
+    items = [{"id": str(1000000000000001000 + n)} for n in range(1200)]
     keys = [_lane_item_key("unlike", it) for it in items]
     run = {"lane": "unlike", "mode": "fast", "kind": "run", "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "source": "owner_chat", "fixture": True}
     offer = lane_pace_offer("unlike", items, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))
@@ -4121,13 +4121,13 @@ def _run_token_selftests():
             except ValueError:
                 pass
         owner = "1234567890123456789"
-        items = {"unfollow": {"id": "22703645"}, "unlike": {"id": "2129457264742322432"}, "unrepost": {"original_id": "2126582384187654522"},
-                 "bookmarks": {"id": "1861510068229091616"}, "lists": {"list_id": "2129463104413352187", "owner_id": owner},
-                 "list_members": {"list_id": "2129463104413352187", "user_id": "22703645", "owner_id": owner}}
+        items = {"unfollow": {"id": "10000001"}, "unlike": {"id": "1000000000000001000"}, "unrepost": {"original_id": "1000000000000002000"},
+                 "bookmarks": {"id": "1000000000000003000"}, "lists": {"list_id": "1000000000000004000", "owner_id": owner},
+                 "list_members": {"list_id": "1000000000000004000", "user_id": "10000001", "owner_id": owner}}
         argvs = [lane_curl_argv(ln, items[ln], owner, h, os.path.join(td, "resp_headers.txt")) for ln in LANE_NAMES]
         argvs += [oauth_delete_curl_argv("123", h), oauth_me_curl_argv(h, os.path.join(td, "me_headers.txt")),
                   oauth_token_curl_argv(rb), oauth_token_curl_argv(eb), oauth_token_curl_argv("-"),
-                  verify_get_curl_argv("https://api.x.com/2/lists/2129463104413352187", h)]
+                  verify_get_curl_argv("https://api.x.com/2/lists/1000000000000004000", h)]
         assert len(argvs) == len(LANE_NAMES) + 6
         for av in argvs:
             joined = shlex.join(av)
@@ -4135,7 +4135,7 @@ def _run_token_selftests():
                 assert needle not in joined, (needle, av[:4])
             assert av[0] == "curl" and argv_token_safe(av, (SENT, RSENT, CSENT)), av[:4]
             assert ("-H" in av and av[av.index("-H") + 1].startswith("@")) or "--data" in av
-        assert lane_curl_argv("lists", items["lists"], owner, h)[-1] == "https://api.x.com/2/lists/2129463104413352187"
+        assert lane_curl_argv("lists", items["lists"], owner, h)[-1] == "https://api.x.com/2/lists/1000000000000004000"
         assert oauth_token_curl_argv("-")[oauth_token_curl_argv("-").index("--data") + 1] == "@-"
         # the guard refuses anything that would put a token in argv
         for bad in (["curl", "-H", "Authorization: Bearer " + SENT, "u"], ["curl", "--data", "refresh_token=" + RSENT, "u"],
@@ -4169,7 +4169,7 @@ def _run_token_selftests():
         itf = os.path.join(td, "item.json"); open(itf, "w").write(json.dumps(items["bookmarks"]))
         p = cli("oauth", "curl-argv", "--lane", "bookmarks", "--item-file", itf, "--owner-id", owner, "--header-file", hp, "--headers-out", os.path.join(td, "d.txt"))
         av = json.loads(p.stdout)["argv"]
-        assert p.returncode == 0 and av[av.index("-H") + 1] == "@" + hp and av[-1].endswith("/bookmarks/1861510068229091616")
+        assert p.returncode == 0 and av[av.index("-H") + 1] == "@" + hp and av[-1].endswith("/bookmarks/1000000000000003000")
         p = cli("oauth", "curl-argv", "--kind", "me", "--header-file", hp)
         assert p.returncode == 0 and json.loads(p.stdout)["argv"][-1] == FAST_OAUTH_ME
         ro = os.path.join(td, "refresh.json")
@@ -4204,8 +4204,8 @@ def _run_token_selftests():
                    "Never an app-only bearer, never a third-party deleter's credentials."):
             assert not token_scan_text(ok), ok
         # verify: a deleted list's GET is HTTP 200 + "Not Found Error" body (live 2026-12-05), not only a 404
-        nf = {"errors": [{"value": "2129463104413352187", "detail": "Could not find list with id: [2129463104413352187].", "title": "Not Found Error",
-                          "resource_type": "list", "parameter": "id", "resource_id": "2129463104413352187", "type": "https://api.twitter.com/2/problems/resource-not-found"}]}
+        nf = {"errors": [{"value": "1000000000000004000", "detail": "Could not find list with id: [1000000000000004000].", "title": "Not Found Error",
+                          "resource_type": "list", "parameter": "id", "resource_id": "1000000000000004000", "type": "https://api.twitter.com/2/problems/resource-not-found"}]}
         assert lane_verify_gone(200, nf) == {"gone": True, "why": "http_200_not_found_body"}
         assert lane_verify_gone(404, {})["gone"] is True
         assert lane_verify_gone(200, {"data": {"id": "1", "name": "test"}})["gone"] is False
@@ -4231,12 +4231,12 @@ def _run_token_selftests():
                 assert "`<home>/" + pb + "`" in stext and moved not in stext, (skill, pb)
                 assert "missing → stop, reinstall" in stext
         # list items without owner_id are skipped with a clear reason (never planned)
-        noown = {"list_id": "2129463104413352187"}
+        noown = {"list_id": "1000000000000004000"}
         appr2 = dict(appr, ids_sha256=lane_ids_sha256([_lane_item_key("lists", noown)]))
         p2 = lane_plan("lists", "fast", [noown], appr2, owner_id=owner, allow_fixture=True)
         assert p2["planned_count"] == 0 and "owner_id missing" in p2["skipped"][0]["why"]
         # unrepost: the original id alone plans the call (no lookup when the owner gives the original link)
-        assert lane_request("unrepost", {"original_id": "2126582384187654522"}, owner)["url"].endswith("/retweets/2126582384187654522")
+        assert lane_request("unrepost", {"original_id": "1000000000000002000"}, owner)["url"].endswith("/retweets/1000000000000002000")
         # the builders never run anything and make no network calls
         src = "".join(inspect.getsource(f) for f in (curl_argv, lane_curl_argv, oauth_delete_curl_argv, oauth_me_curl_argv, oauth_token_curl_argv,
                                                      verify_get_curl_argv, write_auth_header_file, write_token_body_file, lane_verify_gone, lane_write_result))
@@ -5138,11 +5138,11 @@ def _cli(argv=None):
         assert nrep["merged"] == ["n1", "n2"] and not nrep["unmatched"] and not nrep["ambiguous"], nrep
         assert np_posts[0]["text"] == "@a @b first part of a long reply and then the rest" and np_posts[1]["text"] == "plain start of a long post and more", np_posts
         n1 = datetime(2023, 1, 2, 10, 0, 1, tzinfo=timezone.utc)
-        esc_posts = [{"id": "2117353554361123127", "type": "reply", "text": "@swshakib2x &gt; Built-in phone filters…", "created_at_dt": n1}]
-        esc_notes = [{"noteTweet": {"noteTweetId": "2117353554268893184", "createdAt": "Mon Jan 02 10:00:01 +0000 2023", "core": {"text": "> Built-in phone filters and the rest"}}}]
+        esc_posts = [{"id": "1000000000000000001", "type": "reply", "text": "@example_user &gt; Built-in phone filters…", "created_at_dt": n1}]
+        esc_notes = [{"noteTweet": {"noteTweetId": "1000000000000000002", "createdAt": "Mon Jan 02 10:00:01 +0000 2023", "core": {"text": "> Built-in phone filters and the rest"}}}]
         erep = match_notes(esc_posts, esc_notes)
-        assert erep["merged"] == ["2117353554361123127"] and not erep["unmatched"] and not erep["ambiguous"], erep
-        assert esc_posts[0]["text"] == "@swshakib2x > Built-in phone filters and the rest", esc_posts
+        assert erep["merged"] == ["1000000000000000001"] and not erep["unmatched"] and not erep["ambiguous"], erep
+        assert esc_posts[0]["text"] == "@example_user > Built-in phone filters and the rest", esc_posts
         # 1.2.17 import: unescape once, half emoji, expanded links, Community in both files, RT without colon, no likes count
         t17 = tempfile.mkdtemp()
         open(os.path.join(t17, "tweets.js"), "w", encoding="utf-8").write(

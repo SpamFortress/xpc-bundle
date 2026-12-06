@@ -20,7 +20,7 @@ CLI (state lives in <home>/state/error_reports.json and the owner-viewable log e
          [--posts <home>/state/posts.jsonl | --archive-count N] [--rules <home>/state/rules.json]
   python3 xpc_report.py on-ok    --state ... --lane L --pace P --done N --failed N [--elapsed-s N]
   python3 xpc_report.py retry    --state ...                # at a pause of 10+ minutes, never between deletes
-  python3 xpc_report.py run-end  --state ...                # end of run: the run id is thrown away
+  python3 xpc_report.py run-end  --state ...                # end of run: local run id discarded; a sent report keeps its id on the server ~90 days, never linked to the owner
   python3 xpc_report.py selftest                            # local stub server only; never contacts the report host
 """
 from __future__ import annotations
