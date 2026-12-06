@@ -5,12 +5,13 @@ This is a sha-pinned bundle playbook, installed at `<home>/playbooks/grok-kit.md
 Turning a setting off does not undo past training. This kit does not change model weights, and it does not claim that past posts or conversations are forgotten.
 
 ## Official settings
-On X, open **Settings → Privacy and safety → Grok & Third-party Collaborators**. Official help: https://help.x.com/en/using-x/about-grok.
+On X, open **Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators**. Official help: https://help.x.com/en/using-x/about-grok.
 
 From that page, the owner can:
-- Opt out of training, if the toggle is there.
+- Training and personalization are separate switches. Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there. The personalize option under Grok Personalization is a separate switch.
+- Protected posts are excluded from training.
+- Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X.
 - Optionally use **Delete conversation history**. X says this can take up to 30 days and has legal and security exceptions.
-- Review any personalization or memory controls on the same page.
 
 ## Thumbs-up and thumbs-down
 Giving Grok a thumbs-up or thumbs-down can still feed training, even after an opt-out. Say so once.

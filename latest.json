@@ -1,6 +1,6 @@
 {
   "version": "1.2.19",
   "tag": "xpc-v1.2.19",
-  "manifest_sha256": "0e71a075dfcfdbfbdcf06d1011d24b36be68dfa24284d712d30e382fb4c87dab",
+  "manifest_sha256": "397bdea3eb978633f93d173f8cb7cadcb7771a2d0a2e9ccef6a616d97da6fcc6",
   "notes": "Long procedures now live in sha-pinned playbooks. The after-cleanup kit is a short skill stub plus a playbook. A guidance-only Grok privacy panel and playbook explain settings without claiming the model forgets anything. A stranger-view report on Review flags posts that may be worth a second look, with counts and masked samples only."
 }

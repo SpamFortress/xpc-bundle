@@ -449,7 +449,7 @@ type LoadedTotals = { scanned: number; matched: number; kept: number; noDate: nu
 
 type StrangerSample = { id: string; text: string };
 type StrangerCategory = { count: number; samples: StrangerSample[] };
-type StrangerReport = { label: string; scanned: number; flagged: number; suggested: string; old_media_days?: number; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory } };
+type StrangerReport = { label: string; scanned: number; flagged: number; flagged_with_political?: number; include_political?: boolean; suggested: string; old_media_days?: number; political?: StrangerCategory; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory; political?: StrangerCategory } };
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
@@ -1119,6 +1119,7 @@ export default function App() {
   const [exportFmt, setExportFmt] = useState("csv");
   const [exportNote, setExportNote] = useState("");
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
+  const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
   const [spendLimit, setSpendLimit] = useState("");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
@@ -2797,7 +2798,7 @@ export default function App() {
                   <div style={subhead}>Worth a second look</div>
                   {LOADED_STRANGER && archiveReady ? (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
-                      <div>{`${LOADED_STRANGER.flagged.toLocaleString("en-US")} of ${LOADED_STRANGER.scanned.toLocaleString("en-US")} posts may be worth a second look. Nothing is deleted from this summary.`}</div>
+                      <div>{`${(politicalOn && LOADED_STRANGER.flagged_with_political != null ? LOADED_STRANGER.flagged_with_political : LOADED_STRANGER.flagged).toLocaleString("en-US")} of ${LOADED_STRANGER.scanned.toLocaleString("en-US")} posts may be worth a second look. Nothing is deleted from this summary.`}</div>
                       <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
                         {([
                           ["leak", "Personal-leak patterns"],
@@ -2813,7 +2814,16 @@ export default function App() {
                             </li>
                           );
                         })}
+                        {politicalOn && LOADED_STRANGER.political && (
+                          <li style={{ marginBottom: 4 }}>
+                            {`Political wording: ${LOADED_STRANGER.political.count.toLocaleString("en-US")}${LOADED_STRANGER.political.samples.length ? ` — ${LOADED_STRANGER.political.samples.map((x) => x.text).join(" · ")}` : ""}`}
+                          </li>
+                        )}
                       </ul>
+                      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 10, cursor: "pointer" }}>
+                        <input type="checkbox" checked={politicalOn} onChange={(e) => setPoliticalOn(e.target.checked)} style={{ marginTop: 3 }} />
+                        <span>Political posts are only flagged if you turn this on. Off by default.</span>
+                      </label>
                       {LOADED_STRANGER.suggested !== "" && <div style={{ marginTop: 8 }}>{`Suggested template (a hint only): ${LOADED_STRANGER.suggested}.`}</div>}
                     </div>
                   ) : (
@@ -2824,7 +2834,7 @@ export default function App() {
                 <div id="rev-grok">
                   <div style={subhead}>Grok and X privacy</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
-                    This is guidance only. Turning a setting off does not undo past training. On X, go to Settings → Privacy and safety → Grok & Third-party Collaborators to opt out of training, and optionally delete conversation history (X says this can take up to 30 days, with legal exceptions). Thumbs-up and thumbs-down can still feed training after an opt-out. The bot never flips a setting. Official help: help.x.com/en/using-x/about-grok.
+                    This is guidance only. Turning a setting off does not undo past training. On X, go to Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators. Training and personalization are separate switches. Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there. The personalize option under Grok Personalization is a separate switch. Protected posts are excluded from training. Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X. You can also delete conversation history (X says this can take up to 30 days, with legal exceptions). Thumbs-up and thumbs-down can still feed training after an opt-out. The bot never flips a setting. Official help: help.x.com/en/using-x/about-grok.
                   </div>
                 </div>
 

@@ -6,27 +6,27 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "e4e1b8e1381082af5f5e5730fa6a943e3ba57c16fdd0e63f8353bf01e62a6f64",
+  "result_sha256": "8b116906290f5d1a98815fbdaeff7465288ced3b8141b1ed3fe9e660d3adfebe",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 136464,
-   "sha256": "e4e1b8e1381082af5f5e5730fa6a943e3ba57c16fdd0e63f8353bf01e62a6f64",
+   "bytes": 137709,
+   "sha256": "8b116906290f5d1a98815fbdaeff7465288ced3b8141b1ed3fe9e660d3adfebe",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.19/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 190167,
-   "sha256": "30f3518e2a40bc3ee3ddae65f6f935367dca41e1a51a0a600eefbdc6377b28b3",
+   "bytes": 191694,
+   "sha256": "bb26d28f9f9c75a3bc55b92be44f7ed4d2fc02a0e8907edb27302f8cf3d02871",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.19/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 212046,
-   "sha256": "3a7aa0d2aac022d05062b5bf2c4f629a0e9fefa99bb18a6d81bad8245c212ed2",
+   "bytes": 214156,
+   "sha256": "c4b607d7de44ad45fe8f90737dc4865a9639918c81e41d47a22fdc1d70daeb54",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.19/scripts/xpc_core.py"
   },
   {
@@ -55,8 +55,8 @@
   },
   {
    "path": "data/wordlists.json",
-   "bytes": 6577,
-   "sha256": "f202829ff3b9acc46eb79840e396f03dddb5f396f074f9d8f205f950eac7af1a",
+   "bytes": 6814,
+   "sha256": "9f913dd80b97a96b90b82399c6763ad499f97a070eb9921be3ae98188aac2e9d",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.19/data/wordlists.json"
   },
   {
@@ -85,8 +85,8 @@
   },
   {
    "path": "playbooks/grok-kit.md",
-   "bytes": 1488,
-   "sha256": "69ad6da79d57adcba13333fb96fa92d75cc1d552bafba22c0a64e6286a5389bc",
+   "bytes": 1810,
+   "sha256": "1ecfc591b09f511d5d39ecac0d495fb39ff09c8f5d78526dc518b633ec26284b",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.19/playbooks/grok-kit.md"
   }
  ],
@@ -94,7 +94,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 136464,
+  "page_min_bytes": 137709,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",

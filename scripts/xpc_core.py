@@ -571,7 +571,7 @@ _BUILTIN = {
     "mild": ["wtf", "damn", "hell", "goddamn"],
     "slurs": ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"],
     "name_like": ["cock", "coon", "dick", "dyke"],
-    "fighty": [], "giveaway": [], "job_hunt": [],
+    "fighty": [], "giveaway": [], "job_hunt": [], "political": [],
 }
 
 
@@ -599,6 +599,7 @@ NAME_LIKE = set(_WL["name_like"])  # also common surnames/names: skip "Dick Van 
 FIGHTY = list(_WL["fighty"])
 GIVEAWAY = list(_WL["giveaway"])
 JOB_HUNT = list(_WL.get("job_hunt") or [])
+POLITICAL = list(_WL.get("political") or [])
 SUFFIXES = list(_WL["suffixes"])
 LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i", "|": "i"}
 _MARK_CHARS = "".join(chr(c) for c in range(0x300, 0x2000) if unicodedata.category(chr(c))[0] == "M")  # Arabic harakat, Indic/Thai vowel signs
@@ -873,7 +874,8 @@ _STRANGER_MEDIA = {"photo", "video", "animated_gif"}
 
 
 def _stranger_cats(p, today, old_media_days=OLD_MEDIA_DAYS):
-    """Categories for one post. Word hits use find_words (Scunthorpe-safe). No deletes."""
+    """Categories for one post. Word hits use find_words (Scunthorpe-safe). No deletes.
+    May include 'political'; the report decides whether that category is enabled."""
     text = p.get("text") or ""
     typ = p.get("type") or "post"
     cats = []
@@ -890,36 +892,57 @@ def _stranger_cats(p, today, old_media_days=OLD_MEDIA_DAYS):
             cats.append("old_media")
     if typ in ("reply", "self_reply") and GIVEAWAY and find_words(text, GIVEAWAY):
         cats.append("giveaway")
+    if POLITICAL and find_words(text, POLITICAL):
+        cats.append("political")
     return cats
 
 
-def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days=OLD_MEDIA_DAYS, political=False):
+def _stranger_bucket():
+    return {"count": 0, "samples": []}
+
+
+def _stranger_add(bucket, sample, n):
+    bucket["count"] += 1
+    if len(bucket["samples"]) < n:
+        bucket["samples"].append(sample)
+
+
+def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days=OLD_MEDIA_DAYS, include_political=False):
     """Pre-delete counts of posts that may be worth a second look. Never deletes.
-    Samples are SSN-masked. Political wording is omitted unless political=True (off by default)."""
+    Samples are SSN-masked. Political wording is opt-in and off by default
+    (`include_political` or --include-political). The `political` field is always
+    computed so the Page toggle can turn it on without a recount."""
     today = today or datetime.now(TZ)
     n = max(0, int(samples))
-    buckets = {c: {"count": 0, "samples": []} for c in STRANGER_CATS}
-    flagged = set()
+    include_political = bool(include_political)
+    buckets = {c: _stranger_bucket() for c in STRANGER_CATS}
+    political_bucket = _stranger_bucket()
+    flagged, flagged_with = set(), set()
     for p in posts or []:
         cats = _stranger_cats(p, today, old_media_days=old_media_days)
-        if political:
-            pass  # reserved; no political list ships in 1.2.19
-        if not cats:
-            continue
         pid = str(p.get("id") or p.get("id_str") or "")
-        flagged.add(pid or id(p))
         snippet = mask_ssn((p.get("text") or "").replace("\n", " "))
         if len(snippet) > 80:
             snippet = snippet[:79].rstrip() + "…"
         sample = {"id": pid, "text": snippet}
-        for c in cats:
-            buckets[c]["count"] += 1
-            if len(buckets[c]["samples"]) < n:
-                buckets[c]["samples"].append(sample)
+        active = [c for c in cats if include_political or c != "political"]
+        if "political" in cats:
+            _stranger_add(political_bucket, sample, n)
+            flagged_with.add(pid or id(p))
+        if not active:
+            continue
+        flagged.add(pid or id(p))
+        flagged_with.add(pid or id(p))
+        for c in active:
+            if c == "political":
+                continue  # lives in categories only when enabled, filled below
+            _stranger_add(buckets[c], sample, n)
+    if include_political:
+        buckets = {**buckets, "political": political_bucket}
     suggested = ""
     best, best_n = "", 0
     for c, name in STRANGER_TEMPLATE.items():
-        if buckets[c]["count"] > best_n:
+        if buckets.get(c, {}).get("count", 0) > best_n:
             best, best_n = name, buckets[c]["count"]
     if best_n:
         suggested = best
@@ -928,9 +951,12 @@ def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days
         "label": STRANGER_LABEL,
         "scanned": len(posts or []),
         "flagged": len(flagged),
+        "flagged_with_political": len(flagged_with),
+        "include_political": include_political,
         "suggested": suggested,
         "old_media_days": int(old_media_days),
         "categories": buckets,
+        "political": political_bucket,
     }
 
 
@@ -2784,6 +2810,7 @@ def _cli(argv=None):
     psr.add_argument("posts")
     psr.add_argument("--samples", type=int, default=STRANGER_SAMPLE_N)
     psr.add_argument("--old-media-days", type=int, default=OLD_MEDIA_DAYS)
+    psr.add_argument("--include-political", action="store_true", help="also flag political wording (off by default)")
     psr.add_argument("--counts-only", action="store_true", help="omit samples from the printed report")
     psr.add_argument("--out", help="write the full JSON report here")
     po = sub.add_parser("oauth", help="Fast-lane OAuth 2.0 PKCE helper (no network, never prints secrets)")
@@ -3067,10 +3094,12 @@ def _cli(argv=None):
         print(json.dumps(edit, ensure_ascii=False)); return 0
     if a.cmd == "stranger-report":
         posts = _read_posts(a.posts)
-        report = stranger_report(posts, samples=a.samples, old_media_days=a.old_media_days)
+        report = stranger_report(posts, samples=a.samples, old_media_days=a.old_media_days, include_political=a.include_political)
         if a.counts_only:
             shown = dict(report)
             shown["categories"] = {k: {"count": v["count"]} for k, v in report["categories"].items()}
+            if "political" in shown and isinstance(shown["political"], dict):
+                shown["political"] = {"count": shown["political"].get("count", 0)}
         else:
             shown = report
         if a.out:
@@ -3828,10 +3857,19 @@ def _cli(argv=None):
         assert rep["categories"]["fighty"]["count"] == 1
         assert rep["categories"]["leak"]["count"] + rep["categories"]["job_hunt"]["count"]  # 2 is not fighty/giveaway/media
         assert all(s["id"] != "2" for c in rep["categories"].values() for s in c["samples"])  # Scunthorpe
-        assert "7" not in {s["id"] for c in rep["categories"].values() for s in c["samples"]}  # political omitted
+        assert not rep["include_political"] and "political" not in rep["categories"]
+        assert "7" not in {s["id"] for c in rep["categories"].values() for s in c["samples"]}  # political off by default
+        assert rep["political"]["count"] == 1 and rep["political"]["samples"][0]["id"] == "7"
+        assert rep["flagged_with_political"] == rep["flagged"] + 1
+        on = stranger_report(posts, today=today, samples=5, include_political=True)
+        assert on["include_political"] and on["categories"]["political"]["count"] == 1
+        assert on["categories"]["political"]["samples"][0]["id"] == "7"
+        assert on["flagged"] == rep["flagged"] + 1
         assert rep["suggested"] in ("Giveaway replies", "Old media", "Job-hunt")
         assert "worth a second look" in at_f
         assert "does not undo past training" in at_f
+        assert "Political posts are only flagged if you turn this on" in at_f
+        assert "Off by default" in at_f or "off by default" in at_f
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):
