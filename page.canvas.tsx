@@ -92,6 +92,8 @@ type Post = {
   repostOf?: string;
   quoteOf?: string;
   selfReply?: boolean;
+  urls?: string[];
+  likesUnknown?: boolean;
 };
 
 type Rules = {
@@ -118,7 +120,6 @@ type Rules = {
   olderDate: string;
   protectDate: string;
   repostOf: string;
-  topic: string;
   skipMentions: boolean;
   keepThreads: boolean;
   keepProfilePin: boolean;
@@ -280,60 +281,66 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Shared word matching (same as the bot's find_words; both run data/word-cases.json in selftest): unescaped HTML, NFKC,
+// any language, whole words with endings and swaps; emoji, phrases, @names, AT&T and site.com as typed; CJK/Thai/Korean anywhere.
 const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i", "|": "i" };
 const WORD_ENDINGS = ["", "s", "es", "ed", "er", "ers", "ing", "in", "y", "ty", "ies", "head", "heads", "face"];
 const NAME_LIKE = ["dick", "dyke", "coon", "cock"];
-
-function collapseRepeats(s: string): string {
-  return s.replace(/(.)\1+/g, "$1");
+const ENT: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", apos: "'" };
+function unesc(s: string): string { return s.replace(/&(amp|lt|gt|quot|#39|apos);/g, (_m: string, k: string) => ENT[k]); }
+const SMALL_CAPS: Record<string, string> = { "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ꜰ": "f", "ɢ": "g", "ʜ": "h", "ɪ": "i", "ᴊ": "j", "ᴋ": "k", "ʟ": "l", "ᴍ": "m", "ɴ": "n", "ᴏ": "o", "ᴘ": "p", "ꞯ": "q", "ʀ": "r", "ꜱ": "s", "ᴛ": "t", "ᴜ": "u", "ᴠ": "v", "ᴡ": "w", "ʏ": "y", "ᴢ": "z" };
+function fold(s: string): string {
+  if (s.includes("&")) s = unesc(unesc(s));
+  return s.normalize("NFKC").replace(/[\u00ad\u200b\u200c\u200e\u200f\u202a-\u202e\u2060\ufeff]/g, "")
+    .replace(/[\u0591-\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06ed]/g, "").replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\u1d00\u0299\u1d04\u1d05\u1d07\ua730\u0262\u029c\u026a\u1d0a\u1d0b\u029f\u1d0d\u0274\u1d0f\u1d18\ua7af\u0280\ua731\u1d1b\u1d1c\u1d20\u1d21\u028f\u1d22]/g, (c: string) => SMALL_CAPS[c] ?? c);
 }
-
-function normToken(raw: string): { tok: string; hashtag: boolean; camel: string[] } {
+function low(s: string): string { return s.toLowerCase().replace(/ß/g, "ss").replace(/ς/g, "σ").replace(/\u0307/g, ""); }
+const W = "\\p{L}\\p{N}\\p{M}_";
+const TOK = new RegExp(`#?[${W}@$!|*']+(?:-[${W}@$!|*']+)*`, "gu");
+const HAS_W = new RegExp(`[${W}]`, "u");
+const NOSPACE = /[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff]/u;
+const EMOJI_MODS = /[\ufe0e\ufe0f\u{1F3FB}-\u{1F3FF}]/gu;
+const EDGE = /^[(\["']+|[)\]"'.,!?;:]+$/g;
+function collapseRepeats(s: string): string { return s.replace(/(.)\1+/gu, "$1"); }
+function normToken(raw: string): { tok: string; hashtag: boolean; alts: string[] } {
   const hashtag = raw.startsWith("#");
-  const t = raw.replace(/^#+/, "").replace(/^[^\w$@]+|[^\w*]+$/g, "");
+  const t = raw.replace(/^#+/, "").replace(new RegExp(`^[^${W}$@]+|[^${W}*]+$`, "gu"), "");
   const camel = hashtag ? (t.match(/[A-Z][a-z]+|[a-z]+|[A-Z]+(?![a-z])/g) || []).map((c: string) => c.toLowerCase()) : [];
-  let low = t.toLowerCase();
-  if (/[a-z]/.test(low)) low = low.split("").map((c: string) => LEET[c] ?? c).join("");
-  return { tok: low.replace(/^'+|'+$/g, ""), hashtag, camel };
+  let plain = low(t).replace(/^'+|'+$/g, "").replace(/'s$/, "");
+  const alts: string[] = [...camel];
+  if (/[a-z]/.test(plain)) alts.push(plain.split("").map((c: string) => LEET[c] ?? c).join(""));
+  if (plain.startsWith("$") && plain.length > 1) alts.push(plain.slice(1));
+  if (plain.includes("-")) alts.push(...plain.split("-").filter(Boolean));
+  return { tok: plain, hashtag, alts };
 }
-
-// Whole words only (class, assassin, Scunthorpe stay safe), any case, common endings,
-// number/symbol swaps (sh1t, a$$hole), repeated letters (fuuuck), * masks (f*ck), and words inside hashtags.
-function wordHit(text: string, word: string): boolean {
-  const w = word.trim();
+function wordHit(text0: string, word: string): boolean {
+  let w = low(fold(word)).trim();
+  if (HAS_W.test(w)) w = w.replace(EDGE, "");
   if (!w) return false;
-  if (!w.startsWith("@") && !/\s/.test(w)) {
-    const wl = w.toLowerCase().replace(/^#/, "");
-    const forms = new Set(WORD_ENDINGS.map((e: string) => collapseRepeats(wl + e)));
-    const toks = text.match(/#?[\w@$!|*']+(?:-[\w@$!|*']+)*/g) || [];
-    for (let i = 0; i < toks.length; i++) {
-      const raw = toks[i];
-      const n = normToken(raw);
-      if (!n.tok) continue;
-      if (w.startsWith("#")) {
-        if (n.hashtag && n.tok === wl) return true;
-        continue;
-      }
-      if (NAME_LIKE.includes(wl) && /^[A-Z][a-z]/.test(raw)) {
-        const prev = i > 0 ? toks[i - 1] : "";
-        const next = toks[i + 1] || "";
-        if ((i > 0 && /^[A-Z]/.test(prev)) || /^[A-Z]/.test(next)) continue;
-      }
-      let ok = [collapseRepeats(n.tok), ...n.camel.map((c: string) => collapseRepeats(c))].some((p: string) => forms.has(p));
-      if (!ok && n.tok.includes("*")) {
-        const re = new RegExp(`^${escapeRegExp(n.tok).replace(/\\\*/g, "[a-z]")}$`);
-        ok = WORD_ENDINGS.some((e: string) => re.test(wl + e));
-      }
-      if (!ok && n.hashtag && wl.length >= 4) ok = n.tok.startsWith(wl) || n.tok.endsWith(wl);
-      if (ok) return true;
+  const text = fold(text0);
+  const lt = low(text);
+  if (!HAS_W.test(w)) return lt.replace(EMOJI_MODS, "").includes(w.replace(EMOJI_MODS, ""));
+  if (NOSPACE.test(w)) return lt.includes(w);
+  if (w.startsWith("@") || /\s/u.test(w) || new RegExp(`[^${W}'#*$\\-]`, "u").test(w))
+    return new RegExp(`(?<![${W}@])${escapeRegExp(w)}(?![${W}])`, "u").test(lt);
+  const wl = w.replace(/^#/, "");
+  const forms = new Set(WORD_ENDINGS.map((e: string) => collapseRepeats(wl + e)));
+  const toks = text.match(TOK) || [];
+  for (let i = 0; i < toks.length; i++) {
+    const raw = toks[i]; const n = normToken(raw);
+    if (!n.tok) continue;
+    if (w.startsWith("#")) { if (n.hashtag && n.tok === wl) return true; continue; }
+    if (NAME_LIKE.includes(wl) && /^[A-Z][a-z]/.test(raw)) {
+      const prev = i > 0 ? toks[i - 1] : ""; const next = toks[i + 1] || "";
+      if ((i > 0 && /^[A-Z]/.test(prev)) || /^[A-Z]/.test(next)) continue;
     }
-    return false;
+    let ok = [n.tok, ...n.alts].some((p: string) => forms.has(collapseRepeats(p)));
+    if (!ok && n.tok.includes("*")) { const re = new RegExp(`^${escapeRegExp(n.tok).replace(/\\\*/g, "[a-z]")}$`); ok = WORD_ENDINGS.some((e: string) => re.test(wl + e)); }
+    if (!ok && n.hashtag && wl.length >= 4) ok = n.tok.startsWith(wl) || n.tok.endsWith(wl);
+    if (ok) return true;
   }
-  try {
-    return new RegExp(`(?:^|[^A-Za-z0-9_])${escapeRegExp(w)}(?:[^A-Za-z0-9_]|$)`, "i").test(text);
-  } catch {
-    return text.toLowerCase().includes(w.toLowerCase());
-  }
+  return false;
 }
 
 function yearOptionList(extra: number[]): Array<{ value: string; label: string }> {
@@ -348,30 +355,6 @@ function yearOptionList(extra: number[]): Array<{ value: string; label: string }
 
 function handleOf(s: string): string {
   return s.replace(/^@/, "").trim().toLowerCase();
-}
-
-function topicTokens(text: string, sourceText?: string): string[] {
-  const src = sourceText ?? text;
-  const wordRe = /[A-Za-z0-9_#@']+(?:-[A-Za-z0-9_#@']+)*/g;
-  const words = text.match(wordRe) || [];
-  const srcWords = src.match(wordRe) || [];
-  const endsEllipsis = /(?:\u2026|\.{3}|…)\s*$/.test(src);
-  if (endsEllipsis && srcWords.length > 0 && words.length > 0) {
-    const last = srcWords[srcWords.length - 1];
-    const letters = last.replace(/[^A-Za-z]/g, "");
-    if (letters.length <= 2 && words[words.length - 1].toLowerCase() === last.toLowerCase()) {
-      return words.slice(0, -1).map((w) => w.toLowerCase());
-    }
-  }
-  return words.map((w) => w.toLowerCase());
-}
-
-function topicHit(summary: string, topic: string, sourceText?: string): boolean {
-  const t = topic.trim().toLowerCase();
-  if (!t) return false;
-  const tokens = topicTokens(summary, sourceText);
-  if (t.includes(" ") || t.includes("-")) return tokens.join(" ").includes(t);
-  return tokens.includes(t);
 }
 
 function hasTypeFilter(r: Rules): boolean {
@@ -419,7 +402,6 @@ function hasDeleteScope(r: Rules): boolean {
   return (
     r.timeMode !== "none" ||
     r.deleteWords.length > 0 ||
-    r.topic.trim() !== "" ||
     handleOf(r.repostOf) !== "" ||
     r.postsLikesMax >= 0 ||
     r.repliesLikesMax >= 0 ||
@@ -470,7 +452,7 @@ const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
-// likes, flags (1 community, 2 self-reply), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
+// likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
 const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 const LOADED_BOOKMARKS = -1;
 
@@ -498,7 +480,6 @@ const BASE: Rules = {
   keepWords: [],
   replyHandles: [],
   repostOf: "",
-  topic: "",
   skipMentions: false,
   keepThreads: false,
   keepProfilePin: true,
@@ -521,8 +502,14 @@ function mergeQA(id: QAId, keepWords: string[]): Rules {
   return { ...BASE, ...(q ? q.rules : {}), keepWords };
 }
 
+// Text plus the expanded links behind t.co, so youtube.com-style rules work (same as the bot's _match_text).
+function matchText(p: Post): string {
+  return p.urls && p.urls.length ? [p.text, ...p.urls].join(" ") : p.text;
+}
+
 function keepWordHit(p: Post, r: Rules): string {
-  return r.keepWords.find((w) => wordHit(p.text, w)) || "";
+  const t = matchText(p);
+  return r.keepWords.find((w) => wordHit(t, w)) || "";
 }
 
 function isSelfReply(p: Post): boolean {
@@ -538,7 +525,6 @@ function statusUrl(id: string): string {
 }
 
 function scopeParts(p: Post, r: Rules): string[] | null {
-  const topic = r.topic.trim();
   const repostOf = handleOf(r.repostOf);
   if (p.daysAgo < 0) return null;
   if (!hasDeleteScope(r)) return null;
@@ -584,7 +570,7 @@ function scopeParts(p: Post, r: Rules): string[] | null {
   }
   const likeCap = ownLikesCap(p, r);
   if (likeCap >= 0) {
-    if (p.likes > likeCap) return null;
+    if (p.likesUnknown || p.likes > likeCap) return null; // no likes count in the archive: likes rules leave it out
     const kind = effectiveType(p) === "reply" ? "replies" : "posts";
     parts.push(likeCap === 0 ? `${kind} with zero likes` : `${kind} with ${likeCap} or fewer likes`);
   }
@@ -593,14 +579,10 @@ function scopeParts(p: Post, r: Rules): string[] | null {
     parts.push(r.repliesMax === 0 ? "no replies received" : `${r.repliesMax} or fewer replies received`);
   }
   if (r.deleteWords.length > 0 || r.deleteSlurs) {
-    const w = r.deleteWords.find((x) => wordHit(p.text, x));
+    const w = r.deleteWords.find((x) => wordHit(matchText(p), x));
     const slur = !w && r.deleteSlurs && SLUR_WORDS.some((x) => wordHit(p.text, x));
     if (!w && !slur) return null;
     parts.push(w ? `contains "${maskSsn(w)}"` : "a slur");
-  }
-  if (topic !== "") {
-    if (!topicHit(p.summary, topic, p.text)) return null;
-    parts.push(`topic "${topic}"`);
   }
   return parts.length > 1 ? parts.filter((x) => x !== "everything") : parts;
 }
@@ -633,7 +615,7 @@ function isStrongKeep(p: Post, r: Rules, pins: string[]): boolean {
 }
 
 function deleteReason(p: Post, r: Rules, qaTitle: string): string {
-  const w = r.deleteWords.find((x) => wordHit(p.text, x));
+  const w = r.deleteWords.find((x) => wordHit(matchText(p), x));
   if (w) return `Word: ${maskSsn(w)}`;
   if (r.deleteSlurs && SLUR_WORDS.some((x) => wordHit(p.text, x))) return "Word: slur";
   const repliesOnly = r.replies && !r.posts && !r.reposts && !r.quotes && !r.selfReplies;
@@ -697,7 +679,7 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 // Rules the index can count exactly (no text, thread or reply-target rules). Media rules count too once the index carries media flags (COUNT_INDEX.media).
 function indexCountable(r: Rules): boolean {
   return (
-    r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.topic.trim() === "" && r.replyHandles.length === 0 &&
+    r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.replyHandles.length === 0 &&
     handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
   );
 }
@@ -744,7 +726,7 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
 function indexRows(): [Post, number][] {
   const half = Math.floor(COUNT_INDEX.g / 2);
   return COUNT_INDEX.rows.map((row): [Post, number] => [
-    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: (row[3] & 28) !== 0, gif: (row[3] & 16) === 16, mediaKind: (row[3] & 4) === 4 ? "photo" : (row[3] & 8) === 8 ? "video" : (row[3] & 16) === 16 ? "animated_gif" : undefined, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2 },
+    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: (row[3] & 28) !== 0, gif: (row[3] & 16) === 16, mediaKind: (row[3] & 4) === 4 ? "photo" : (row[3] & 8) === 8 ? "video" : (row[3] & 16) === 16 ? "animated_gif" : undefined, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2, likesUnknown: (row[3] & 32) === 32 },
     row[4] || 0,
   ]);
 }
@@ -789,8 +771,8 @@ function groupCounts(pool: Post[], r: Rules, verdicts: Map<string, Verdict>): Pa
       dated.filter((p) => !!p.community).length,
     ];
   }
-  if (r.deleteWords.length > 0 || r.deleteSlurs || r.topic.trim() !== "") {
-    out.words = [pool.filter((p) => r.deleteWords.some((w) => wordHit(p.text, w)) || (r.deleteSlurs && SLUR_WORDS.some((w) => wordHit(p.text, w))) || (r.topic.trim() !== "" && topicHit(p.summary, r.topic.trim(), p.text))).length];
+  if (r.deleteWords.length > 0 || r.deleteSlurs) {
+    out.words = [pool.filter((p) => r.deleteWords.some((w) => wordHit(matchText(p), w)) || (r.deleteSlurs && SLUR_WORDS.some((w) => wordHit(p.text, w)))).length];
   }
   let kept = 0;
   verdicts.forEach((v) => {
@@ -1372,7 +1354,7 @@ export default function App() {
     return lookFor
       .map((word) => ({
         word,
-        count: pool.filter((p) => wordHit(p.text, word)).length,
+        count: pool.filter((p) => wordHit(matchText(p), word)).length,
         checked: rules.deleteWords.includes(word),
       }))
       .filter((row) => row.count > 0)
@@ -1405,7 +1387,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, a: kind === "approve" ? matched : 0, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -1828,7 +1810,7 @@ export default function App() {
     engage:
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${rules.postsLikesMax.toLocaleString("en-US")} likes`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${rules.repliesLikesMax.toLocaleString("en-US")} likes`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
-      [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : "", rules.topic.trim() ? `topic "${rules.topic.trim()}"` : ""].filter(Boolean).join(" · ") || "None set",
+      [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ") || "None set",
     keep: `${pins.length} kept by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads (${threadExtraKept} extra)` : " · whole threads") : ""}${rules.keepMedia ? " · photos/art" : ""}`,
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
@@ -1843,7 +1825,7 @@ export default function App() {
     if (phase !== "ready") return id === "more" ? "" : "Count after archive loads";
     if (!groupNums) return id === "more" ? "" : "Count updates after Done picking";
     const n = groupNums[id];
-    if (!n) return groupsFromIndex && ((id === "words" && (rules.deleteWords.length > 0 || rules.deleteSlurs || rules.topic.trim() !== "")) || (id === "kind" && hasDeleteScope({ ...BASE, timeMode: "all", posts: rules.posts, replies: rules.replies, selfReplies: rules.selfReplies, reposts: rules.reposts, quotes: rules.quotes, community: rules.community }))) ? "Count updates after Done picking" : "";
+    if (!n) return groupsFromIndex && ((id === "words" && (rules.deleteWords.length > 0 || rules.deleteSlurs)) || (id === "kind" && hasDeleteScope({ ...BASE, timeMode: "all", posts: rules.posts, replies: rules.replies, selfReplies: rules.selfReplies, reposts: rules.reposts, quotes: rules.quotes, community: rules.community }))) ? "Count updates after Done picking" : "";
     if (id === "engage") {
       const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
       const extra = [n[1] >= 0 && (n[2] || 0) > 0 ? `${n[2].toLocaleString("en-US")} replies to you aren't in this count` : "", (n[0] >= 0 || n[1] >= 0) && (n[3] || 0) > 0 ? `${n[3].toLocaleString("en-US")} community posts aren't in this count` : ""].filter(Boolean);
@@ -1888,7 +1870,7 @@ export default function App() {
     const typeLabel = p.community ? `community ${shownType}` : shownType === "quote" ? (p.quoteOf ? `quote of @${p.quoteOf}` : "quote") : shownType;
     const mediaLabel = p.gif && !p.media ? "GIF" : p.gif ? "photo/video/GIF" : p.media ? "photo/video" : "";
     const meta = [`${ageLabel(p.daysAgo)} (${monthYear(p.daysAgo)})`, typeLabel, p.replyTo ? `to @${p.replyTo}` : "", p.repostOf ? `of @${p.repostOf}` : "", mediaLabel, `${p.likes} likes`, ARCHIVE_CAPS.hasReplyCount ? `${p.replies} replies` : "", ARCHIVE_CAPS.hasPinFlag && p.profilePin ? "pinned on profile" : ""].filter(Boolean).join("  ·  ");
-    const foundHere = rules.deleteWords.filter((w) => wordHit(p.text, w));
+    const foundHere = rules.deleteWords.filter((w) => wordHit(matchText(p), w));
     return (
       <div key={p.id} className="xpc-row" style={{ borderTop: i === 0 ? "none" : `1px solid ${theme.border.subtle}`, background: pinned ? theme.fill.successSubtle : "transparent" }}>
         <button
@@ -2591,10 +2573,6 @@ export default function App() {
                             <Input value={keepDraft} onChange={setKeepDraft} placeholder="e.g. wedding, family" />
                             <Button label="Add" onClick={() => addWord("keep")} />
                           </div>
-                        </div>
-                        <div>
-                          <Input label="Find by topic" value={rules.topic} onChange={(v: string) => upd({ topic: v })} placeholder="e.g. an ex, an old job, a wedding" />
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Matches the About summary under each post, not the full text, by whole word. Hyphenated words stay together, so "ex" will not hit "Ex-Coworker", and a 1–2 letter word cut off by an ellipsis is ignored. Some posts may be missed.</div>
                         </div>
 
                       </>

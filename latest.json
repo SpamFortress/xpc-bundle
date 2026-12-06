@@ -1,6 +1,6 @@
 {
-  "version": "1.2.16",
-  "tag": "xpc-v1.2.16",
-  "manifest_sha256": "cd99da57da98d84364fd32aa18352af908741ac80fd0747d0a8657a4a0567eef",
-  "notes": "A new bot works in its own folder and reuses an archive already on the computer. Content switches start off (nothing on means every content type). The Likes box says replies to you and community posts are not in its count."
+  "version": "1.2.17",
+  "tag": "xpc-v1.2.17",
+  "manifest_sha256": "e6f6e31f6bf6c5f563b76899e1f551e20e98765f7791e1b7de778b387225cffd",
+  "notes": "Word matching works across languages and matches the Page exactly; post text is unescaped at import; t.co links match by site; Topic is removed; dates use your local date; long posts match their full text."
 }
