@@ -421,6 +421,9 @@ function hasActiveRules(r: Rules, qa: QAId | "", keptCount: number): boolean {
   return false;
 }
 
+// Finish-date figure for Fast-lane posts and replies only: 47 per 15 min (95% of X's 50) × 96 = 4,512, about 4,500 a day.
+const FAST_LANE_PER_DAY = 4512;
+
 function dailyCap(speed: Speed): number {
   if (speed === "faster") return 200;
   if (speed === "fastest") return 350;
@@ -1341,8 +1344,8 @@ export default function App() {
     { label: "Adding Review and Run…", done: ALL_BUILT },
     ...(phase === "ready" ? [{ label: "Loading your posts…", done: !postsPending && !counting }] : []),
   ];
-  const daily = lane === "fast" ? 4000 : dailyCap(speed);
-  const days = matched === 0 ? 0 : (lane === "fast" ? Math.max(Math.ceil(fastCount / 4000), Math.ceil(fastReposts / dailyCap(speed))) : Math.ceil(matched / daily)) + (coolOn ? 1 : 0);
+  const daily = lane === "fast" ? FAST_LANE_PER_DAY : dailyCap(speed);
+  const days = matched === 0 ? 0 : (lane === "fast" ? Math.max(Math.ceil(fastCount / FAST_LANE_PER_DAY), Math.ceil(fastReposts / dailyCap(speed))) : Math.ceil(matched / daily)) + (coolOn ? 1 : 0);
   const fastCost = fastCount * 0.01;
   const limitUsd = spendLimit === "" ? Math.ceil(fastCost) : Math.max(0, Number(spendLimit) || 0);
   const failedCount = LOADED_FAILED.length;
@@ -1964,7 +1967,7 @@ export default function App() {
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
       : matched === 0
         ? "Pick a cleanup to see a finish date"
-        : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,000" : String(daily)} a day`;
+        : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : String(daily)} a day`;
   const archiveVsProfileLine = recentOnly
     ? "Recent only · not your full history. This list is only about the last 3,200 posts X can show now."
     : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${PROFILE_POST_COUNT_LABEL !== "" ? ` · ${PROFILE_POST_COUNT_LABEL} on your profile` : ""}.`;
@@ -2880,8 +2883,8 @@ export default function App() {
                       <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Your key, your account, your bill</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                         {matched === 0
-                          ? "About 4,000 a day, a little under X's 50 per 15 minutes. Pick a cleanup to see the cost."
-                          : `About 4,000 a day, a little under X's 50 per 15 minutes. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${fastCount.toLocaleString("en-US")} deletes (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${fastReposts.toLocaleString("en-US")} reposts run in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          ? "About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Pick a cleanup to see the cost."
+                          : `About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${fastCount.toLocaleString("en-US")} deletes (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${fastReposts.toLocaleString("en-US")} reposts run in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>

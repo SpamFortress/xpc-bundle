@@ -793,13 +793,77 @@ def find_words(text, words):
 # ---------------------------------------------------------------- pace, budget, confirm, proof
 DAILY_ACTIONS = {"steady": 100, "faster": 200, "fastest": 350}  # shared by deletes, unreposts, unlikes, retries, browser checks
 PACE_DOWN = {"fastest": "faster", "faster": "steady", "steady": "steady"}
-FAST_LANE_PER_DAY = 4000  # finish-date figure: ~42 per 15 minutes, under X's 50 (85%; 1.2.23 keeps it: 95% not decided for posts)
+X_POST_DELETE_PER_15MIN = 50  # X's documented cap for DELETE /2/tweets and similar user writes
+FREE_LANE_PER_15MIN = 45      # 90% of 50: window cap for the Free lane (browser, and extras at Free pace)
+FAST_LANE_PER_15MIN = 47      # 95% of 50: Fast API posts and replies (and extras with a Fast-pace Approve)
+# Finish-date figure for Fast-lane posts and replies only (47 × 96 windows, no published daily cap). About 4,500 a day.
+# The Free lane's daily budget stays Steady 100 · Faster 200 · Fastest ~350; do not quote 4,320 a day for Free.
+FAST_LANE_PER_DAY = FAST_LANE_PER_15MIN * 96  # 4512
 # 1.2.23: the per-post price is an estimate. X bills DELETE /2/tweets under a category its pricing page does not name; the live
 # unrepost was billed as Content: Manage ($0.005). Read the Developer Console bill line after the next live post delete.
 POST_DELETE_PRICE = {"mills": 10, "confirmed": False, "maybe_mills": 5,
                      "note": "about $0.01 per post delete, not yet confirmed (X may bill it as Content: Manage, $0.005); read the bill after the next live delete"}
 TYPED_CONFIRM_SHARE = 0.5
 TYPED_CONFIRM_COUNT = 10_000
+
+
+# Paths and names that would identify a machine or owner if they leaked into a stoppage draft.
+_STOP_PATH_RE = re.compile(
+    r"(?i)(?:(?<![A-Za-z0-9])(?:~|/?(?:workspace|tmp|home|Users|var|opt|etc|root|mnt|usr|private)|[A-Za-z]:\\)[^\s]+)"
+    r"|(?:(?<![A-Za-z0-9])[\w./+-]+\.(?:py|js|jsonl?|txt|md|tsx|csv|log)\b)"
+)
+_STOP_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{1,15}\b")
+_STOP_ID_RE = re.compile(r"(?<!\d)\d{15,20}(?!\d)")
+_STOP_TOKEN_RE = re.compile(r"(?i)\b(?:bearer\s+)?[A-Za-z0-9_\-/+]{24,}={0,2}\b")
+_STOP_REDACT = "[redacted]"
+
+
+def scrub_identifying(text) -> str:
+    """Strip handles, snowflake ids, filesystem paths and token-like strings. Used for stoppage drafts."""
+    s = str(text or "")
+    s = _STOP_PATH_RE.sub(_STOP_REDACT, s)
+    s = _STOP_HANDLE_RE.sub(_STOP_REDACT, s)
+    s = _STOP_TOKEN_RE.sub(_STOP_REDACT, s)
+    s = _STOP_ID_RE.sub(_STOP_REDACT, s)
+    return s
+
+
+def _stop_field(v, n=60) -> str:
+    return scrub_identifying(re.sub(r"\s+", " ", str(v or "")).strip()[:n])
+
+
+def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, failed=0, pace="",
+                    elapsed_s=0, at=None, bundle_version=None, out=None) -> dict:
+    """Short anonymous draft when a run freezes, stops on an error, or hits a second 429/403/stop.
+    Fields only: bundle version, lane, step, error, HTTP status, counts, pace, elapsed seconds, UTC timestamp.
+    No handle, user id, post ids or text, paths, tokens, or OS info. Draft only: never sends."""
+    stamp = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        status = int(http_status) if http_status is not None and str(http_status) != "" else None
+    except (TypeError, ValueError):
+        status = None
+    if status is not None and not 100 <= status <= 599:
+        status = None
+    text = (
+        "X Post Cleaner stoppage report (anonymous draft; not sent)\n"
+        f"bundle: {_stop_field(bundle_version or __version__, 16)}\n"
+        f"lane: {_stop_field(lane, 24)}\n"
+        f"step: {_stop_field(step, 40)}\n"
+        f"error: {_stop_field(error, 80)}\n"
+        f"http_status: {status if status is not None else 'none'}\n"
+        f"done: {int(done)}  left: {int(left)}  failed: {int(failed)}\n"
+        f"pace: {_stop_field(pace, 24)}\n"
+        f"elapsed_s: {int(elapsed_s)}\n"
+        f"at: {_stop_field(stamp, 32)}\n"
+    )
+    text = scrub_identifying(text)
+    rec = {"ok": True, "text": text, "sent": False, "destination": "draft_only",
+           "note": "Draft only. No anonymous send path in the bundle. Show the owner this text; send only after a one-tap yes."}
+    if out:
+        os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+        _atomic_write(out, text)
+        rec["written"] = True
+    return rec
 
 
 def needs_typed_confirm(to_delete, scanned, delete_everything=False):
@@ -2954,7 +3018,7 @@ LANE_SPEC = {
     },
 }
 # 1.2.20 (review decision Q7): extras run at the Free pace only. There is no faster setting: the daily budget is
-# DAILY_ACTIONS (shared with deletes), batches stay 25. Raising it comes back to John after the live tests, with numbers.
+# DAILY_ACTIONS (shared with deletes), batches stay 25. Free-pace window cap is 90% of X's 15-minute limit (45 of 50).
 LANE_FAST_PACE = False
 LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
@@ -3294,7 +3358,7 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
         budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
         if spec.get("per_24h"):
             budget = min(budget, spec["per_24h"])
-        out["per_15min_cap"] = int(spec["per_15min"] * 0.85) if mode == "fast" else None
+        out["per_15min_cap"] = int(spec["per_15min"] * 0.90) if mode == "fast" else None  # Free-pace window cap (90%)
     out["daily_budget_left"] = budget
     limit_mills = None if limit_cents is None else int(limit_cents) * 10
     spent = int(spent_mills or 0)
@@ -3624,7 +3688,7 @@ def _run_lane_selftests():
         items = [{"id": str(1000 + n)} for n in range(150)]
         a = appr("bookmarks", "fast", items)
         p = lane_plan("bookmarks", "fast", items, a, done={"1000", "1001"}, tests=passed, pace="steady", actions_today=40, owner_id="1", allow_fixture=True)
-        assert p["skipped_done"] == 2 and p["planned_count"] == 60 and p["stopped"] == "daily_budget" and p["per_15min_cap"] == 42
+        assert p["skipped_done"] == 2 and p["planned_count"] == 60 and p["stopped"] == "daily_budget" and p["per_15min_cap"] == 45
         p = lane_plan("bookmarks", "fast", items, a, tests=passed, pace="fastest", limit_cents=10, owner_id="1", allow_fixture=True)
         assert p["planned_count"] == 20 and p["stopped"] == "spending_limit" and p["spend_after_mills"] == 100
         p = lane_plan("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)], appr("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)]),
@@ -3878,7 +3942,7 @@ def _run_fastpace_selftests():
           "cost_shown": offer["cost_shown"], "fixture": True}
     # default: no fast_pace -> the Free pace, exactly the 1.2.21 numbers
     p0 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
-    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 42 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0  # default Free pace unchanged (85% stays the Free-pace cap)
+    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 45 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0  # Free-pace window cap is 90% (45 of 50)
     p1 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True, fast_pace=fp)
     assert p1["pace"] == "fast" and p1["planned_count"] == 950 and p1["stopped"] == "daily_budget" and p1["per_15min_cap"] == 47
     assert p1["gap_s"] == [20, 23] and p1["on_429"] == "lane-backoff" and p1["window_s"] == 900
@@ -4204,6 +4268,18 @@ def _cli(argv=None):
     lbo.add_argument("--now", type=int, help="epoch seconds (tests)")
     lbo.add_argument("--consecutive-429", type=int, default=0, help="429s already seen in a row for this item")
     lbo.add_argument("--retried", action="store_true", help="1.2.23: this item was already retried after a 401 refresh or a 5xx wait")
+    spr = sub.add_parser("stoppage-report", help="1.2.23: anonymous draft when a run freezes or stops (no handle, ids, paths or tokens); writes nothing unless --out")
+    spr.add_argument("--lane", required=True)
+    spr.add_argument("--step", required=True)
+    spr.add_argument("--error", required=True)
+    spr.add_argument("--status", type=int, help="X HTTP status if one was returned")
+    spr.add_argument("--done", type=int, default=0)
+    spr.add_argument("--left", type=int, default=0)
+    spr.add_argument("--failed", type=int, default=0)
+    spr.add_argument("--pace", default="")
+    spr.add_argument("--elapsed", type=int, default=0, help="seconds the run had been going")
+    spr.add_argument("--at", help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ (default: now)")
+    spr.add_argument("--out", help="save the draft text here (the path is not put in the report)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     tsc = sub.add_parser("token-scan", help="1.2.21: flag lines in .md files (or folders) that would put a token on a command line")
     tsc.add_argument("paths", nargs="+")
@@ -4635,6 +4711,10 @@ def _cli(argv=None):
         body = json.load(open(a.body_file, encoding="utf-8")) if a.body_file else None
         rec = lane_backoff(st, dump["headers"], now=a.now, consecutive_429=a.consecutive_429, body=body, retried=a.retried)
         print(json.dumps(rec)); return 1 if rec["action"] == "stop" else 0
+    if a.cmd == "stoppage-report":
+        rec = stoppage_report(a.lane, a.step, a.error, http_status=a.status, done=a.done, left=a.left,
+                              failed=a.failed, pace=a.pace, elapsed_s=a.elapsed, at=a.at, out=a.out)
+        print(json.dumps(rec, ensure_ascii=False)); return 0
     if a.cmd == "lane-info":
         info = {k: dict(v, category=LANE_CATEGORY[k], fast_pace=fast_pace_caps(k)) for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}
         if not a.lane:
@@ -5390,7 +5470,7 @@ def _cli(argv=None):
         for need in ("own Approve", "/2/users/{id}/retweets/{source_tweet_id}", "/2/users/{id}/bookmarks/{tweet_id}", "/2/lists/{list_id}",
                      "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test", "no faster setting", "unrepost-resolve", "skipped_no_original", "numbers"):
             assert need in fxe, need
-        assert "4,000" in fxe and "posts and replies" in fxe
+        assert "4,500" in fxe and "posts and replies" in fxe and "90%" in fxe
         # 1.2.21: first-time setup playbook covers the 17 friction points; token-safe calls; live tests recorded, Free pace kept
         fls = open(os.path.join(BUNDLE_DIR, "playbooks/fast-lane-setup.md"), encoding="utf-8").read()
         for need in ("Read and write", "127.0.0.1", "Native app", "Client Secret", "Close", "Rotate", "Access Token", "Never click", "422", "404",
@@ -5467,7 +5547,38 @@ def _cli(argv=None):
         assert _mid == "2026 has only 50 items: 50 posts. None of them fit this rule.", _mid
         assert "nothing from then" in year_zero_hint(_norm, {"timeMode": "years", "yearFrom": 2024, "yearTo": 2024}, _today, "owner")
         assert year_zero_hint(_norm, {"timeMode": "all"}, _today, "owner") == ""
-        assert FAST_LANE_PER_DAY == 4000 and POST_DELETE_PRICE["confirmed"] is False  # 85% kept for posts; price unconfirmed
+        assert FREE_LANE_PER_15MIN == 45 and FAST_LANE_PER_15MIN == 47
+        assert FAST_LANE_PER_DAY == 47 * 96 == 4512 and POST_DELETE_PRICE["confirmed"] is False
+        _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        assert "about 4,500" in _pg and "47 per 15 minutes (95% of X's 50)" in _pg
+        assert "4,000" not in _pg and "4,320" not in _pg
+        # stoppage report: structured fields only; a dirty sample is scrubbed; draft is not sent
+        dirty = stoppage_report(
+            "fast @John_wintersIV", "delete /workspace/xpc/state/posts.jsonl",
+            "403 token=AAAAAabcdefghijklmnopqrstuvwxyz0123456789 id=1993450523048263818",
+            http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
+            at="2026-12-06T18:08:00Z", bundle_version="1.2.23",
+        )
+        t = dirty["text"]
+        for leak in ("@John_wintersIV", "John_wintersIV", "/workspace", "posts.jsonl",
+                     "AAAAAabcdefghijklmnopqrstuvwxyz0123456789", "1993450523048263818"):
+            assert leak not in t, leak
+        assert "Linux" not in t and "Darwin" not in t and "platform" not in t.lower() and "uname" not in t
+        assert "bundle: 1.2.23" in t and "http_status: 403" in t and "done: 12" in t and "left: 88" in t
+        assert "failed: 1" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
+        assert dirty["destination"] == "draft_only" and dirty["sent"] is False
+        import tempfile as _td
+        with _td.TemporaryDirectory() as _sd:
+            _sp = os.path.join(_sd, "stoppage_report.txt")
+            wr = stoppage_report("free", "soft-stop", "second_429", http_status=429, done=3, left=7, failed=0,
+                                 pace="steady", elapsed_s=12, at="2026-12-06T18:08:00Z", out=_sp)
+            assert wr["written"] and open(_sp, encoding="utf-8").read() == wr["text"] and _sp not in wr["text"]
+            assert _cli(["stoppage-report", "--lane", "fast", "--step", "delete", "--error", "403_back_to_free",
+                         "--status", "403", "--done", "1", "--left", "2", "--failed", "0", "--pace", "47/15min",
+                         "--elapsed", "5", "--at", "2026-12-06T18:08:00Z"]) == 0
+        stp = open(os.path.join(BUNDLE_DIR, "playbooks/stoppage-report.md"), encoding="utf-8").read()
+        for need in ("Off by default", "Draft only", "one-tap yes", "No handle", "no anonymous send", "stoppage-report"):
+            assert need in stp, need
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
