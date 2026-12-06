@@ -1,6 +1,6 @@
 {
-  "version": "1.2.18",
-  "tag": "xpc-v1.2.18",
-  "manifest_sha256": "2c615d66365351406bf1c5285a538b30e425bcc636be3823902ebfac99862965",
-  "notes": "Fast lane uses OAuth 2.0 PKCE (Native App, vaulted rotating refresh tokens). The after-cleanup kit confirms deletes with oEmbed, uses Wayback CDX, and hands Google a full URL list. The Page now explains likes, bookmarks, rolling auto-delete, the proof pass, and the kit on Sign-in and Archive."
+  "version": "1.2.19",
+  "tag": "xpc-v1.2.19",
+  "manifest_sha256": "0e71a075dfcfdbfbdcf06d1011d24b36be68dfa24284d712d30e382fb4c87dab",
+  "notes": "Long procedures now live in sha-pinned playbooks. The after-cleanup kit is a short skill stub plus a playbook. A guidance-only Grok privacy panel and playbook explain settings without claiming the model forgets anything. A stranger-view report on Review flags posts that may be worth a second look, with counts and masked samples only."
 }

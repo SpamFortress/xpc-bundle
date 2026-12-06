@@ -2,6 +2,14 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.19
+
+Bundle playbooks, a guidance-only Grok privacy kit, and a stranger-view pre-delete report. The Page changes (Grok panel, worth-a-second-look summary on Review), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes. Everything shipped in 1.2.18 is kept.
+
+- Playbooks: long procedures live in sha-pinned `playbooks/*.md`, listed in the manifest and installed with the other bundle files. The After-cleanup kit procedure moves to `playbooks/after-cleanup-kit.md`. The maintenance skill keeps a short stub that loads `<home>/playbooks/after-cleanup-kit.md` and the safety rules: never promise removal, the owner presses Send, a yes is needed before submitting. Protected gates stay in the skills.
+- Grok and X privacy, guidance only: `playbooks/grok-kit.md` and a Page panel. Turning a setting off does not undo past training. The copy never claims the model forgets anything. The bot never flips a setting; if the owner says yes, it may open X's Grok settings and hand the browser back.
+- Stranger-view report: `python3 scripts/xpc_core.py stranger-report` (built on `risk_rank` categories: personal-leak patterns, job-hunt wording, fighty replies, old media, giveaway replies). Counts and at most a few SSN-masked samples, wording "worth a second look" only, no deletes. A short filter-rules stub and a Review panel on the Page. Political wording is omitted.
+
 ## 1.2.18
 
 Fast-lane OAuth 2.0 rewrite, after-cleanup kit fixes, and Page-only show-off copy for existing features. The Page changes (show-off copy on Sign-in and Archive, Fast-lane setup wording), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes. Everything shipped in 1.2.17 is kept. Bundle playbooks are deferred to 1.2.19, as planned.

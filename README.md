@@ -12,7 +12,7 @@ Changes go only through pull requests. Release tags are never moved or deleted. 
 
 - `page.canvas.tsx`: the readable Page design source. `page.min.tsx`: the same Page shrunk (comments, whitespace and repeated style objects removed); it compiles to the same JavaScript and is what the canvas holds when the build is done.
 - The bot writes `page.min.tsx` once (stamped with `page-boot`). Sign in and Archive are fully present from the first write; Pick, Review and Run are in the same Page but stay locked until their gates. There is no first-page stub, no `page/02.json`–`16.json`, and no setup overlay. The sign-in window and a plain chat line (waiting for sign-in, tap Done after) come first; the Page card is posted only after sign-in is confirmed.
-- `scripts/xpc_core.py`: archive parsing, rules, counts, exports, pick codes, every Page edit, and the Fast-lane OAuth 2.0 PKCE helper (`oauth start` and friends build URLs and bodies only; no network). `scripts/xpc_kit.py`: after-cleanup kit helpers (URL lists, oEmbed gone-check, Wayback CDX, email draft). `data/`: word lists and quick-cleanup cards. `tools/`: release-time tools.
+- `scripts/xpc_core.py`: archive parsing, rules, counts, exports, pick codes, every Page edit, the Fast-lane OAuth 2.0 PKCE helper (`oauth start` and friends build URLs and bodies only; no network), and `stranger-report`. `scripts/xpc_kit.py`: after-cleanup kit helpers (URL lists, oEmbed gone-check, Wayback CDX, email draft). `playbooks/`: sha-pinned procedures the skills load (after-cleanup kit, Grok privacy). `data/`: word lists and quick-cleanup cards. `tools/`: release-time tools.
 
 ## The Page
 
