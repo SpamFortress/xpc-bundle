@@ -316,7 +316,7 @@ def parse_cdx_json(raw) -> list[dict]:
 
 
 # ---------------------------------------------------------------- 1.2.22 opt-in older Wayback copies review
-# Off by default (John's go 2026-12-05 11:37 PM PT). Only on the owner's own ask after a cleanup. Read-only GET lookups of
+# Off by default (the owner's go 2026-12-05 11:37 PM PT). Only on the owner's own ask after a cleanup. Read-only GET lookups of
 # the Wayback CDX API (fallback: the availability API) for the exact status URLs of posts logged as deleted in
 # deleted_ids.jsonl; lists the copies found, oldest first, with the archive.org removal-request path; prepares request
 # text the owner sends. Never sends, never posts a form, never calls Save Page Now, never a wildcard. Ids stay text.

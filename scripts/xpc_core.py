@@ -3044,7 +3044,7 @@ def _run_oauth_selftests():
 # Daily caps are not published for these writes (likes: 1,000/24h), so every lane defaults to the Free pace
 # (DAILY_ACTIONS) until an owner-approved test proves otherwise.
 LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
-OWN_LISTS_ONLY = ("lists", "list_members")  # John, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
+OWN_LISTS_ONLY = ("lists", "list_members")  # Owner, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
 LANE_MODES = ("free", "fast")
 # Log results that count as done (selftest: every value is in STOPPAGE_CODES).
 LANE_DONE = ("skipped_no_original", "skipped", "unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
@@ -3107,13 +3107,13 @@ LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
 
 # ---------------------------------------------------------------- 1.2.22 opt-in Fast pace for the extras
-# John's go 2026-12-05 11:37 PM PT ("A and C", Spam Fortress relay). The default stays the Free pace: LANE_FAST_PACE is
+# the owner's go 2026-12-05 11:37 PM PT ("A and C", Spam Fortress relay). The default stays the Free pace: LANE_FAST_PACE is
 # the default and stays False. An owner turns the Fast pace on per lane with its own Approve
 # (<home>/state/approved_<lane>_fastpace.json, kind "fast_pace"), only on a Pay Per Use app, only after that lane's
 # one-item test passed, and only after the per-item cost and the estimate for the exact list were shown (lane-pace-offer).
 # X's documented per-user limits (docs.x.com rate-limits, checked 2026-12-05 and again 2026-12-05 23:45 PT):
 # 50 per 15 min for unfollow, unlike, unrepost and bookmark removal; 300 per 15 min for list delete and member removal;
-# unlike also 1,000 per 24 h. The Fast pace uses at most 95% of each window (John, 2026-12-06 12:05 AM PT); where X publishes
+# unlike also 1,000 per 24 h. The Fast pace uses at most 95% of each window (the owner, 2026-12-06 12:05 AM PT); where X publishes
 # no daily cap the 15-minute pace is the only limit (47 per 15 min is about 4,500 a day), so there is no daily ceiling.
 X_LANE_LIMITS = {"unfollow": (50, None), "unlike": (50, 1000), "unrepost": (50, None), "bookmarks": (50, None),
                  "lists": (300, None), "list_members": (300, None)}
@@ -3750,7 +3750,7 @@ def _run_lane_selftests():
         assert lane_request("bookmarks", {"id": "800"}, "1")["url"] == "https://api.x.com/2/users/1/bookmarks/800"
         assert lane_request("lists", {"list_id": "900"}, "1")["url"] == "https://api.x.com/2/lists/900"
         assert lane_request("list_members", {"list_id": "901", "user_id": "12"}, "1")["url"] == "https://api.x.com/2/lists/901/members/12"
-        # 1.2.20 (John): lists = OWN lists only; delete-list and remove-member are separate lanes with separate Approves
+        # 1.2.20 (owner): lists = OWN lists only; delete-list and remove-member are separate lanes with separate Approves
         try:
             lane_request("lists", {"list_id": "901", "user_id": "12"}, "1"); assert False
         except ValueError:
@@ -3805,11 +3805,11 @@ _CMDLINE_TOKEN_RES = (
     re.compile(r"(?i)\b(refresh_token|access_token|code_verifier)=\$\{?[A-Za-z_]"),
     re.compile(r"""(?i)--header\s*["']?\s*Authorization"""),
 )
-# Live one-item tests on @John_wintersIV, 2026-12-05 22:33 PT, each with John's own go: all HTTP 200 with the expected
+# Live one-item tests on @example_user, 2026-12-05 22:33 PT, each with the owner's own go: all HTTP 200 with the expected
 # body; X charged $0.04 of free credits in total; buckets 50/15 min (user actions) and 300/15 min (lists).
-# Pace stays Free: John did not approve a faster pace for the extras (LANE_FAST_PACE stays False).
+# Pace stays Free: the owner did not approve a faster pace for the extras (LANE_FAST_PACE stays False).
 LANE_LIVE_TESTS = {
-    "at": "2026-12-05T22:33:00-08:00", "account": "@John_wintersIV", "charged_usd": "0.04", "pace": "free (faster not approved)",
+    "at": "2026-12-05T22:33:00-08:00", "account": "@example_user", "charged_usd": "0.04", "pace": "free (faster not approved)",
     "results": {
         "unfollow": {"http": 200, "body": {"data": {"following": False}}, "per_15min": 50},
         "unlike": {"http": 200, "body": {"data": {"liked": False}}, "per_15min": 50},
@@ -4120,7 +4120,7 @@ def _run_token_selftests():
                 write_auth_header_file(bad, dir=td); assert False, "bad token accepted"
             except ValueError:
                 pass
-        owner = "1286871130855231488"
+        owner = "1234567890123456789"
         items = {"unfollow": {"id": "22703645"}, "unlike": {"id": "2129457264742322432"}, "unrepost": {"original_id": "2126582384187654522"},
                  "bookmarks": {"id": "1861510068229091616"}, "lists": {"list_id": "2129463104413352187", "owner_id": owner},
                  "list_members": {"list_id": "2129463104413352187", "user_id": "22703645", "owner_id": owner}}
@@ -5647,19 +5647,19 @@ def _cli(argv=None):
         assert "pace: 47/15min" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
         assert clean["destination"] == "draft_only" and clean["sent"] is False
         assert "Linux" not in t and "Darwin" not in t and "platform" not in t.lower() and "uname" not in t
-        uid, hnd = "1286871130855123456", "John_wintersIV"
+        uid, hnd = "1234567890123456789", "example_user"
         leaks = stoppage_report(
-            "fast @John_wintersIV", ("x" * 70) + hnd, ("y" * 70) + uid,
+            "fast @example_user", ("x" * 70) + hnd, ("y" * 70) + uid,
             http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
             at="2026-12-06T18:08:00Z", bundle_version="1.2.23", handle=hnd,
         )["text"]
-        for leak in (uid, "1286871130855", hnd, "John_winter", "@John_wintersIV"):
+        for leak in (uid, "1234567890123", hnd, "example_us", "@example_user"):
             assert leak not in leaks, leak
         assert "lane: [omitted]" in leaks and "step: [omitted]" in leaks and "error: [omitted]" in leaks
-        bare = stoppage_report("fast", "John_wintersIV", "John_winter", handle="John_wintersIV",
+        bare = stoppage_report("fast", "example_user", "example_us", handle="example_user",
                                at="2026-12-06T18:08:00Z")["text"]
-        assert "John_winter" not in bare and "John_wintersIV" not in bare
-        assert "John_wintersIV" not in stoppage_report("fast", "John_wintersIV", "delete",
+        assert "example_us" not in bare and "example_user" not in bare
+        assert "example_user" not in stoppage_report("fast", "example_user", "delete",
                                                       at="2026-12-06T18:08:00Z")["text"]
         post = stoppage_report("fast", "delete", "Everything about her is fake",
                                at="2026-12-06T18:08:00Z")["text"]
@@ -5668,8 +5668,8 @@ def _cli(argv=None):
         assert "1234567890" not in ten
         sk = stoppage_report("fast", "sk-live-abc123", "sk-live-abc123", at="2026-12-06T18:08:00Z")["text"]
         assert "sk-live-abc123" not in sk and "sk-live" not in sk
-        em = stoppage_report("fast", "john@example.com", "john@example.com", at="2026-12-06T18:08:00Z")["text"]
-        assert "john@example.com" not in em and "john@" not in em and "john@example" not in em
+        em = stoppage_report("fast", "user@example.com", "user@example.com", at="2026-12-06T18:08:00Z")["text"]
+        assert "user@example.com" not in em and "user@" not in em and "user@example" not in em
         ky = stoppage_report("fast", "key=0123456789abcdef", "key=0123456789abcdef",
                              at="2026-12-06T18:08:00Z")["text"]
         assert "key=0123456789abcdef" not in ky and "0123456789abcdef" not in ky and "key=" not in ky

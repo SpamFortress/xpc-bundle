@@ -749,7 +749,7 @@ def selftest(verbose=False) -> list:
         ok("rl_partial_is_null", rl_from_headers({"x-rate-limit-remaining": "0", "x-rate-limit-reset": "5"}) is None)
 
         # allow-list: builder output passes; nothing identifying can get in
-        hnd, pid = "SecretHandle_9", "2073463868668702750"
+        hnd, pid = "SecretHandle_9", "2000000000000000000"
         rules = {"timeMode": "older", "olderDays": 412, "olderDate": "", "protectDate": "2026-11-01", "posts": True,
                  "deleteWords": [hnd, "porn", "x"], "keepWords": ["birthday"], "replyHandles": [hnd], "repostOf": hnd,
                  "postsLikesMax": 4, "skipMentions": True, "deleteSlurs": True}
