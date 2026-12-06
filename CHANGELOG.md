@@ -2,6 +2,20 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.23
+
+Fixes from the 1.2.22 overnight stress test (2026-12-06), John's go for a local build at 9:56 AM PT. The Page changes only in wording and its shipped prices date, so `page.min.tsx` is rebuilt and `page_build.result_sha256` changes; no new controls. Everything shipped in 1.2.22 is kept.
+
+- Re-read on update (`scripts/xpc_core.py`, XPC bundle install): `import-check` reads `state/import_meta.json` and says `stale` when the posts were read by a parser older than 1.2.17 (unescaped `&amp;`, expanded links, long posts joined). On an owner-approved Update the bot re-runs `parse` before the Page refill; `verdict` adds an `import_warning` while the posts are stale. The code ships only: no owner's saved posts are re-read by the release itself.
+- `lane-backoff`: 401 = `refresh` the token and retry the item once (a second 401 stops); 403 = `stop` (back to Free); 5xx = `wait` 45 s and retry once, then `stop`; any other non-2xx = `stop`. `--retried` marks the retry. Before, all of these said `continue`. Retry-After given as an HTTP date is read as a date (was a 15-minute fallback).
+- Wayback review (`scripts/xpc_kit.py`): ids already checked in the receipts skip first, then the cap applies, so a capped review moves on to the next batch (selftest: 135 ids at cap 50 = 100, 100, 70 lookups). Lookups honor archive.org's `Retry-After` (+5 s); a wait over 5 minutes stops for now.
+- Prices date: the Page ships `PRICES_CHECKED` 2026-12-05 (X's docs re-checked 2026-12-05 11:45 PM PT). `prices-date --dry-run [--canvas F]` shows the date `--ok` would record and its one Page edit without writing state; recording for an owner still needs `prices-date --ok`.
+- Post-delete price: about $0.01 per post delete is an estimate, now marked unconfirmed on the Page and in XPC paced delete (`POST_DELETE_PRICE`); the live unrepost was billed as Content: Manage ($0.005). Read the Developer Console bill line after the next live post delete.
+- Post deletes stay at 42 per 15 minutes (85%, about 4,000 a day); 95% is not decided for posts. The extras' opt-in Fast pace is unchanged.
+- `lane-pace-offer`: past 365 days the time reads in years (197,136 unlikes: "about 5.4 years (1,972 days)"), thousands commas, and lists over 10,000 items or $100 get a line suggesting narrowing by year or account.
+- Small adds: `parse` reports `missing_parts` (a gap in tweets part numbers, e.g. tweets.js + tweets-part2.js) and is not ready for review, even without manifest.js; `verdict` adds `years_text` ("2023 to 2026") and, when it matches 0 under a year rule, `zero_hint` (e.g. "2023 has only 4 items: 4 reposts."); `selftest --log FILE` appends the result line (install.log).
+- Skills: XPC bundle install (re-read on update, `selftest --log`), XPC paced delete (price unconfirmed), XPC preview confirm (`years_text`, `zero_hint`). Release lines say xpc-v1.2.23; the XPC bundle install pin moves to xpc-v1.2.23 at the pin-swap after the merge and tag.
+
 ## 1.2.22
 
 Two opt-ins John picked on 2026-12-05 (11:37 PM PT): an older Wayback copies review and a faster pace for the Fast-lane extras. Both are off by default. The Page gains one short line for each opt-in (the Wayback card on the Done screen, and under More options for the Fast pace), so `page.min.tsx` is rebuilt and `page_build.result_sha256` changes; no new controls. Everything shipped in 1.2.21 is kept.

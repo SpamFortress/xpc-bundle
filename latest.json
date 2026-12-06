@@ -1,6 +1,6 @@
 {
-  "version": "1.2.22",
-  "tag": "xpc-v1.2.22",
-  "manifest_sha256": "e4e786b98ad57aec451ef685e56e1e26623da2153abb28029e91f2a2c80255c3",
-  "notes": "Two opt-ins, both off by default: a read-only review of older Wayback copies of deleted posts (request text the owner sends), and a faster pace for the Fast-lane extras on Pay Per Use (cost shown first, own Approve, under X's limits, backs off on X's rate-limit headers)."
+  "version": "1.2.23",
+  "tag": "xpc-v1.2.23",
+  "manifest_sha256": "c991af1a071808a3a193a3e55ca1cd2684f9d349c6c73c73353f35b4356a4f62",
+  "notes": "Fixes: re-reads an archive read by an older version on update, clearer stops on X errors, the Wayback review moves on to the next batch, prices date refreshed, post-delete price marked unconfirmed, long estimates in years."
 }

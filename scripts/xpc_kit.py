@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""X Post Cleaner after-cleanup kit helpers (1.2.18; opt-in older Wayback copies review 1.2.22).
+"""X Post Cleaner after-cleanup kit helpers (1.2.18; opt-in older Wayback copies review 1.2.22; next batch and Retry-After 1.2.23).
 
 Local URL lists, Wayback CDX queries, and the public oEmbed gone-check.
 No X writes, no email send, no Google submit. The bot (or this CLI) may
@@ -27,7 +27,8 @@ GOOGLE_REMOVE = "https://search.google.com/search-console/remove-outdated-conten
 RESULTS_ABOUT_YOU = "https://myactivity.google.com/results-about-you"
 RETRY_STATUS = {429, 502, 503, 504}
 RETRY_DELAYS = (2, 6, 18)
-USER_AGENT = "XPostCleaner/1.2.22 (kit; +https://github.com/SpamFortress/xpc-bundle)"
+RETRY_AFTER_PAD_S, RETRY_AFTER_MAX_S = 5, 300  # 1.2.23: honor Retry-After (+5 s); longer than 5 min = give up for now
+USER_AGENT = "XPostCleaner/1.2.23 (kit; +https://github.com/SpamFortress/xpc-bundle)"
 
 
 def handle_of(handle: str) -> str:
@@ -211,7 +212,7 @@ def _curl(url: str, timeout: int = 20) -> tuple[int, bytes, str]:
     )
     raw = p.stdout
     # headers then body: last HTTP header block before a blank line, then body
-    status, ctype, body = 0, "", raw
+    status, ctype, body, retry_after = 0, "", raw, ""
     text = raw
     # curl -D - writes headers to stdout in front of the body when mixed; use -w instead if needed.
     # Split on the last HTTP header block.
@@ -223,18 +224,39 @@ def _curl(url: str, timeout: int = 20) -> tuple[int, bytes, str]:
         cm = re.search(br"(?im)^content-type:\s*([^\r\n]+)", header)
         if cm:
             ctype = cm.group(1).decode("ascii", "replace")
+        ra = re.findall(br"(?im)^retry-after:\s*([^\r\n]+)", header)
+        if ra:
+            retry_after = ra[-1].decode("ascii", "replace").strip()
     if status == 0 and p.returncode != 0:
         raise OSError(p.stderr.decode("utf-8", "replace") or "curl failed")
-    return status, body, ctype
+    return (status, body, ctype, retry_after) if retry_after else (status, body, ctype)
+
+
+def _retry_after_s(v) -> int | None:
+    """Seconds from a Retry-After value (seconds or an HTTP date). None when absent or unreadable."""
+    if v in (None, ""):
+        return None
+    try:
+        return max(int(float(v)), 0)
+    except (TypeError, ValueError):
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(int(parsedate_to_datetime(str(v)).timestamp() - time.time()), 0)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
 
 
 def fetch_with_retry(url: str, curl_fn=_curl, sleep=time.sleep) -> tuple[int, bytes, str] | None:
-    last = None
+    last, extra = None, 0
     for i, delay in enumerate((0,) + RETRY_DELAYS):
         if delay:
-            sleep(delay)
+            sleep(max(delay, extra))
         try:
-            status, body, ctype = curl_fn(url)
+            got = curl_fn(url)
+            status, body, ctype = got[0], got[1], got[2]
+            ra = _retry_after_s(got[3]) if len(got) > 3 else None
+            extra = ra + RETRY_AFTER_PAD_S if ra is not None else 0
         except (OSError, TimeoutError, ConnectionError) as exc:
             last = exc
             if i == len(RETRY_DELAYS):
@@ -242,6 +264,8 @@ def fetch_with_retry(url: str, curl_fn=_curl, sleep=time.sleep) -> tuple[int, by
             continue
         if int(status) in RETRY_STATUS and i < len(RETRY_DELAYS):
             last = status
+            if extra > RETRY_AFTER_MAX_S:
+                return status, body, ctype  # the server asks for a long wait: stop now, resume later from the receipts
             continue
         return status, body, ctype
     return None
@@ -381,7 +405,12 @@ def wayback_review(handle, ids, opted_in=False, fetch=False, cap=REVIEW_CAP, don
         return {"ok": False, "reason": "off_by_default", "lookups": 0, "read_only": True}
     cap = max(1, min(int(cap or REVIEW_CAP), REVIEW_MAX))
     good, bad = _review_ids(ids)
-    todo, done = good[:cap], dict(done or {})
+    done = dict(done or {})
+    # 1.2.23: ids whose two status URLs are both in the receipts are already checked: they come back from the receipts
+    # (no lookups) and do not count toward the cap, so each capped run moves on to the next batch.
+    checked = [i for i in good if all(u in done for u in status_urls(handle, i))]
+    fresh = [i for i in good if i not in set(checked)]
+    todo = checked + fresh[:cap]
     stamp = now or time.strftime("%Y-%m-%dT%H:%M:%S%z")
     posts, receipts, lookups, fails, paused = [], [], 0, 0, False
 
@@ -425,7 +454,7 @@ def wayback_review(handle, ids, opted_in=False, fetch=False, cap=REVIEW_CAP, don
         posts.append(rec)
     found = [p for p in posts if p["snapshots"]]
     return {"ok": True, "read_only": True, "handle": handle_of(handle), "reviewed_ids": len(todo), "cap": cap,
-            "capped": len(good) > cap, "skipped_not_text": bad, "lookups": lookups, "paused": paused,
+            "capped": len(fresh) > cap, "already_checked": len(checked), "new_ids": min(len(fresh), cap), "left_after": max(len(fresh) - cap, 0), "skipped_not_text": bad, "lookups": lookups, "paused": paused,
             "found_posts": len(found), "snapshots": sum(len(p["snapshots"]) for p in posts), "posts": posts,
             "receipts": receipts, "path": {"to": ARCHIVE_TO, "help": ARCHIVE_HELP}, "note": REVIEW_NOTE}
 
@@ -721,6 +750,28 @@ def _selftest_wayback_review():
         raise OSError("down")
     rp = wayback_review("Ada", many[:5], opted_in=True, fetch=True, curl_fn=down, sleep=lambda s: None)
     assert rp["paused"] and [x["result"] for x in rp["receipts"]].count("error") == REVIEW_PAUSE_AFTER and rp["receipts"][-1]["result"] == "paused"
+    # 1.2.23: a capped review moves on to the next batch (ids already in the receipts skip first, then the cap)
+    ids135 = [str(2 * 10 ** 18 + n) for n in range(135)]
+    def cdx_none(url):
+        return 200, b"[]", "application/json"
+    r1 = wayback_review("Ada", ids135, opted_in=True, fetch=True, cap=50, curl_fn=cdx_none, sleep=lambda s: None)
+    assert r1["lookups"] == 100 and r1["new_ids"] == 50 and r1["left_after"] == 85 and r1["capped"]
+    d1 = {r["url"]: r.get("snapshot_urls") or [] for r in r1["receipts"] if r["result"] in ("found", "none")}
+    r2 = wayback_review("Ada", ids135, opted_in=True, fetch=True, cap=50, done=d1, curl_fn=cdx_none, sleep=lambda s: None)
+    assert r2["lookups"] == 100 and r2["already_checked"] == 50 and r2["left_after"] == 35
+    assert not {x["id"] for x in r2["receipts"]} & {x["id"] for x in r1["receipts"]}
+    d1.update({r["url"]: [] for r in r2["receipts"]})
+    r3 = wayback_review("Ada", ids135, opted_in=True, fetch=True, cap=50, done=d1, curl_fn=cdx_none, sleep=lambda s: None)
+    assert r3["lookups"] == 70 and r3["left_after"] == 0 and not r3["capped"]
+    # 1.2.23: Retry-After is honored (+5 s) on a retry; a long Retry-After stops instead of waiting
+    calls, naps = [], []
+    def busy(url):
+        calls.append(url)
+        return (429, b"", "text/plain", "20") if len(calls) == 1 else (200, b"[]", "application/json")
+    assert fetch_with_retry("u", curl_fn=busy, sleep=naps.append)[0] == 200 and naps == [25]
+    naps.clear()
+    assert fetch_with_retry("u", curl_fn=lambda u: (429, b"", "text/plain", "3600"), sleep=naps.append)[0] == 429 and naps == []
+    assert _retry_after_s("Wed, 21 Oct 2015 07:28:00 GMT") == 0 and _retry_after_s("x") is None and _retry_after_s("7") == 7
     # request text: draft only, the owner sends it, no promise words
     req = wayback_review_request("Ada", rv)
     assert req["draft_only"] is True and req["send"] is False and req["sent_by"] == "owner" and req["to"] == "info@archive.org"

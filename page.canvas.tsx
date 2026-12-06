@@ -65,7 +65,7 @@ const LOAD_ETA_SEC: number = 0;
 const LAST_CHECKED_MS: number = 0;
 // Archive load progress, kept for compatibility; the Page no longer reads mid-load updates from it.
 const LOAD_PROGRESS: { download: number; extract: number; read: number; note: string } | null = null;
-const PRICES_CHECKED: string = "2026-11-29";
+const PRICES_CHECKED: string = "2026-12-05";
 // Every X account this owner cleans. Each has its own archive, rules and run.
 const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
 const PHONE_FORTRESS_URL: string = "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";
@@ -2844,7 +2844,7 @@ export default function App() {
 
                 <div id="rev-pace">
                   <div style={subhead}>How it runs</div>
-                  <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete, billed by X to you. We never charge you or take a cut.</div>
+                  <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete (not yet confirmed for posts), billed by X to you. We never charge you or take a cut.</div>
                   <div style={{ fontSize: 12.5, color: theme.text.tertiary, margin: "-6px 0 12px" }}>{`X prices and limits last checked ${formatIsoDate(PRICES_CHECKED)}`}</div>
                   <Segmented
                     value={lane}
@@ -2881,7 +2881,7 @@ export default function App() {
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                         {matched === 0
                           ? "About 4,000 a day, a little under X's 50 per 15 minutes. Pick a cleanup to see the cost."
-                          : `About 4,000 a day, a little under X's 50 per 15 minutes. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${fastCount.toLocaleString("en-US")} deletes ($0.01 each).${fastReposts > 0 ? ` Your ${fastReposts.toLocaleString("en-US")} reposts run in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          : `About 4,000 a day, a little under X's 50 per 15 minutes. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${fastCount.toLocaleString("en-US")} deletes (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${fastReposts.toLocaleString("en-US")} reposts run in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>
