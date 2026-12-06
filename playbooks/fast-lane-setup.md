@@ -1,0 +1,55 @@
+# Fast-lane first-time setup and token-safe calls
+
+Loaded by XPC fast lane setup. Sha-pinned with the bundle; the skill's gates (owner's yes before Save, no keys in chat, never print tokens) always win. Written from the first live setup on 2026-12-05 (a new app created after 1 Dec 2026, no user authentication yet) and its 17 friction points.
+
+## Before you start: new app = first-time setup
+- An app created on or after 1 Dec 2026 starts with **no OAuth 2.0 user authentication**: Keys and tokens shows only an App-only Bearer token and a masked Consumer Key, and User authentication settings has only a **Set up** button. That is a **first-time setup**, not a re-consent. Say so up front.
+- There is **no Client ID until Save**. Never ask for, or try to copy, a Client ID before the settings are saved (it is about 34 characters and appears only after Save).
+
+## The Set up form (field by field)
+1. **App permissions** is marked "(required)" but the note under it says OAuth 1.0a permissions do not apply to new apps. Pick **Read and write** anyway (harmless). The real permissions are the OAuth 2.0 scopes asked for when the owner authorizes the app.
+2. **Request email from users**: leave it **off** (turning it on demands privacy and terms URLs).
+3. **Type of app**: pick **Native app** ("Native app / Public client", the default). Not "Web app, automated app or bot / Confidential client", even though the word "bot" sounds right.
+4. **Callback URI**: `http://127.0.0.1:18787/callback`, exactly. The placeholder ("https:// or scheme://") suggests http://127.0.0.1 is invalid; it is valid and X accepts it with no error.
+5. **Website URL** is required: `https://x.com` unless the owner wants another. Organization name, Organization URL, Terms and Privacy are optional; leave them empty.
+6. **Save changes** stays greyed out until the required fields are filled. That is normal, not an error.
+7. **Hard stop before Save:** show the owner the filled form (screenshot) and the exact values; click Save only after their explicit yes. Nothing else on the page changes.
+
+## After Save
+8. A dialog "Did you save your OAuth 2.0 Client Secret?" shows the Client ID **and a Client Secret in plain text, even for a Native app**. The PKCE public flow never uses the secret. Do **not** read, copy, store or repeat it; close the dialog with **Close** (never Regenerate). The bot's page reader may still have seen the text, so tell the owner they can **Rotate** the secret in the console if they care; nothing in XPC depends on it.
+9. Keys and tokens now shows an **Access Token** row with a **Generate** button ("for your own account", including DM access). **Never click "Access Token – Generate"** and never suggest it: it skips the scope choice and grants more than XPC needs. XPC gets its token only from the owner's Authorize click (PKCE).
+10. Then copy the Client ID (not secret) from Keys and tokens, run `oauth start` (with `--lanes …` only for extras the owner turned on), and stop at X's consent screen: the owner clicks **Authorize app** themselves.
+
+## Console noise that is harmless
+11. Dashboard: a hidden **422** on `…/credits/auto_recharge` ("Unable to get auto-recharge"). The auto-recharge state is unknown; ignore it, never tell the owner something failed.
+12. Keys and tokens: a hidden **404** on `…/oauth2SecretHint` and a console counter "1 errors". Harmless; setup works.
+
+## Credits: quote, don't promise
+13. The first live setup showed Total Balance **$30.00** ($0.00 paid + $30.00 Free Credits, Pay Per Use, no card needed). The docs at the same time said $20 after a first purchase. These differ, so never promise an amount: quote what the owner's own Dashboard shows today ("your console shows $X in free credits"), and if asked about the terms, quote the free-credits doc in one line.
+
+## Lanes: what the live tests taught (2026-12-05)
+14. **lists / list_members items need `owner_id`** (from `GET /2/users/{id}/owned_lists`, `list.fields=owner_id`), or `lane-plan` skips them ("owner_id missing"). Freeze them as `{"list_id":…,"owner_id":…}` and `{"list_id":…,"user_id":…,"owner_id":…}`.
+15. **Rate buckets observed:** unfollow, unlike, unrepost and bookmarks 50 per 15 min each; lists and list members 300 per 15 min; `GET /2/users/me` and the list GET 75 per 15 min. Every response carried `x-access-level: read-write`. Read them from the saved response headers (`-D`), never from memory.
+16. **Unrepost works with the original post id alone.** When the owner gives the original post's link, no lookup read is needed (`unrepost-resolve` only fills ids the owner didn't give).
+17. **A deleted list's GET returns HTTP 200 with a "Not Found Error" body**, not a 404. Verify with `python3 <home>/scripts/xpc_core.py lane-verify --status <code> --body-file <body>` (gone = 404, or 200 with no data and a Not Found error).
+
+## Token-safe calls (the key fix, 1.2.21)
+No access token, refresh token, authorization code or verifier ever goes on a command line: the process list shows every argument. The header travels in a **0600** file read by `curl -H @file`; token POST bodies travel in a 0600 file (`--data @file`) or stdin (`--data @-`). Delete the file right after the call. `oauth curl-argv` prints the exact argv; `token-scan` checks text.
+
+Every API call (writes, the Key check `GET /2/users/me`, read-only verifies):
+```sh
+umask 077; H=$(mktemp); D=$(mktemp)
+python3 <home>/scripts/xpc_core.py oauth header-file --token-file <0600 file with the access token> --out "$H"
+curl -sS -X DELETE -H @"$H" -D "$D" -w '\nHTTP %{http_code}\n' "<URL>"; rm -f "$H"
+```
+If the token is already in a shell variable from the vault, `printf 'Authorization: Bearer %s\n' "$XPC_ACCESS_TOKEN" > "$H"` also works (printf is a shell builtin, so no new process sees it). Never pass it to `echo` in a subshell, `env`, `curl -H "…"`, or any other program's arguments. Read `x-rate-limit-limit`, `-remaining`, `-reset` from `"$D"`, then `rm -f "$D"`.
+
+Code exchange (after the owner's Authorize) and refresh:
+```sh
+umask 077; B=$(mktemp)
+python3 <home>/scripts/xpc_core.py oauth exchange-body --client-id <ID> --code-file <home>/state/oauth_code.txt --verifier-file <home>/state/oauth_start.json --out <home>/state/oauth_x.json
+python3 <home>/scripts/xpc_core.py oauth token-body-file --body-json <home>/state/oauth_x.json --out "$B"
+curl -sS -X POST -H "Content-Type: application/x-www-form-urlencoded" --data @"$B" -o <home>/state/oauth_resp.json -w '\nHTTP %{http_code}\n' https://api.x.com/2/oauth2/token
+rm -f "$B" <home>/state/oauth_x.json <home>/state/oauth_code.txt
+```
+Refresh is the same with `oauth refresh-body --refresh-file <0600 file> --out <home>/state/oauth_x.json`. Then `oauth merge-tokens`, save to the vault (a new refresh token replaces the old one), and delete `oauth_resp.json`. All these files are written 0600; never print them.
