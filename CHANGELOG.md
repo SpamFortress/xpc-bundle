@@ -2,6 +2,14 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.18
+
+Fast-lane OAuth 2.0 rewrite, after-cleanup kit fixes, and Page-only show-off copy for existing features. The Page changes (show-off copy on Sign-in and Archive, Fast-lane setup wording), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes. Everything shipped in 1.2.17 is kept. Bundle playbooks are deferred to 1.2.19, as planned.
+
+- Fast lane, OAuth 2.0 PKCE only (apps created on or after 1 Dec 2026 cannot use OAuth 1.0a). A `oauth` helper in `scripts/xpc_core.py` builds the Native App (public client) authorize URL, token-exchange and refresh bodies, and `DELETE /2/tweets/:id` request shape. Callback is `http://127.0.0.1:18787/callback` (exact match). Scopes: `tweet.read`, `tweet.write`, `users.read`, `offline.access`. Access tokens last 2 hours. Refresh tokens rotate (single-use) and must be re-saved to the vault after every refresh. The helper does no network and never prints secrets. The key check is `GET /2/users/me`: a 401 refreshes once; missing `tweet.write` is read-only; the IP allowlist path is gone. Guided setup fills User authentication settings, then a hard stop: Save only after the owner says yes. Credits wording quotes the docs ($20 after a first credit purchase, plus an auto-recharge match up to $50, rolling out, expiring in 3 months) and never promises $30.
+- After-cleanup kit: new `scripts/xpc_kit.py`. Verified-gone ids (and archive `deleted-tweets.js` ids) append to `state/deleted_ids.jsonl` (ids only). Gone-check uses `publish.twitter.com/oembed` (404 dog page = gone, 200 with `author_name` = live; a bare 404 is not proof). Wayback uses per-URL CDX, exact profile URLs, retries on 429/502/503/504/TLS, and labels JSON/`-` rows as index records. Google gets the full confirmed-gone URL list plus a sign-in handoff; no `site:` search. The Wayback email puts confirmed snapshot URLs in the body and attaches the rest. Live posts are never requested as exclusions.
+- Page-only show-off copy: Sign-in and Archive now name likes, bookmarks, rolling auto-delete, the proof pass, and the after-cleanup kit. No new chat or skill copy for this. Chat setup stays short.
+
 ## 1.2.17
 
 Fixes from the 1.2.16 sandbox test and the robustness audit of other people's archives. The Page changes (word matching, Topic removed), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes.
