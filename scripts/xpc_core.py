@@ -831,7 +831,7 @@ STOPPAGE_CODES = frozenset({
     # lane_plan stopped + log results
     "refused", "daily_budget", "spending_limit",
     "attempted", "gone", "already_gone", "already_undone", "already_clear",
-    "failed", "skipped", "skipped_no_original", "still_live", "reappeared", "unreachable",
+    "failed", "skipped", "skipped_no_original", "still_live", "reappeared", "unreachable", "not_reachable",
     # lane_gate / fast_pace_gate
     "no_fast_pace_approval", "bad_kind", "wrong_lane", "fixture_only", "not_owner_chat",
     "not_pay_per_use", "needs_test", "cost_not_shown", "cost_stale", "cost_after_enable",
@@ -967,8 +967,11 @@ def finish_days(n, per_day):
     return 0 if n <= 0 else math.ceil(n / per_day)
 
 
+VERIFIED_GONE_RESULTS = ("gone", "already_gone", "still_live", "reappeared", "unreachable")
+
+
 def verified_gone(results):
-    """results: {id: 'gone'|'already_gone'|'still_live'|'reappeared'|'unreachable'} for every id the run reached.
+    """results: {id: one of VERIFIED_GONE_RESULTS} for every id the run reached.
     Verified gone = gone + already gone, out of all attempted. Unreachable is listed, never counted as gone."""
     a = len(results)
     g = sum(1 for v in results.values() if v in ("gone", "already_gone"))
@@ -3042,6 +3045,7 @@ def _run_oauth_selftests():
 LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
 OWN_LISTS_ONLY = ("lists", "list_members")  # John, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
 LANE_MODES = ("free", "fast")
+# Log results that count as done (selftest: every value is in STOPPAGE_CODES).
 LANE_DONE = ("skipped_no_original", "skipped", "unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
 LANE_SPEC = {
     "unfollow": {
@@ -5725,8 +5729,19 @@ def _cli(argv=None):
         assert _src_has_http_fstring
         for need in ("rate_limited", "key_read_only", "key_invalid", "repeated_429",
                      "daily_limit", "remaining_0", "5xx_after_retry", "5xx_retry_once",
-                     "http_404", "403_back_to_free"):
+                     "http_404", "403_back_to_free", "not_reachable"):
             assert need in STOPPAGE_CODES, need
+        # Run-status vocabularies must stay inside the stoppage enum (LANE_DONE, proof results, and any similar set).
+        _sets = {"LANE_DONE": LANE_DONE, "VERIFIED_GONE_RESULTS": VERIFIED_GONE_RESULTS}
+        for _name, _val in list(globals().items()):
+            if _name.startswith("_") or not isinstance(_val, (tuple, list, frozenset)):
+                continue
+            if "DONE" in _name or _name.endswith("_RESULTS") or "GONE_RESULTS" in _name:
+                if _name not in ("EXPORT_FIELDS",) and _val and all(isinstance(x, str) for x in _val):
+                    _sets[_name] = _val
+        _missing = {n: [c for c in vals if c not in STOPPAGE_CODES] for n, vals in _sets.items()}
+        _missing = {n: v for n, v in _missing.items() if v}
+        assert not _missing, _missing
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
