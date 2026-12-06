@@ -807,56 +807,126 @@ TYPED_CONFIRM_SHARE = 0.5
 TYPED_CONFIRM_COUNT = 10_000
 
 
-# Paths and names that would identify a machine or owner if they leaked into a stoppage draft.
+# 1.2.23 stoppage report: allow-list each field. Identifying checks run on the full value, never a truncated slice.
+_STOP_OMIT = "[omitted]"
+_STOP_CODE_RE = re.compile(r"^[A-Za-z0-9_:.-]{1,40}$")
+_STOP_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_STOP_PACE_RE = re.compile(r"^(?:steady|faster|fastest|free|fast|\d{1,2}/\d{1,2}min)$")
+_STOP_VER_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+_STOP_SECRET_RE = re.compile(r"(?i)(?:sk-|key=|token=|bearer)")
+_STOP_EMAIL_RE = re.compile(r"(?i)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_STOP_AT_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{1,15}\b")
 _STOP_PATH_RE = re.compile(
-    r"(?i)(?:(?<![A-Za-z0-9])(?:~|/?(?:workspace|tmp|home|Users|var|opt|etc|root|mnt|usr|private)|[A-Za-z]:\\)[^\s]+)"
-    r"|(?:(?<![A-Za-z0-9])[\w./+-]+\.(?:py|js|jsonl?|txt|md|tsx|csv|log)\b)"
+    r"(?i)(?:(?<![A-Za-z0-9])(?:~|/(?:workspace|tmp|home|Users|var|opt|etc|root|mnt|usr|private)|[A-Za-z]:\\)[^\s]+)"
+    r"|(?:(?<![A-Za-z0-9])[\w./\\+-]+\.(?:py|js|jsonl?|txt|md|tsx|csv|log)\b)"
 )
-_STOP_HANDLE_RE = re.compile(r"(?<![A-Za-z0-9_])@[A-Za-z0-9_]{1,15}\b")
-_STOP_ID_RE = re.compile(r"(?<!\d)\d{15,20}(?!\d)")
-_STOP_TOKEN_RE = re.compile(r"(?i)\b(?:bearer\s+)?[A-Za-z0-9_\-/+]{24,}={0,2}\b")
-_STOP_REDACT = "[redacted]"
+_STOP_LANES = frozenset({"free", "fast", "unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members"})
+# Handle-shaped tokens (1-15 letters/digits/_, no hyphen) that are known step/error words, not a handle.
+_STOP_SAFE_WORDS = frozenset({
+    "delete", "resume", "proof", "parse", "refresh", "fatal", "soft", "hard", "bookmarks", "lists",
+    "likes", "posts", "replies", "reposts", "quotes", "community", "unfollow", "unlike", "unrepost",
+    "running", "stopped", "paused", "freeze", "frozen", "cleanup", "preview", "export", "install",
+    "update", "retry", "verify", "verified", "planned", "skipped", "wait", "waiting", "ready", "idle",
+    "done", "guide", "manual", "key_check", "second_429",
+})
 
 
-def scrub_identifying(text) -> str:
-    """Strip handles, snowflake ids, filesystem paths and token-like strings. Used for stoppage drafts."""
-    s = str(text or "")
-    s = _STOP_PATH_RE.sub(_STOP_REDACT, s)
-    s = _STOP_HANDLE_RE.sub(_STOP_REDACT, s)
-    s = _STOP_TOKEN_RE.sub(_STOP_REDACT, s)
-    s = _STOP_ID_RE.sub(_STOP_REDACT, s)
-    return s
+def _stop_identifying(text, handle=None) -> bool:
+    """True if the full value looks identifying. Never truncates first."""
+    t = str(text or "")
+    if handle:
+        h = str(handle).lstrip("@").strip()
+        if h and h.casefold() in t.casefold():
+            return True
+    if "@" in t or _STOP_AT_HANDLE_RE.search(t) or _STOP_EMAIL_RE.search(t):
+        return True
+    if _STOP_SECRET_RE.search(t) or _STOP_PATH_RE.search(t) or re.search(r"\d{6,}", t):
+        return True
+    return False
 
 
-def _stop_field(v, n=60) -> str:
-    return scrub_identifying(re.sub(r"\s+", " ", str(v or "")).strip()[:n])
+def _stop_code(v, handle=None) -> str:
+    """step/error: allow-list token, else [omitted]. Identifying check on the full value first."""
+    raw = str(v or "").strip()
+    if not raw or _stop_identifying(raw, handle) or not _STOP_CODE_RE.fullmatch(raw):
+        return _STOP_OMIT
+    if re.fullmatch(r"[A-Za-z0-9_]{1,15}", raw) and raw.casefold() not in _STOP_SAFE_WORDS:
+        return _STOP_OMIT
+    return raw
+
+
+def _stop_lane(v) -> str:
+    raw = str(v or "").strip()
+    lanes = set(_STOP_LANES)
+    extra = globals().get("LANE_NAMES")
+    if extra:
+        lanes.update(extra)
+    return raw if raw in lanes else _STOP_OMIT
+
+
+def _stop_pace(v) -> str:
+    raw = str(v or "").strip()
+    return raw if _STOP_PACE_RE.fullmatch(raw) else _STOP_OMIT
+
+
+def _stop_at(v) -> str:
+    raw = str(v or "").strip()
+    return raw if _STOP_UTC_RE.fullmatch(raw) else _STOP_OMIT
+
+
+def _stop_int(v, lo=None, hi=None):
+    """Ints only (bool is not an int here). None if missing or invalid."""
+    if v is None or v is True or v is False or v == "":
+        return None
+    if isinstance(v, int):
+        n = v
+    else:
+        s = str(v).strip()
+        if not re.fullmatch(r"-?\d+", s):
+            return None
+        n = int(s)
+    if lo is not None and n < lo:
+        return None
+    if hi is not None and n > hi:
+        return None
+    return n
+
+
+def _stop_fmt_int(v, lo=None, hi=None, missing=None) -> str:
+    n = _stop_int(v, lo, hi)
+    if n is None:
+        return _STOP_OMIT if v not in (None, "") or missing is None else missing
+    return str(n)
 
 
 def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, failed=0, pace="",
-                    elapsed_s=0, at=None, bundle_version=None, out=None) -> dict:
+                    elapsed_s=0, at=None, bundle_version=None, handle=None, out=None) -> dict:
     """Short anonymous draft when a run freezes, stops on an error, or hits a second 429/403/stop.
-    Fields only: bundle version, lane, step, error, HTTP status, counts, pace, elapsed seconds, UTC timestamp.
-    No handle, user id, post ids or text, paths, tokens, or OS info. Draft only: never sends."""
-    stamp = at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    try:
-        status = int(http_status) if http_status is not None and str(http_status) != "" else None
-    except (TypeError, ValueError):
-        status = None
-    if status is not None and not 100 <= status <= 599:
-        status = None
+    Allow-listed fields only. handle is used only to reject the owner's handle; it is never written.
+    Draft only: never sends."""
+    ver = str(bundle_version or __version__).strip()
+    if not _STOP_VER_RE.fullmatch(ver) or _stop_identifying(ver, handle):
+        ver = _STOP_OMIT
+    stamp = at if at not in (None, "") else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    status = _stop_int(http_status, 100, 599)
+    if http_status in (None, ""):
+        status_s = "none"
+    elif status is None:
+        status_s = _STOP_OMIT
+    else:
+        status_s = str(status)
     text = (
         "X Post Cleaner stoppage report (anonymous draft; not sent)\n"
-        f"bundle: {_stop_field(bundle_version or __version__, 16)}\n"
-        f"lane: {_stop_field(lane, 24)}\n"
-        f"step: {_stop_field(step, 40)}\n"
-        f"error: {_stop_field(error, 80)}\n"
-        f"http_status: {status if status is not None else 'none'}\n"
-        f"done: {int(done)}  left: {int(left)}  failed: {int(failed)}\n"
-        f"pace: {_stop_field(pace, 24)}\n"
-        f"elapsed_s: {int(elapsed_s)}\n"
-        f"at: {_stop_field(stamp, 32)}\n"
+        f"bundle: {ver}\n"
+        f"lane: {_stop_lane(lane)}\n"
+        f"step: {_stop_code(step, handle)}\n"
+        f"error: {_stop_code(error, handle)}\n"
+        f"http_status: {status_s}\n"
+        f"done: {_stop_fmt_int(done, 0)}  left: {_stop_fmt_int(left, 0)}  failed: {_stop_fmt_int(failed, 0)}\n"
+        f"pace: {_stop_pace(pace)}\n"
+        f"elapsed_s: {_stop_fmt_int(elapsed_s, 0)}\n"
+        f"at: {_stop_at(stamp)}\n"
     )
-    text = scrub_identifying(text)
     rec = {"ok": True, "text": text, "sent": False, "destination": "draft_only",
            "note": "Draft only. No anonymous send path in the bundle. Show the owner this text; send only after a one-tap yes."}
     if out:
@@ -5552,33 +5622,66 @@ def _cli(argv=None):
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "about 4,500" in _pg and "47 per 15 minutes (95% of X's 50)" in _pg
         assert "4,000" not in _pg and "4,320" not in _pg
-        # stoppage report: structured fields only; a dirty sample is scrubbed; draft is not sent
-        dirty = stoppage_report(
-            "fast @John_wintersIV", "delete /workspace/xpc/state/posts.jsonl",
-            "403 token=AAAAAabcdefghijklmnopqrstuvwxyz0123456789 id=1993450523048263818",
+        # stoppage report: allow-listed fields only; leak cases must not appear, even as a truncated prefix
+        clean = stoppage_report(
+            "fast", "delete", "403_back_to_free",
             http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
             at="2026-12-06T18:08:00Z", bundle_version="1.2.23",
         )
-        t = dirty["text"]
-        for leak in ("@John_wintersIV", "John_wintersIV", "/workspace", "posts.jsonl",
-                     "AAAAAabcdefghijklmnopqrstuvwxyz0123456789", "1993450523048263818"):
-            assert leak not in t, leak
+        t = clean["text"]
+        assert "bundle: 1.2.23" in t and "lane: fast" in t and "step: delete" in t and "error: 403_back_to_free" in t
+        assert "http_status: 403" in t and "done: 12" in t and "left: 88" in t and "failed: 1" in t
+        assert "pace: 47/15min" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
+        assert clean["destination"] == "draft_only" and clean["sent"] is False
         assert "Linux" not in t and "Darwin" not in t and "platform" not in t.lower() and "uname" not in t
-        assert "bundle: 1.2.23" in t and "http_status: 403" in t and "done: 12" in t and "left: 88" in t
-        assert "failed: 1" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
-        assert dirty["destination"] == "draft_only" and dirty["sent"] is False
+        uid, hnd = "1286871130855123456", "John_wintersIV"
+        leaks = stoppage_report(
+            "fast @John_wintersIV", ("x" * 70) + hnd, ("y" * 70) + uid,
+            http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
+            at="2026-12-06T18:08:00Z", bundle_version="1.2.23", handle=hnd,
+        )["text"]
+        for leak in (uid, "1286871130855", hnd, "John_winter", "@John_wintersIV"):
+            assert leak not in leaks, leak
+        assert "lane: [omitted]" in leaks and "step: [omitted]" in leaks and "error: [omitted]" in leaks
+        bare = stoppage_report("fast", "John_wintersIV", "John_winter", handle="John_wintersIV",
+                               at="2026-12-06T18:08:00Z")["text"]
+        assert "John_winter" not in bare and "John_wintersIV" not in bare
+        assert "John_wintersIV" not in stoppage_report("fast", "John_wintersIV", "delete",
+                                                      at="2026-12-06T18:08:00Z")["text"]
+        post = stoppage_report("fast", "delete", "Everything about her is fake",
+                               at="2026-12-06T18:08:00Z")["text"]
+        assert "Everything about her is fake" not in post and "Everything about her" not in post
+        ten = stoppage_report("fast", "1234567890", "1234567890", at="2026-12-06T18:08:00Z")["text"]
+        assert "1234567890" not in ten
+        sk = stoppage_report("fast", "sk-live-abc123", "sk-live-abc123", at="2026-12-06T18:08:00Z")["text"]
+        assert "sk-live-abc123" not in sk and "sk-live" not in sk
+        em = stoppage_report("fast", "john@example.com", "john@example.com", at="2026-12-06T18:08:00Z")["text"]
+        assert "john@example.com" not in em and "john@" not in em and "john@example" not in em
+        ky = stoppage_report("fast", "key=0123456789abcdef", "key=0123456789abcdef",
+                             at="2026-12-06T18:08:00Z")["text"]
+        assert "key=0123456789abcdef" not in ky and "0123456789abcdef" not in ky and "key=" not in ky
+        bad = stoppage_report("not-a-lane", "delete", "soft-stop", http_status="403 Forbidden",
+                              done="12 tweets", left=None, failed=True, pace="every day",
+                              elapsed_s="9s", at="Sun, 06 Dec 2026 18:00:30 GMT")["text"]
+        assert "not-a-lane" not in bad and "403 Forbidden" not in bad and "12 tweets" not in bad
+        assert "every day" not in bad and "Sun, 06 Dec" not in bad and "9s" not in bad
+        assert "lane: [omitted]" in bad and "http_status: [omitted]" in bad and "done: [omitted]" in bad
+        assert "pace: [omitted]" in bad and "elapsed_s: [omitted]" in bad and "at: [omitted]" in bad
         import tempfile as _td
         with _td.TemporaryDirectory() as _sd:
             _sp = os.path.join(_sd, "stoppage_report.txt")
             wr = stoppage_report("free", "soft-stop", "second_429", http_status=429, done=3, left=7, failed=0,
                                  pace="steady", elapsed_s=12, at="2026-12-06T18:08:00Z", out=_sp)
             assert wr["written"] and open(_sp, encoding="utf-8").read() == wr["text"] and _sp not in wr["text"]
+            assert "step: soft-stop" in wr["text"] and "error: second_429" in wr["text"]
             assert _cli(["stoppage-report", "--lane", "fast", "--step", "delete", "--error", "403_back_to_free",
                          "--status", "403", "--done", "1", "--left", "2", "--failed", "0", "--pace", "47/15min",
                          "--elapsed", "5", "--at", "2026-12-06T18:08:00Z"]) == 0
         stp = open(os.path.join(BUNDLE_DIR, "playbooks/stoppage-report.md"), encoding="utf-8").read()
-        for need in ("Off by default", "Draft only", "one-tap yes", "No handle", "no anonymous send", "stoppage-report"):
+        for need in ("Off by default", "Draft only", "one-tap yes", "No handle", "no anonymous send",
+                     "stoppage-report", "allow-list", "[omitted]"):
             assert need in stp, need
+        assert "also scrubs them if they slip in" not in stp
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
