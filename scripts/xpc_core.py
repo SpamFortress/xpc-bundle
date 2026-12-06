@@ -2,7 +2,8 @@
 /workspace/xpc/scripts/xpc_core.py by the xpc-getting-started skill.
 
 Implements the rules written in the xpc-* skills. No network access, no X calls,
-no deletes, no owner data inside. Word lists live in ../data/wordlists.json
+no deletes, no owner data inside. (1.2.24: the opt-in anonymous error reports are the only
+send path, and they live in xpc_report.py, never here.) Word lists live in ../data/wordlists.json
 (uncensored on purpose: matching needs the real words; the Page shows slurs only
 as a counted group). Dates use the owner's time zone: $XPC_TZ if set, otherwise
 the computer's local zone.
@@ -44,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.23"
+__version__ = "1.2.24"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -936,7 +937,7 @@ def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, fail
         f"at: {_stop_at(stamp)}\n"
     )
     rec = {"ok": True, "text": text, "sent": False, "destination": "draft_only",
-           "note": "Draft only. No anonymous send path in the bundle. Show the owner this text; send only after a one-tap yes."}
+           "note": "Draft only; this command never sends (opt-in automatic reports are xpc_report.py, playbooks/error-reports.md). Show the owner this text; send only after a one-tap yes."}
     if out:
         os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
         _atomic_write(out, text)
@@ -5744,6 +5745,15 @@ def _cli(argv=None):
         assert not _missing, _missing
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         assert "not yet confirmed" in _pg and "unconfirmed" in _pg
+        # 1.2.24: opt-in error reports (scripts/xpc_report.py): allow-list, buckets, signing, caps, retry-once, consent-off,
+        # log; local stub server only, the report host is never contacted.
+        import importlib.util as _ilu
+        _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_report.py")
+        _spec = _ilu.spec_from_file_location("xpc_report_selftest", _rp)
+        _xr = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_xr)
+        assert _xr.BUNDLE == __version__ and set(_xr.LANES) == set(_STOP_LANES)
+        assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
+        _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
         if a.log:
             with open(a.log, "a", encoding="utf-8") as _lf:

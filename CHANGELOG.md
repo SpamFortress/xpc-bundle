@@ -2,6 +2,17 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.24
+
+Opt-in anonymous error reports (John's choices, relayed by Spam Fortress 2026-12-06 afternoon PT; design `error-report-design.md` section 7, Worker schema v1 as the allow-list). Local build; the Page does not change (`page.min.tsx` and `page.canvas.tsx` are byte-identical to 1.2.23). Everything shipped in 1.2.23 is kept, including the local `stoppage-report` draft.
+
+- `scripts/xpc_report.py` (new; the only XPC script that sends anything): asks once at setup (`status`, `consent yes|no|asked`), then sends automatically in a detached background process. A stop report (`on-stop`) carries only version, lane, speed, rule kinds as buckets, stop and step codes (`STOPPAGE_CODES` or `http_NNN`), HTTP status, retries, X's rate-limit numbers as buckets, a Free-lane stuck point enum, and bucketed planned/done/failed counts, elapsed time and archive size. A "finished fine" ping (`on-ok`) carries only version, lane, speed, done/failed buckets and elapsed. Random run id per run (`run-start`/`run-end`), signed with the public per-version key `k124` (HMAC-SHA256, `X-XPC-Kid/Ts/Sig`), fixed `User-Agent: xpc/1.2.24`, to `https://xpc-reports.fortress-reports.workers.dev/v1/report`.
+- Limits: one report per stop code per run, 5 stop reports and 3 pings a day, no ping after a stop in the same run; a network error, timeout or 5xx retries once at the next pause (`retry`), then drops; 4xx never retried; 410 switches the version off; test and fixture runs never send. Every command exits 0 and never blocks or delays deletes.
+- Owner controls: "show my error reports" (`show`, the exact JSON sent with results, local log capped at 200 lines), "stop error reports" / "start error reports". No answer to the question means nothing is sent.
+- `playbooks/error-reports.md` (new): the consent card wording, when to call each command, the Free-lane stuck mapping, limits and phrases. `playbooks/stoppage-report.md`: notes that automatic sending exists only through error reports; the draft stays the path for owners who have not said yes.
+- `selftest`: `xpc_report.py selftest` (also run by `xpc_core.py selftest`) checks the allow-list, buckets, signing, caps, retry-once, consent-off, 410, the test flag, the background send and the log against a local stub server, and fails if any host other than this computer is contacted.
+- Skills: XPC paced delete's Stoppage report section becomes a short Error reports trigger (consent wording and steps moved to the playbook); XPC getting started adds the two phrases. Release lines say xpc-v1.2.24; the XPC bundle install pin moves to xpc-v1.2.24 at the pin-swap after the merge and tag.
+
 ## 1.2.23
 
 Fixes from the 1.2.22 overnight stress test (2026-12-06), John's go for a local build at 9:56 AM PT. The Page changes only in wording and its shipped prices date, so `page.min.tsx` is rebuilt and `page_build.result_sha256` changes; no new controls. Everything shipped in 1.2.22 is kept.
