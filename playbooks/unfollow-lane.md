@@ -34,7 +34,7 @@ Loaded by the Unfollow lane stub in XPC filter rules. Sha-pinned with the bundle
 - Shared daily budget, batches of 25, gaps 15–25 s, ≥10 min between batches and the Slowdown policy of XPC paced delete. Posts go first, then likes, then unfollows.
 - Before any click or call, write `in_flight` (id, action `unfollow`, started_at) to the resume marker.
 - **Free lane:** open `x.com/i/user/<id>` (or the handle). Button reads **Following** → Unfollow → confirm → reload → button reads **Follow** → log `unfollowed`. Button already reads Follow → log `already_clear` and never click Follow (that would follow again). Account gone or suspended → `not_reachable`.
-- **Fast lane:** `DELETE /2/users/{source_user_id}/following/{target_user_id}` with the owner's own token (scope `follows.write`). `following: false` = `unfollowed`. Self-serve access to this endpoint is not confirmed, so the first Fast-lane unfollow is a one-item test behind its own Approve (Fast-lane extras playbook); a 403 is a Hard stop and the lane falls back to Free.
+- **Fast lane:** `DELETE /2/users/{source_user_id}/following/{target_user_id}` with the owner's own token (scope `follows.write`). The token never goes on a command line (`curl -H @file`, see `<home>/playbooks/fast-lane-setup.md`). Live-tested 2026-12-05: HTTP 200 `{"following":false}`, 50 per 15 min; pace stays Free. `following: false` = `unfollowed`. Self-serve access to this endpoint is not confirmed, so the first Fast-lane unfollow is a one-item test behind its own Approve (Fast-lane extras playbook); a 403 is a Hard stop and the lane falls back to Free.
 - Log one line per account to `unfollow_log.jsonl` (key, result, at); clear `in_flight` after the line.
 
 ## Proof pass

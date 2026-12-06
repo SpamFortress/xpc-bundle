@@ -1,6 +1,6 @@
 {
-  "version": "1.2.20",
-  "tag": "xpc-v1.2.20",
-  "manifest_sha256": "476c14a69f4f8d0fdaef611db0399677c5d81960ac160d55b0870fe674be572e",
-  "notes": "Opt-in unfollow lane and Fast-lane extras (unrepost, bookmarks, lists, unlike), each behind its own Approve with a one-item test before a Fast-lane run. Extras run at the Free pace; only posts and replies run at about 4,000 a day. Procedures live in sha-pinned playbooks."
+  "version": "1.2.21",
+  "tag": "xpc-v1.2.21",
+  "manifest_sha256": "252d65f9c294230841db24e94be88728f24fcfaf0454f664aa3891a8e99d75df",
+  "notes": "Setup fixes and the key fix: tokens never go on a command line (header and token bodies from 0600 files), a first-time Fast-lane setup playbook for new X apps, a deleted-list verify fix, and the six live one-item test results. Extras stay at the Free pace."
 }

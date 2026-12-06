@@ -44,7 +44,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.20"
+__version__ = "1.2.21"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2733,6 +2733,7 @@ def oauth_delete_request(post_id: str) -> dict:
         "url": FAST_OAUTH_DELETE.format(id=i),
         "auth": "OAuth2UserToken",
         "header": "Authorization: Bearer <access_token>",
+        "send": TOKEN_SAFE_NOTE,
     }
 
 
@@ -2956,7 +2957,7 @@ def lane_request(lane, item, owner_id) -> dict:
     else:
         raise ValueError("lane")
     return {"method": "DELETE", "url": base + path, "auth": "OAuth2UserToken", "header": "Authorization: Bearer <access_token>",
-            "scopes": list(LANE_SPEC[lane]["scopes"])}
+            "scopes": list(LANE_SPEC[lane]["scopes"]), "send": TOKEN_SAFE_NOTE}
 
 
 def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", actions_today=0,
@@ -2971,7 +2972,7 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
         out["stopped"] = "refused"
         return out
     spec = LANE_SPEC[lane]
-    assert LANE_FAST_PACE is False  # no faster setting for extras in 1.2.20
+    assert LANE_FAST_PACE is False  # no faster setting for extras in 1.2.20; still none in 1.2.21 (John has not approved faster)
     budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
     if spec.get("per_24h"):
         budget = min(budget, spec["per_24h"])
@@ -2989,7 +2990,11 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
             break
         if lane in OWN_LISTS_ONLY and str(it.get("owner_id") or "") != str(owner_id or "x"):
             # own lists only: a list whose owner_id is not the signed-in owner (or unknown) is never touched
-            out["skipped"].append({"key": key, "result": "skipped", "why": "list not confirmed as owned by the owner"})
+            why = "list not confirmed as owned by the owner"
+            if not str(it.get("owner_id") or ""):
+                # 1.2.21 (live test 2026-12-05): list items need owner_id (from owned_lists, list.fields=owner_id) to be planned
+                why = "owner_id missing: add owner_id from GET /2/users/{id}/owned_lists (list.fields=owner_id); list not confirmed as owned by the owner"
+            out["skipped"].append({"key": key, "result": "skipped", "why": why})
             continue
         row = {"key": key}
         if mode == "fast":
@@ -3317,6 +3322,323 @@ def _run_lane_selftests():
         shutil.rmtree(td, ignore_errors=True)
 
 
+
+# ---------------------------------------------------------------- 1.2.21 key fix: no token on any command line
+# The 1.2.20 live-test runbook put the bearer token in curl's argv, where the process list shows it. From 1.2.21
+# every call reads the Authorization header from a 0600 file (curl -H @file) and every token POST body (code
+# exchange, refresh) from a 0600 file or stdin (--data @file / --data @-). The files are deleted right after the call.
+# These helpers only build argv lists and write 0600 files; they never run curl and make no network calls.
+TOKEN_SAFE_NOTE = "token never on a command line: curl -H @<0600 header file> (or --data @<0600 file> / @- for token POSTs); delete the file right after"
+_ARGV_SECRET_RE = re.compile(r"(?i)(authorization\s*:|bearer\s+\S|oauth2-bearer|(refresh_token|access_token|code_verifier|code)=)")
+# Static scan for docs and skill text: a token reaching a command line
+_CMDLINE_TOKEN_RES = (
+    re.compile(r"""(?i)-H\s*["']?\s*Authorization\s*:"""),
+    re.compile(r"(?i)--oauth2-bearer"),
+    re.compile(r"(?i)Bearer\s+\$\{?[A-Za-z_]"),
+    re.compile(r"(?i)\b(refresh_token|access_token|code_verifier)=\$\{?[A-Za-z_]"),
+    re.compile(r"""(?i)--header\s*["']?\s*Authorization"""),
+)
+# Live one-item tests on @John_wintersIV, 2026-12-05 22:33 PT, each with John's own go: all HTTP 200 with the expected
+# body; X charged $0.04 of free credits in total; buckets 50/15 min (user actions) and 300/15 min (lists).
+# Pace stays Free: John did not approve a faster pace for the extras (LANE_FAST_PACE stays False).
+LANE_LIVE_TESTS = {
+    "at": "2026-12-05T22:33:00-08:00", "account": "@John_wintersIV", "charged_usd": "0.04", "pace": "free (faster not approved)",
+    "results": {
+        "unfollow": {"http": 200, "body": {"data": {"following": False}}, "per_15min": 50},
+        "unlike": {"http": 200, "body": {"data": {"liked": False}}, "per_15min": 50},
+        "unrepost": {"http": 200, "body": {"data": {"retweeted": False}}, "per_15min": 50, "note": "original post id alone; no lookup needed"},
+        "bookmarks": {"http": 200, "body": {"data": {"bookmarked": False}}, "per_15min": 50},
+        "list_members": {"http": 200, "body": {"data": {"is_member": False}}, "per_15min": 300},
+        "lists": {"http": 200, "body": {"data": {"deleted": True}}, "per_15min": 300, "note": "a GET of the deleted list returns HTTP 200 with a Not Found Error body"},
+    },
+}
+LANE_EXPECT = {"unfollow": ("following", False), "unlike": ("liked", False), "unrepost": ("retweeted", False),
+               "bookmarks": ("bookmarked", False), "lists": ("deleted", True), "list_members": ("is_member", False)}
+
+
+def _private_write(path, text) -> str:
+    """Write text to path with mode 0600 (created 0600, never world- or group-readable)."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.fchmod(fd, 0o600)
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
+    return path
+
+
+def _private_tmp(prefix, dir=None) -> str:
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix=prefix, dir=dir)  # mkstemp creates the file 0600
+    os.close(fd)
+    return path
+
+
+def write_auth_header_file(token, path=None, dir=None) -> str:
+    """The Authorization header for curl -H @file, in a 0600 file. Delete it right after the call."""
+    tok = str(token or "").strip()
+    if not tok or any(c in tok for c in "\r\n \t"):
+        raise ValueError("token")
+    return _private_write(path or _private_tmp("xpc-h-", dir), "Authorization: Bearer " + tok + "\n")
+
+
+def write_token_body_file(rec, path=None, dir=None) -> str:
+    """Form body of an oauth exchange-body / refresh-body record (code, verifier or refresh token) in a 0600 file,
+    for curl --data @file. Delete it right after the call."""
+    data = rec.get("data") if isinstance(rec, dict) and isinstance(rec.get("data"), dict) else rec
+    if not isinstance(data, dict) or data.get("grant_type") not in ("authorization_code", "refresh_token"):
+        raise ValueError("token body")
+    return _private_write(path or _private_tmp("xpc-b-", dir), urlencode(data))
+
+
+def argv_token_safe(argv, secrets_=()) -> bool:
+    """False if any argv element could carry a token: Authorization/Bearer text, a token form field, or a known secret."""
+    for x in argv:
+        t = str(x)
+        if _ARGV_SECRET_RE.search(t):
+            return False
+        if any(sec and str(sec) in t for sec in secrets_):
+            return False
+    return True
+
+
+def curl_argv(method, url, header_file=None, headers_out=None, body_file=None, content_type=None) -> list:
+    """argv for one call. The token only ever travels inside header_file (-H @file) or body_file (--data @file, '-' = stdin)."""
+    if method not in ("GET", "DELETE", "POST"):
+        raise ValueError("method")
+    if not str(url).startswith("https://api.x.com/2/"):
+        raise ValueError("url")
+    for f in (header_file, body_file):
+        if f is not None and (not str(f) or _ARGV_SECRET_RE.search(str(f))):
+            raise ValueError("refusing a header or body that is not a file path")
+    argv = ["curl", "-sS", "-X", method]
+    if header_file:
+        argv += ["-H", "@" + str(header_file)]
+    if content_type:
+        argv += ["-H", "Content-Type: " + content_type]
+    if body_file:
+        argv += ["--data", "@" + str(body_file)]
+    if headers_out:
+        argv += ["-D", str(headers_out)]
+    argv += ["-w", "\\nHTTP %{http_code}\\n", str(url)]
+    if not argv_token_safe(argv):
+        raise ValueError("refusing argv that could carry a token")
+    return argv
+
+
+def lane_curl_argv(lane, item, owner_id, header_file, headers_out=None) -> list:
+    r = lane_request(lane, item, owner_id)
+    return curl_argv(r["method"], r["url"], header_file=header_file, headers_out=headers_out)
+
+
+def oauth_delete_curl_argv(post_id, header_file, headers_out=None) -> list:
+    r = oauth_delete_request(post_id)
+    return curl_argv(r["method"], r["url"], header_file=header_file, headers_out=headers_out)
+
+
+def oauth_me_curl_argv(header_file, headers_out=None) -> list:
+    return curl_argv("GET", FAST_OAUTH_ME, header_file=header_file, headers_out=headers_out)
+
+
+def oauth_token_curl_argv(body_file="-", headers_out=None) -> list:
+    """Code exchange or refresh: the body (with the code/verifier or refresh token) comes from a 0600 file or stdin."""
+    return curl_argv("POST", FAST_OAUTH_TOKEN, body_file=body_file or "-", headers_out=headers_out,
+                     content_type="application/x-www-form-urlencoded")
+
+
+def verify_get_curl_argv(url, header_file, headers_out=None) -> list:
+    """Read-only verify GET (for example GET /2/lists/{id} after a delete)."""
+    return curl_argv("GET", url, header_file=header_file, headers_out=headers_out)
+
+
+def token_scan_text(text) -> list:
+    """Lines where a token could reach a command line (literal Authorization header, Bearer $VAR, token=$VAR)."""
+    hits = []
+    for n, line in enumerate(str(text).splitlines(), 1):
+        if any(rx.search(line) for rx in _CMDLINE_TOKEN_RES):
+            hits.append({"line": n, "text": line.strip()[:160]})
+    return hits
+
+
+def token_scan(paths) -> list:
+    out = []
+    for p in paths:
+        files = sorted(glob.glob(os.path.join(p, "**", "*.md"), recursive=True)) if os.path.isdir(p) else [p]
+        for f in files:
+            for h in token_scan_text(open(f, encoding="utf-8", errors="replace").read()):
+                out.append({"file": f, **h})
+    return out
+
+
+def lane_write_result(lane, status, body) -> dict:
+    """Map one Fast-lane write response to a log result. Expected bodies per the live tests of 2026-12-05."""
+    st = int(status)
+    b = body if isinstance(body, dict) else {}
+    key, want = LANE_EXPECT[lane]
+    data = b.get("data") if isinstance(b.get("data"), dict) else {}
+    if st == 200 and key in data and data[key] is want:
+        return {"ok": True, "result": {"unfollow": "unfollowed", "unlike": "unliked", "unrepost": "unreposted",
+                                       "bookmarks": "removed", "lists": "deleted", "list_members": "removed"}[lane], "http_status": st}
+    if st == 429:
+        return {"ok": False, "result": "failed", "stop": "rate_limited", "http_status": st}
+    if st in (401, 403):
+        return {"ok": False, "result": "failed", "stop": "key_check", "http_status": st}
+    return {"ok": False, "result": "failed", "stop": "unexpected", "http_status": st}
+
+
+def lane_verify_gone(status, body) -> dict:
+    """Read-only verify after a write. X answers a GET of a deleted list with HTTP 200 and an errors[] body titled
+    'Not Found Error' (live test 2026-12-05), not with a 404. So the body decides: gone = 404, or 200 with no data
+    and a not-found error; 200 with data = still there; anything else = unclear (never counted as done)."""
+    st = int(status)
+    b = body if isinstance(body, dict) else {}
+    errs = b.get("errors") if isinstance(b.get("errors"), list) else []
+    nf = any(isinstance(e, dict) and ("not found" in str(e.get("title", "")).lower()
+                                      or str(e.get("type", "")).endswith("resource-not-found")) for e in errs)
+    if st == 404:
+        return {"gone": True, "why": "http_404"}
+    if st == 200 and not b.get("data") and nf:
+        return {"gone": True, "why": "http_200_not_found_body"}
+    if st == 200 and b.get("data"):
+        return {"gone": False, "why": "still_there"}
+    return {"gone": None, "why": f"unclear_http_{st}"}
+
+
+def _run_token_selftests():
+    """1.2.21 key fix. Fails if any generated argv or command could contain a token. Fixtures only: no X calls."""
+    import tempfile, shutil, subprocess, sys, stat, shlex, inspect
+    SENT, RSENT, CSENT = "XPCSENTINELtok9Zq4", "XPCSENTINELref7Yp2", "XPCSENTINELcode5W"
+    td = tempfile.mkdtemp(prefix="xpc-tok-")
+    try:
+        mode = lambda p: stat.S_IMODE(os.stat(p).st_mode)
+        h = write_auth_header_file(SENT, dir=td)
+        assert mode(h) == 0o600 and open(h, encoding="utf-8").read() == "Authorization: Bearer " + SENT + "\n"
+        rb = write_token_body_file(oauth_refresh_body("CLIENT", RSENT), dir=td)
+        eb = write_token_body_file(oauth_exchange_body("CLIENT", CSENT, "v" * 43), dir=td)
+        assert mode(rb) == 0o600 and mode(eb) == 0o600 and RSENT in open(rb).read() and CSENT in open(eb).read()
+        for bad in ("", "a b", "a\nb"):
+            try:
+                write_auth_header_file(bad, dir=td); assert False, "bad token accepted"
+            except ValueError:
+                pass
+        owner = "1286871130855231488"
+        items = {"unfollow": {"id": "22703645"}, "unlike": {"id": "2129457264742322432"}, "unrepost": {"original_id": "2126582384187654522"},
+                 "bookmarks": {"id": "1861510068229091616"}, "lists": {"list_id": "2129463104413352187", "owner_id": owner},
+                 "list_members": {"list_id": "2129463104413352187", "user_id": "22703645", "owner_id": owner}}
+        argvs = [lane_curl_argv(ln, items[ln], owner, h, os.path.join(td, "resp_headers.txt")) for ln in LANE_NAMES]
+        argvs += [oauth_delete_curl_argv("123", h), oauth_me_curl_argv(h, os.path.join(td, "me_headers.txt")),
+                  oauth_token_curl_argv(rb), oauth_token_curl_argv(eb), oauth_token_curl_argv("-"),
+                  verify_get_curl_argv("https://api.x.com/2/lists/2129463104413352187", h)]
+        assert len(argvs) == len(LANE_NAMES) + 6
+        for av in argvs:
+            joined = shlex.join(av)
+            for needle in (SENT, RSENT, CSENT, "Bearer", "Authorization", "refresh_token", "code_verifier"):
+                assert needle not in joined, (needle, av[:4])
+            assert av[0] == "curl" and argv_token_safe(av, (SENT, RSENT, CSENT)), av[:4]
+            assert ("-H" in av and av[av.index("-H") + 1].startswith("@")) or "--data" in av
+        assert lane_curl_argv("lists", items["lists"], owner, h)[-1] == "https://api.x.com/2/lists/2129463104413352187"
+        assert oauth_token_curl_argv("-")[oauth_token_curl_argv("-").index("--data") + 1] == "@-"
+        # the guard refuses anything that would put a token in argv
+        for bad in (["curl", "-H", "Authorization: Bearer " + SENT, "u"], ["curl", "--data", "refresh_token=" + RSENT, "u"],
+                    ["curl", "--oauth2-bearer", SENT, "u"], ["curl", "-d", "code=" + CSENT, "u"], ["x", "u?" + SENT]):
+            assert not argv_token_safe(bad, (SENT, RSENT, CSENT)), bad
+        for bad_hdr in ("Authorization: Bearer " + SENT, "Bearer " + SENT):
+            try:
+                curl_argv("DELETE", "https://api.x.com/2/lists/1", header_file=bad_hdr); assert False, "header string accepted"
+            except ValueError:
+                pass
+        # dry-run plans carry the placeholder only, never a token
+        appr = {"lane": "lists", "mode": "fast", "kind": "test", "count": 1, "source": "owner_chat", "fixture": True,
+                "ids_sha256": lane_ids_sha256([_lane_item_key("lists", items["lists"])])}
+        plan = lane_plan("lists", "fast", [items["lists"]], appr, owner_id=owner, limit_cents=5, allow_fixture=True)
+        assert plan["ok"] and plan["planned_count"] == 1 and SENT not in json.dumps(plan) and plan["planned"][0]["request"]["send"] == TOKEN_SAFE_NOTE
+        # CLI: its own argv holds file paths only; stdout/stderr never echo a token; written files are 0600
+        me = os.path.abspath(__file__)
+        tokf = _private_write(os.path.join(td, "tokens.json"), json.dumps({"access_token": SENT, "refresh_token": RSENT}))
+        hp = os.path.join(td, "h2")
+        runs = []
+        def cli(*args):
+            argv = [sys.executable, me, *args]
+            assert argv_token_safe(argv, (SENT, RSENT, CSENT)), argv
+            p = subprocess.run(argv, capture_output=True, text=True)
+            for needle in (SENT, RSENT, CSENT):
+                assert needle not in p.stdout and needle not in p.stderr, (args[:2], needle)
+            runs.append(p)
+            return p
+        assert cli("oauth", "header-file", "--token-file", tokf, "--out", hp).returncode == 0
+        assert mode(hp) == 0o600 and open(hp).read() == "Authorization: Bearer " + SENT + "\n"
+        itf = os.path.join(td, "item.json"); open(itf, "w").write(json.dumps(items["bookmarks"]))
+        p = cli("oauth", "curl-argv", "--lane", "bookmarks", "--item-file", itf, "--owner-id", owner, "--header-file", hp, "--headers-out", os.path.join(td, "d.txt"))
+        av = json.loads(p.stdout)["argv"]
+        assert p.returncode == 0 and av[av.index("-H") + 1] == "@" + hp and av[-1].endswith("/bookmarks/1861510068229091616")
+        p = cli("oauth", "curl-argv", "--kind", "me", "--header-file", hp)
+        assert p.returncode == 0 and json.loads(p.stdout)["argv"][-1] == FAST_OAUTH_ME
+        ro = os.path.join(td, "refresh.json")
+        assert cli("oauth", "refresh-body", "--client-id", "CLIENT", "--refresh-file", tokf, "--out", ro).returncode == 0 and mode(ro) == 0o600
+        bf = os.path.join(td, "body.form")
+        assert cli("oauth", "token-body-file", "--body-json", ro, "--out", bf).returncode == 0 and mode(bf) == 0o600
+        assert "refresh_token=" + RSENT in open(bf).read()
+        p = cli("oauth", "curl-argv", "--kind", "token", "--body-file", bf)
+        assert p.returncode == 0 and "@" + bf in json.loads(p.stdout)["argv"]
+        codef = _private_write(os.path.join(td, "code.txt"), CSENT)
+        st = os.path.join(td, "start.json")
+        assert cli("oauth", "start", "--client-id", "CLIENT", "--out", st).returncode == 0 and mode(st) == 0o600
+        xo = os.path.join(td, "exchange.json")
+        assert cli("oauth", "exchange-body", "--client-id", "CLIENT", "--code-file", codef, "--verifier-file", st, "--out", xo).returncode == 0
+        assert mode(xo) == 0o600 and json.load(open(xo))["data"]["code"] == CSENT
+        p = subprocess.run([sys.executable, me, "oauth", "curl-argv", "--lane", "bookmarks", "--item-file", itf, "--owner-id", owner,
+                            "--header-file", "Authorization: Bearer x"], capture_output=True, text=True)
+        assert p.returncode != 0 and json.loads(p.stdout)["ok"] is False  # a header string instead of a file path is refused
+        # static scan: shipped playbooks, README and CHANGELOG (and skill text when XPC_SKILL_TEXT_DIR is set) put no token on a command line
+        scan = [os.path.join(BUNDLE_DIR, "playbooks")] + [os.path.join(BUNDLE_DIR, f) for f in ("README.md", "CHANGELOG.md") if os.path.isfile(os.path.join(BUNDLE_DIR, f))]
+        if os.environ.get("XPC_SKILL_TEXT_DIR"):
+            scan.append(os.environ["XPC_SKILL_TEXT_DIR"])
+        hits = token_scan([x for x in scan if os.path.exists(x)])
+        assert hits == [], hits[:3]
+        for bad in ('curl -sS -X DELETE -H "Authorization: Bearer $XPC_ACCESS_TOKEN" "<URL>"', "curl -H 'Authorization: Bearer abc' u",
+                    'curl --data "grant_type=refresh_token&refresh_token=$REFRESH" u', "curl --oauth2-bearer \"$T\" u",
+                    'curl --header "Authorization: Bearer ${TOKEN}" u', 'requests.delete(u, headers={"Authorization": "Bearer " + tok}) # Bearer $TOK'):
+            assert token_scan_text(bad), bad
+        for ok in ('curl -sS -X DELETE -H @"$H" -D "$D" -w \'\\nHTTP %{http_code}\\n\' "<URL>"; rm -f "$H"',
+                   "printf 'Authorization: Bearer %s\\n' \"$XPC_ACCESS_TOKEN\" > \"$H\"",
+                   'curl -sS -X POST -H "Content-Type: application/x-www-form-urlencoded" --data @"$B" https://api.x.com/2/oauth2/token',
+                   "Never an app-only bearer, never a third-party deleter's credentials."):
+            assert not token_scan_text(ok), ok
+        # verify: a deleted list's GET is HTTP 200 + "Not Found Error" body (live 2026-12-05), not only a 404
+        nf = {"errors": [{"value": "2129463104413352187", "detail": "Could not find list with id: [2129463104413352187].", "title": "Not Found Error",
+                          "resource_type": "list", "parameter": "id", "resource_id": "2129463104413352187", "type": "https://api.twitter.com/2/problems/resource-not-found"}]}
+        assert lane_verify_gone(200, nf) == {"gone": True, "why": "http_200_not_found_body"}
+        assert lane_verify_gone(404, {})["gone"] is True
+        assert lane_verify_gone(200, {"data": {"id": "1", "name": "test"}})["gone"] is False
+        assert lane_verify_gone(200, {})["gone"] is None and lane_verify_gone(500, nf)["gone"] is None
+        # expected write bodies from the live tests
+        for ln, rec in LANE_LIVE_TESTS["results"].items():
+            r = lane_write_result(ln, rec["http"], rec["body"])
+            assert r["ok"] and r["http_status"] == 200, (ln, r)
+            assert rec["per_15min"] == LANE_SPEC[ln]["per_15min"], ln
+        assert sorted(LANE_LIVE_TESTS["results"]) == sorted(LANE_NAMES) and LANE_LIVE_TESTS["charged_usd"] == "0.04"
+        assert not lane_write_result("unlike", 200, {"data": {"liked": True}})["ok"]
+        assert lane_write_result("bookmarks", 429, {})["stop"] == "rate_limited" and lane_write_result("unlike", 403, {})["stop"] == "key_check"
+        assert LANE_FAST_PACE is False and "faster not approved" in LANE_LIVE_TESTS["pace"]
+        # list items without owner_id are skipped with a clear reason (never planned)
+        noown = {"list_id": "2129463104413352187"}
+        appr2 = dict(appr, ids_sha256=lane_ids_sha256([_lane_item_key("lists", noown)]))
+        p2 = lane_plan("lists", "fast", [noown], appr2, owner_id=owner, allow_fixture=True)
+        assert p2["planned_count"] == 0 and "owner_id missing" in p2["skipped"][0]["why"]
+        # unrepost: the original id alone plans the call (no lookup when the owner gives the original link)
+        assert lane_request("unrepost", {"original_id": "2126582384187654522"}, owner)["url"].endswith("/retweets/2126582384187654522")
+        # the builders never run anything and make no network calls
+        src = "".join(inspect.getsource(f) for f in (curl_argv, lane_curl_argv, oauth_delete_curl_argv, oauth_me_curl_argv, oauth_token_curl_argv,
+                                                     verify_get_curl_argv, write_auth_header_file, write_token_body_file, lane_verify_gone, lane_write_result))
+        for bad in ("urlopen", "requests.", "http.client", "socket", "subprocess", "os.system", "Popen"):
+            assert bad not in src, bad
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
 def _cli(argv=None):
     import argparse, sys
     ap = argparse.ArgumentParser(prog="xpc_core.py")
@@ -3342,7 +3664,8 @@ def _cli(argv=None):
     ps.add_argument("--lanes", default="", help="comma list of opt-in Fast-lane extras whose scopes to add (unfollow,unrepost,unlike,bookmarks,lists,list_members)")
     pex = pso.add_parser("exchange-body")
     pex.add_argument("--client-id", required=True)
-    pex.add_argument("--code", required=True)
+    pex.add_argument("--code", help="authorization code (prefer --code-file: keeps it out of the process list)")
+    pex.add_argument("--code-file", help="file holding only the authorization code (1.2.21)")
     pex.add_argument("--verifier-file", required=True, help="JSON from oauth start, or a file containing only the verifier")
     pex.add_argument("--callback", default=FAST_OAUTH_CALLBACK)
     pex.add_argument("--out", required=True)
@@ -3350,6 +3673,22 @@ def _cli(argv=None):
     prf.add_argument("--client-id", required=True)
     prf.add_argument("--refresh-file", required=True, help="file containing the refresh token, or JSON with refresh_token")
     prf.add_argument("--out", required=True)
+    phf = pso.add_parser("header-file", help="1.2.21: write the Authorization header to a 0600 file for curl -H @file (token read from a file, never argv)")
+    phf.add_argument("--token-file", required=True, help="file containing the access token, or JSON with access_token")
+    phf.add_argument("--out", required=True)
+    ptb = pso.add_parser("token-body-file", help="1.2.21: form body of exchange-body/refresh-body JSON to a 0600 file for curl --data @file")
+    ptb.add_argument("--body-json", required=True)
+    ptb.add_argument("--out", required=True)
+    pca = pso.add_parser("curl-argv", help="1.2.21: token-safe curl argv (header from -H @file, body from --data @file); runs nothing")
+    pca.add_argument("--kind", choices=["lane", "delete", "me", "token", "verify"], default="lane")
+    pca.add_argument("--lane", choices=list(LANE_NAMES))
+    pca.add_argument("--item-file", help="JSON of one frozen item (lane)")
+    pca.add_argument("--owner-id", default="")
+    pca.add_argument("--id", help="post id (delete)")
+    pca.add_argument("--url", help="read-only GET url (verify)")
+    pca.add_argument("--header-file")
+    pca.add_argument("--body-file", default="-", help="token POST body file; - = stdin")
+    pca.add_argument("--headers-out", help="curl -D target for the response headers (x-rate-limit-*)")
     psc = pso.add_parser("scopes-ok")
     psc.add_argument("--scope", required=True)
     pdel = pso.add_parser("delete-req")
@@ -3392,6 +3731,13 @@ def _cli(argv=None):
     li = sub.add_parser("lane-info", help="endpoints, scopes, prices and limits for the opt-in lanes")
     li.add_argument("--lane", choices=list(LANE_NAMES))
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
+    tsc = sub.add_parser("token-scan", help="1.2.21: flag lines in .md files (or folders) that would put a token on a command line")
+    tsc.add_argument("paths", nargs="+")
+    lvf = sub.add_parser("lane-verify", help="1.2.21: classify a read-only verify GET (deleted list = 200 + Not Found body) or a lane write response")
+    lvf.add_argument("--status", type=int, required=True)
+    lvf.add_argument("--body-file")
+    lvf.add_argument("--lane", choices=list(LANE_NAMES), help="with --write: check the expected write body")
+    lvf.add_argument("--write", action="store_true")
     pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
     pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
     pdate.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
@@ -3674,18 +4020,53 @@ def _cli(argv=None):
             parent = os.path.dirname(a.out)
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            _private_write(a.out, json.dumps(rec, indent=1) + "\n")
             print(json.dumps({"ok": True, "out": a.out, **_oauth_public(rec)}, ensure_ascii=False))
             return 0
         if a.oauth_cmd == "exchange-body":
-            rec = oauth_exchange_body(a.client_id, a.code, _read_secret_field(a.verifier_file, "verifier"), callback=a.callback)
-            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            code = open(a.code_file, encoding="utf-8").read().strip() if a.code_file else (a.code or "")
+            if not code:
+                print(json.dumps({"ok": False, "error": "--code-file (or --code) is required"})); return 2
+            rec = oauth_exchange_body(a.client_id, code, _read_secret_field(a.verifier_file, "verifier"), callback=a.callback)
+            _private_write(a.out, json.dumps(rec, indent=1) + "\n")
             print(json.dumps({"ok": True, "out": a.out, "url": rec["url"]}))
             return 0
         if a.oauth_cmd == "refresh-body":
             rec = oauth_refresh_body(a.client_id, _read_secret_field(a.refresh_file, "refresh_token"))
-            open(a.out, "w", encoding="utf-8").write(json.dumps(rec, indent=1) + "\n")
+            _private_write(a.out, json.dumps(rec, indent=1) + "\n")
             print(json.dumps({"ok": True, "out": a.out, "url": rec["url"]}))
+            return 0
+        if a.oauth_cmd == "header-file":
+            try:
+                write_auth_header_file(_read_secret_field(a.token_file, "access_token"), path=a.out)
+            except ValueError:
+                print(json.dumps({"ok": False, "error": "no usable access token in --token-file"})); return 2
+            print(json.dumps({"ok": True, "out": a.out, "mode": "0600", "use": "curl -H @" + a.out + " ...; rm -f " + a.out}))
+            return 0
+        if a.oauth_cmd == "token-body-file":
+            try:
+                write_token_body_file(json.load(open(a.body_json, encoding="utf-8")), path=a.out)
+            except (ValueError, OSError):
+                print(json.dumps({"ok": False, "error": "not an exchange-body / refresh-body record"})); return 2
+            print(json.dumps({"ok": True, "out": a.out, "mode": "0600", "use": "curl --data @" + a.out + " ...; rm -f " + a.out}))
+            return 0
+        if a.oauth_cmd == "curl-argv":
+            try:
+                if a.kind == "lane":
+                    argv_ = lane_curl_argv(a.lane, json.load(open(a.item_file, encoding="utf-8")), a.owner_id, a.header_file, a.headers_out)
+                elif a.kind == "delete":
+                    argv_ = oauth_delete_curl_argv(a.id, a.header_file, a.headers_out)
+                elif a.kind == "me":
+                    argv_ = oauth_me_curl_argv(a.header_file, a.headers_out)
+                elif a.kind == "token":
+                    argv_ = oauth_token_curl_argv(a.body_file, a.headers_out)
+                else:
+                    argv_ = verify_get_curl_argv(a.url, a.header_file, a.headers_out)
+                if a.kind != "token" and not a.header_file:
+                    raise ValueError("--header-file is required")
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)[:120]})); return 2
+            print(json.dumps({"ok": True, "argv": argv_, "note": TOKEN_SAFE_NOTE}, ensure_ascii=False))
             return 0
         if a.oauth_cmd == "scopes-ok":
             ok = oauth_scopes_ok(a.scope)
@@ -3753,8 +4134,26 @@ def _cli(argv=None):
         print(json.dumps({"ok": True, "resolved": len(res["resolved"]), "skipped": len(res["skipped"])}))
         return 0
     if a.cmd == "lane-info":
-        print(json.dumps({k: v for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}, ensure_ascii=False, indent=1))
+        info = {k: v for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}
+        if not a.lane:
+            info["_live_tests"] = LANE_LIVE_TESTS
+        else:
+            info[a.lane] = dict(info[a.lane], live_test=LANE_LIVE_TESTS["results"].get(a.lane))
+        print(json.dumps(info, ensure_ascii=False, indent=1))
         return 0
+    if a.cmd == "token-scan":
+        hits = token_scan(a.paths)
+        print(json.dumps({"ok": not hits, "hits": hits}, ensure_ascii=False))
+        return 0 if not hits else 1
+    if a.cmd == "lane-verify":
+        body = json.load(open(a.body_file, encoding="utf-8")) if a.body_file else {}
+        if a.write:
+            if not a.lane:
+                print(json.dumps({"ok": False, "error": "--lane is required with --write"})); return 2
+            rec = lane_write_result(a.lane, a.status, body)
+            print(json.dumps(rec)); return 0 if rec["ok"] else 1
+        rec = lane_verify_gone(a.status, body)
+        print(json.dumps(rec)); return 0 if rec["gone"] else 1
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
     if a.cmd == "prices-date":
@@ -4398,6 +4797,7 @@ def _cli(argv=None):
             shutil.rmtree(root, ignore_errors=True)
         _run_oauth_selftests()
         _run_lane_selftests()
+        _run_token_selftests()
         # deleted-tweets.js ids land in state/deleted_ids.jsonl (ids only)
         import tempfile
         _td = tempfile.mkdtemp(prefix="xpc-delids-")
@@ -4423,7 +4823,7 @@ def _cli(argv=None):
         # 1.2.19 playbooks are listed in the manifest and named by the skill stubs
         man = json.load(open(os.path.join(BUNDLE_DIR, "manifest.json"), encoding="utf-8"))
         rels = {f["path"] for f in man["files"]}
-        for rel in ("playbooks/after-cleanup-kit.md", "playbooks/grok-kit.md", "playbooks/unfollow-lane.md", "playbooks/fast-lane-extras.md"):
+        for rel in ("playbooks/after-cleanup-kit.md", "playbooks/grok-kit.md", "playbooks/unfollow-lane.md", "playbooks/fast-lane-extras.md", "playbooks/fast-lane-setup.md"):
             assert rel in rels, rel
             body = open(os.path.join(BUNDLE_DIR, rel), encoding="utf-8").read()
             item = next(f for f in man["files"] if f["path"] == rel)
@@ -4478,6 +4878,14 @@ def _cli(argv=None):
                      "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test", "no faster setting", "unrepost-resolve", "skipped_no_original", "numbers"):
             assert need in fxe, need
         assert "4,000" in fxe and "posts and replies" in fxe
+        # 1.2.21: first-time setup playbook covers the 17 friction points; token-safe calls; live tests recorded, Free pace kept
+        fls = open(os.path.join(BUNDLE_DIR, "playbooks/fast-lane-setup.md"), encoding="utf-8").read()
+        for need in ("Read and write", "127.0.0.1", "Native app", "Client Secret", "Close", "Rotate", "Access Token", "Never click", "422", "404",
+                     "no Client ID", "first-time setup", "$30", "quote", "owner_id", "Not Found", "original", "50 per 15 min", "300 per 15 min",
+                     "Request email", "Website URL", "Save changes", "-H @", "--data @", "0600", "users/me", "process list"):
+            assert need in fls, need
+        for need in ("-H @", "owner_id", "Not Found", "passed", "$0.04", "Free pace", "not approved"):
+            assert need in fxe, need
         # 1.2.20 Page: Unfollow toggle beside likes and bookmarks, with the approximate-follows note
         assert 'label="Unfollow accounts"' in at_f and "X gives no follow dates" in at_f and "approximate" in at_f
         assert "LOADED_FOLLOWING" in at_f and ("uf: unfollowOn" in at_f or "uf:unfollowOn" in at_f)

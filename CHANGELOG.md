@@ -2,6 +2,16 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.21
+
+Setup fixes and the key fix, from the first live Fast-lane setup and the six live one-item tests (2026-12-05). No Page change: `page.min.tsx` and `page_build.result_sha256` are unchanged. Everything shipped in 1.2.20 is kept.
+
+- Key fix: no access token, refresh token, authorization code or verifier on any command line or in the process list. `scripts/xpc_core.py` adds `oauth header-file` (header to a 0600 file for curl's `-H @file`), `oauth token-body-file` (exchange or refresh body to a 0600 file for `--data @file`), `oauth curl-argv` (exact token-safe argv; runs nothing), `exchange-body --code-file`, and 0600 output for `oauth start`, `exchange-body` and `refresh-body`. `token-scan` flags text that would put a token on a command line. Selftest builds every request with sentinel tokens and fails if one reaches any argv, and scans the playbooks, README and CHANGELOG (and skill text when `XPC_SKILL_TEXT_DIR` is set).
+- `playbooks/fast-lane-setup.md` (new, sha-pinned): first-time setup for apps with no user authentication yet (no Client ID until Save), each Set up field (Read and write, Native app, the valid 127.0.0.1 callback, Website URL), the Client Secret dialog (don't read it, Close, optional Rotate), never the Access Token Generate button, harmless 422/404 console noise, credits quoted not promised, and the token-safe call templates.
+- Verify: `lane-verify` treats a deleted list's HTTP 200 + "Not Found Error" body as gone (seen live), and checks each lane's expected write body. `lane-plan` names a missing `owner_id` on list items. `lane-info` shows the live-test record.
+- Live tests recorded: all six extras passed on 2026-12-05 (HTTP 200, expected bodies, $0.04 of free credits; 50 per 15 min for user actions, 300 per 15 min for lists). Extras stay at the Free pace: a faster pace is not approved.
+- Skills: XPC fast lane setup points to the new playbook, fixes the "no app secret" wording, and says never to click Access Token Generate.
+
 ## 1.2.20
 
 Opt-in unfollow lane and Fast-lane extras (unrepost, bookmarks removal, own lists, unlike), each behind its own Approve. The Page gains an Unfollow toggle under More options (beside likes and bookmarks), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes. Everything shipped in 1.2.19 is kept.
