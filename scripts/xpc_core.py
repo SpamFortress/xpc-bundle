@@ -2316,7 +2316,10 @@ def year_zero_hint(norm, rules, today, handle) -> str:
         c[k] = c.get(k, 0) + 1
     words = ", ".join(f"{n:,} {_KIND_WORDS.get(k, (k, k + 's'))[n != 1]}" for k, n in sorted(c.items(), key=lambda kv: -kv[1]))
     n = len(inside)
-    return f"{span} has only {n:,} item{'s' if n != 1 else ''}: {words}. None of them fit this rule."
+    items = f"{n:,} item{'s' if n != 1 else ''}"
+    if n > 50:
+        return f"{span} has {items}: {words}. No item matches the other parts of this rule."
+    return f"{span} has only {items}: {words}. None of them fit this rule."
 
 
 def verdict_totals(result, caps):
@@ -5456,6 +5459,12 @@ def _cli(argv=None):
         assert years_text(_norm, _today) == "2023 to 2026"
         _zh = year_zero_hint(_norm, {"timeMode": "years", "yearFrom": 2023, "yearTo": 2023}, _today, "owner")
         assert _zh == "2023 has only 2 items: 2 reposts. None of them fit this rule.", _zh
+        _big = [_np(100 + i, _yr(2026), "post") for i in range(51)]
+        _zhb = year_zero_hint(_big, {"timeMode": "years", "yearFrom": 2026, "yearTo": 2026}, _today, "owner")
+        assert _zhb == "2026 has 51 items: 51 posts. No item matches the other parts of this rule.", _zhb
+        assert "only" not in _zhb
+        _mid = year_zero_hint(_big[:50], {"timeMode": "years", "yearFrom": 2026, "yearTo": 2026}, _today, "owner")
+        assert _mid == "2026 has only 50 items: 50 posts. None of them fit this rule.", _mid
         assert "nothing from then" in year_zero_hint(_norm, {"timeMode": "years", "yearFrom": 2024, "yearTo": 2024}, _today, "owner")
         assert year_zero_hint(_norm, {"timeMode": "all"}, _today, "owner") == ""
         assert FAST_LANE_PER_DAY == 4000 and POST_DELETE_PRICE["confirmed"] is False  # 85% kept for posts; price unconfirmed
