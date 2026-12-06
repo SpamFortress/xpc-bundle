@@ -44,7 +44,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.22"
+__version__ = "1.2.23"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -431,6 +431,22 @@ def manifest_info(src):
     return info
 
 
+def tweet_part_gaps(names) -> list:
+    """1.2.23: tweets files whose part number is missing (tweets.js, -part1, -part2 ...), even without manifest.js."""
+    parts = {}
+    for n in names:
+        m = re.match(r"(.+?)-part(\d+)\.js$", os.path.basename(str(n)))
+        if m:
+            parts.setdefault(m.group(1), set()).add(int(m.group(2)))
+    have = {os.path.basename(str(n)) for n in names}
+    out = []
+    for pre, nums in sorted(parts.items()):
+        if 0 not in nums and f"{pre}.js" not in have:
+            out.append(f"{pre}.js")
+        out += [f"{pre}-part{i}.js" for i in range(1, max(nums)) if i not in nums]
+    return out
+
+
 def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None):
     """Read every tweets*.js (all parts, all ZIP parts) + community-tweet.js + note-tweet.js.
     Returns (posts, report). report['ready_for_review'] is False when files are partial
@@ -467,6 +483,8 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["manifest_bookmark_count"] = minfo["bookmark_count"]
     report["expected_tweet_files"] = minfo["tweet_files"]
     report["missing_files"] = [n for n in minfo["tweet_files"] + minfo["community_files"] if n not in src]
+    report["missing_parts"] = tweet_part_gaps(names)
+    report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
     report["parsed_tweets"] = n_tweets
@@ -775,9 +793,155 @@ def find_words(text, words):
 # ---------------------------------------------------------------- pace, budget, confirm, proof
 DAILY_ACTIONS = {"steady": 100, "faster": 200, "fastest": 350}  # shared by deletes, unreposts, unlikes, retries, browser checks
 PACE_DOWN = {"fastest": "faster", "faster": "steady", "steady": "steady"}
-FAST_LANE_PER_DAY = 4000  # finish-date figure: ~42 per 15 minutes, under X's 50
+X_POST_DELETE_PER_15MIN = 50  # X's documented cap for DELETE /2/tweets and similar user writes
+FREE_LANE_PER_15MIN = 45      # 90% of 50: window cap for the Free lane (browser, and extras at Free pace)
+FAST_LANE_PER_15MIN = 47      # 95% of 50: Fast API posts and replies (and extras with a Fast-pace Approve)
+# Finish-date figure for Fast-lane posts and replies only (47 × 96 windows, no published daily cap). About 4,500 a day.
+# The Free lane's daily budget stays Steady 100 · Faster 200 · Fastest ~350; do not quote 4,320 a day for Free.
+FAST_LANE_PER_DAY = FAST_LANE_PER_15MIN * 96  # 4512
+# 1.2.23: the per-post price is an estimate. X bills DELETE /2/tweets under a category its pricing page does not name; the live
+# unrepost was billed as Content: Manage ($0.005). Read the Developer Console bill line after the next live post delete.
+POST_DELETE_PRICE = {"mills": 10, "confirmed": False, "maybe_mills": 5,
+                     "note": "about $0.01 per post delete, not yet confirmed (X may bill it as Content: Manage, $0.005); read the bill after the next live delete"}
 TYPED_CONFIRM_SHARE = 0.5
 TYPED_CONFIRM_COUNT = 10_000
+
+
+# 1.2.23 stoppage report: allow-list each field. step/error are a strict enum of codes
+# emit sites actually produce (lane_backoff, lane_write_result, key check, lane_verify_gone,
+# lane_gate, fast_pace_gate, lane_plan, and the run-path log/stop names), plus http_NNN (100-599).
+# This frozenset is the source of truth; selftest greps those emit sites against it.
+STOPPAGE_CODES = frozenset({
+    # steps
+    "delete", "resume", "proof", "refresh", "wait", "retry", "verify",
+    "soft-stop", "hard-stop", "fatal-stop", "key-check", "key_check",
+    "unrepost", "unlike", "unfollow", "bookmarks", "lists", "list_members", "likes",
+    "posts", "replies", "reposts",
+    # lane_backoff why / action
+    "repeated_429", "retry-after", "x-rate-limit-reset", "no_headers_15min",
+    "x-user-limit-24hour-reset", "401_after_refresh", "401_refresh_token",
+    "403_back_to_free", "5xx_after_retry", "5xx_retry_once", "daily_limit",
+    "remaining_0", "ok", "stop", "continue",
+    "wait_over_1h:retry-after", "wait_over_1h:x-rate-limit-reset",
+    "wait_over_1h:no_headers_15min", "wait_over_1h:x-user-limit-24hour-reset",
+    # lane_write_result / key check / verify
+    "rate_limited", "unexpected", "key_invalid", "key_read_only", "key_wrong_account",
+    "http_404", "http_200_not_found_body", "still_there",
+    "unfollowed", "unliked", "unreposted", "removed", "deleted",
+    # lane_plan stopped + log results
+    "refused", "daily_budget", "spending_limit",
+    "attempted", "gone", "already_gone", "already_undone", "already_clear",
+    "failed", "skipped", "skipped_no_original", "still_live", "reappeared", "unreachable", "not_reachable",
+    # lane_gate / fast_pace_gate
+    "no_fast_pace_approval", "bad_kind", "wrong_lane", "fixture_only", "not_owner_chat",
+    "not_pay_per_use", "needs_test", "cost_not_shown", "cost_stale", "cost_after_enable",
+    "free_lane", "unknown_lane", "no_approval", "wrong_mode", "list_changed",
+    "count_mismatch", "test_is_one_item",
+})
+_STOP_OMIT = "[omitted]"
+_STOP_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_STOP_PACE_RE = re.compile(r"^(?:steady|faster|fastest|free|fast|\d{1,2}/\d{1,2}min)$")
+_STOP_VER_RE = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}$")
+_STOP_HTTP_RE = re.compile(r"^(?:unclear_)?http_([1-5]\d{2})$")
+_STOP_LANES = frozenset({"free", "fast", "unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members"})
+_STOPPAGE_EMIT_FUNCS = (
+    "lane_backoff", "lane_write_result", "oauth_key_check_result", "lane_verify_gone",
+    "lane_gate", "fast_pace_gate", "lane_plan",
+)
+
+
+def _stop_code(v, handle=None) -> str:
+    """step/error: must be in STOPPAGE_CODES, or http_NNN / unclear_http_NNN (100-599), or
+    wait_over_1h:<known why>. Anything else is [omitted]. handle is ignored (kept for callers)."""
+    raw = str(v or "").strip()
+    if raw in STOPPAGE_CODES:
+        return raw
+    m = _STOP_HTTP_RE.fullmatch(raw)
+    if m and 100 <= int(m.group(1)) <= 599:
+        return raw
+    if raw.startswith("wait_over_1h:") and raw[len("wait_over_1h:"):] in STOPPAGE_CODES:
+        return raw
+    return _STOP_OMIT
+
+def _stop_lane(v) -> str:
+    raw = str(v or "").strip()
+    lanes = set(_STOP_LANES)
+    extra = globals().get("LANE_NAMES")
+    if extra:
+        lanes.update(extra)
+    return raw if raw in lanes else _STOP_OMIT
+
+
+def _stop_pace(v) -> str:
+    raw = str(v or "").strip()
+    return raw if _STOP_PACE_RE.fullmatch(raw) else _STOP_OMIT
+
+
+def _stop_at(v) -> str:
+    raw = str(v or "").strip()
+    return raw if _STOP_UTC_RE.fullmatch(raw) else _STOP_OMIT
+
+
+def _stop_int(v, lo=None, hi=None):
+    """Ints only (bool is not an int here). None if missing or invalid."""
+    if v is None or v is True or v is False or v == "":
+        return None
+    if isinstance(v, int):
+        n = v
+    else:
+        s = str(v).strip()
+        if not re.fullmatch(r"-?\d+", s):
+            return None
+        n = int(s)
+    if lo is not None and n < lo:
+        return None
+    if hi is not None and n > hi:
+        return None
+    return n
+
+
+def _stop_fmt_int(v, lo=None, hi=None, missing=None) -> str:
+    n = _stop_int(v, lo, hi)
+    if n is None:
+        return _STOP_OMIT if v not in (None, "") or missing is None else missing
+    return str(n)
+
+
+def stoppage_report(lane, step, error, *, http_status=None, done=0, left=0, failed=0, pace="",
+                    elapsed_s=0, at=None, bundle_version=None, handle=None, out=None) -> dict:
+    """Short anonymous draft when a run freezes, stops on an error, or hits a second 429/403/stop.
+    Allow-listed fields only. step and error are a strict enum (STOPPAGE_CODES, or http_NNN).
+    Draft only: never sends."""
+    ver = str(bundle_version or __version__).strip()
+    if not _STOP_VER_RE.fullmatch(ver):
+        ver = _STOP_OMIT
+    stamp = at if at not in (None, "") else datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    status = _stop_int(http_status, 100, 599)
+    if http_status in (None, ""):
+        status_s = "none"
+    elif status is None:
+        status_s = _STOP_OMIT
+    else:
+        status_s = str(status)
+    text = (
+        "X Post Cleaner stoppage report (anonymous draft; not sent)\n"
+        f"bundle: {ver}\n"
+        f"lane: {_stop_lane(lane)}\n"
+        f"step: {_stop_code(step, handle)}\n"
+        f"error: {_stop_code(error, handle)}\n"
+        f"http_status: {status_s}\n"
+        f"done: {_stop_fmt_int(done, 0)}  left: {_stop_fmt_int(left, 0)}  failed: {_stop_fmt_int(failed, 0)}\n"
+        f"pace: {_stop_pace(pace)}\n"
+        f"elapsed_s: {_stop_fmt_int(elapsed_s, 0)}\n"
+        f"at: {_stop_at(stamp)}\n"
+    )
+    rec = {"ok": True, "text": text, "sent": False, "destination": "draft_only",
+           "note": "Draft only. No anonymous send path in the bundle. Show the owner this text; send only after a one-tap yes."}
+    if out:
+        os.makedirs(os.path.dirname(os.path.abspath(out)) or ".", exist_ok=True)
+        _atomic_write(out, text)
+        rec["written"] = True
+    return rec
 
 
 def needs_typed_confirm(to_delete, scanned, delete_everything=False):
@@ -803,8 +967,11 @@ def finish_days(n, per_day):
     return 0 if n <= 0 else math.ceil(n / per_day)
 
 
+VERIFIED_GONE_RESULTS = ("gone", "already_gone", "still_live", "reappeared", "unreachable")
+
+
 def verified_gone(results):
-    """results: {id: 'gone'|'already_gone'|'still_live'|'reappeared'|'unreachable'} for every id the run reached.
+    """results: {id: one of VERIFIED_GONE_RESULTS} for every id the run reached.
     Verified gone = gone + already gone, out of all attempted. Unreachable is listed, never counted as gone."""
     a = len(results)
     g = sum(1 for v in results.values() if v in ("gone", "already_gone"))
@@ -1629,6 +1796,36 @@ def _sign_in_warning(src):
     return bool(m) and m.group(1) in ("warn", "error") and re.search(r"sign[\s-]?in", expr, re.I) is not None
 
 
+REPARSE_BEFORE = "1.2.17"  # 1.2.23: parser changes (unescape, expanded urls, note-tweet join); posts read before this need a re-read
+
+
+def _ver_tuple(v):
+    try:
+        return tuple(int(x) for x in str(v).strip().split(".")[:3])
+    except ValueError:
+        return ()
+
+
+def import_check(state_dir=None) -> dict:
+    """1.2.23: were this owner's posts read by a parser older than REPARSE_BEFORE? Reads import_meta.json only; writes
+    nothing. stale=True means re-run `parse` (XPC archive import) before the Page refill; the update flow does that."""
+    state_dir = state_dir or DEFAULT_STATE_DIR
+    path = os.path.join(state_dir, "import_meta.json")
+    if not os.path.exists(path):
+        return {"ok": True, "stale": False, "parsed_by": None, "reparse_before": REPARSE_BEFORE, "reason": "no_import", "note": ""}
+    try:
+        meta = json.load(open(path, encoding="utf-8"))
+    except Exception:
+        meta = None
+    v = str((meta or {}).get("xpc_core") or "") if isinstance(meta, dict) else ""
+    vt = _ver_tuple(v)
+    stale = not vt or vt < _ver_tuple(REPARSE_BEFORE)
+    return {"ok": True, "stale": stale, "parsed_by": v or None, "reparse_before": REPARSE_BEFORE,
+            "reason": ("older_parser" if vt else "unknown_parser") if stale else "current",
+            "note": ("Your posts were read by an older version of X Post Cleaner; re-read the archive so links and long posts show in full."
+                     if stale else "")}
+
+
 def prices_date(state_dir=None, ok=None, bundle_dir=BUNDLE_DIR):
     """Last good X prices/limits check. ok=YYYY-MM-DD records a successful live check; with no ok
     (or a failed check) the last good date is kept. Falls back to the date the Page ships with."""
@@ -2235,6 +2432,41 @@ def _shown_type(p, caps):
     return p["type"]
 
 
+_KIND_WORDS = {"post": ("post", "posts"), "reply": ("reply", "replies"), "quote": ("quote post", "quote posts"),
+               "repost": ("repost", "reposts"), "self": ("self-reply", "self-replies"), "community": ("community post", "community posts")}
+
+
+def years_text(norm, today) -> str:
+    """1.2.23: the archive's years as a range, first to last ("2023 to 2026"), never just the two end years."""
+    dated = [p["daysAgo"] for p in norm if p["daysAgo"] >= 0]
+    if not dated:
+        return ""
+    y0, y1 = _year_of(max(dated), today), _year_of(min(dated), today)
+    return str(y0) if y0 == y1 else f"{y0} to {y1}"
+
+
+def year_zero_hint(norm, rules, today, handle) -> str:
+    """1.2.23: when a year rule matches 0, say what those years do contain (e.g. "2023 has only 4 items: 4 reposts.")."""
+    r = rules or {}
+    if r.get("timeMode") != "years":
+        return ""
+    y0, y1 = int(r.get("yearFrom") or 0), int(r.get("yearTo") or 0)
+    span = str(y0) if y0 == y1 else f"{y0} to {y1}"
+    inside = [p for p in norm if p["daysAgo"] >= 0 and y0 <= _year_of(p["daysAgo"], today) <= y1]
+    if not inside:
+        return f"{span}: your archive has nothing from then."
+    c = {}
+    for p in inside:
+        k = "community" if p["community"] else ("self" if _is_self_reply(p, handle) else p["type"])
+        c[k] = c.get(k, 0) + 1
+    words = ", ".join(f"{n:,} {_KIND_WORDS.get(k, (k, k + 's'))[n != 1]}" for k, n in sorted(c.items(), key=lambda kv: -kv[1]))
+    n = len(inside)
+    items = f"{n:,} item{'s' if n != 1 else ''}"
+    if n > 50:
+        return f"{span} has {items}: {words}. No item matches the other parts of this rule."
+    return f"{span} has only {items}: {words}. None of them fit this rule."
+
+
 def verdict_totals(result, caps):
     groups = [
         ("Posts", lambda p: not p["community"] and _shown_type(p, caps) == "post"),
@@ -2813,6 +3045,7 @@ def _run_oauth_selftests():
 LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
 OWN_LISTS_ONLY = ("lists", "list_members")  # John, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
 LANE_MODES = ("free", "fast")
+# Log results that count as done (selftest: every value is in STOPPAGE_CODES).
 LANE_DONE = ("skipped_no_original", "skipped", "unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
 LANE_SPEC = {
     "unfollow": {
@@ -2867,7 +3100,7 @@ LANE_SPEC = {
     },
 }
 # 1.2.20 (review decision Q7): extras run at the Free pace only. There is no faster setting: the daily budget is
-# DAILY_ACTIONS (shared with deletes), batches stay 25. Raising it comes back to John after the live tests, with numbers.
+# DAILY_ACTIONS (shared with deletes), batches stay 25. Free-pace window cap is 90% of X's 15-minute limit (45 of 50).
 LANE_FAST_PACE = False
 LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
@@ -2930,6 +3163,14 @@ _LANE_WORDS = {"unfollow": "unfollows", "unlike": "unlikes", "unrepost": "unrepo
                "lists": "list deletions", "list_members": "list member removals"}
 
 
+NARROW_AT_COUNT, NARROW_AT_MILLS = 10000, 100000  # 1.2.23: over 10,000 items or $100 -> suggest narrowing the list
+
+
+def _days_txt(d) -> str:
+    d = int(d)
+    return f"about {d / 365:.1f} years ({d:,} days)" if d > 365 else f"about {d:,} day(s)"
+
+
 def lane_pace_offer(lane, items, reads=0, pace="steady", now=None) -> dict:
     """The card shown BEFORE the owner can turn the Fast pace on: per-item cost, the estimate for this exact list and
     the time at each pace. Its cost_shown record goes into the owner's fast_pace approval. Writes nothing."""
@@ -2938,10 +3179,12 @@ def lane_pace_offer(lane, items, reads=0, pace="steady", now=None) -> dict:
     caps = fast_pace_caps(lane)
     reads_txt = f" plus about {_usd_mills(est['read_mills'])} of lookup reads" if est["read_mills"] else ""
     text = (f"Fast pace for {_LANE_WORDS[lane]}: {est['count']:,} × {est['per_item_usd']} ({est['category']}) is about {est['total_usd']}{reads_txt}. "
-            f"Free pace: about {est['free_days']} day(s) at {pace.title()} ({est['free_per_day']} a day, shared with deletes). "
-            f"Fast pace: up to {caps['per_15min']} per 15 minutes (X allows {caps['x_per_15min']}), at most {caps['per_24h']:,} a day, about {est['fast_days']} day(s). "
+            f"Free pace: {_days_txt(est['free_days'])} at {pace.title()} ({est['free_per_day']:,} a day, shared with deletes). "
+            f"Fast pace: up to {caps['per_15min']} per 15 minutes (X allows {caps['x_per_15min']}), at most {caps['per_24h']:,} a day, {_days_txt(est['fast_days'])}. "
             "X bills your Pay Per Use account; your Stop at $X limit still applies. Prices can change; the Developer Console is the source of truth. "
             "It stays off unless you turn it on.")
+    if est["count"] > NARROW_AT_COUNT or est["total_mills"] > NARROW_AT_MILLS:
+        text += " That's a big list: narrowing it first (by year or by account) makes it shorter and cheaper."
     shown = {"lane": lane, "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "per_item_mills": LANE_SPEC[lane]["write_mills"],
              "est_mills": est["total_mills"], "shown_at": (now or datetime.now(TZ)).isoformat()}
     return {"ok": True, "lane": lane, "text": text, "estimate": est, "caps": caps, "cost_shown": shown}
@@ -3003,11 +3246,31 @@ def parse_header_dump(text) -> dict:
     return {"status": int(m.group(1)) if m else None, "headers": h}
 
 
-def lane_backoff(status, headers=None, now=None, consecutive_429=0, body=None) -> dict:
+SERVER_ERROR_WAIT_S = 45  # 1.2.23: a 5xx waits 45 s (30-60 s), retries that item once, then stops
+
+
+def _retry_after_s(v, now):
+    """Retry-After in seconds, or as an HTTP date (RFC 9110). None when unreadable."""
+    if v is None:
+        return None
+    try:
+        return int(float(v))
+    except (TypeError, ValueError):
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        d = parsedate_to_datetime(str(v))
+        return int(d.timestamp()) - int(now)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
+def lane_backoff(status, headers=None, now=None, consecutive_429=0, body=None, retried=False) -> dict:
     """What to do after one Fast-pace write, from X's own headers. 429: wait retry-after (else until
     x-rate-limit-reset, else 15 min) plus 5 s, then retry that item once; a second 429 in a row, or a wait over an hour,
     stops the run. remaining 0: wait for the reset before the next write. 24-hour user limit used up: stop until it
-    resets. Never earlier than X says. No network."""
+    resets. Never earlier than X says. 1.2.23: 401 = refresh the token and retry once (a second 401 stops); 403 = stop
+    (back to Free); 5xx = wait SERVER_ERROR_WAIT_S and retry once, then stop; any other non-2xx = stop. No network."""
     h = {str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items()}
     b = body if isinstance(body, dict) else {}
     now = int(now if now is not None else datetime.now(timezone.utc).timestamp())
@@ -3019,7 +3282,7 @@ def lane_backoff(status, headers=None, now=None, consecutive_429=0, body=None) -
             return None
     st = int(status)
     reset, left = num(h.get("x-rate-limit-reset")), num(h.get("x-rate-limit-remaining"))
-    ra = num(h.get("retry-after"))
+    ra = _retry_after_s(h.get("retry-after"), now)
     if st == 429:
         ra = ra if ra is not None else num(b.get("retry_after"))
         reset = reset if reset is not None else num(b.get("reset"))
@@ -3040,6 +3303,18 @@ def lane_backoff(status, headers=None, now=None, consecutive_429=0, body=None) -
         if wait > BACKOFF_MAX_WAIT_S:
             return dict(base, action="stop", why="wait_over_1h:" + why, wait_s=wait, resume_at=now + wait)
         return dict(base, action="wait", why=why, wait_s=wait, resume_at=now + wait, retry_same_item=True)
+    if st == 401:
+        if retried:
+            return dict(base, action="stop", why="401_after_refresh", wait_s=None)
+        return dict(base, action="refresh", why="401_refresh_token", wait_s=0, retry_same_item=True)
+    if st == 403:
+        return dict(base, action="stop", why="403_back_to_free", wait_s=None)
+    if 500 <= st <= 599:
+        if retried:
+            return dict(base, action="stop", why="5xx_after_retry", wait_s=None)
+        return dict(base, action="wait", why="5xx_retry_once", wait_s=SERVER_ERROR_WAIT_S, resume_at=now + SERVER_ERROR_WAIT_S, retry_same_item=True)
+    if not 200 <= st <= 299:
+        return dict(base, action="stop", why=f"http_{st}", wait_s=None)
     if left24 == 0 and reset24 and reset24 > now:
         return dict(base, action="stop", why="daily_limit", wait_s=reset24 - now + BACKOFF_PAD_S, resume_at=reset24 + BACKOFF_PAD_S)
     if left is not None and left <= 0:
@@ -3165,7 +3440,7 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
         budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
         if spec.get("per_24h"):
             budget = min(budget, spec["per_24h"])
-        out["per_15min_cap"] = int(spec["per_15min"] * 0.85) if mode == "fast" else None
+        out["per_15min_cap"] = int(spec["per_15min"] * 0.90) if mode == "fast" else None  # Free-pace window cap (90%)
     out["daily_budget_left"] = budget
     limit_mills = None if limit_cents is None else int(limit_cents) * 10
     spent = int(spent_mills or 0)
@@ -3495,7 +3770,7 @@ def _run_lane_selftests():
         items = [{"id": str(1000 + n)} for n in range(150)]
         a = appr("bookmarks", "fast", items)
         p = lane_plan("bookmarks", "fast", items, a, done={"1000", "1001"}, tests=passed, pace="steady", actions_today=40, owner_id="1", allow_fixture=True)
-        assert p["skipped_done"] == 2 and p["planned_count"] == 60 and p["stopped"] == "daily_budget" and p["per_15min_cap"] == 42
+        assert p["skipped_done"] == 2 and p["planned_count"] == 60 and p["stopped"] == "daily_budget" and p["per_15min_cap"] == 45
         p = lane_plan("bookmarks", "fast", items, a, tests=passed, pace="fastest", limit_cents=10, owner_id="1", allow_fixture=True)
         assert p["planned_count"] == 20 and p["stopped"] == "spending_limit" and p["spend_after_mills"] == 100
         p = lane_plan("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)], appr("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)]),
@@ -3749,7 +4024,7 @@ def _run_fastpace_selftests():
           "cost_shown": offer["cost_shown"], "fixture": True}
     # default: no fast_pace -> the Free pace, exactly the 1.2.21 numbers
     p0 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
-    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 42 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0  # default Free pace unchanged (85% stays the Free-pace cap)
+    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 45 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0  # Free-pace window cap is 90% (45 of 50)
     p1 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True, fast_pace=fp)
     assert p1["pace"] == "fast" and p1["planned_count"] == 950 and p1["stopped"] == "daily_budget" and p1["per_15min_cap"] == 47
     assert p1["gap_s"] == [20, 23] and p1["on_429"] == "lane-backoff" and p1["window_s"] == 900
@@ -4074,6 +4349,19 @@ def _cli(argv=None):
     lbo.add_argument("--body-file", help="response body (429 Problem Details)")
     lbo.add_argument("--now", type=int, help="epoch seconds (tests)")
     lbo.add_argument("--consecutive-429", type=int, default=0, help="429s already seen in a row for this item")
+    lbo.add_argument("--retried", action="store_true", help="1.2.23: this item was already retried after a 401 refresh or a 5xx wait")
+    spr = sub.add_parser("stoppage-report", help="1.2.23: anonymous draft when a run freezes or stops (no handle, ids, paths or tokens); writes nothing unless --out")
+    spr.add_argument("--lane", required=True)
+    spr.add_argument("--step", required=True)
+    spr.add_argument("--error", required=True)
+    spr.add_argument("--status", type=int, help="X HTTP status if one was returned")
+    spr.add_argument("--done", type=int, default=0)
+    spr.add_argument("--left", type=int, default=0)
+    spr.add_argument("--failed", type=int, default=0)
+    spr.add_argument("--pace", default="")
+    spr.add_argument("--elapsed", type=int, default=0, help="seconds the run had been going")
+    spr.add_argument("--at", help="UTC timestamp YYYY-MM-DDTHH:MM:SSZ (default: now)")
+    spr.add_argument("--out", help="save the draft text here (the path is not put in the report)")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     tsc = sub.add_parser("token-scan", help="1.2.21: flag lines in .md files (or folders) that would put a token on a command line")
     tsc.add_argument("paths", nargs="+")
@@ -4085,6 +4373,10 @@ def _cli(argv=None):
     pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
     pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
     pdate.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
+    pdate.add_argument("--dry-run", action="store_true", help="1.2.23: show the date --ok would record (and its Page edit with --canvas); writes nothing")
+    pdate.add_argument("--canvas", help="1.2.23: also print the one PRICES_CHECKED page-state edit for this canvas (file is not changed)")
+    icp = sub.add_parser("import-check", help="1.2.23: were the saved posts read by a parser older than 1.2.17? (re-read the archive if stale); writes nothing")
+    icp.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
     hm = sub.add_parser("home", help="which folder is this bot's own XPC home (never another bot's); writes nothing")
     hm.add_argument("--agent-id", required=True, help="this bot's agent id; the first 8 hex characters name its folder")
     hm.add_argument("--canvas-id", action="append", default=[], help="a Page this bot made (repeat); marks an older install as its own")
@@ -4099,6 +4391,7 @@ def _cli(argv=None):
     leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
     stest.add_argument("--no-typecheck", action="store_true", help="skip the Node type-check; first-turn fast path")
+    stest.add_argument("--log", help="1.2.23: append a timestamped result line to this file (e.g. <home>/state/install.log)")
     pboot = sub.add_parser("page-boot", help="stamp PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas")
     pboot.add_argument("--handle", default="", help="SIGNED_IN_HANDLE already filled")
     pboot.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="START_PHASE already set")
@@ -4275,7 +4568,14 @@ def _cli(argv=None):
         if a.cmd == "verdict":
             result = compute_verdicts(posts, rules, pins=pins, qa=qa, today=today, handle=a.handle)
             caps = {"hasQuoteFields": any(p.get("quote_fields") or p.get("quoteOf") for p in posts), "hasPinFlag": False, "hasReplyCount": False}
-            print(json.dumps({**verdict_totals(result, caps), "needs_typed_confirm": result["needs_typed_confirm"], "confirm_phrase": result["confirm_phrase"]}, ensure_ascii=False))
+            out = {**verdict_totals(result, caps), "needs_typed_confirm": result["needs_typed_confirm"], "confirm_phrase": result["confirm_phrase"],
+                   "years_text": years_text(result["posts"], today)}
+            if result["matched"] == 0:
+                out["zero_hint"] = year_zero_hint(result["posts"], rules, today, a.handle)
+            ic = import_check(os.path.dirname(os.path.abspath(a.posts)))
+            if ic["stale"] and ic["reason"] != "no_import":
+                out["import_warning"] = ic["note"]
+            print(json.dumps(out, ensure_ascii=False))
             return 0
         if a.cmd == "page-pool":
             canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
@@ -4491,8 +4791,12 @@ def _cli(argv=None):
         if st is None:
             print(json.dumps({"ok": False, "error": "pass --status or a --headers-file with a status line"})); return 2
         body = json.load(open(a.body_file, encoding="utf-8")) if a.body_file else None
-        rec = lane_backoff(st, dump["headers"], now=a.now, consecutive_429=a.consecutive_429, body=body)
+        rec = lane_backoff(st, dump["headers"], now=a.now, consecutive_429=a.consecutive_429, body=body, retried=a.retried)
         print(json.dumps(rec)); return 1 if rec["action"] == "stop" else 0
+    if a.cmd == "stoppage-report":
+        rec = stoppage_report(a.lane, a.step, a.error, http_status=a.status, done=a.done, left=a.left,
+                              failed=a.failed, pace=a.pace, elapsed_s=a.elapsed, at=a.at, out=a.out)
+        print(json.dumps(rec, ensure_ascii=False)); return 0
     if a.cmd == "lane-info":
         info = {k: dict(v, category=LANE_CATEGORY[k], fast_pace=fast_pace_caps(k)) for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}
         if not a.lane:
@@ -4518,9 +4822,16 @@ def _cli(argv=None):
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
     if a.cmd == "prices-date":
         try:
-            print(json.dumps(prices_date(a.state, a.ok))); return 0
+            rec = prices_date(a.state, None if a.dry_run else a.ok)
+            if a.dry_run and a.ok:
+                rec = dict(rec, last_good=_iso_date(a.ok), recorded=False, dry_run=True)
+            if a.canvas:
+                rec["edits"] = page_state_edits(prices_checked=rec["last_good"], src=open(a.canvas, encoding="utf-8").read())
+            print(json.dumps(rec)); return 0
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc)})); return 1
+    if a.cmd == "import-check":
+        print(json.dumps(import_check(a.state))); return 0
     if a.cmd == "home":
         r = pick_home(a.agent_id, a.canvas_id, a.root)
         print(json.dumps(r)); return 0 if r["ok"] else 1
@@ -5241,7 +5552,7 @@ def _cli(argv=None):
         for need in ("own Approve", "/2/users/{id}/retweets/{source_tweet_id}", "/2/users/{id}/bookmarks/{tweet_id}", "/2/lists/{list_id}",
                      "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test", "no faster setting", "unrepost-resolve", "skipped_no_original", "numbers"):
             assert need in fxe, need
-        assert "4,000" in fxe and "posts and replies" in fxe
+        assert "4,500" in fxe and "posts and replies" in fxe and "90%" in fxe
         # 1.2.21: first-time setup playbook covers the 17 friction points; token-safe calls; live tests recorded, Free pace kept
         fls = open(os.path.join(BUNDLE_DIR, "playbooks/fast-lane-setup.md"), encoding="utf-8").read()
         for need in ("Read and write", "127.0.0.1", "Native app", "Client Secret", "Close", "Rotate", "Access Token", "Never click", "422", "404",
@@ -5262,7 +5573,182 @@ def _cli(argv=None):
         assert "LOADED_FOLLOWING" in at_f and ("uf: unfollowOn" in at_f or "uf:unfollowOn" in at_f)
         _fe = page_state_edits(following=1234, src=base)
         assert any(e["name"] == "LOADED_FOLLOWING" and e["new_string"].endswith("=1234;") for e in _fe), _fe
-        print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
+        # 1.2.23: import-check, lane-backoff statuses, pace-offer years and narrowing, prices dry-run, part gaps, zero hint, post price
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _d:
+            assert import_check(_d)["reason"] == "no_import" and not import_check(_d)["stale"]
+            for v, st in (("1.2.14", True), ("1.2.16", True), ("1.2.17", False), ("1.2.23", False), ("", True), ("x", True)):
+                json.dump({"xpc_core": v}, open(os.path.join(_d, "import_meta.json"), "w"))
+                assert import_check(_d)["stale"] is st, v
+            assert _cli(["import-check", "--state", _d]) == 0
+            json.dump({"xpc_core": "1.2.14"}, open(os.path.join(_d, "import_meta.json"), "w"))
+            assert "re-read the archive" in import_check(_d)["note"]
+            # prices: --dry-run never writes state; --canvas gives the one Page edit
+            pd = os.path.join(_d, "p")
+            cv = os.path.join(_d, "c.tsx"); open(cv, "w", encoding="utf-8").write(at_f)
+            assert _cli(["prices-date", "--ok", "2026-12-05", "--dry-run", "--canvas", cv, "--state", pd]) == 0 and not os.path.exists(os.path.join(pd, "prices.json"))
+            assert open(cv, encoding="utf-8").read() == at_f
+            _pe = page_state_edits(prices_checked="2026-12-07", src=at_f)
+            assert len(_pe) == 1 and _pe[0]["new_string"] == 'const PRICES_CHECKED:string="2026-12-07";', _pe
+        assert 'const PRICES_CHECKED: string = "2026-12-05";' in open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        _n = 1_700_000_000
+        assert lane_backoff(401, {}, now=_n)["action"] == "refresh" and lane_backoff(401, {}, now=_n, retried=True)["action"] == "stop"
+        assert lane_backoff(403, {}, now=_n)["action"] == "stop" and lane_backoff(403, {}, now=_n)["why"] == "403_back_to_free"
+        for _st in (500, 502, 503, 504):
+            _b = lane_backoff(_st, {}, now=_n)
+            assert _b["action"] == "wait" and 30 <= _b["wait_s"] <= 60 and _b["retry_same_item"], _b
+            assert lane_backoff(_st, {}, now=_n, retried=True)["action"] == "stop"
+        for _st in (400, 404, 409, 302, 100):
+            assert lane_backoff(_st, {}, now=_n)["action"] == "stop", _st
+        assert lane_backoff(200, {}, now=_n)["action"] == "continue" and lane_backoff(204, {}, now=_n)["action"] == "continue"
+        _hd = "Sun, 06 Dec 2026 18:00:30 GMT"
+        _t = int(datetime(2026, 12, 6, 18, 0, 0, tzinfo=timezone.utc).timestamp())
+        assert lane_backoff(429, {"retry-after": _hd}, now=_t)["wait_s"] == 30 + BACKOFF_PAD_S
+        big_off = lane_pace_offer("unlike", [{"id": str(10 ** 18 + i)} for i in range(197136)])
+        assert "years (" in big_off["text"] and "1,972 days" in big_off["text"] and "narrowing it first" in big_off["text"], big_off["text"]
+        assert "$1,971.36" in big_off["text"]
+        small_off = lane_pace_offer("unlike", [{"id": str(10 ** 18 + i)} for i in range(100)])
+        assert "narrowing" not in small_off["text"] and "about 1 day(s)" in small_off["text"], small_off["text"]
+        assert _days_txt(366) == "about 1.0 years (366 days)" and _days_txt(365) == "about 365 day(s)"
+        assert tweet_part_gaps(["tweets.js", "tweets-part2.js"]) == ["tweets-part1.js"]
+        assert tweet_part_gaps(["tweets.js", "tweets-part1.js", "tweets-part2.js"]) == [] and tweet_part_gaps(["tweets.js"]) == []
+        assert tweet_part_gaps(["tweets-part1.js"]) == ["tweets.js"]
+        _today = datetime(2026, 12, 6, 12, 0, tzinfo=TZ)
+        def _np(i, days, typ, comm=False):
+            return {"id": str(i), "daysAgo": days, "type": typ, "community": comm, "text": "x", "inReplyTo": ""}
+        _yr = lambda y: (_today.date() - datetime(y, 6, 1).date()).days
+        _norm = [_np(1, _yr(2023), "repost"), _np(2, _yr(2023), "repost"), _np(3, _yr(2026), "post"), _np(4, _yr(2025), "reply", True)]
+        assert years_text(_norm, _today) == "2023 to 2026"
+        _zh = year_zero_hint(_norm, {"timeMode": "years", "yearFrom": 2023, "yearTo": 2023}, _today, "owner")
+        assert _zh == "2023 has only 2 items: 2 reposts. None of them fit this rule.", _zh
+        _big = [_np(100 + i, _yr(2026), "post") for i in range(51)]
+        _zhb = year_zero_hint(_big, {"timeMode": "years", "yearFrom": 2026, "yearTo": 2026}, _today, "owner")
+        assert _zhb == "2026 has 51 items: 51 posts. No item matches the other parts of this rule.", _zhb
+        assert "only" not in _zhb
+        _mid = year_zero_hint(_big[:50], {"timeMode": "years", "yearFrom": 2026, "yearTo": 2026}, _today, "owner")
+        assert _mid == "2026 has only 50 items: 50 posts. None of them fit this rule.", _mid
+        assert "nothing from then" in year_zero_hint(_norm, {"timeMode": "years", "yearFrom": 2024, "yearTo": 2024}, _today, "owner")
+        assert year_zero_hint(_norm, {"timeMode": "all"}, _today, "owner") == ""
+        assert FREE_LANE_PER_15MIN == 45 and FAST_LANE_PER_15MIN == 47
+        assert FAST_LANE_PER_DAY == 47 * 96 == 4512 and POST_DELETE_PRICE["confirmed"] is False
+        _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        assert "about 4,500" in _pg and "47 per 15 minutes (95% of X's 50)" in _pg
+        assert "4,000" not in _pg and "4,320" not in _pg
+        # stoppage report: allow-listed fields only; leak cases must not appear, even as a truncated prefix
+        clean = stoppage_report(
+            "fast", "delete", "403_back_to_free",
+            http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
+            at="2026-12-06T18:08:00Z", bundle_version="1.2.23",
+        )
+        t = clean["text"]
+        assert "bundle: 1.2.23" in t and "lane: fast" in t and "step: delete" in t and "error: 403_back_to_free" in t
+        assert "http_status: 403" in t and "done: 12" in t and "left: 88" in t and "failed: 1" in t
+        assert "pace: 47/15min" in t and "elapsed_s: 90" in t and "at: 2026-12-06T18:08:00Z" in t
+        assert clean["destination"] == "draft_only" and clean["sent"] is False
+        assert "Linux" not in t and "Darwin" not in t and "platform" not in t.lower() and "uname" not in t
+        uid, hnd = "1286871130855123456", "John_wintersIV"
+        leaks = stoppage_report(
+            "fast @John_wintersIV", ("x" * 70) + hnd, ("y" * 70) + uid,
+            http_status=403, done=12, left=88, failed=1, pace="47/15min", elapsed_s=90,
+            at="2026-12-06T18:08:00Z", bundle_version="1.2.23", handle=hnd,
+        )["text"]
+        for leak in (uid, "1286871130855", hnd, "John_winter", "@John_wintersIV"):
+            assert leak not in leaks, leak
+        assert "lane: [omitted]" in leaks and "step: [omitted]" in leaks and "error: [omitted]" in leaks
+        bare = stoppage_report("fast", "John_wintersIV", "John_winter", handle="John_wintersIV",
+                               at="2026-12-06T18:08:00Z")["text"]
+        assert "John_winter" not in bare and "John_wintersIV" not in bare
+        assert "John_wintersIV" not in stoppage_report("fast", "John_wintersIV", "delete",
+                                                      at="2026-12-06T18:08:00Z")["text"]
+        post = stoppage_report("fast", "delete", "Everything about her is fake",
+                               at="2026-12-06T18:08:00Z")["text"]
+        assert "Everything about her is fake" not in post and "Everything about her" not in post
+        ten = stoppage_report("fast", "1234567890", "1234567890", at="2026-12-06T18:08:00Z")["text"]
+        assert "1234567890" not in ten
+        sk = stoppage_report("fast", "sk-live-abc123", "sk-live-abc123", at="2026-12-06T18:08:00Z")["text"]
+        assert "sk-live-abc123" not in sk and "sk-live" not in sk
+        em = stoppage_report("fast", "john@example.com", "john@example.com", at="2026-12-06T18:08:00Z")["text"]
+        assert "john@example.com" not in em and "john@" not in em and "john@example" not in em
+        ky = stoppage_report("fast", "key=0123456789abcdef", "key=0123456789abcdef",
+                             at="2026-12-06T18:08:00Z")["text"]
+        assert "key=0123456789abcdef" not in ky and "0123456789abcdef" not in ky and "key=" not in ky
+        bad = stoppage_report("not-a-lane", "delete", "soft-stop", http_status="403 Forbidden",
+                              done="12 tweets", left=None, failed=True, pace="every day",
+                              elapsed_s="9s", at="Sun, 06 Dec 2026 18:00:30 GMT")["text"]
+        assert "not-a-lane" not in bad and "403 Forbidden" not in bad and "12 tweets" not in bad
+        assert "every day" not in bad and "Sun, 06 Dec" not in bad and "9s" not in bad
+        assert "lane: [omitted]" in bad and "http_status: [omitted]" in bad and "done: [omitted]" in bad
+        assert "pace: [omitted]" in bad and "elapsed_s: [omitted]" in bad and "at: [omitted]" in bad
+        import tempfile as _td
+        with _td.TemporaryDirectory() as _sd:
+            _sp = os.path.join(_sd, "stoppage_report.txt")
+            wr = stoppage_report("free", "soft-stop", "repeated_429", http_status=429, done=3, left=7, failed=0,
+                                 pace="steady", elapsed_s=12, at="2026-12-06T18:08:00Z", out=_sp)
+            assert wr["written"] and open(_sp, encoding="utf-8").read() == wr["text"] and _sp not in wr["text"]
+            assert "step: soft-stop" in wr["text"] and "error: repeated_429" in wr["text"]
+            assert _cli(["stoppage-report", "--lane", "fast", "--step", "delete", "--error", "403_back_to_free",
+                         "--status", "403", "--done", "1", "--left", "2", "--failed", "0", "--pace", "47/15min",
+                         "--elapsed", "5", "--at", "2026-12-06T18:08:00Z"]) == 0
+        stp = open(os.path.join(BUNDLE_DIR, "playbooks/stoppage-report.md"), encoding="utf-8").read()
+        for need in ("Off by default", "Draft only", "one-tap yes", "No handle", "no anonymous send",
+                     "stoppage-report", "allow-list", "[omitted]"):
+            assert need in stp, need
+        assert "also scrubs them if they slip in" not in stp
+        b64 = "QWxhZGRpbjpvcGVuIHNlc2FtZQ"
+        b64t = stoppage_report("fast", b64, b64, at="2026-12-06T18:08:00Z")["text"]
+        assert b64 not in b64t and "step: [omitted]" in b64t and "error: [omitted]" in b64t
+        # every enum code, and http_NNN / unclear_http_NNN, must pass through
+        at = "2026-12-06T18:08:00Z"
+        for code in sorted(STOPPAGE_CODES):
+            t = stoppage_report("fast", code, code, at=at)["text"]
+            assert f"step: {code}" in t and f"error: {code}" in t, code
+        for n in range(100, 600):
+            for prefix in ("http_", "unclear_http_"):
+                code = f"{prefix}{n}"
+                t = stoppage_report("fast", "delete", code, at=at)["text"]
+                assert f"error: {code}" in t, code
+        # emit sites' identifier-like why/reason/stop/result/stopped literals are in the enum
+        # (http_{st} / unclear_http_{st} / wait_over_1h: are covered by the prefix rules)
+        import inspect as _insp
+        _rx = re.compile(
+            r"""(?:why|reason|result|stop|stopped)(?:\s*["\]]+)?\s*(?:=|:)\s*["']([A-Za-z0-9_.:-]+)["']"""
+        )
+        _emitted, _src_has_http_fstring = set(), False
+        for _name in _STOPPAGE_EMIT_FUNCS:
+            _src = _insp.getsource(globals()[_name])
+            _emitted.update(m.group(1) for m in _rx.finditer(_src))
+            _emitted.update(m.group(1) for m in re.finditer(
+                r"""why\s*=\s*[^"\n]*,\s*["']([A-Za-z0-9_.:-]+)["']""", _src))
+            if 'f"http_{' in _src or "f'http_{" in _src or 'f"unclear_http_{' in _src:
+                _src_has_http_fstring = True
+        _unlisted = {c for c in _emitted if c not in STOPPAGE_CODES
+                     and not _STOP_HTTP_RE.fullmatch(c)
+                     and not (c.startswith("wait_over_1h:") and c[len("wait_over_1h:"):] in STOPPAGE_CODES)
+                     and c not in ("wait_over_1h", "wait_over_1h:")}
+        assert not _unlisted, _unlisted
+        assert _src_has_http_fstring
+        for need in ("rate_limited", "key_read_only", "key_invalid", "repeated_429",
+                     "daily_limit", "remaining_0", "5xx_after_retry", "5xx_retry_once",
+                     "http_404", "403_back_to_free", "not_reachable"):
+            assert need in STOPPAGE_CODES, need
+        # Run-status vocabularies must stay inside the stoppage enum (LANE_DONE, proof results, and any similar set).
+        _sets = {"LANE_DONE": LANE_DONE, "VERIFIED_GONE_RESULTS": VERIFIED_GONE_RESULTS}
+        for _name, _val in list(globals().items()):
+            if _name.startswith("_") or not isinstance(_val, (tuple, list, frozenset)):
+                continue
+            if "DONE" in _name or _name.endswith("_RESULTS") or "GONE_RESULTS" in _name:
+                if _name not in ("EXPORT_FIELDS",) and _val and all(isinstance(x, str) for x in _val):
+                    _sets[_name] = _val
+        _missing = {n: [c for c in vals if c not in STOPPAGE_CODES] for n, vals in _sets.items()}
+        _missing = {n: v for n, v in _missing.items() if v}
+        assert not _missing, _missing
+        _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        assert "not yet confirmed" in _pg and "unconfirmed" in _pg
+        _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
+        if a.log:
+            with open(a.log, "a", encoding="utf-8") as _lf:
+                _lf.write(f"{datetime.now(TZ).isoformat(timespec='seconds')} {_line}\n")
+        print(_line); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):
         if a.progress:
@@ -5290,7 +5776,7 @@ def _cli(argv=None):
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
                       "accounted": report.get("accounted"), "manifest_count": report.get("manifest_count"),
-                      "missing_files": report.get("missing_files", [])}))
+                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", [])}))
     return 0
 
 
