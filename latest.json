@@ -1,6 +1,6 @@
 {
   "version": "1.2.21",
   "tag": "xpc-v1.2.21",
-  "manifest_sha256": "252d65f9c294230841db24e94be88728f24fcfaf0454f664aa3891a8e99d75df",
+  "manifest_sha256": "07fbc085791a281f7d8d7e75f7a7a264cfe88eb86fb1414cbebd3059a7dc5cf5",
   "notes": "Setup fixes and the key fix: tokens never go on a command line (header and token bodies from 0600 files), a first-time Fast-lane setup playbook for new X apps, a deleted-list verify fix, and the six live one-item test results. Extras stay at the Free pace."
 }

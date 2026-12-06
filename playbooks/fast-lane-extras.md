@@ -35,7 +35,7 @@ Source: `GET /2/users/{id}/bookmarks` (Fast) or the Bookmarks lane live read (Fr
 Two separate lanes, each with its own preview, doomed export, Approve, one-item test and log: **`lists`** deletes whole lists, **`list_members`** removes members from them. One Approve never covers both. Only lists the owner **owns**: items come from `GET /2/users/{id}/owned_lists` (`list.fields=owner_id,member_count`) and `lane-plan` skips any list whose `owner_id` is not the signed-in owner. **Out of scope:** unfollowing lists the owner follows (`followed_lists`), lists the owner is only a member of, and pinned lists; the bot never calls those endpoints. Preview shows name, member count, description and private/public; for members, the named accounts per list. Free fallback: `x.com/<handle>/lists` → list → Edit list → Delete list, or Members → Remove. Deleting a list can't be undone.
 
 ## Unlike
-Source is `like.js`. X's April 20, 2026 change makes API unliking unconfirmed: the one-item test decides; if it fails, likes stay in the Free Likes lane.
+Source is `like.js`. Live-tested 2026-12-05 on a self-serve Pay Per Use app: works (HTTP 200). X can change this; a 403 means it's blocked again and the lane falls back to Free. Likes stay in the Free Likes lane when it falls back.
 
 ## Check first, click once
 Write `in_flight` before every call. "Not found", "not bookmarked", "not reposted", "not liked", "not following" or list gone = `already_clear` / `already_gone`, a success. Proof pass now, +2 days, +7 days on a sample or all.

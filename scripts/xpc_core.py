@@ -3506,6 +3506,14 @@ def lane_verify_gone(status, body) -> dict:
         return {"gone": False, "why": "still_there"}
     return {"gone": None, "why": f"unclear_http_{st}"}
 
+# 1.2.21: long skill text moved verbatim into sha-pinned playbooks to keep the template under its cap. Each playbook holds
+# the moved text from its first heading line to the end of the file; this table pins its exact bytes and sha256.
+MOVED_SECTIONS = (
+    ('playbooks/proof-pass.md', 'xpc-paced-delete', '### Schedule', 1988, '2a04ffc7201f3d7185869cffb3a926e7106caa3fe6afc5ae11bde71ed2af0835'),
+    ('playbooks/word-matching.md', 'xpc-filter-rules', '### How words match (delete words and keep words alike)', 1302, '1d9761247087ccb98740c509bdb3b33e58537b94df17725dfcb45f20f6d65f68'),
+    ('playbooks/recent-only-pass.md', 'xpc-archive-import', '## Optional recent-only pass (only if X is slow)', 853, 'aa6c796a9bdf004de2be15e5e8835ea4c07303c730df0c634b9887cd871659a3'),
+)
+
 
 def _run_token_selftests():
     """1.2.21 key fix. Fails if any generated argv or command could contain a token. Fixtures only: no X calls."""
@@ -3623,6 +3631,17 @@ def _run_token_selftests():
         assert not lane_write_result("unlike", 200, {"data": {"liked": True}})["ok"]
         assert lane_write_result("bookmarks", 429, {})["stop"] == "rate_limited" and lane_write_result("unlike", 403, {})["stop"] == "key_check"
         assert LANE_FAST_PACE is False and "faster not approved" in LANE_LIVE_TESTS["pace"]
+        # moved skill text lives verbatim in its playbook (no text lost), and the skill keeps a pointer to it
+        for pb, skill, head, nbytes, want in MOVED_SECTIONS:
+            ptext = open(os.path.join(BUNDLE_DIR, pb), encoding="utf-8").read()
+            k = ptext.index("\n" + head + "\n") + 1
+            moved = ptext[k:].rstrip("\n")
+            assert len(moved.encode()) == nbytes and hashlib.sha256(moved.encode()).hexdigest() == want, pb
+            sd = os.environ.get("XPC_SKILL_TEXT_DIR")
+            if sd and os.path.isfile(os.path.join(sd, skill + ".md")):
+                stext = open(os.path.join(sd, skill + ".md"), encoding="utf-8").read()
+                assert "`<home>/" + pb + "`" in stext and moved not in stext, (skill, pb)
+                assert "missing → stop, reinstall" in stext
         # list items without owner_id are skipped with a clear reason (never planned)
         noown = {"list_id": "2129463104413352187"}
         appr2 = dict(appr, ids_sha256=lane_ids_sha256([_lane_item_key("lists", noown)]))
