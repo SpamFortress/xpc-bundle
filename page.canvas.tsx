@@ -2979,6 +2979,7 @@ export default function App() {
                     {bookmarksOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{bookmarksTotal >= 0 ? `${bookmarksTotal.toLocaleString("en-US")} bookmarks · with bookmarks, done by ${finishDate(bookmarkDays)}` : "The bot reads your bookmark count after you Approve, and shows it before anything is removed."}</div>}
                     <Toggle label="Unfollow accounts" value={unfollowOn} onChange={setUnfollowOn} />
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at the same slower, safe pace, with its own preview and its own Approve. You choose who to keep: handles, mutuals, verified accounts, or your most recent N follows. X gives no follow dates, so "recent" means list order and is approximate. Unfollowing can't be bulk-undone.</div>
+                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first.</div>
                     {unfollowOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{followingTotal >= 0 ? `${followingTotal.toLocaleString("en-US")} accounts followed · with unfollows, done by ${finishDate(unfollowDays)}` : "The bot reads who you follow after you turn this on, and shows the count and a sample before anything is unfollowed."}</div>}
                   </Section>
                 </div>
@@ -3063,6 +3064,7 @@ export default function App() {
                         <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Wayback Machine</div>
                         <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, flex: 1 }}>The bot finds archived copies of your deleted posts, shows short clickable links, and prepares a removal-request email for you to review and send.</div>
                         <div style={{ fontSize: 13, color: theme.text.tertiary }}>Links to archived copies appear here after the run.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>If you ask, the bot can also look for older copies of posts you deleted before. A removal request can help ask the Wayback Machine to exclude them. It's a request, not a guarantee.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary }}>Bot finds the copies and drafts the email. You review it and press Send.</div>
                         {tapLine("Prepare removal email with the tap card in the chat.")}
                         {tapLine("Tap Recheck in 30 days in chat.")}
