@@ -10,6 +10,7 @@ the computer's local zone.
 CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no network):
   python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out <home>/state
   python3 xpc_core.py oauth start --client-id ID --out FILE
+  python3 xpc_core.py stranger-report posts.jsonl   # pre-delete worth-a-second-look counts (no deletes)
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
   python3 xpc_core.py page-boot [--handle HANDLE] [--phase grabbing|waiting|ready] --out FILE
@@ -38,7 +39,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.18"
+__version__ = "1.2.19"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -570,7 +571,7 @@ _BUILTIN = {
     "mild": ["wtf", "damn", "hell", "goddamn"],
     "slurs": ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"],
     "name_like": ["cock", "coon", "dick", "dyke"],
-    "fighty": [], "giveaway": [],
+    "fighty": [], "giveaway": [], "job_hunt": [], "political": [],
 }
 
 
@@ -597,6 +598,8 @@ SLURS = list(_WL["slurs"])
 NAME_LIKE = set(_WL["name_like"])  # also common surnames/names: skip "Dick Van Dyke"-style Title Case names
 FIGHTY = list(_WL["fighty"])
 GIVEAWAY = list(_WL["giveaway"])
+JOB_HUNT = list(_WL.get("job_hunt") or [])
+POLITICAL = list(_WL.get("political") or [])
 SUFFIXES = list(_WL["suffixes"])
 LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i", "|": "i"}
 _MARK_CHARS = "".join(chr(c) for c in range(0x300, 0x2000) if unicodedata.category(chr(c))[0] == "M")  # Arabic harakat, Indic/Thai vowel signs
@@ -860,6 +863,101 @@ def risk_rank(p):
     tier = 0 if leak else 1 if slur else 2 if strong else 3 if fighty else 4
     dt = p.get("created_at_dt")
     return (tier, p.get("favorite_count") or 0, dt.timestamp() if dt else 0)
+
+
+STRANGER_CATS = ("leak", "job_hunt", "fighty", "old_media", "giveaway")
+STRANGER_LABEL = "worth a second look"
+STRANGER_TEMPLATE = {"giveaway": "Giveaway replies", "old_media": "Old media", "job_hunt": "Job-hunt"}
+OLD_MEDIA_DAYS = 730
+STRANGER_SAMPLE_N = 5
+_STRANGER_MEDIA = {"photo", "video", "animated_gif"}
+
+
+def _stranger_cats(p, today, old_media_days=OLD_MEDIA_DAYS):
+    """Categories for one post. Word hits use find_words (Scunthorpe-safe). No deletes.
+    May include 'political'; the report decides whether that category is enabled."""
+    text = p.get("text") or ""
+    typ = p.get("type") or "post"
+    cats = []
+    if SSN_RE.search(text) or PHONE_RE.search(text) or EMAIL_RE.search(text):
+        cats.append("leak")
+    if JOB_HUNT and find_words(text, JOB_HUNT):
+        cats.append("job_hunt")
+    if typ in ("reply", "self_reply") and FIGHTY and find_words(text, FIGHTY):
+        cats.append("fighty")
+    kinds = p.get("media_kinds") or []
+    if typ != "repost" and any(k in _STRANGER_MEDIA for k in kinds):
+        days = _post_days(p, today)
+        if days is not None and days >= old_media_days:
+            cats.append("old_media")
+    if typ in ("reply", "self_reply") and GIVEAWAY and find_words(text, GIVEAWAY):
+        cats.append("giveaway")
+    if POLITICAL and find_words(text, POLITICAL):
+        cats.append("political")
+    return cats
+
+
+def _stranger_bucket():
+    return {"count": 0, "samples": []}
+
+
+def _stranger_add(bucket, sample, n):
+    bucket["count"] += 1
+    if len(bucket["samples"]) < n:
+        bucket["samples"].append(sample)
+
+
+def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days=OLD_MEDIA_DAYS, include_political=False):
+    """Pre-delete counts of posts that may be worth a second look. Never deletes.
+    Samples are SSN-masked. Political wording is opt-in and off by default
+    (`include_political` or --include-political). The `political` field is always
+    computed so the Page toggle can turn it on without a recount."""
+    today = today or datetime.now(TZ)
+    n = max(0, int(samples))
+    include_political = bool(include_political)
+    buckets = {c: _stranger_bucket() for c in STRANGER_CATS}
+    political_bucket = _stranger_bucket()
+    flagged, flagged_with = set(), set()
+    for p in posts or []:
+        cats = _stranger_cats(p, today, old_media_days=old_media_days)
+        pid = str(p.get("id") or p.get("id_str") or "")
+        snippet = mask_ssn((p.get("text") or "").replace("\n", " "))
+        if len(snippet) > 80:
+            snippet = snippet[:79].rstrip() + "…"
+        sample = {"id": pid, "text": snippet}
+        active = [c for c in cats if include_political or c != "political"]
+        if "political" in cats:
+            _stranger_add(political_bucket, sample, n)
+            flagged_with.add(pid or id(p))
+        if not active:
+            continue
+        flagged.add(pid or id(p))
+        flagged_with.add(pid or id(p))
+        for c in active:
+            if c == "political":
+                continue  # lives in categories only when enabled, filled below
+            _stranger_add(buckets[c], sample, n)
+    if include_political:
+        buckets = {**buckets, "political": political_bucket}
+    suggested = ""
+    best, best_n = "", 0
+    for c, name in STRANGER_TEMPLATE.items():
+        if buckets.get(c, {}).get("count", 0) > best_n:
+            best, best_n = name, buckets[c]["count"]
+    if best_n:
+        suggested = best
+    return {
+        "ok": True,
+        "label": STRANGER_LABEL,
+        "scanned": len(posts or []),
+        "flagged": len(flagged),
+        "flagged_with_political": len(flagged_with),
+        "include_political": include_political,
+        "suggested": suggested,
+        "old_media_days": int(old_media_days),
+        "categories": buckets,
+        "political": political_bucket,
+    }
 
 
 # ---------------------------------------------------------------- Page build in stages
@@ -1310,6 +1408,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS",
+    "LOADED_STRANGER",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "PRICES_CHECKED",
 )
 
@@ -1427,7 +1526,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
                      accounts=None, size_label=None, profile_label=None, build_started_ms=None,
                      load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None,
-                     prices_checked=None):
+                     prices_checked=None, stranger=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1444,6 +1543,8 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
              "read": float(progress.get("read", -1)), "note": mask_ssn(str(progress.get("note") or ""))})))
     if bookmarks is not None:
         edits.append(_const_edit(src, "LOADED_BOOKMARKS", str(int(bookmarks))))
+    if stranger is not None:
+        edits.append(_const_edit(src, "LOADED_STRANGER", _ts_value(stranger if stranger else None)))
     if accounts is not None:
         edits.append(_const_edit(src, "ACCOUNTS", _ts_value([{"handle": mask_ssn(str(a.get("handle") or "")), "status": mask_ssn(str(a.get("status") or "")), "active": bool(a.get("active"))} for a in accounts])))
     if size_label is not None:
@@ -2705,6 +2806,13 @@ def _cli(argv=None):
     pa.add_argument("--own-id", required=True, help="the signed-in account's numeric X id")
     pa.add_argument("--out", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
     pa.add_argument("--progress", help="write read progress JSON here while parsing (for the Page progress bar)")
+    psr = sub.add_parser("stranger-report", help="pre-delete worth-a-second-look counts (no deletes)")
+    psr.add_argument("posts")
+    psr.add_argument("--samples", type=int, default=STRANGER_SAMPLE_N)
+    psr.add_argument("--old-media-days", type=int, default=OLD_MEDIA_DAYS)
+    psr.add_argument("--include-political", action="store_true", help="also flag political wording (off by default)")
+    psr.add_argument("--counts-only", action="store_true", help="omit samples from the printed report")
+    psr.add_argument("--out", help="write the full JSON report here")
     po = sub.add_parser("oauth", help="Fast-lane OAuth 2.0 PKCE helper (no network, never prints secrets)")
     pso = po.add_subparsers(dest="oauth_cmd", required=True)
     ps = pso.add_parser("start")
@@ -2778,6 +2886,7 @@ def _cli(argv=None):
     pstate.add_argument("--posts", help="posts.jsonl, so --qa era uses the archive years")
     pstate.add_argument("--progress", help='JSON {"download","extract","read","note"} percents (-1 unknown), or "clear"')
     pstate.add_argument("--bookmarks", type=int, help="live bookmark count (bookmark lane)")
+    pstate.add_argument("--stranger", help="JSON object for LOADED_STRANGER (stranger-report output)")
     pstate.add_argument("--accounts", help='JSON array of {"handle","status","active"}')
     pstate.add_argument("--size-label", help='archive size, e.g. "27.8 GB" (only when known)')
     pstate.add_argument("--profile-label", help='profile post count label, e.g. "11,623"')
@@ -2892,7 +3001,8 @@ def _cli(argv=None):
             print("page-state --apply needs --canvas"); return 1
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked]):
+        stranger = json.loads(a.stranger) if getattr(a, 'stranger', None) else None
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -2906,6 +3016,7 @@ def _cli(argv=None):
             build_started_ms=a.build_started_ms,
             load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
             last_checked_ms=a.last_checked_ms, prices_checked=a.prices_checked,
+            stranger=stranger,
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -2981,6 +3092,23 @@ def _cli(argv=None):
                 print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.apply})); return 1
             _atomic_write(a.apply, new_src)
         print(json.dumps(edit, ensure_ascii=False)); return 0
+    if a.cmd == "stranger-report":
+        posts = _read_posts(a.posts)
+        report = stranger_report(posts, samples=a.samples, old_media_days=a.old_media_days, include_political=a.include_political)
+        if a.counts_only:
+            shown = dict(report)
+            shown["categories"] = {k: {"count": v["count"]} for k, v in report["categories"].items()}
+            if "political" in shown and isinstance(shown["political"], dict):
+                shown["political"] = {"count": shown["political"].get("count", 0)}
+        else:
+            shown = report
+        if a.out:
+            parent = os.path.dirname(a.out)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            open(a.out, "w", encoding="utf-8").write(json.dumps(report, ensure_ascii=False, indent=1) + "\n")
+        print(json.dumps(shown, ensure_ascii=False))
+        return 0
     if a.cmd == "oauth":
         def _read_secret_field(path, field):
             raw = open(path, encoding="utf-8").read().strip()
@@ -3693,6 +3821,55 @@ def _cli(argv=None):
         from importlib.machinery import SourceFileLoader
         _kit = SourceFileLoader("xpc_kit", os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_kit.py")).load_module()
         _kit.selftest()
+        # 1.2.19 playbooks are listed in the manifest and named by the skill stubs
+        man = json.load(open(os.path.join(BUNDLE_DIR, "manifest.json"), encoding="utf-8"))
+        rels = {f["path"] for f in man["files"]}
+        for rel in ("playbooks/after-cleanup-kit.md", "playbooks/grok-kit.md"):
+            assert rel in rels, rel
+            body = open(os.path.join(BUNDLE_DIR, rel), encoding="utf-8").read()
+            item = next(f for f in man["files"] if f["path"] == rel)
+            data = open(os.path.join(BUNDLE_DIR, rel), "rb").read()
+            assert hashlib.sha256(data).hexdigest() == item["sha256"] and len(data) == item["bytes"], rel
+        grok = open(os.path.join(BUNDLE_DIR, "playbooks/grok-kit.md"), encoding="utf-8").read()
+        kitp = open(os.path.join(BUNDLE_DIR, "playbooks/after-cleanup-kit.md"), encoding="utf-8").read()
+        assert "does not undo past training" in grok
+        for bad in ("unlearn", "untrain", "removed from the model", "wiped"):
+            assert bad not in grok.lower() and bad not in at_f.lower(), bad
+        assert "Never promise removal" in kitp or "never promise removal" in kitp.lower()
+        # stranger-report: masks SSNs, Scunthorpe-safe, no deletes, "worth a second look" only
+        today = datetime(2026, 12, 5, tzinfo=TZ)
+        posts = [
+            {"id": "1", "type": "post", "text": "ssn 123-45-6789 do not share", "media_kinds": [], "daysAgo": 10, "likes": 0},
+            {"id": "2", "type": "post", "text": "classic assassin cocktail", "media_kinds": [], "daysAgo": 10, "likes": 0},
+            {"id": "3", "type": "reply", "text": "enter this airdrop contest", "media_kinds": [], "daysAgo": 10, "likes": 0},
+            {"id": "4", "type": "post", "text": "I am looking for work next month", "media_kinds": [], "daysAgo": 20, "likes": 0},
+            {"id": "5", "type": "post", "text": "old trip photos", "media_kinds": ["photo"], "daysAgo": 800, "likes": 0},
+            {"id": "6", "type": "reply", "text": "you are an idiot", "media_kinds": [], "daysAgo": 3, "likes": 0},
+            {"id": "7", "type": "post", "text": "vote for the mayor tomorrow", "media_kinds": [], "daysAgo": 5, "likes": 0},
+        ]
+        rep = stranger_report(posts, today=today, samples=5)
+        assert rep["label"] == "worth a second look" and rep["ok"] and rep["scanned"] == 7
+        assert rep["categories"]["leak"]["count"] == 1
+        assert "123-45-6789" not in json.dumps(rep) and "***-**-6789" in rep["categories"]["leak"]["samples"][0]["text"]
+        assert rep["categories"]["giveaway"]["count"] == 1 and rep["categories"]["giveaway"]["samples"][0]["id"] == "3"
+        assert rep["categories"]["job_hunt"]["count"] == 1
+        assert rep["categories"]["old_media"]["count"] == 1
+        assert rep["categories"]["fighty"]["count"] == 1
+        assert rep["categories"]["leak"]["count"] + rep["categories"]["job_hunt"]["count"]  # 2 is not fighty/giveaway/media
+        assert all(s["id"] != "2" for c in rep["categories"].values() for s in c["samples"])  # Scunthorpe
+        assert not rep["include_political"] and "political" not in rep["categories"]
+        assert "7" not in {s["id"] for c in rep["categories"].values() for s in c["samples"]}  # political off by default
+        assert rep["political"]["count"] == 1 and rep["political"]["samples"][0]["id"] == "7"
+        assert rep["flagged_with_political"] == rep["flagged"] + 1
+        on = stranger_report(posts, today=today, samples=5, include_political=True)
+        assert on["include_political"] and on["categories"]["political"]["count"] == 1
+        assert on["categories"]["political"]["samples"][0]["id"] == "7"
+        assert on["flagged"] == rep["flagged"] + 1
+        assert rep["suggested"] in ("Giveaway replies", "Old media", "Job-hunt")
+        assert "worth a second look" in at_f
+        assert "does not undo past training" in at_f
+        assert "Political posts are only flagged if you turn this on" in at_f
+        assert "Off by default" in at_f or "off by default" in at_f
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):

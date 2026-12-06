@@ -446,6 +446,10 @@ const LOADED_LEFT = 0;
 const LOADED_UNCHECKED = 0;
 const LOADED_LIKES = 0;
 type LoadedTotals = { scanned: number; matched: number; kept: number; noDate: number; fastCount: number; byType: Array<[string, string, string]> };
+
+type StrangerSample = { id: string; text: string };
+type StrangerCategory = { count: number; samples: StrangerSample[] };
+type StrangerReport = { label: string; scanned: number; flagged: number; flagged_with_political?: number; include_political?: boolean; suggested: string; old_media_days?: number; political?: StrangerCategory; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory; political?: StrangerCategory } };
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
@@ -455,6 +459,7 @@ const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
 const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 const LOADED_BOOKMARKS = -1;
+const LOADED_STRANGER: StrangerReport | null = null;
 
 const BASE: Rules = {
   timeMode: "none",
@@ -1114,6 +1119,7 @@ export default function App() {
   const [exportFmt, setExportFmt] = useState("csv");
   const [exportNote, setExportNote] = useState("");
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
+  const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
   const [spendLimit, setSpendLimit] = useState("");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
@@ -1703,6 +1709,8 @@ export default function App() {
         <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
         <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
         <li style={{ marginBottom: 6 }}>After-cleanup kit: optional help with Google Remove Outdated Content and a Wayback request. We prepare the list and the draft; you sign in to Google and you hit Send. No outcome is guaranteed.</li>
+        <li style={{ marginBottom: 6 }}>Worth a second look: after the archive loads, a short summary flags personal-leak patterns, job-hunt wording, fighty replies, old media, and giveaway replies. Counts and a few masked samples only. Nothing is deleted from this summary.</li>
+        <li style={{ marginBottom: 6 }}>Grok and X privacy: guidance only, on this Page. Turning a setting off does not undo past training.</li>
       </ul>
     </>
   );
@@ -2161,7 +2169,7 @@ export default function App() {
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
-                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>After your archive loads, this Page also covers likes and bookmarks, an optional rolling auto-delete, a proof pass after deletes, and an after-cleanup kit for Google and Wayback.</div>
+                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>After your archive loads, this Page also covers likes and bookmarks, an optional rolling auto-delete, a proof pass after deletes, an after-cleanup kit for Google and Wayback, a worth a second look summary, and a short Grok and X privacy panel.</div>
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2783,6 +2791,50 @@ export default function App() {
                     {archiveReady && <div>{archiveVsProfileLine}</div>}
                     {archiveReady && profileCounterNote !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{profileCounterNote}</div>}
                     {recentOnly && <div style={{ marginTop: 4 }}>{archiveVsProfileNote}</div>}
+                  </div>
+                </div>
+
+                <div id="rev-stranger">
+                  <div style={subhead}>Worth a second look</div>
+                  {LOADED_STRANGER && archiveReady ? (
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
+                      <div>{`${(politicalOn && LOADED_STRANGER.flagged_with_political != null ? LOADED_STRANGER.flagged_with_political : LOADED_STRANGER.flagged).toLocaleString("en-US")} of ${LOADED_STRANGER.scanned.toLocaleString("en-US")} posts may be worth a second look. Nothing is deleted from this summary.`}</div>
+                      <ul style={{ margin: "8px 0 0", paddingLeft: 18 }}>
+                        {([
+                          ["leak", "Personal-leak patterns"],
+                          ["job_hunt", "Job-hunt wording"],
+                          ["fighty", "Fighty replies"],
+                          ["old_media", "Old media"],
+                          ["giveaway", "Giveaway replies"],
+                        ] as const).map(([key, label]) => {
+                          const row = LOADED_STRANGER.categories[key];
+                          return (
+                            <li key={key} style={{ marginBottom: 4 }}>
+                              {`${label}: ${row.count.toLocaleString("en-US")}${row.samples.length ? ` — ${row.samples.map((x) => x.text).join(" · ")}` : ""}`}
+                            </li>
+                          );
+                        })}
+                        {politicalOn && LOADED_STRANGER.political && (
+                          <li style={{ marginBottom: 4 }}>
+                            {`Political wording: ${LOADED_STRANGER.political.count.toLocaleString("en-US")}${LOADED_STRANGER.political.samples.length ? ` — ${LOADED_STRANGER.political.samples.map((x) => x.text).join(" · ")}` : ""}`}
+                          </li>
+                        )}
+                      </ul>
+                      <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 10, cursor: "pointer" }}>
+                        <input type="checkbox" checked={politicalOn} onChange={(e) => setPoliticalOn(e.target.checked)} style={{ marginTop: 3 }} />
+                        <span>Political posts are only flagged if you turn this on. Off by default.</span>
+                      </label>
+                      {LOADED_STRANGER.suggested !== "" && <div style={{ marginTop: 8 }}>{`Suggested template (a hint only): ${LOADED_STRANGER.suggested}.`}</div>}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>After your archive loads, a short summary of posts that may be worth a second look appears here.</div>
+                  )}
+                </div>
+
+                <div id="rev-grok">
+                  <div style={subhead}>Grok and X privacy</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
+                    This is guidance only. Turning a setting off does not undo past training. On X, go to Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators. Training and personalization are separate switches. Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there. The personalize option under Grok Personalization is a separate switch. Protected posts are excluded from training. Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X. You can also delete conversation history (X says this can take up to 30 days, with legal exceptions). Thumbs-up and thumbs-down can still feed training after an opt-out. The bot never flips a setting. Official help: help.x.com/en/using-x/about-grok.
                   </div>
                 </div>
 
