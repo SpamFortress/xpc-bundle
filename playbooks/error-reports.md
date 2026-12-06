@@ -1,11 +1,12 @@
 # Anonymous error reports (1.2.24, opt-in; sending never stalls a run since 1.2.25)
 
-Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scripts/xpc_report.py ... --state <home>/state` (the only XPC script that sends anything). Every command exits 0 and prints one JSON line. **Never branch a run on its output, never wait on it, never retry it yourself.** If this file or the script is missing or fails its sha check, send nothing and carry on.
+Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scripts/xpc_report.py ... --state <home>/state` (the only XPC script that sends anything). Every command exits 0 and prints one JSON line. For `run-start`, `on-stop`, `on-ok`, `retry` and `run-end`: **never branch a run on their output, never wait on it, never retry them yourself.** `status`, `consent`, `show` and `example` face the owner: run them normally and read their output. If this file or the script is missing or fails its sha check, send nothing and carry on.
 
 ## Sending never stalls a run
-- **Fire-and-forget:** run every `xpc_report.py` command as a background Shell call (`block_until_ms` 0) and never wait for, read or act on its output.
-- **Bot's own box only:** run it only on the bot's own box. Never pass a `machineId` or run it on the owner's computer.
-- **Skip silently:** if Auto-review blocks the call, an approval card appears, or the call errors, skip that report without a word and keep the delete run going.
+- **Fire-and-forget (`run-start`, `on-stop`, `on-ok`, `retry`, `run-end`):** run these as a background Shell call (`block_until_ms` 0) and never wait for, read or act on their output. If an approval card appears, don't wait on it: leave it and carry on.
+- **Facing the owner (`status`, `consent`, `show`, `example`):** run these normally and read their output. Still only on the bot's own box, never with a `machineId`.
+- **Bot's own box only:** every command runs only on the bot's own box. Never pass a `machineId` or run it on the owner's computer.
+- **Skip silently:** if Auto-review blocks a send, an approval card appears, or the call errors, skip that report without a word and keep the delete run going.
 - **No approvals, no retries:** never ask for approval for a report in the middle of a run, and never retry one by hand (the script's own single retry is all there is).
 
 ## Ask once (consent)

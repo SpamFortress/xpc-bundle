@@ -5751,12 +5751,25 @@ def _cli(argv=None):
         _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_report.py")
         _spec = _ilu.spec_from_file_location("xpc_report_selftest", _rp)
         _xr = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_xr)
-        assert _xr.BUNDLE == "1.2.24" and _xr.REPORT_KID == "k124" and set(_xr.LANES) == set(_STOP_LANES)  # report key generation, not the bundle release
-        # 1.2.25: the playbook keeps a report from stalling a run (fire-and-forget, own box only, skip silently, no approval, no retry)
+        assert _xr.BUNDLE == __version__ and _xr.REPORT_KID == "k124" and set(_xr.LANES) == set(_STOP_LANES)
+        # 1.2.25: send commands never stall a run; status/consent/show/example face the owner and are read
         _er = open(os.path.join(BUNDLE_DIR, "playbooks/error-reports.md"), encoding="utf-8").read()
-        for _need in ("Sending never stalls a run", "Fire-and-forget", "`block_until_ms` 0", "never wait for", "Bot's own box only",
-                      "Never pass a `machineId`", "Skip silently", "Auto-review blocks the call", "approval card appears",
-                      "keep the delete run going", "never ask for approval", "never retry one by hand", "simply skipped"):
+        for _need in ("Sending never stalls a run",
+                      "Fire-and-forget (`run-start`, `on-stop`, `on-ok`, `retry`, `run-end`)",
+                      "`block_until_ms` 0",
+                      "never wait for, read or act on their output",
+                      "If an approval card appears, don't wait on it: leave it and carry on",
+                      "Facing the owner (`status`, `consent`, `show`, `example`)",
+                      "run these normally and read their output",
+                      "Bot's own box only",
+                      "Never pass a `machineId`",
+                      "Skip silently",
+                      "Auto-review blocks a send",
+                      "keep the delete run going",
+                      "never ask for approval",
+                      "never retry one by hand",
+                      "simply skipped",
+                      "never branch a run on their output"):
             assert _need in _er, _need
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()

@@ -1,6 +1,6 @@
 {
   "version": "1.2.25",
   "tag": "xpc-v1.2.25",
-  "manifest_sha256": "c8f0e400451ecb8354df53399379d768c7389f82e3064ca07b4df0ee872d0cc4",
+  "manifest_sha256": "14e54f49600909329b6652249086ae9edbc8788fbf698d2cafc8a1da74d53785",
   "notes": "Error reports never stall a cleanup: each one is sent in the background on the bot's own box, and a report that is blocked, needs approval or errors is simply skipped. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
 }

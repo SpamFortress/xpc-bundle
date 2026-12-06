@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""X Post Cleaner anonymous error reports (1.2.24, opt-in; unchanged in 1.2.25 except the run-never-stalls rules in the playbook). The only XPC script that sends anything over the network.
+"""X Post Cleaner anonymous error reports (1.2.24, opt-in; 1.2.25 adds the run-never-stalls rules in the playbook; reports carry the bundle version, which the Worker must list for key k124). The only XPC script that sends anything over the network.
 
 After the owner says yes once (playbooks/error-reports.md), a run that stops sends one short, allow-listed report, and a
 run that finishes sends one tiny "finished fine" ping, to the publisher's report host. Exact counts never leave the box:
@@ -38,9 +38,7 @@ REPORT_KID = "k124"
 # 410 for a revoked key), not a secret and not authentication. It must equal worker/src/keys.js k124.
 REPORT_KEY = "9f6c3e4f52b91d60b699e1fb797a064b0cc88860e367a7bc"
 SCHEMA = 1
-# The report protocol generation, not the bundle release: the Worker accepts key k124 only with bundle "1.2.24". Later bundles keep
-# sending as 1.2.24 until the Worker adds a newer key (no Worker change in 1.2.25).
-BUNDLE = "1.2.24"
+BUNDLE = xc.__version__
 USER_AGENT = f"xpc/{BUNDLE}"
 STOPS_PER_DAY, OKS_PER_DAY = 5, 3
 LOG_MAX, PENDING_MAX = 200, 5

@@ -4,12 +4,12 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 
 ## 1.2.25
 
-A small fix to the opt-in error reports (the owner's go for a local build, 2026-12-06 3:35 PM PT, relayed by Spam Fortress): sending a report must never stall a cleanup on an owner's computer. Everything shipped in 1.2.24 is kept; `xpc_report.py`, the Worker, the payload, the endpoint and the key are unchanged.
+A small fix to the opt-in error reports (the owner's go for a local build, 2026-12-06 3:35 PM PT, relayed by Spam Fortress): sending a report must never stall a cleanup on an owner's computer. Everything shipped in 1.2.24 is kept. The payload, the endpoint and the key are unchanged.
 
-- `playbooks/error-reports.md` gains a "Sending never stalls a run" section: run each report command as a background Shell call (`block_until_ms` 0) and never wait for its output; run it only on the bot's own box, never with a `machineId` on the owner's computer; if Auto-review blocks it, an approval card appears or the call errors, skip that report silently and keep the delete run going; never ask for approval for a report mid-run and never retry one by hand. The consent card adds a clause: a blocked report is simply skipped.
+- `playbooks/error-reports.md` gains a "Sending never stalls a run" section: `run-start`, `on-stop`, `on-ok`, `retry` and `run-end` run as a background Shell call (`block_until_ms` 0) and their output is never waited on, read or acted on (if an approval card appears, leave it and carry on); `status`, `consent`, `show` and `example` face the owner and run normally. Every command still runs only on the bot's own box, never with a `machineId` on the owner's computer. If Auto-review blocks a send, an approval card appears or the call errors, skip that report silently and keep the delete run going; never ask for approval for a report mid-run and never retry one by hand. The consent card adds a clause: a blocked report is simply skipped.
 - XPC paced delete's Error reports line says the same in one sentence. Release lines in every skill say xpc-v1.2.25.
-- Reports still say `bundle` 1.2.24 and use key `k124`: the Worker accepts that key only with that value, so a 1.2.25 bundle keeps sending as 1.2.24 until the Worker adds a newer key. `xpc_core.py` `__version__` is 1.2.25.
-- `xpc_core.py selftest` checks that the playbook carries all five rules.
+- Reports say `bundle` 1.2.25 (same key `k124`): the Worker lists 1.2.24 and 1.2.25 for that key, so deploy that Worker change before tagging. `xpc_report.py` otherwise unchanged (payload, endpoint, key). `xpc_core.py` `__version__` is 1.2.25.
+- `xpc_core.py selftest` checks that the playbook carries the scoped no-stall rules.
 
 ## 1.2.24
 
