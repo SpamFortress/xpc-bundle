@@ -1,6 +1,12 @@
-# Anonymous error reports (1.2.24, opt-in)
+# Anonymous error reports (1.2.24, opt-in; sending never stalls a run since 1.2.25)
 
 Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scripts/xpc_report.py ... --state <home>/state` (the only XPC script that sends anything). Every command exits 0 and prints one JSON line. **Never branch a run on its output, never wait on it, never retry it yourself.** If this file or the script is missing or fails its sha check, send nothing and carry on.
+
+## Sending never stalls a run
+- **Fire-and-forget:** run every `xpc_report.py` command as a background Shell call (`block_until_ms` 0) and never wait for, read or act on its output.
+- **Bot's own box only:** run it only on the bot's own box. Never pass a `machineId` or run it on the owner's computer.
+- **Skip silently:** if Auto-review blocks the call, an approval card appears, or the call errors, skip that report without a word and keep the delete run going.
+- **No approvals, no retries:** never ask for approval for a report in the middle of a run, and never retry one by hand (the script's own single retry is all there is).
 
 ## Ask once (consent)
 At the start of a cleanup, before the first delete of any kind, run `status`. That is a new owner's first cleanup, or the next cleanup for someone updating from 1.2.23 or earlier who has not been asked yet. Only if it prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
@@ -9,7 +15,7 @@ At the start of a cleanup, before the first delete of any kind, run `status`. Th
 > You're asked once, at your first cleanup — or at your next one if you already use X Post Cleaner and haven't been asked — before anything is deleted. If a cleanup stops (for example X rate-limits it), X Post Cleaner can send a short report to its developer automatically, plus one tiny "finished fine" note when a run completes. It helps fix problems and tune the speed.
 > **A report has only:** the version, which mode and speed, which kinds of rules you turned on (never the words, handles or mentions you typed), why it stopped, X's rate-limit numbers, the step it was on, rounded counts and run time.
 > **It never has:** your handle, posts, post links, files, keys, or your archive. Counts are rounded, only the day a report arrives is kept (no time of day), and each run gets a random ID that's kept with the report for about 90 days and is never linked to you.
-> It goes to a server run by the publisher (`xpc-reports.fortress-reports.workers.dev`), which doesn't store your IP address, and reports are kept about 90 days. You can say **"show my error reports"** to see exactly what was sent and **"stop error reports"** to turn it off any time. If sending fails it tries once more and then gives up; it never slows or stops your cleanup.
+> It goes to a server run by the publisher (`xpc-reports.fortress-reports.workers.dev`), which doesn't store your IP address, and reports are kept about 90 days. You can say **"show my error reports"** to see exactly what was sent and **"stop error reports"** to turn it off any time. If sending fails it tries once more and then gives up, and a report that is blocked is simply skipped; it never slows or stops your cleanup.
 > **[Yes, send automatically] [No thanks] [Show an example first]**
 
 - Yes → `consent yes`. No thanks → `consent no`. Show an example first → `example`, show its two JSON objects as code, then the same card once more.
