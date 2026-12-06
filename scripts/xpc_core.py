@@ -11,6 +11,10 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
   python3 xpc_core.py parse <archive.zip|folder|tweets.js ...> --own-id <numeric id> --out <home>/state
   python3 xpc_core.py oauth start --client-id ID --out FILE
   python3 xpc_core.py stranger-report posts.jsonl   # pre-delete worth-a-second-look counts (no deletes)
+  python3 xpc_core.py follow-load --archive ZIP [--live live.jsonl] --out <home>/state/following.jsonl
+  python3 xpc_core.py unfollow-preview following.jsonl [--rules rules.json] [--export FILE]   # opt-in unfollow lane preview
+  python3 xpc_core.py lane-plan --lane L --mode free|fast --items FILE --approval FILE   # dry run; refuses without that lane's own Approve
+  python3 xpc_core.py lane-info [--lane L]   # endpoints, scopes, prices and limits for the opt-in lanes
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
   python3 xpc_core.py page-boot [--handle HANDLE] [--phase grabbing|waiting|ready] --out FILE
@@ -39,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.19"
+__version__ = "1.2.20"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2633,7 +2637,7 @@ def new_pkce_verifier() -> str:
     return _b64url(secrets.token_bytes(32))
 
 
-def oauth_start(client_id: str, callback: str = FAST_OAUTH_CALLBACK, verifier: str | None = None, state: str | None = None) -> dict:
+def oauth_start(client_id: str, callback: str = FAST_OAUTH_CALLBACK, verifier: str | None = None, state: str | None = None, extra_scopes=()) -> dict:
     """Native App (public PKCE client). Returns authorize_url plus secrets for the bot to store, not print."""
     if not (client_id or "").strip():
         raise ValueError("client_id is required")
@@ -2641,7 +2645,7 @@ def oauth_start(client_id: str, callback: str = FAST_OAUTH_CALLBACK, verifier: s
     verifier = verifier or new_pkce_verifier()
     state = state or _b64url(secrets.token_bytes(16))
     challenge = pkce_challenge(verifier)
-    scope = " ".join(FAST_OAUTH_SCOPES)
+    scope = " ".join(list(FAST_OAUTH_SCOPES) + [x for x in extra_scopes if x not in FAST_OAUTH_SCOPES])
     query = urlencode({
         "response_type": "code",
         "client_id": client_id,
@@ -2796,6 +2800,425 @@ def _run_oauth_selftests():
     assert pub.get("callback") == FAST_OAUTH_CALLBACK
     shutil.rmtree(d, ignore_errors=True)
 
+# ---------------------------------------------------------------- 1.2.20 opt-in lanes: unfollow + Fast-lane extras
+# Plans only: no network, no X calls, no writes to X. Each lane runs only after its own owner Approve,
+# which the bot records in <home>/state/approved_<lane>_<mode>.json after the owner's chat reply.
+# Endpoints, scopes and per-15-min limits: docs.x.com (rate-limits, users/*, lists/*), checked 2026-12-05.
+# Daily caps are not published for these writes (likes: 1,000/24h), so every lane defaults to the Free pace
+# (DAILY_ACTIONS) until an owner-approved test proves otherwise.
+LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists")
+LANE_MODES = ("free", "fast")
+LANE_DONE = ("unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
+LANE_SPEC = {
+    "unfollow": {
+        "fast_write": "DELETE /2/users/{source_user_id}/following/{target_user_id}",
+        "fast_read": "GET /2/users/{id}/following (max_results 1000, owned read)",
+        "scopes": ("tweet.read", "users.read", "follows.read", "follows.write"),
+        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
+        "free": "x.com/<handle>/following: read the button first; 'Following' -> Unfollow -> confirm -> reload shows 'Follow'; 'Follow' -> already_clear, never click it",
+    },
+    "unrepost": {
+        "fast_write": "DELETE /2/users/{id}/retweets/{source_tweet_id}",
+        "fast_read": "GET /2/users/{id}/tweets with referenced_tweets (owned read) gives the original id",
+        "scopes": ("tweet.read", "users.read", "tweet.write"),
+        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
+        "free": "Repost row of XPC paced delete: Undo repost (highlighted) -> reload -> plain Repost; plain Repost -> already_clear, never click it",
+    },
+    "unlike": {
+        "fast_write": "DELETE /2/users/{id}/likes/{tweet_id}",
+        "fast_read": "like.js from the archive (no read needed)",
+        "scopes": ("tweet.read", "users.read", "like.read", "like.write"),
+        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "read_price": "Like: Read $0.001 per resource", "per_15min": 50, "per_24h": 1000,
+        "free": "Likes lane of XPC filter rules: filled heart -> Unlike -> reload-verify; empty heart -> already_clear",
+    },
+    "bookmarks": {
+        "fast_write": "DELETE /2/users/{id}/bookmarks/{tweet_id}",
+        "fast_read": "GET /2/users/{id}/bookmarks (max_results 100, owned read)",
+        "scopes": ("tweet.read", "users.read", "bookmark.read", "bookmark.write"),
+        "write_mills": 5, "write_price": "Bookmark $0.005 per request",
+        "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
+        "free": "Bookmarks lane of XPC paced delete: filled bookmark icon -> remove -> reload-verify; empty icon -> already_clear",
+    },
+    "lists": {
+        "fast_write": "DELETE /2/lists/{list_id} (whole list) | DELETE /2/lists/{list_id}/members/{user_id} (one member)",
+        "fast_read": "GET /2/users/{id}/owned_lists (max_results 100, owned read); GET /2/lists/{list_id}/members (max_results 100)",
+        "scopes": ("tweet.read", "users.read", "list.read", "list.write"),
+        "write_mills": 5, "write_price": "List: Manage $0.005 per request",
+        "read_price": "owned_lists: Owned Reads $0.001 per resource; list members: price not stated for owned lists (estimate $0.010 per member)",
+        "per_15min": 300, "per_24h": None,
+        "free": "x.com/<handle>/lists -> the list -> Edit list -> Delete list, or Members -> Remove; only lists the owner owns",
+    },
+}
+LANE_BATCH = 25
+LANE_GAP_S = (15, 25)
+
+
+def lane_scopes_ok(lane, scope) -> bool:
+    have = set(str(scope or "").split())
+    return all(s in have for s in LANE_SPEC[lane]["scopes"])
+
+
+def lane_extra_scopes(lanes) -> tuple:
+    out = []
+    for ln in lanes or ():
+        for s in LANE_SPEC[ln]["scopes"]:
+            if s not in FAST_OAUTH_SCOPES and s not in out:
+                out.append(s)
+    return tuple(out)
+
+
+def lane_ids_sha256(ids) -> str:
+    return hashlib.sha256("\n".join(sorted({str(i) for i in ids})).encode()).hexdigest()
+
+
+def _lane_item_key(lane, item) -> str:
+    if lane == "lists":
+        return f"{item.get('list_id')}:{item.get('user_id') or '*'}"
+    return str(item.get("id") or "")
+
+
+def lane_gate(lane, mode, approval, ids_sha, count, tests=None, allow_fixture=False) -> dict:
+    """Refuse unless THIS lane's own owner Approve matches the exact list. Never a post Approve,
+    never a Page tap, never another lane's approval. Fast mode also needs a passed one-item test first."""
+    if lane not in LANE_SPEC or mode not in LANE_MODES:
+        return {"ok": False, "reason": "unknown_lane"}
+    a = approval if isinstance(approval, dict) else None
+    if not a:
+        return {"ok": False, "reason": "no_approval"}
+    if a.get("lane") != lane:
+        return {"ok": False, "reason": "wrong_lane"}
+    if a.get("mode") != mode:
+        return {"ok": False, "reason": "wrong_mode"}
+    if a.get("fixture") and not allow_fixture:
+        return {"ok": False, "reason": "fixture_only"}
+    if a.get("source") != "owner_chat":
+        return {"ok": False, "reason": "not_owner_chat"}
+    if a.get("ids_sha256") != ids_sha:
+        return {"ok": False, "reason": "list_changed"}
+    if int(a.get("count") or -1) != int(count):
+        return {"ok": False, "reason": "count_mismatch"}
+    kind = a.get("kind")
+    if kind not in ("test", "run"):
+        return {"ok": False, "reason": "bad_kind"}
+    if kind == "test" and int(count) != 1:
+        return {"ok": False, "reason": "test_is_one_item"}
+    if mode == "fast" and kind == "run" and not ((tests or {}).get(lane) or {}).get("passed"):
+        return {"ok": False, "reason": "needs_test"}
+    return {"ok": True, "reason": "ok", "kind": kind}
+
+
+def lane_request(lane, item, owner_id) -> dict:
+    """Request shape for one Fast-lane write with the owner's own user token. No network."""
+    oid = str(owner_id or "")
+    if not ID_RE.match(oid):
+        raise ValueError("owner id")
+    def _id(k):
+        v = str(item.get(k) or "").strip()
+        if not ID_RE.match(v):
+            raise ValueError(k)
+        return v
+    base = "https://api.x.com"
+    if lane == "unfollow":
+        path = f"/2/users/{oid}/following/{_id('id')}"
+    elif lane == "unrepost":
+        path = f"/2/users/{oid}/retweets/{_id('original_id')}"
+    elif lane == "unlike":
+        path = f"/2/users/{oid}/likes/{_id('id')}"
+    elif lane == "bookmarks":
+        path = f"/2/users/{oid}/bookmarks/{_id('id')}"
+    elif lane == "lists":
+        path = f"/2/lists/{_id('list_id')}" + (f"/members/{_id('user_id')}" if item.get("user_id") else "")
+    else:
+        raise ValueError("lane")
+    return {"method": "DELETE", "url": base + path, "auth": "OAuth2UserToken", "header": "Authorization: Bearer <access_token>",
+            "scopes": list(LANE_SPEC[lane]["scopes"])}
+
+
+def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", actions_today=0,
+              spent_mills=0, limit_cents=None, owner_id=None, allow_fixture=False) -> dict:
+    """Dry run only: which items the next run would touch, in order, with check-first steps or request
+    shapes. Refuses without the lane's own Approve. Never performs anything."""
+    keys = [_lane_item_key(lane, it) for it in items]
+    gate = lane_gate(lane, mode, approval, lane_ids_sha256(keys), len(keys), tests=tests, allow_fixture=allow_fixture)
+    out = {"ok": gate["ok"], "dry_run": True, "lane": lane, "mode": mode, "gate": gate["reason"], "planned": [],
+           "skipped_done": 0, "fallback_free": [], "stopped": None, "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
+    if not gate["ok"]:
+        out["stopped"] = "refused"
+        return out
+    spec = LANE_SPEC[lane]
+    budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+    if spec.get("per_24h"):
+        budget = min(budget, spec["per_24h"])
+    out["daily_budget_left"] = budget
+    out["per_15min_cap"] = int(spec["per_15min"] * 0.85) if mode == "fast" else None
+    limit_mills = None if limit_cents is None else int(limit_cents) * 10
+    spent = int(spent_mills or 0)
+    done = set(done or ())
+    for it, key in zip(items, keys):
+        if key in done:
+            out["skipped_done"] += 1
+            continue
+        if len(out["planned"]) >= budget:
+            out["stopped"] = "daily_budget"
+            break
+        row = {"key": key}
+        if mode == "fast":
+            if limit_mills is not None and spent + spec["write_mills"] > limit_mills:
+                out["stopped"] = "spending_limit"
+                break
+            try:
+                row["request"] = lane_request(lane, it, owner_id)
+            except ValueError as exc:
+                out["fallback_free"].append({"key": key, "why": f"missing {exc}"})
+                continue
+            spent += spec["write_mills"]
+        else:
+            row["check_first"] = spec["free"]
+        out["planned"].append(row)
+    out["planned_count"] = len(out["planned"])
+    if mode == "fast":
+        out["spend_after_mills"] = spent
+    return out
+
+
+def parse_following(paths) -> dict:
+    """following.js / follower.js from an archive (ZIP, parts or folder). Ids only: the archive has no
+    handles, no verified flag and no follow dates. pos 0 = first listed (X lists newest first; not documented)."""
+    if isinstance(paths, str):
+        paths = [paths]
+    src = {}
+    for p in paths:
+        if os.path.isdir(p):
+            for f in sorted(glob.glob(os.path.join(p, "follow*.js")) + glob.glob(os.path.join(p, "data", "follow*.js"))):
+                src[os.path.basename(f)] = open(f, encoding="utf-8-sig", errors="replace").read()
+            for z in sorted(glob.glob(os.path.join(p, "*.zip"))):
+                src.update({os.path.basename(k): v[0] for k, v in scan_zip_path(z, want=("data/following", "data/follower")).items()})
+        elif p.endswith(".js"):
+            src[os.path.basename(p)] = open(p, encoding="utf-8-sig", errors="replace").read()
+        else:
+            src.update({os.path.basename(k): v[0] for k, v in scan_zip_path(p, want=("data/following", "data/follower")).items()})
+    def ids(prefix, key):
+        out = []
+        for name in sorted(n for n in src if n.startswith(prefix) and n.endswith(".js")):
+            items, _ = load_js_text(src[name])
+            for rec in items:
+                v = str(((rec or {}).get(key) or {}).get("accountId") or "")
+                if ID_RE.match(v) and v not in out:
+                    out.append(v)
+        return out
+    following = ids("following", "following")
+    followers = ids("follower", "follower")
+    has_followers = any(n.startswith("follower") for n in src)
+    fset = set(followers)
+    rows = [{"id": i, "pos": n, "handle": None, "verified": None, "mutual": (i in fset) if has_followers else None, "src": "archive"}
+            for n, i in enumerate(following)]
+    return {"has_following_js": any(n.startswith("following") for n in src), "has_follower_js": has_followers,
+            "following": rows, "followers_count": len(followers)}
+
+
+def merge_live_following(rows, live) -> list:
+    """Fill handle / verified from a live list (API GET following pages or a browser read saved as rows:
+    id, username, verified, verified_type). Live-only rows are appended after archive rows."""
+    by = {str(r["id"]): dict(r) for r in rows}
+    order = [str(r["id"]) for r in rows]
+    for n, lv in enumerate(live or []):
+        i = str(lv.get("id") or "")
+        if not ID_RE.match(i):
+            continue
+        r = by.get(i) or {"id": i, "pos": len(order) + n, "handle": None, "verified": None, "mutual": None, "src": "live"}
+        if lv.get("username"):
+            r["handle"] = str(lv["username"]).lstrip("@")
+        if "verified" in lv or "verified_type" in lv:
+            r["verified"] = bool(lv.get("verified")) or (lv.get("verified_type") not in (None, "", "none"))
+        if i not in by:
+            order.append(i)
+        by[i] = r
+    return [by[i] for i in order]
+
+
+def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
+    """Keep always wins. A keep rule whose data is missing keeps the row (listed as unresolved), never unfollows it.
+    rules: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n, keep_followed_within_days, cap."""
+    r = dict(rules or {})
+    kh = {str(h).lstrip("@").lower() for h in r.get("keep_handles") or []}
+    ki = {str(i) for i in r.get("keep_ids") or []}
+    fset = set(str(i) for i in followers) if followers is not None else None
+    blocked = []
+    if r.get("keep_followed_within_days") and not any(x.get("followed_at") for x in rows):
+        blocked.append("keep_followed_within_days: neither the archive nor the X API gives follow dates; use keep_recent_n (most recent N by list order) instead")
+    kept = {"keep_list": 0, "mutual": 0, "verified": 0, "recent": 0, "unresolved": 0}
+    doomed, unresolved = [], []
+    now = datetime.now(TZ)
+    for x in rows:
+        i = str(x["id"]); h = (x.get("handle") or "").lower()
+        reason = None
+        if i in ki or (h and h in kh):
+            reason = "keep_list"
+        elif r.get("keep_recent_n") and int(x.get("pos", 10**9)) < int(r["keep_recent_n"]):
+            reason = "recent"
+        elif r.get("keep_followed_within_days") and x.get("followed_at"):
+            try:
+                if (now - datetime.fromisoformat(x["followed_at"])).days < int(r["keep_followed_within_days"]):
+                    reason = "recent"
+            except (TypeError, ValueError):
+                reason = "unresolved"
+        if reason is None and r.get("keep_mutuals"):
+            m = x.get("mutual") if x.get("mutual") is not None else ((i in fset) if fset is not None else None)
+            reason = "mutual" if m else ("unresolved" if m is None else None)
+        if reason is None and r.get("keep_verified"):
+            v = x.get("verified")
+            reason = "verified" if v else ("unresolved" if v is None else None)
+        if reason is None and kh and not h:
+            reason = "unresolved"  # keep-list by handle, but this row has no handle yet
+        if reason:
+            kept[reason] += 1
+            if reason == "unresolved":
+                unresolved.append(i)
+        else:
+            doomed.append(x)
+    if r.get("cap"):
+        doomed = sorted(doomed, key=lambda x: -int(x.get("pos", 0)))[: int(r["cap"])]
+    doomed_sorted = sorted(doomed, key=lambda x: -int(x.get("pos", 0)))  # oldest-listed first
+    per_day = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
+    ids = [str(x["id"]) for x in doomed_sorted]
+    rules_hash = hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest()[:16]
+    return {"ok": not blocked, "blocked": blocked, "lane": "unfollow", "total": len(rows), "doomed": len(ids),
+            "kept": kept, "unresolved_ids": unresolved[:50], "sample": [{"id": x["id"], "handle": x.get("handle")} for x in doomed_sorted[:50]],
+            "days": math.ceil(len(ids) / per_day) if ids else 0, "pace": pace, "per_day": per_day,
+            "fast_estimate_mills": len(ids) * LANE_SPEC["unfollow"]["write_mills"],
+            "ids": ids, "ids_sha256": lane_ids_sha256(ids), "rules_hash": rules_hash}
+
+
+def lane_export(rows, path) -> dict:
+    """Doomed export for any lane (csv or json): id/handle or list_id/user_id. Returns rows + ids sha."""
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    if path.endswith(".json"):
+        open(path, "w", encoding="utf-8").write(json.dumps(rows, ensure_ascii=False, indent=1) + "\n")
+    else:
+        cols = sorted({k for r in rows for k in r}) or ["id"]
+        with open(path, "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=cols)
+            w.writeheader()
+            for r in rows:
+                w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in cols})
+    return {"rows": len(rows), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()}
+
+
+def _read_jsonl(path):
+    out = []
+    if path and os.path.exists(path):
+        for line in open(path, encoding="utf-8"):
+            line = line.strip()
+            if line:
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError:
+                    pass
+    return out
+
+
+def _run_lane_selftests():
+    """Fixtures and dry runs only: no Approve codes, no DELETE phrase, no X calls, nothing performed."""
+    import tempfile, shutil
+    td = tempfile.mkdtemp(prefix="xpc-lanes-")
+    try:
+        open(os.path.join(td, "following.js"), "w").write('window.YTD.following.part0 = ' + json.dumps(
+            [{"following": {"accountId": str(i), "userLink": f"https://twitter.com/intent/user?user_id={i}"}} for i in (11, 12, 13, 14, 15, 16)]))
+        open(os.path.join(td, "follower.js"), "w").write('window.YTD.follower.part0 = ' + json.dumps(
+            [{"follower": {"accountId": "12"}}, {"follower": {"accountId": "99"}}]))
+        fol = parse_following([td])
+        assert fol["has_following_js"] and fol["has_follower_js"] and len(fol["following"]) == 6 and fol["followers_count"] == 2
+        assert [r["mutual"] for r in fol["following"]][:3] == [False, True, False]
+        none = parse_following([tempfile.mkdtemp(dir=td)])
+        assert not none["has_following_js"] and none["following"] == []
+        rows = merge_live_following(fol["following"], [{"id": "11", "username": "@KeepMe"}, {"id": "13", "username": "bluecheck", "verified": True},
+                                                       {"id": "14", "username": "plain", "verified": False}, {"id": "15", "username": "p2", "verified_type": "none"},
+                                                       {"id": "16", "username": "p3", "verified": False}])
+        assert rows[0]["handle"] == "KeepMe" and rows[2]["verified"] is True and rows[4]["verified"] is False
+        pv = unfollow_preview(rows, {"keep_handles": ["keepme"], "keep_mutuals": True, "keep_verified": True})
+        assert pv["ok"] and pv["kept"]["keep_list"] == 1 and pv["kept"]["mutual"] == 1 and pv["kept"]["verified"] == 1
+        assert pv["ids"] == ["16", "15", "14"] and pv["doomed"] == 3 and pv["days"] == 1 and pv["fast_estimate_mills"] == 30
+        assert unfollow_preview(rows, {"keep_recent_n": 5})["ids"] == ["16"]
+        bl = unfollow_preview(rows, {"keep_followed_within_days": 30})
+        assert not bl["ok"] and bl["blocked"]
+        # keep-list by handle with handles unknown: keep wins, row is unresolved, never doomed
+        un = unfollow_preview(fol["following"], {"keep_handles": ["someone"]})
+        assert un["doomed"] == 0 and un["kept"]["unresolved"] == 6
+        un2 = unfollow_preview(fol["following"], {"keep_verified": True})
+        assert un2["doomed"] == 0 and un2["kept"]["unresolved"] == 6
+        ex = lane_export([{"id": i} for i in pv["ids"]], os.path.join(td, "unfollow_export.csv"))
+        assert ex["rows"] == 3 and "KeepMe" not in open(os.path.join(td, "unfollow_export.csv")).read()
+        # every lane refuses without its OWN approval (fixture records only; real ones come from the owner's chat reply)
+        fixtures = {
+            "unfollow": [{"id": "16"}, {"id": "15"}],
+            "unrepost": [{"id": "500", "original_id": "400"}, {"id": "501"}],
+            "unlike": [{"id": "700"}, {"id": "701"}],
+            "bookmarks": [{"id": "800"}, {"id": "801"}],
+            "lists": [{"list_id": "900"}, {"list_id": "901", "user_id": "12"}],
+        }
+        def appr(lane, mode, items, kind="run"):
+            keys = [_lane_item_key(lane, it) for it in items]
+            return {"lane": lane, "mode": mode, "kind": kind, "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "source": "owner_chat", "fixture": True}
+        passed = {ln: {"passed": True} for ln in LANE_NAMES}
+        for lane, items in fixtures.items():
+            for mode in LANE_MODES:
+                assert lane_plan(lane, mode, items, None, owner_id="1", allow_fixture=True)["gate"] == "no_approval"
+                other = "unlike" if lane != "unlike" else "unfollow"
+                assert lane_plan(lane, mode, items, appr(other, mode, items), owner_id="1", allow_fixture=True)["gate"] == "wrong_lane"
+                assert lane_plan(lane, mode, items, appr(lane, "free" if mode == "fast" else "fast", items), owner_id="1", allow_fixture=True)["gate"] == "wrong_mode"
+                assert lane_plan(lane, mode, items, appr(lane, mode, items), tests=passed, owner_id="1")["gate"] == "fixture_only"
+                assert lane_plan(lane, mode, items, appr(lane, mode, items[:1]), tests=passed, owner_id="1", allow_fixture=True)["gate"] == "list_changed"
+                post_appr = {"rules_hash": "x", "export_sha256": "y", "count": len(items)}  # a post-cleanup Approve never opens a lane
+                assert lane_plan(lane, mode, items, post_appr, owner_id="1", allow_fixture=True)["gate"] == "wrong_lane"
+                pa = appr(lane, mode, items); pa["source"] = "page_tap"
+                assert lane_plan(lane, mode, items, pa, tests=passed, owner_id="1", allow_fixture=True)["gate"] == "not_owner_chat"
+            # Fast: a run needs the one-item owner-approved test first; the test itself is one item
+            assert lane_plan(lane, "fast", items, appr(lane, "fast", items), owner_id="1", allow_fixture=True)["gate"] == "needs_test"
+            assert lane_plan(lane, "fast", items, appr(lane, "fast", items, "test"), owner_id="1", allow_fixture=True)["gate"] == "test_is_one_item"
+            t1 = lane_plan(lane, "fast", items[:1], appr(lane, "fast", items[:1], "test"), owner_id="1", allow_fixture=True)
+            assert t1["ok"] and t1["dry_run"] and t1["planned_count"] == 1 and t1["planned"][0]["request"]["method"] == "DELETE"
+            fr = lane_plan(lane, "free", items, appr(lane, "free", items), owner_id="1", allow_fixture=True)
+            assert fr["ok"] and fr["dry_run"] and fr["planned_count"] == 2 and all("check_first" in p and "request" not in p for p in fr["planned"])
+            fa = lane_plan(lane, "fast", items, appr(lane, "fast", items), tests=passed, owner_id="1", allow_fixture=True)
+            assert fa["ok"] and fa["dry_run"]
+            assert set(LANE_SPEC[lane]["scopes"]) >= {"tweet.read", "users.read"}
+            assert not lane_scopes_ok(lane, " ".join(FAST_OAUTH_SCOPES)) or lane == "unrepost"
+            assert lane_scopes_ok(lane, " ".join(FAST_OAUTH_SCOPES + lane_extra_scopes([lane])))
+        # unrepost without the original id falls back to the Free lane (never guessed)
+        ur = lane_plan("unrepost", "fast", fixtures["unrepost"], appr("unrepost", "fast", fixtures["unrepost"]), tests=passed, owner_id="1", allow_fixture=True)
+        assert ur["planned_count"] == 1 and ur["fallback_free"] == [{"key": "501", "why": "missing original_id"}]
+        assert ur["planned"][0]["request"]["url"] == "https://api.x.com/2/users/1/retweets/400"
+        assert lane_request("unfollow", {"id": "16"}, "1")["url"] == "https://api.x.com/2/users/1/following/16"
+        assert lane_request("unlike", {"id": "700"}, "1")["url"] == "https://api.x.com/2/users/1/likes/700"
+        assert lane_request("bookmarks", {"id": "800"}, "1")["url"] == "https://api.x.com/2/users/1/bookmarks/800"
+        assert lane_request("lists", {"list_id": "900"}, "1")["url"] == "https://api.x.com/2/lists/900"
+        assert lane_request("lists", {"list_id": "901", "user_id": "12"}, "1")["url"] == "https://api.x.com/2/lists/901/members/12"
+        # idempotent: done ids are skipped; budget and spending limit stop the plan
+        items = [{"id": str(1000 + n)} for n in range(150)]
+        a = appr("bookmarks", "fast", items)
+        p = lane_plan("bookmarks", "fast", items, a, done={"1000", "1001"}, tests=passed, pace="steady", actions_today=40, owner_id="1", allow_fixture=True)
+        assert p["skipped_done"] == 2 and p["planned_count"] == 60 and p["stopped"] == "daily_budget" and p["per_15min_cap"] == 42
+        p = lane_plan("bookmarks", "fast", items, a, tests=passed, pace="fastest", limit_cents=10, owner_id="1", allow_fixture=True)
+        assert p["planned_count"] == 20 and p["stopped"] == "spending_limit" and p["spend_after_mills"] == 100
+        p = lane_plan("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)], appr("unlike", "fast", [{"id": str(n + 1)} for n in range(1200)]),
+                      tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
+        assert p["planned_count"] == 350  # Free pace until tests prove otherwise (X's 1,000/24h never reached)
+        # base Fast-lane scopes unchanged; extras add their own
+        assert oauth_start("C", verifier="v" * 43, state="s")["scope"] == " ".join(FAST_OAUTH_SCOPES)
+        wide = oauth_start("C", verifier="v" * 43, state="s", extra_scopes=lane_extra_scopes(["unfollow", "bookmarks"]))["scope"].split()
+        assert "follows.write" in wide and "bookmark.write" in wide and wide[:4] == list(FAST_OAUTH_SCOPES)
+        import inspect
+        src_text = "".join(inspect.getsource(f) for f in (lane_gate, lane_request, lane_plan, parse_following, merge_live_following, unfollow_preview, lane_export))
+        for bad in ("urlopen", "requests.", "http.client", "socket"):
+            assert bad not in src_text, bad
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
 
 def _cli(argv=None):
     import argparse, sys
@@ -2819,6 +3242,7 @@ def _cli(argv=None):
     ps.add_argument("--client-id", required=True)
     ps.add_argument("--callback", default=FAST_OAUTH_CALLBACK)
     ps.add_argument("--out", required=True, help="write the full start record (including verifier) here")
+    ps.add_argument("--lanes", default="", help="comma list of opt-in Fast-lane extras whose scopes to add (unfollow,unrepost,unlike,bookmarks,lists)")
     pex = pso.add_parser("exchange-body")
     pex.add_argument("--client-id", required=True)
     pex.add_argument("--code", required=True)
@@ -2842,6 +3266,29 @@ def _cli(argv=None):
     pmg.add_argument("--existing-file", required=True)
     pmg.add_argument("--response-file", required=True)
     pmg.add_argument("--out", required=True)
+    fl = sub.add_parser("follow-load", help="following list from the archive (following.js, follower.js) and/or a saved live read; local only")
+    fl.add_argument("--archive", action="append", default=[], help="archive ZIP, parts or folder")
+    fl.add_argument("--live", help="jsonl rows read live (id, username, verified, verified_type)")
+    fl.add_argument("--out", required=True)
+    upv = sub.add_parser("unfollow-preview", help="opt-in unfollow lane preview: counts, kept reasons, sample 50, finish date (no unfollows)")
+    upv.add_argument("following")
+    upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n, keep_followed_within_days, cap")
+    upv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    upv.add_argument("--export", help="write the doomed export (csv or json)")
+    lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
+    lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
+    lp.add_argument("--mode", required=True, choices=list(LANE_MODES))
+    lp.add_argument("--items", required=True, help="json list or jsonl of the frozen items")
+    lp.add_argument("--approval", help="<home>/state/approved_<lane>_<mode>.json")
+    lp.add_argument("--log", help="lane log jsonl; finished keys are skipped")
+    lp.add_argument("--tests", help="<home>/state/lane_tests.json")
+    lp.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    lp.add_argument("--actions-today", type=int, default=0)
+    lp.add_argument("--spent-mills", type=int, default=0)
+    lp.add_argument("--limit-cents", type=int)
+    lp.add_argument("--owner-id", default="")
+    li = sub.add_parser("lane-info", help="endpoints, scopes, prices and limits for the opt-in lanes")
+    li.add_argument("--lane", choices=list(LANE_NAMES))
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     pdate = sub.add_parser("prices-date", help="last good X prices/limits check date for PRICES_CHECKED (records a successful live check with --ok)")
     pdate.add_argument("--ok", help="YYYY-MM-DD of a successful live check (omit after a failed check: the last good date is kept)")
@@ -3120,7 +3567,7 @@ def _cli(argv=None):
                 return rec[field]
             return raw
         if a.oauth_cmd == "start":
-            rec = oauth_start(a.client_id, callback=a.callback)
+            rec = oauth_start(a.client_id, callback=a.callback, extra_scopes=lane_extra_scopes([x for x in a.lanes.split(",") if x.strip()]))
             parent = os.path.dirname(a.out)
             if parent:
                 os.makedirs(parent, exist_ok=True)
@@ -3157,6 +3604,41 @@ def _cli(argv=None):
             print(json.dumps({"ok": True, "out": a.out, "has_refresh": bool(merged.get("refresh_token"))}))
             return 0
         return 1
+    if a.cmd == "follow-load":
+        fol = parse_following(a.archive) if a.archive else {"has_following_js": False, "has_follower_js": False, "following": [], "followers_count": 0}
+        rows = merge_live_following(fol["following"], _read_jsonl(a.live))
+        parent = os.path.dirname(a.out)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        print(json.dumps({"ok": True, "rows": len(rows), "has_following_js": fol["has_following_js"], "has_follower_js": fol["has_follower_js"],
+                          "handles_known": sum(1 for r in rows if r.get("handle")), "verified_known": sum(1 for r in rows if r.get("verified") is not None)}))
+        return 0
+    if a.cmd == "unfollow-preview":
+        rows = _read_jsonl(a.following)
+        rules = json.load(open(a.rules, encoding="utf-8")) if a.rules else {}
+        pv = unfollow_preview(rows, rules, pace=a.pace)
+        if a.export and pv["ok"]:
+            by = {str(r["id"]): r for r in rows}
+            pv["export"] = lane_export([{"id": i, "handle": by[i].get("handle")} for i in pv["ids"]], a.export)
+        shown = {k: v for k, v in pv.items() if k != "ids"}
+        print(json.dumps(shown, ensure_ascii=False))
+        return 0 if pv["ok"] else 1
+    if a.cmd == "lane-plan":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        approval = json.load(open(a.approval, encoding="utf-8")) if a.approval and os.path.exists(a.approval) else None
+        tests = json.load(open(a.tests, encoding="utf-8")) if a.tests and os.path.exists(a.tests) else None
+        done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LANE_DONE}
+        plan = lane_plan(a.lane, a.mode, items, approval, done=done, tests=tests, pace=a.pace, actions_today=a.actions_today,
+                         spent_mills=a.spent_mills, limit_cents=a.limit_cents, owner_id=a.owner_id or None)
+        print(json.dumps(plan, ensure_ascii=False))
+        return 0 if plan["ok"] else 3
+    if a.cmd == "lane-info":
+        print(json.dumps({k: v for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}, ensure_ascii=False, indent=1))
+        return 0
     if a.cmd == "mask":
         sys.stdout.write(mask_ssn(sys.stdin.read())); return 0
     if a.cmd == "prices-date":
@@ -3799,6 +4281,7 @@ def _cli(argv=None):
         finally:
             shutil.rmtree(root, ignore_errors=True)
         _run_oauth_selftests()
+        _run_lane_selftests()
         # deleted-tweets.js ids land in state/deleted_ids.jsonl (ids only)
         import tempfile
         _td = tempfile.mkdtemp(prefix="xpc-delids-")
@@ -3824,7 +4307,7 @@ def _cli(argv=None):
         # 1.2.19 playbooks are listed in the manifest and named by the skill stubs
         man = json.load(open(os.path.join(BUNDLE_DIR, "manifest.json"), encoding="utf-8"))
         rels = {f["path"] for f in man["files"]}
-        for rel in ("playbooks/after-cleanup-kit.md", "playbooks/grok-kit.md"):
+        for rel in ("playbooks/after-cleanup-kit.md", "playbooks/grok-kit.md", "playbooks/unfollow-lane.md", "playbooks/fast-lane-extras.md"):
             assert rel in rels, rel
             body = open(os.path.join(BUNDLE_DIR, rel), encoding="utf-8").read()
             item = next(f for f in man["files"] if f["path"] == rel)
@@ -3870,6 +4353,15 @@ def _cli(argv=None):
         assert "does not undo past training" in at_f
         assert "Political posts are only flagged if you turn this on" in at_f
         assert "Off by default" in at_f or "off by default" in at_f
+        # 1.2.20 lane playbooks: own Approve per lane, Free pace by default, keep wins, no auto-run
+        unf = open(os.path.join(BUNDLE_DIR, "playbooks/unfollow-lane.md"), encoding="utf-8").read()
+        fxe = open(os.path.join(BUNDLE_DIR, "playbooks/fast-lane-extras.md"), encoding="utf-8").read()
+        for need in ("own Approve", "following.js", "Keep always wins", "never click Follow", "doomed export", "Proof pass", "lane-plan", "in_flight"):
+            assert need in unf, need
+        for need in ("own Approve", "/2/users/{id}/retweets/{source_tweet_id}", "/2/users/{id}/bookmarks/{tweet_id}", "/2/lists/{list_id}",
+                     "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test"):
+            assert need in fxe, need
+        assert "4,000" in fxe and "posts and replies" in fxe
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):

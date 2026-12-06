@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.20
+
+Opt-in unfollow lane and Fast-lane extras (unrepost, bookmarks removal, lists, unlike), each behind its own Approve. The Page does not change, so `page.min.tsx` and `page_build.result_sha256` stay the same. Everything shipped in 1.2.19 is kept.
+
+- Unfollow lane: unfollow comes off the out-of-scope line. Off by default; its own preview (kept by reason, 50-account sample, finish date), doomed export, own Approve, shared daily budget, check-first steps (never click Follow), log, resume and proof pass. Source: `following.js` / `follower.js` from the archive when present (ids only), the signed-in browser following page (Free), or `GET /2/users/{id}/following` with the owner's own token (Fast). Keep rules: keep-list of handles, mutuals, verified, most recent N; a rule without data keeps the account. "Followed within N days" is blocked because neither the archive nor the API gives follow dates. Procedure in `playbooks/unfollow-lane.md`.
+- Fast-lane extras in `playbooks/fast-lane-extras.md`: `DELETE /2/users/{id}/retweets/{source_tweet_id}`, `DELETE /2/users/{id}/bookmarks/{tweet_id}`, `DELETE /2/lists/{list_id}` and `/members/{user_id}` (owned lists only), `DELETE /2/users/{id}/likes/{tweet_id}`, and `DELETE /2/users/{source_user_id}/following/{target_user_id}`, with scopes, prices and per-15-minute limits from docs.x.com. Each needs its own Approve and spending limit and a one-item test (own Approve) before a full run. Daily caps are not published, so extras run at the Free pace budget; only posts and replies run at about 4,000 a day. Free lane stays the fallback.
+- `scripts/xpc_core.py`: `follow-load`, `unfollow-preview`, `lane-plan` (dry run; refuses without the lane's own owner-chat Approve, a matching ids sha256 and count, and for Fast runs a passed test) and `lane-info`; `oauth start --lanes` adds lane scopes (default scopes unchanged). No network in any of them. Selftest adds fixture and dry-run tests for every lane.
+- Skills: short stubs in filter rules (unfollow) and paced delete (extras); preview confirm, fast-lane setup and logging resume name the new lanes, logs and scopes.
+
 ## 1.2.19
 
 Bundle playbooks, a guidance-only Grok privacy kit, and a stranger-view pre-delete report. The Page changes (Grok panel, worth-a-second-look summary on Review), so `page.min.tsx` is rebuilt from `page.canvas.tsx` and `page_build.result_sha256` changes. Everything shipped in 1.2.18 is kept.

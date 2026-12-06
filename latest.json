@@ -1,6 +1,6 @@
 {
-  "version": "1.2.19",
-  "tag": "xpc-v1.2.19",
-  "manifest_sha256": "397bdea3eb978633f93d173f8cb7cadcb7771a2d0a2e9ccef6a616d97da6fcc6",
-  "notes": "Long procedures now live in sha-pinned playbooks. The after-cleanup kit is a short skill stub plus a playbook. A guidance-only Grok privacy panel and playbook explain settings without claiming the model forgets anything. A stranger-view report on Review flags posts that may be worth a second look, with counts and masked samples only."
+  "version": "1.2.20",
+  "tag": "xpc-v1.2.20",
+  "manifest_sha256": "9e5b0a92ad3cf9ab75344484b5783f6b5273d2dad2f4c7324f002625966a5913",
+  "notes": "Opt-in unfollow lane and Fast-lane extras (unrepost, bookmarks, lists, unlike), each behind its own Approve with a one-item test before a Fast-lane run. Extras run at the Free pace; only posts and replies run at about 4,000 a day. Procedures live in sha-pinned playbooks."
 }
