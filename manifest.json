@@ -6,27 +6,27 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "8b116906290f5d1a98815fbdaeff7465288ced3b8141b1ed3fe9e660d3adfebe",
+  "result_sha256": "f4725aae6ac04ea522f0165e097b532e455f3c42860fb8279431fec5e6fbe902",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 137709,
-   "sha256": "8b116906290f5d1a98815fbdaeff7465288ced3b8141b1ed3fe9e660d3adfebe",
+   "bytes": 138666,
+   "sha256": "f4725aae6ac04ea522f0165e097b532e455f3c42860fb8279431fec5e6fbe902",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 191694,
-   "sha256": "bb26d28f9f9c75a3bc55b92be44f7ed4d2fc02a0e8907edb27302f8cf3d02871",
+   "bytes": 192940,
+   "sha256": "a43855e9778b722a3dccc1abe728b6f4868e92c39be2376b91ff4384b397f296",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 246196,
-   "sha256": "3ecbf711fe05a7d0de008d3afd95ebcabb99576be0966e664e12e87b7c8a14ff",
+   "bytes": 256362,
+   "sha256": "f2907ad3399e7e162a1ebbea08f540f40618edc5df9c51db5059ce83399be966",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/scripts/xpc_core.py"
   },
   {
@@ -43,8 +43,8 @@
   },
   {
    "path": "README.md",
-   "bytes": 9473,
-   "sha256": "3affd7e7ead3b45d123ea99c24122bdc39213930234461f22d96515a11934f48",
+   "bytes": 9760,
+   "sha256": "23db5485a8edc2cc7eae1233ca6f842793176e6020b501e37e47be0641461950",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/README.md"
   },
   {
@@ -91,14 +91,14 @@
   },
   {
    "path": "playbooks/fast-lane-extras.md",
-   "bytes": 5181,
-   "sha256": "44021dd7cb27c9e5af4a326a851f8866b6765bf82684798ca844b8169ffe2257",
+   "bytes": 6414,
+   "sha256": "6048332621b685a90ac8113fedbe1270c562dabaaaafb216c8a4d0f970a904a3",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/playbooks/fast-lane-extras.md"
   },
   {
    "path": "playbooks/unfollow-lane.md",
-   "bytes": 5446,
-   "sha256": "1e10001fc888f29cc49bfc58e46c72245c3c518bec49629895dd83c566bc0f36",
+   "bytes": 5698,
+   "sha256": "b91c5404de2bbbbbb1c91487f42939c388a125bad31e380bdd0f00ab73642d1a",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.20/playbooks/unfollow-lane.md"
   }
  ],
@@ -106,7 +106,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 137709,
+  "page_min_bytes": 138666,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",

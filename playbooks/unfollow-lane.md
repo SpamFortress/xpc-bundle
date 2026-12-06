@@ -18,11 +18,11 @@ Loaded by the Unfollow lane stub in XPC filter rules. Sha-pinned with the bundle
 - **Keep-list of handles** (and ids): handles need step 2 or 3 first; rows without a handle stay unresolved (kept).
 - **Mutuals:** from `follower.js` or the live followers read.
 - **Verified:** from the live read only (the archive has no verified flag).
-- **Followed within N days:** neither the archive nor the X API gives follow dates, so this rule is blocked; offer **most recent N follows** (`keep_recent_n`, by list order) instead and say it is list order, not a date.
+- **Most recent N follows** (`keep_recent_n`): keeps the first N accounts in list order (newest first, observed, not documented). **Approximate: X gives no follow dates** (neither the archive nor the API), so say so wherever it is shown: the Page, the preview line (`recent_note`) and the Approve card. A "followed within N days" rule is not offered (`unfollow-preview` blocks it).
 - Optional total cap.
 
 ## Preview
-`python3 <home>/scripts/xpc_core.py unfollow-preview <home>/state/following.jsonl --rules <home>/state/unfollow_rules.json --pace <pace> --export <home>/state/unfollow_export.csv`: total, kept by reason (keep list, mutual, verified, recent, unresolved), the count to unfollow, a **sample of 50** (Worst-50 style, oldest-listed first, handles shown), the finish date at the chosen pace, and (Fast lane) the cost estimate. Be blunt when it is big (3,000 at 100 a day is a month). Say up front: unfollowing is visible to nobody, but you can't bulk-undo it; re-following is manual.
+`python3 <home>/scripts/xpc_core.py unfollow-preview <home>/state/following.jsonl --rules <home>/state/unfollow_rules.json --pace <pace> --export <home>/state/unfollow_export.csv`: total, kept by reason (keep list, mutual, verified, recent, unresolved), the count to unfollow, a **sample of 50** (Worst-50 style, oldest-listed first, handles shown), the `recent_note` line when most-recent-N is on ("approximate: X gives no follow dates"), the finish date at the chosen pace, and (Fast lane) the cost estimate. Be blunt when it is big (3,000 at 100 a day is a month). Say up front: unfollowing is visible to nobody, but you can't bulk-undo it; re-following is manual.
 
 ## Doomed export and Approve
 1. Write the **doomed export** (`--export`) and run `export-check` on it; record its sha256.

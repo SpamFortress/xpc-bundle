@@ -459,6 +459,7 @@ const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
 const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 const LOADED_BOOKMARKS = -1;
+const LOADED_FOLLOWING = -1;
 const LOADED_STRANGER: StrangerReport | null = null;
 
 const BASE: Rules = {
@@ -1160,6 +1161,7 @@ export default function App() {
   const [archTab, setArchTab] = useState("data");
   const [teaserOpen, setTeaserOpen] = useState(false);
   const [bookmarksOn, setBookmarksOn] = useState(false);
+  const [unfollowOn, setUnfollowOn] = useState(false);
   const [handoff, setHandoff] = useState<"" | "picks" | "approve" | "export">("");
   const [approveAsk, setApproveAsk] = useState(false);
   const [atEnd, setAtEnd] = useState(false);
@@ -1353,6 +1355,8 @@ export default function App() {
   const likesDays = days + Math.ceil(likesTotal / dailyCap(speed));
   const bookmarksTotal = LOADED_BOOKMARKS;
   const bookmarkDays = (likesOn ? likesDays : days) + Math.ceil(Math.max(0, bookmarksTotal) / dailyCap(speed));
+  const followingTotal = LOADED_FOLLOWING;
+  const unfollowDays = (bookmarksOn ? bookmarkDays : likesOn ? likesDays : days) + Math.ceil(Math.max(0, followingTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
 
   const foundWordRows = useMemo(() => {
@@ -1393,7 +1397,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -2973,6 +2977,9 @@ export default function App() {
                     <Toggle label="Remove my bookmarks" value={bookmarksOn} onChange={setBookmarksOn} />
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X, shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
                     {bookmarksOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{bookmarksTotal >= 0 ? `${bookmarksTotal.toLocaleString("en-US")} bookmarks · with bookmarks, done by ${finishDate(bookmarkDays)}` : "The bot reads your bookmark count after you Approve, and shows it before anything is removed."}</div>}
+                    <Toggle label="Unfollow accounts" value={unfollowOn} onChange={setUnfollowOn} />
+                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at the same slower, safe pace, with its own preview and its own Approve. You choose who to keep: handles, mutuals, verified accounts, or your most recent N follows. X gives no follow dates, so "recent" means list order and is approximate. Unfollowing can't be bulk-undone.</div>
+                    {unfollowOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{followingTotal >= 0 ? `${followingTotal.toLocaleString("en-US")} accounts followed · with unfollows, done by ${finishDate(unfollowDays)}` : "The bot reads who you follow after you turn this on, and shows the count and a sample before anything is unfollowed."}</div>}
                   </Section>
                 </div>
 

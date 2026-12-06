@@ -1,6 +1,6 @@
 {
   "version": "1.2.20",
   "tag": "xpc-v1.2.20",
-  "manifest_sha256": "9e5b0a92ad3cf9ab75344484b5783f6b5273d2dad2f4c7324f002625966a5913",
+  "manifest_sha256": "476c14a69f4f8d0fdaef611db0399677c5d81960ac160d55b0870fe674be572e",
   "notes": "Opt-in unfollow lane and Fast-lane extras (unrepost, bookmarks, lists, unlike), each behind its own Approve with a one-item test before a Fast-lane run. Extras run at the Free pace; only posts and replies run at about 4,000 a day. Procedures live in sha-pinned playbooks."
 }

@@ -14,6 +14,7 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
   python3 xpc_core.py follow-load --archive ZIP [--live live.jsonl] --out <home>/state/following.jsonl
   python3 xpc_core.py unfollow-preview following.jsonl [--rules rules.json] [--export FILE]   # opt-in unfollow lane preview
   python3 xpc_core.py lane-plan --lane L --mode free|fast --items FILE --approval FILE   # dry run; refuses without that lane's own Approve
+  python3 xpc_core.py unrepost-resolve --items F --lookup rows.jsonl --out F2 [--log unrepost_log.jsonl]   # original ids by read; not found = skipped and logged
   python3 xpc_core.py lane-info [--lane L]   # endpoints, scopes, prices and limits for the opt-in lanes
   python3 xpc_core.py mask < text        # mask SSN-shaped numbers
   python3 xpc_core.py selftest
@@ -1411,7 +1412,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_RULES", "LOADED_QA", "LOADED_KEPT", "LOADED_LANE", "LOADED_PACE",
     "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
-    "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS",
+    "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "PRICES_CHECKED",
 )
@@ -1530,7 +1531,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
                      accounts=None, size_label=None, profile_label=None, build_started_ms=None,
                      load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None,
-                     prices_checked=None, stranger=None):
+                     prices_checked=None, stranger=None, following=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1547,6 +1548,8 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
              "read": float(progress.get("read", -1)), "note": mask_ssn(str(progress.get("note") or ""))})))
     if bookmarks is not None:
         edits.append(_const_edit(src, "LOADED_BOOKMARKS", str(int(bookmarks))))
+    if following is not None:
+        edits.append(_const_edit(src, "LOADED_FOLLOWING", str(int(following))))
     if stranger is not None:
         edits.append(_const_edit(src, "LOADED_STRANGER", _ts_value(stranger if stranger else None)))
     if accounts is not None:
@@ -2458,7 +2461,7 @@ def decode_picks(code, posts=None, handle="", today=None):
     out = {"handle": body.get("h") or "", "qa": qa, "rules": rules, "kept": [str(x) for x in body.get("k") or [] if re.fullmatch(r"\d{1,20}", str(x))],
            "lane": body.get("l") if body.get("l") in ("free", "fast") else "free",
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
-           "cooling": bool(body.get("c")), "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")),
+           "cooling": bool(body.get("c")), "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
            # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
@@ -2806,9 +2809,10 @@ def _run_oauth_selftests():
 # Endpoints, scopes and per-15-min limits: docs.x.com (rate-limits, users/*, lists/*), checked 2026-12-05.
 # Daily caps are not published for these writes (likes: 1,000/24h), so every lane defaults to the Free pace
 # (DAILY_ACTIONS) until an owner-approved test proves otherwise.
-LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists")
+LANE_NAMES = ("unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
+OWN_LISTS_ONLY = ("lists", "list_members")  # John, 2026-12-05: the owner's OWN lists only; followed_lists / memberships / pinned lists are out of scope
 LANE_MODES = ("free", "fast")
-LANE_DONE = ("unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
+LANE_DONE = ("skipped_no_original", "skipped", "unfollowed", "unreposted", "unliked", "removed", "deleted", "already_clear", "already_gone", "not_reachable")
 LANE_SPEC = {
     "unfollow": {
         "fast_write": "DELETE /2/users/{source_user_id}/following/{target_user_id}",
@@ -2820,7 +2824,7 @@ LANE_SPEC = {
     },
     "unrepost": {
         "fast_write": "DELETE /2/users/{id}/retweets/{source_tweet_id}",
-        "fast_read": "GET /2/users/{id}/tweets with referenced_tweets (owned read) gives the original id",
+        "fast_read": "GET /2/users/{id}/tweets, expansions referenced_tweets.id (owned read, recent posts only) gives the original id; or the Free-lane repost page",
         "scopes": ("tweet.read", "users.read", "tweet.write"),
         "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
         "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
@@ -2843,15 +2847,27 @@ LANE_SPEC = {
         "free": "Bookmarks lane of XPC paced delete: filled bookmark icon -> remove -> reload-verify; empty icon -> already_clear",
     },
     "lists": {
-        "fast_write": "DELETE /2/lists/{list_id} (whole list) | DELETE /2/lists/{list_id}/members/{user_id} (one member)",
-        "fast_read": "GET /2/users/{id}/owned_lists (max_results 100, owned read); GET /2/lists/{list_id}/members (max_results 100)",
+        "fast_write": "DELETE /2/lists/{list_id} (whole list, own lists only)",
+        "fast_read": "GET /2/users/{id}/owned_lists (max_results 100, owned read, list.fields=owner_id,member_count)",
+        "scopes": ("tweet.read", "users.read", "list.read", "list.write"),
+        "write_mills": 5, "write_price": "List: Manage $0.005 per request",
+        "read_price": "Owned Reads $0.001 per resource",
+        "per_15min": 300, "per_24h": None,
+        "free": "x.com/<handle>/lists -> the list -> Edit list -> Delete list; only lists the owner owns; cannot be undone",
+    },
+    "list_members": {
+        "fast_write": "DELETE /2/lists/{list_id}/members/{user_id} (one member of an own list)",
+        "fast_read": "GET /2/users/{id}/owned_lists, then GET /2/lists/{list_id}/members (max_results 100)",
         "scopes": ("tweet.read", "users.read", "list.read", "list.write"),
         "write_mills": 5, "write_price": "List: Manage $0.005 per request",
         "read_price": "owned_lists: Owned Reads $0.001 per resource; list members: price not stated for owned lists (estimate $0.010 per member)",
         "per_15min": 300, "per_24h": None,
-        "free": "x.com/<handle>/lists -> the list -> Edit list -> Delete list, or Members -> Remove; only lists the owner owns",
+        "free": "x.com/<handle>/lists -> the list -> Members -> Remove; only lists the owner owns",
     },
 }
+# 1.2.20 (review decision Q7): extras run at the Free pace only. There is no faster setting: the daily budget is
+# DAILY_ACTIONS (shared with deletes), batches stay 25. Raising it comes back to John after the live tests, with numbers.
+LANE_FAST_PACE = False
 LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
 
@@ -2875,8 +2891,10 @@ def lane_ids_sha256(ids) -> str:
 
 
 def _lane_item_key(lane, item) -> str:
+    if lane == "list_members":
+        return f"{item.get('list_id')}:{item.get('user_id')}"
     if lane == "lists":
-        return f"{item.get('list_id')}:{item.get('user_id') or '*'}"
+        return str(item.get("list_id") or "")
     return str(item.get("id") or "")
 
 
@@ -2930,7 +2948,11 @@ def lane_request(lane, item, owner_id) -> dict:
     elif lane == "bookmarks":
         path = f"/2/users/{oid}/bookmarks/{_id('id')}"
     elif lane == "lists":
-        path = f"/2/lists/{_id('list_id')}" + (f"/members/{_id('user_id')}" if item.get("user_id") else "")
+        if item.get("user_id"):
+            raise ValueError("user_id (the whole-list lane takes none)")
+        path = f"/2/lists/{_id('list_id')}"
+    elif lane == "list_members":
+        path = f"/2/lists/{_id('list_id')}/members/{_id('user_id')}"
     else:
         raise ValueError("lane")
     return {"method": "DELETE", "url": base + path, "auth": "OAuth2UserToken", "header": "Authorization: Bearer <access_token>",
@@ -2944,11 +2966,12 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
     keys = [_lane_item_key(lane, it) for it in items]
     gate = lane_gate(lane, mode, approval, lane_ids_sha256(keys), len(keys), tests=tests, allow_fixture=allow_fixture)
     out = {"ok": gate["ok"], "dry_run": True, "lane": lane, "mode": mode, "gate": gate["reason"], "planned": [],
-           "skipped_done": 0, "fallback_free": [], "stopped": None, "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
+           "skipped_done": 0, "skipped": [], "stopped": None, "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
     if not gate["ok"]:
         out["stopped"] = "refused"
         return out
     spec = LANE_SPEC[lane]
+    assert LANE_FAST_PACE is False  # no faster setting for extras in 1.2.20
     budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
     if spec.get("per_24h"):
         budget = min(budget, spec["per_24h"])
@@ -2964,6 +2987,10 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
         if len(out["planned"]) >= budget:
             out["stopped"] = "daily_budget"
             break
+        if lane in OWN_LISTS_ONLY and str(it.get("owner_id") or "") != str(owner_id or "x"):
+            # own lists only: a list whose owner_id is not the signed-in owner (or unknown) is never touched
+            out["skipped"].append({"key": key, "result": "skipped", "why": "list not confirmed as owned by the owner"})
+            continue
         row = {"key": key}
         if mode == "fast":
             if limit_mills is not None and spent + spec["write_mills"] > limit_mills:
@@ -2972,16 +2999,44 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
             try:
                 row["request"] = lane_request(lane, it, owner_id)
             except ValueError as exc:
-                out["fallback_free"].append({"key": key, "why": f"missing {exc}"})
+                # never guessed: skipped, and logged by the caller (log_rows) so the next run does not retry it
+                out["skipped"].append({"key": key, "result": "skipped_no_original" if lane == "unrepost" else "skipped", "why": f"missing {exc}"})
                 continue
             spent += spec["write_mills"]
         else:
             row["check_first"] = spec["free"]
         out["planned"].append(row)
     out["planned_count"] = len(out["planned"])
+    out["log_rows"] = [{"key": x["key"], "result": x["result"], "why": x["why"], "mode": mode} for x in out["skipped"]]
     if mode == "fast":
         out["spend_after_mills"] = spent
     return out
+
+
+def unrepost_resolve(items, lookup) -> dict:
+    """Fill each repost's original post id from a read-only lookup: rows from the owned recent-posts read
+    (id + referenced_tweets[type=retweeted].id) or the Free-lane repost page (id + original_id). Not found = skipped
+    and logged (skipped_no_original), never guessed. No network."""
+    by = {}
+    for r in lookup or []:
+        rid = str((r or {}).get("id") or "")
+        oid = str((r or {}).get("original_id") or "")
+        if not oid:
+            for ref in (r or {}).get("referenced_tweets") or []:
+                if isinstance(ref, dict) and ref.get("type") == "retweeted":
+                    oid = str(ref.get("id") or "")
+        if ID_RE.match(rid) and ID_RE.match(oid):
+            by[rid] = oid
+    resolved, skipped = [], []
+    for it in items:
+        row = dict(it)
+        oid = str(row.get("original_id") or "") or by.get(str(row.get("id") or ""), "")
+        if ID_RE.match(oid):
+            row["original_id"] = oid
+            resolved.append(row)
+        else:
+            skipped.append({"key": str(row.get("id") or ""), "result": "skipped_no_original", "why": "original post id not found by the read", "mode": "fast"})
+    return {"resolved": resolved, "skipped": skipped, "log_rows": skipped}
 
 
 def parse_following(paths) -> dict:
@@ -3041,17 +3096,17 @@ def merge_live_following(rows, live) -> list:
 
 def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
     """Keep always wins. A keep rule whose data is missing keeps the row (listed as unresolved), never unfollows it.
-    rules: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n, keep_followed_within_days, cap."""
+    rules: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (most recent N follows by list order, approximate), cap.
+    keep_followed_within_days is always blocked: X gives no follow dates."""
     r = dict(rules or {})
     kh = {str(h).lstrip("@").lower() for h in r.get("keep_handles") or []}
     ki = {str(i) for i in r.get("keep_ids") or []}
     fset = set(str(i) for i in followers) if followers is not None else None
     blocked = []
-    if r.get("keep_followed_within_days") and not any(x.get("followed_at") for x in rows):
-        blocked.append("keep_followed_within_days: neither the archive nor the X API gives follow dates; use keep_recent_n (most recent N by list order) instead")
+    if r.get("keep_followed_within_days"):
+        blocked.append("keep_followed_within_days: X gives no follow dates; use keep_recent_n (most recent N follows, by list order, approximate) instead")
     kept = {"keep_list": 0, "mutual": 0, "verified": 0, "recent": 0, "unresolved": 0}
     doomed, unresolved = [], []
-    now = datetime.now(TZ)
     for x in rows:
         i = str(x["id"]); h = (x.get("handle") or "").lower()
         reason = None
@@ -3059,12 +3114,6 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
             reason = "keep_list"
         elif r.get("keep_recent_n") and int(x.get("pos", 10**9)) < int(r["keep_recent_n"]):
             reason = "recent"
-        elif r.get("keep_followed_within_days") and x.get("followed_at"):
-            try:
-                if (now - datetime.fromisoformat(x["followed_at"])).days < int(r["keep_followed_within_days"]):
-                    reason = "recent"
-            except (TypeError, ValueError):
-                reason = "unresolved"
         if reason is None and r.get("keep_mutuals"):
             m = x.get("mutual") if x.get("mutual") is not None else ((i in fset) if fset is not None else None)
             reason = "mutual" if m else ("unresolved" if m is None else None)
@@ -3085,7 +3134,8 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
     per_day = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
     ids = [str(x["id"]) for x in doomed_sorted]
     rules_hash = hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest()[:16]
-    return {"ok": not blocked, "blocked": blocked, "lane": "unfollow", "total": len(rows), "doomed": len(ids),
+    recent_note = ("Most recent %d follows kept, by list order. Approximate: X gives no follow dates." % int(r["keep_recent_n"])) if r.get("keep_recent_n") else None
+    return {"ok": not blocked, "blocked": blocked, "recent_note": recent_note, "lane": "unfollow", "total": len(rows), "doomed": len(ids),
             "kept": kept, "unresolved_ids": unresolved[:50], "sample": [{"id": x["id"], "handle": x.get("handle")} for x in doomed_sorted[:50]],
             "days": math.ceil(len(ids) / per_day) if ids else 0, "pace": pace, "per_day": per_day,
             "fast_estimate_mills": len(ids) * LANE_SPEC["unfollow"]["write_mills"],
@@ -3145,7 +3195,10 @@ def _run_lane_selftests():
         assert pv["ids"] == ["16", "15", "14"] and pv["doomed"] == 3 and pv["days"] == 1 and pv["fast_estimate_mills"] == 30
         assert unfollow_preview(rows, {"keep_recent_n": 5})["ids"] == ["16"]
         bl = unfollow_preview(rows, {"keep_followed_within_days": 30})
-        assert not bl["ok"] and bl["blocked"]
+        assert not bl["ok"] and bl["blocked"] and "approximate" in bl["blocked"][0] and "no follow dates" in bl["blocked"][0]
+        rc = unfollow_preview(rows, {"keep_recent_n": 5})
+        assert rc["recent_note"] == "Most recent 5 follows kept, by list order. Approximate: X gives no follow dates."
+        assert unfollow_preview(rows, {"keep_mutuals": True})["recent_note"] is None
         # keep-list by handle with handles unknown: keep wins, row is unresolved, never doomed
         un = unfollow_preview(fol["following"], {"keep_handles": ["someone"]})
         assert un["doomed"] == 0 and un["kept"]["unresolved"] == 6
@@ -3159,7 +3212,8 @@ def _run_lane_selftests():
             "unrepost": [{"id": "500", "original_id": "400"}, {"id": "501"}],
             "unlike": [{"id": "700"}, {"id": "701"}],
             "bookmarks": [{"id": "800"}, {"id": "801"}],
-            "lists": [{"list_id": "900"}, {"list_id": "901", "user_id": "12"}],
+            "lists": [{"list_id": "900", "owner_id": "1"}, {"list_id": "901", "owner_id": "1"}],
+            "list_members": [{"list_id": "900", "user_id": "12", "owner_id": "1"}, {"list_id": "901", "user_id": "13", "owner_id": "1"}],
         }
         def appr(lane, mode, items, kind="run"):
             keys = [_lane_item_key(lane, it) for it in items]
@@ -3189,15 +3243,58 @@ def _run_lane_selftests():
             assert set(LANE_SPEC[lane]["scopes"]) >= {"tweet.read", "users.read"}
             assert not lane_scopes_ok(lane, " ".join(FAST_OAUTH_SCOPES)) or lane == "unrepost"
             assert lane_scopes_ok(lane, " ".join(FAST_OAUTH_SCOPES + lane_extra_scopes([lane])))
-        # unrepost without the original id falls back to the Free lane (never guessed)
+        # unrepost without the original id is skipped and logged (never guessed)
         ur = lane_plan("unrepost", "fast", fixtures["unrepost"], appr("unrepost", "fast", fixtures["unrepost"]), tests=passed, owner_id="1", allow_fixture=True)
-        assert ur["planned_count"] == 1 and ur["fallback_free"] == [{"key": "501", "why": "missing original_id"}]
+        assert ur["planned_count"] == 1 and ur["skipped"] == [{"key": "501", "result": "skipped_no_original", "why": "missing original_id"}]
+        assert ur["log_rows"] == [{"key": "501", "result": "skipped_no_original", "why": "missing original_id", "mode": "fast"}]
+        # 1.2.20 Q5: the original id comes from a read (owned recent posts or the Free-lane repost page); not found = skipped and logged
+        reps = [{"id": "500"}, {"id": "501"}, {"id": "502"}, {"id": "503", "original_id": "403"}]
+        look = [{"id": "500", "referenced_tweets": [{"type": "retweeted", "id": "400"}]}, {"id": "502", "original_id": "402"},
+                {"id": "501", "referenced_tweets": [{"type": "quoted", "id": "999"}]}, {"id": "bad", "original_id": "1"}]
+        rs = unrepost_resolve(reps, look)
+        assert [(r["id"], r["original_id"]) for r in rs["resolved"]] == [("500", "400"), ("502", "402"), ("503", "403")]
+        assert rs["skipped"] == [{"key": "501", "result": "skipped_no_original", "why": "original post id not found by the read", "mode": "fast"}]
+        assert unrepost_resolve([{"id": "7"}], [])["resolved"] == [] and unrepost_resolve([{"id": "7"}], None)["skipped"][0]["key"] == "7"  # never guessed
+        lgp = os.path.join(td, "unrepost_log.jsonl")
+        open(os.path.join(td, "reps.json"), "w").write(json.dumps(reps)); open(os.path.join(td, "look.jsonl"), "w").write("\n".join(json.dumps(x) for x in look))
+        for _ in range(2):  # second run adds nothing (idempotent log)
+            assert _cli(["unrepost-resolve", "--items", os.path.join(td, "reps.json"), "--lookup", os.path.join(td, "look.jsonl"), "--out", os.path.join(td, "res.json"), "--log", lgp]) == 0
+        lg = _read_jsonl(lgp)
+        assert len(lg) == 1 and lg[0]["key"] == "501" and lg[0]["result"] == "skipped_no_original"
+        assert len(json.load(open(os.path.join(td, "res.json")))) == 3
+        # a logged skip is not planned again
+        rp = lane_plan("unrepost", "fast", reps[:3], appr("unrepost", "fast", reps[:3]), done={"501"}, tests=passed, owner_id="1", allow_fixture=True)
+        assert rp["skipped_done"] == 1
+        # 1.2.20 Q7: extras have no faster setting; budget never passes the Free pace, even with Fastest chosen
+        assert LANE_FAST_PACE is False
+        import inspect as _insp
+        assert not [a_ for a_ in _insp.signature(lane_plan).parameters if "fast" in a_ and a_ != "allow_fixture" or "rate" in a_ or "per_day" in a_]
+        for ln, itm in (("bookmarks", [{"id": str(n + 1)} for n in range(500)]), ("lists", [{"list_id": str(n + 1), "owner_id": "1"} for n in range(500)])):
+            pp = lane_plan(ln, "fast", itm, appr(ln, "fast", itm), tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
+            assert pp["planned_count"] == DAILY_ACTIONS["fastest"] == 350 and pp["stopped"] == "daily_budget"
         assert ur["planned"][0]["request"]["url"] == "https://api.x.com/2/users/1/retweets/400"
         assert lane_request("unfollow", {"id": "16"}, "1")["url"] == "https://api.x.com/2/users/1/following/16"
         assert lane_request("unlike", {"id": "700"}, "1")["url"] == "https://api.x.com/2/users/1/likes/700"
         assert lane_request("bookmarks", {"id": "800"}, "1")["url"] == "https://api.x.com/2/users/1/bookmarks/800"
         assert lane_request("lists", {"list_id": "900"}, "1")["url"] == "https://api.x.com/2/lists/900"
-        assert lane_request("lists", {"list_id": "901", "user_id": "12"}, "1")["url"] == "https://api.x.com/2/lists/901/members/12"
+        assert lane_request("list_members", {"list_id": "901", "user_id": "12"}, "1")["url"] == "https://api.x.com/2/lists/901/members/12"
+        # 1.2.20 (John): lists = OWN lists only; delete-list and remove-member are separate lanes with separate Approves
+        try:
+            lane_request("lists", {"list_id": "901", "user_id": "12"}, "1"); assert False
+        except ValueError:
+            pass
+        try:
+            lane_request("list_members", {"list_id": "901"}, "1"); assert False
+        except ValueError:
+            pass
+        li_ = fixtures["lists"]; lm_ = fixtures["list_members"]
+        assert lane_plan("list_members", "free", lm_, appr("lists", "free", li_), owner_id="1", allow_fixture=True)["gate"] == "wrong_lane"
+        assert lane_plan("lists", "free", li_, appr("list_members", "free", lm_), owner_id="1", allow_fixture=True)["gate"] == "wrong_lane"
+        foreign = [{"list_id": "950", "owner_id": "77"}, {"list_id": "951"}, {"list_id": "952", "owner_id": "1"}]
+        fp = lane_plan("lists", "free", foreign, appr("lists", "free", foreign), owner_id="1", allow_fixture=True)
+        assert fp["planned_count"] == 1 and fp["planned"][0]["key"] == "952" and [x["key"] for x in fp["skipped"]] == ["950", "951"]
+        assert "followed_lists" not in json.dumps(LANE_SPEC) and "followed_lists" not in "".join(
+            _insp.getsource(f) for f in (lane_request, lane_plan))
         # idempotent: done ids are skipped; budget and spending limit stop the plan
         items = [{"id": str(1000 + n)} for n in range(150)]
         a = appr("bookmarks", "fast", items)
@@ -3242,7 +3339,7 @@ def _cli(argv=None):
     ps.add_argument("--client-id", required=True)
     ps.add_argument("--callback", default=FAST_OAUTH_CALLBACK)
     ps.add_argument("--out", required=True, help="write the full start record (including verifier) here")
-    ps.add_argument("--lanes", default="", help="comma list of opt-in Fast-lane extras whose scopes to add (unfollow,unrepost,unlike,bookmarks,lists)")
+    ps.add_argument("--lanes", default="", help="comma list of opt-in Fast-lane extras whose scopes to add (unfollow,unrepost,unlike,bookmarks,lists,list_members)")
     pex = pso.add_parser("exchange-body")
     pex.add_argument("--client-id", required=True)
     pex.add_argument("--code", required=True)
@@ -3272,7 +3369,7 @@ def _cli(argv=None):
     fl.add_argument("--out", required=True)
     upv = sub.add_parser("unfollow-preview", help="opt-in unfollow lane preview: counts, kept reasons, sample 50, finish date (no unfollows)")
     upv.add_argument("following")
-    upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n, keep_followed_within_days, cap")
+    upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (approximate: list order), cap")
     upv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
     upv.add_argument("--export", help="write the doomed export (csv or json)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
@@ -3287,6 +3384,11 @@ def _cli(argv=None):
     lp.add_argument("--spent-mills", type=int, default=0)
     lp.add_argument("--limit-cents", type=int)
     lp.add_argument("--owner-id", default="")
+    ur = sub.add_parser("unrepost-resolve", help="fill original post ids from a read-only lookup; not found = skipped and logged (no X calls)")
+    ur.add_argument("--items", required=True, help="json list or jsonl of reposts (id, optional original_id)")
+    ur.add_argument("--lookup", required=True, help="jsonl rows: id + referenced_tweets, or id + original_id")
+    ur.add_argument("--log", help="append skipped rows to this lane log (unrepost_log.jsonl)")
+    ur.add_argument("--out", required=True, help="resolved items json")
     li = sub.add_parser("lane-info", help="endpoints, scopes, prices and limits for the opt-in lanes")
     li.add_argument("--lane", choices=list(LANE_NAMES))
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
@@ -3333,6 +3435,7 @@ def _cli(argv=None):
     pstate.add_argument("--posts", help="posts.jsonl, so --qa era uses the archive years")
     pstate.add_argument("--progress", help='JSON {"download","extract","read","note"} percents (-1 unknown), or "clear"')
     pstate.add_argument("--bookmarks", type=int, help="live bookmark count (bookmark lane)")
+    pstate.add_argument("--following", type=int, help="live following count (unfollow lane)")
     pstate.add_argument("--stranger", help="JSON object for LOADED_STRANGER (stranger-report output)")
     pstate.add_argument("--accounts", help='JSON array of {"handle","status","active"}')
     pstate.add_argument("--size-label", help='archive size, e.g. "27.8 GB" (only when known)')
@@ -3449,7 +3552,7 @@ def _cli(argv=None):
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
         stranger = json.loads(a.stranger) if getattr(a, 'stranger', None) else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None, a.following is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -3463,7 +3566,7 @@ def _cli(argv=None):
             build_started_ms=a.build_started_ms,
             load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
             last_checked_ms=a.last_checked_ms, prices_checked=a.prices_checked,
-            stranger=stranger,
+            stranger=stranger, following=a.following,
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -3636,6 +3739,19 @@ def _cli(argv=None):
                          spent_mills=a.spent_mills, limit_cents=a.limit_cents, owner_id=a.owner_id or None)
         print(json.dumps(plan, ensure_ascii=False))
         return 0 if plan["ok"] else 3
+    if a.cmd == "unrepost-resolve":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        res = unrepost_resolve(items, _read_jsonl(a.lookup))
+        open(a.out, "w", encoding="utf-8").write(json.dumps(res["resolved"], ensure_ascii=False) + "\n")
+        if a.log and res["log_rows"]:
+            have = {str(r.get("key")) for r in _read_jsonl(a.log)}
+            with open(a.log, "a", encoding="utf-8") as f:
+                for row in res["log_rows"]:
+                    if row["key"] not in have:
+                        f.write(json.dumps(dict(row, at=datetime.now(TZ).isoformat()), ensure_ascii=False) + "\n")
+        print(json.dumps({"ok": True, "resolved": len(res["resolved"]), "skipped": len(res["skipped"])}))
+        return 0
     if a.cmd == "lane-info":
         print(json.dumps({k: v for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}, ensure_ascii=False, indent=1))
         return 0
@@ -4356,12 +4472,17 @@ def _cli(argv=None):
         # 1.2.20 lane playbooks: own Approve per lane, Free pace by default, keep wins, no auto-run
         unf = open(os.path.join(BUNDLE_DIR, "playbooks/unfollow-lane.md"), encoding="utf-8").read()
         fxe = open(os.path.join(BUNDLE_DIR, "playbooks/fast-lane-extras.md"), encoding="utf-8").read()
-        for need in ("own Approve", "following.js", "Keep always wins", "never click Follow", "doomed export", "Proof pass", "lane-plan", "in_flight"):
+        for need in ("own Approve", "following.js", "Keep always wins", "never click Follow", "doomed export", "Proof pass", "lane-plan", "in_flight", "approximate", "no follow dates", "Most recent N follows"):
             assert need in unf, need
         for need in ("own Approve", "/2/users/{id}/retweets/{source_tweet_id}", "/2/users/{id}/bookmarks/{tweet_id}", "/2/lists/{list_id}",
-                     "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test"):
+                     "/2/users/{id}/likes/{tweet_id}", "50 per 15 min", "Free pace", "not verified", "Stop at $X", "one-item test", "no faster setting", "unrepost-resolve", "skipped_no_original", "numbers"):
             assert need in fxe, need
         assert "4,000" in fxe and "posts and replies" in fxe
+        # 1.2.20 Page: Unfollow toggle beside likes and bookmarks, with the approximate-follows note
+        assert 'label="Unfollow accounts"' in at_f and "X gives no follow dates" in at_f and "approximate" in at_f
+        assert "LOADED_FOLLOWING" in at_f and ("uf: unfollowOn" in at_f or "uf:unfollowOn" in at_f)
+        _fe = page_state_edits(following=1234, src=base)
+        assert any(e["name"] == "LOADED_FOLLOWING" and e["new_string"].endswith("=1234;") for e in _fe), _fe
         print(f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"); return 0
     os.makedirs(a.out, exist_ok=True)
     def _progress(d):
