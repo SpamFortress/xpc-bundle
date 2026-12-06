@@ -44,7 +44,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.21"
+__version__ = "1.2.22"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2819,7 +2819,7 @@ LANE_SPEC = {
         "fast_write": "DELETE /2/users/{source_user_id}/following/{target_user_id}",
         "fast_read": "GET /2/users/{id}/following (max_results 1000, owned read)",
         "scopes": ("tweet.read", "users.read", "follows.read", "follows.write"),
-        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (live 2026-12-05: the Developer Console billed unfollow and unlike as Interaction Delete)",
         "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
         "free": "x.com/<handle>/following: read the button first; 'Following' -> Unfollow -> confirm -> reload shows 'Follow'; 'Follow' -> already_clear, never click it",
     },
@@ -2827,7 +2827,7 @@ LANE_SPEC = {
         "fast_write": "DELETE /2/users/{id}/retweets/{source_tweet_id}",
         "fast_read": "GET /2/users/{id}/tweets, expansions referenced_tweets.id (owned read, recent posts only) gives the original id; or the Free-lane repost page",
         "scopes": ("tweet.read", "users.read", "tweet.write"),
-        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "write_mills": 5, "write_price": "Content: Manage $0.005 per request (live 2026-12-05: the Developer Console billed the unrepost as Content Manage)",
         "read_price": "Owned Reads $0.001 per resource", "per_15min": 50, "per_24h": None,
         "free": "Repost row of XPC paced delete: Undo repost (highlighted) -> reload -> plain Repost; plain Repost -> already_clear, never click it",
     },
@@ -2835,7 +2835,7 @@ LANE_SPEC = {
         "fast_write": "DELETE /2/users/{id}/likes/{tweet_id}",
         "fast_read": "like.js from the archive (no read needed)",
         "scopes": ("tweet.read", "users.read", "like.read", "like.write"),
-        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (category mapping not stated in the docs; estimate uses $0.010)",
+        "write_mills": 10, "write_price": "Interaction: Delete $0.010 per request (live 2026-12-05: the Developer Console billed unfollow and unlike as Interaction Delete)",
         "read_price": "Like: Read $0.001 per resource", "per_15min": 50, "per_24h": 1000,
         "free": "Likes lane of XPC filter rules: filled heart -> Unlike -> reload-verify; empty heart -> already_clear",
     },
@@ -2871,6 +2871,179 @@ LANE_SPEC = {
 LANE_FAST_PACE = False
 LANE_BATCH = 25
 LANE_GAP_S = (15, 25)
+
+# ---------------------------------------------------------------- 1.2.22 opt-in Fast pace for the extras
+# John's go 2026-12-05 11:37 PM PT ("A and C", Spam Fortress relay). The default stays the Free pace: LANE_FAST_PACE is
+# the default and stays False. An owner turns the Fast pace on per lane with its own Approve
+# (<home>/state/approved_<lane>_fastpace.json, kind "fast_pace"), only on a Pay Per Use app, only after that lane's
+# one-item test passed, and only after the per-item cost and the estimate for the exact list were shown (lane-pace-offer).
+# X's documented per-user limits (docs.x.com rate-limits, checked 2026-12-05 and again 2026-12-05 23:45 PT):
+# 50 per 15 min for unfollow, unlike, unrepost and bookmark removal; 300 per 15 min for list delete and member removal;
+# unlike also 1,000 per 24 h. The Fast pace uses at most 85% of each window and never more than 4,000 a day.
+X_LANE_LIMITS = {"unfollow": (50, None), "unlike": (50, 1000), "unrepost": (50, None), "bookmarks": (50, None),
+                 "lists": (300, None), "list_members": (300, None)}
+FAST_PACE_SHARE = 0.85
+FAST_PACE_PLANS = ("pay_per_use",)
+# Billing categories (docs.x.com pricing; live console 2026-12-05: Interaction Delete 2, Content Manage 1, Bookmark 1, List Manage 2 = $0.04)
+LANE_CATEGORY = {"unfollow": "Interaction: Delete", "unlike": "Interaction: Delete", "unrepost": "Content: Manage",
+                 "bookmarks": "Bookmark", "lists": "List: Manage", "list_members": "List: Manage"}
+# Lookup reads where a list needs one (Owned Reads $0.001; list members of own lists not stated, estimate $0.010)
+LANE_READ_MILLS = {"unfollow": 1, "unlike": 1, "unrepost": 1, "bookmarks": 1, "lists": 1, "list_members": 10}
+BACKOFF_PAD_S = 5
+BACKOFF_MAX_WAIT_S = 3600
+
+
+def _usd_mills(m) -> str:
+    m = int(m)
+    return f"${m / 1000:,.2f}" if m >= 100 else f"${m / 1000:.3f}"
+
+
+def fast_pace_caps(lane) -> dict:
+    """Fast-pace caps for one extra: 85% of X's documented windows, never above them. No network."""
+    per15, per24 = X_LANE_LIMITS[lane]
+    cap15 = int(per15 * FAST_PACE_SHARE)
+    day = min(cap15 * 96, FAST_LANE_PER_DAY)
+    if per24:
+        day = min(day, int(per24 * FAST_PACE_SHARE))
+    return {"lane": lane, "per_15min": cap15, "per_24h": day, "gap_s": -(-900 // cap15), "x_per_15min": per15, "x_per_24h": per24}
+
+
+def lane_cost_estimate(lane, count, reads=0, pace="steady") -> dict:
+    """What X bills for one extra over a list of `count` items (plus optional lookup reads), and how long each pace takes."""
+    spec = LANE_SPEC[lane]
+    n, r = max(0, int(count or 0)), max(0, int(reads or 0))
+    w, rd = n * spec["write_mills"], r * LANE_READ_MILLS[lane]
+    caps = fast_pace_caps(lane)
+    free_day = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
+    if spec.get("per_24h"):
+        free_day = min(free_day, spec["per_24h"])
+    return {"lane": lane, "count": n, "category": LANE_CATEGORY[lane], "per_item_mills": spec["write_mills"],
+            "per_item_usd": _usd_mills(spec["write_mills"]), "write_mills": w, "read_count": r, "read_mills": rd,
+            "total_mills": w + rd, "total_usd": _usd_mills(w + rd), "free_pace": pace, "free_per_day": free_day,
+            "free_days": -(-n // free_day) if n else 0, "fast_per_15min": caps["per_15min"], "fast_per_24h": caps["per_24h"],
+            "fast_days": -(-n // caps["per_24h"]) if n else 0}
+
+
+_LANE_WORDS = {"unfollow": "unfollows", "unlike": "unlikes", "unrepost": "unreposts", "bookmarks": "bookmark removals",
+               "lists": "list deletions", "list_members": "list member removals"}
+
+
+def lane_pace_offer(lane, items, reads=0, pace="steady", now=None) -> dict:
+    """The card shown BEFORE the owner can turn the Fast pace on: per-item cost, the estimate for this exact list and
+    the time at each pace. Its cost_shown record goes into the owner's fast_pace approval. Writes nothing."""
+    keys = [_lane_item_key(lane, it) for it in items]
+    est = lane_cost_estimate(lane, len(keys), reads=reads, pace=pace)
+    caps = fast_pace_caps(lane)
+    reads_txt = f" plus about {_usd_mills(est['read_mills'])} of lookup reads" if est["read_mills"] else ""
+    text = (f"Fast pace for {_LANE_WORDS[lane]}: {est['count']:,} × {est['per_item_usd']} ({est['category']}) is about {est['total_usd']}{reads_txt}. "
+            f"Free pace: about {est['free_days']} day(s) at {pace.title()} ({est['free_per_day']} a day, shared with deletes). "
+            f"Fast pace: up to {caps['per_15min']} per 15 minutes (X allows {caps['x_per_15min']}), at most {caps['per_24h']:,} a day, about {est['fast_days']} day(s). "
+            "X bills your Pay Per Use account; your Stop at $X limit still applies. Prices can change; the Developer Console is the source of truth. "
+            "It stays off unless you turn it on.")
+    shown = {"lane": lane, "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "per_item_mills": LANE_SPEC[lane]["write_mills"],
+             "est_mills": est["total_mills"], "shown_at": (now or datetime.now(TZ)).isoformat()}
+    return {"ok": True, "lane": lane, "text": text, "estimate": est, "caps": caps, "cost_shown": shown}
+
+
+def _iso_ts(v):
+    try:
+        d = datetime.fromisoformat(str(v))
+        return d if d.tzinfo else d.replace(tzinfo=TZ)
+    except (TypeError, ValueError):
+        return None
+
+
+def fast_pace_gate(lane, approval, ids_sha, count, tests=None, allow_fixture=False) -> dict:
+    """The Fast pace for one extra needs the owner's own fast_pace Approve from chat, a Pay Per Use app, that lane's
+    passed one-item test, and the cost for this exact list shown before the Approve. Anything else = Free pace."""
+    a = approval if isinstance(approval, dict) else None
+    if not a:
+        return {"ok": False, "reason": "no_fast_pace_approval"}
+    if a.get("kind") != "fast_pace":
+        return {"ok": False, "reason": "bad_kind"}
+    if a.get("lane") != lane:
+        return {"ok": False, "reason": "wrong_lane"}
+    if a.get("fixture") and not allow_fixture:
+        return {"ok": False, "reason": "fixture_only"}
+    if a.get("source") != "owner_chat":
+        return {"ok": False, "reason": "not_owner_chat"}
+    if a.get("plan") not in FAST_PACE_PLANS:
+        return {"ok": False, "reason": "not_pay_per_use"}
+    if not ((tests or {}).get(lane) or {}).get("passed"):
+        return {"ok": False, "reason": "needs_test"}
+    cs = a.get("cost_shown")
+    if not isinstance(cs, dict) or not cs.get("shown_at"):
+        return {"ok": False, "reason": "cost_not_shown"}
+    if (cs.get("lane") != lane or cs.get("ids_sha256") != ids_sha or int(cs.get("count", -1)) != int(count)
+            or int(cs.get("per_item_mills", -1)) != LANE_SPEC[lane]["write_mills"]
+            or int(cs.get("est_mills", -1)) < int(count) * LANE_SPEC[lane]["write_mills"]):
+        return {"ok": False, "reason": "cost_stale"}
+    shown, ok_at = _iso_ts(cs.get("shown_at")), _iso_ts(a.get("approved_at"))
+    if not shown or not ok_at:
+        return {"ok": False, "reason": "cost_not_shown"}
+    if shown > ok_at:
+        return {"ok": False, "reason": "cost_after_enable"}
+    return {"ok": True, "reason": "ok"}
+
+
+def parse_header_dump(text) -> dict:
+    """Status and lower-cased headers of the last response in a curl -D dump (redirects and 100s come first)."""
+    blocks = [b for b in re.split(r"\r?\n\r?\n", str(text or "")) if b.strip().upper().startswith("HTTP/")]
+    if not blocks:
+        return {"status": None, "headers": {}}
+    lines = blocks[-1].strip().splitlines()
+    m = re.match(r"HTTP/\S+\s+(\d{3})", lines[0].strip())
+    h = {}
+    for ln in lines[1:]:
+        if ":" in ln:
+            k, v = ln.split(":", 1)
+            h[k.strip().lower()] = v.strip()
+    return {"status": int(m.group(1)) if m else None, "headers": h}
+
+
+def lane_backoff(status, headers=None, now=None, consecutive_429=0, body=None) -> dict:
+    """What to do after one Fast-pace write, from X's own headers. 429: wait retry-after (else until
+    x-rate-limit-reset, else 15 min) plus 5 s, then retry that item once; a second 429 in a row, or a wait over an hour,
+    stops the run. remaining 0: wait for the reset before the next write. 24-hour user limit used up: stop until it
+    resets. Never earlier than X says. No network."""
+    h = {str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items()}
+    b = body if isinstance(body, dict) else {}
+    now = int(now if now is not None else datetime.now(timezone.utc).timestamp())
+
+    def num(v):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return None
+    st = int(status)
+    reset, left = num(h.get("x-rate-limit-reset")), num(h.get("x-rate-limit-remaining"))
+    ra = num(h.get("retry-after"))
+    if st == 429:
+        ra = ra if ra is not None else num(b.get("retry_after"))
+        reset = reset if reset is not None else num(b.get("reset"))
+    left24, reset24 = num(h.get("x-user-limit-24hour-remaining")), num(h.get("x-user-limit-24hour-reset"))
+    base = {"http_status": st, "remaining": left, "reset": reset, "now": now}
+    if st == 429:
+        if int(consecutive_429 or 0) >= 1:
+            return dict(base, action="stop", why="repeated_429", wait_s=None, resume_at=reset)
+        if ra is not None:
+            wait, why = ra, "retry-after"
+        elif reset is not None:
+            wait, why = reset - now, "x-rate-limit-reset"
+        else:
+            wait, why = 900, "no_headers_15min"
+        wait = max(int(wait), 1) + BACKOFF_PAD_S
+        if left24 == 0 and reset24:
+            wait, why = max(wait, reset24 - now + BACKOFF_PAD_S), "x-user-limit-24hour-reset"
+        if wait > BACKOFF_MAX_WAIT_S:
+            return dict(base, action="stop", why="wait_over_1h:" + why, wait_s=wait, resume_at=now + wait)
+        return dict(base, action="wait", why=why, wait_s=wait, resume_at=now + wait, retry_same_item=True)
+    if left24 == 0 and reset24 and reset24 > now:
+        return dict(base, action="stop", why="daily_limit", wait_s=reset24 - now + BACKOFF_PAD_S, resume_at=reset24 + BACKOFF_PAD_S)
+    if left is not None and left <= 0:
+        wait = max((reset - now) if reset is not None else 900, 0) + BACKOFF_PAD_S
+        return dict(base, action="wait", why="remaining_0", wait_s=wait, resume_at=now + wait, retry_same_item=False)
+    return dict(base, action="continue", why="ok", wait_s=0)
 
 
 def lane_scopes_ok(lane, scope) -> bool:
@@ -2961,7 +3134,7 @@ def lane_request(lane, item, owner_id) -> dict:
 
 
 def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", actions_today=0,
-              spent_mills=0, limit_cents=None, owner_id=None, allow_fixture=False) -> dict:
+              spent_mills=0, limit_cents=None, owner_id=None, allow_fixture=False, fast_pace=None) -> dict:
     """Dry run only: which items the next run would touch, in order, with check-first steps or request
     shapes. Refuses without the lane's own Approve. Never performs anything."""
     keys = [_lane_item_key(lane, it) for it in items]
@@ -2972,12 +3145,26 @@ def lane_plan(lane, mode, items, approval, done=(), tests=None, pace="steady", a
         out["stopped"] = "refused"
         return out
     spec = LANE_SPEC[lane]
-    assert LANE_FAST_PACE is False  # no faster setting for extras in 1.2.20; still none in 1.2.21 (John has not approved faster)
-    budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
-    if spec.get("per_24h"):
-        budget = min(budget, spec["per_24h"])
+    assert LANE_FAST_PACE is False  # the default stays the Free pace; 1.2.22: Fast pace only via the owner's own fast_pace Approve
+    pg = None
+    if fast_pace is not None:
+        pg = (fast_pace_gate(lane, fast_pace, lane_ids_sha256(keys), len(keys), tests=tests, allow_fixture=allow_fixture)
+              if mode == "fast" else {"ok": False, "reason": "free_lane"})
+    out["pace"] = "fast" if (pg and pg["ok"]) else "free"
+    if pg and not pg["ok"]:
+        out["fast_pace_refused"] = pg["reason"]
+    if out["pace"] == "fast":
+        # actions_today = this lane's API writes today; one lane at a time
+        caps = fast_pace_caps(lane)
+        budget = max(0, caps["per_24h"] - int(actions_today or 0))
+        out.update(per_15min_cap=caps["per_15min"], batch=caps["per_15min"], gap_s=[caps["gap_s"], caps["gap_s"] + 3],
+                   window_s=900, on_429="lane-backoff")
+    else:
+        budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+        if spec.get("per_24h"):
+            budget = min(budget, spec["per_24h"])
+        out["per_15min_cap"] = int(spec["per_15min"] * 0.85) if mode == "fast" else None
     out["daily_budget_left"] = budget
-    out["per_15min_cap"] = int(spec["per_15min"] * 0.85) if mode == "fast" else None
     limit_mills = None if limit_cents is None else int(limit_cents) * 10
     spent = int(spent_mills or 0)
     done = set(done or ())
@@ -3271,9 +3458,11 @@ def _run_lane_selftests():
         rp = lane_plan("unrepost", "fast", reps[:3], appr("unrepost", "fast", reps[:3]), done={"501"}, tests=passed, owner_id="1", allow_fixture=True)
         assert rp["skipped_done"] == 1
         # 1.2.20 Q7: extras have no faster setting; budget never passes the Free pace, even with Fastest chosen
+        # 1.2.22: the only faster knob is the owner's own fast_pace Approve (default None = Free pace, these numbers unchanged)
         assert LANE_FAST_PACE is False
         import inspect as _insp
-        assert not [a_ for a_ in _insp.signature(lane_plan).parameters if "fast" in a_ and a_ != "allow_fixture" or "rate" in a_ or "per_day" in a_]
+        assert not [a_ for a_ in _insp.signature(lane_plan).parameters if "fast" in a_ and a_ != "fast_pace" or "rate" in a_ or "per_day" in a_]
+        assert _insp.signature(lane_plan).parameters["fast_pace"].default is None
         for ln, itm in (("bookmarks", [{"id": str(n + 1)} for n in range(500)]), ("lists", [{"list_id": str(n + 1), "owner_id": "1"} for n in range(500)])):
             pp = lane_plan(ln, "fast", itm, appr(ln, "fast", itm), tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
             assert pp["planned_count"] == DAILY_ACTIONS["fastest"] == 350 and pp["stopped"] == "daily_budget"
@@ -3515,6 +3704,118 @@ MOVED_SECTIONS = (
 )
 
 
+def _run_fastpace_selftests():
+    """1.2.22 opt-in Fast pace for the extras. Fixtures only: no X calls, no network, no Approve codes."""
+    import inspect, io, contextlib, tempfile, shutil
+    assert LANE_FAST_PACE is False
+    # X's documented limits, and caps that never exceed them
+    assert X_LANE_LIMITS == {"unfollow": (50, None), "unlike": (50, 1000), "unrepost": (50, None), "bookmarks": (50, None),
+                             "lists": (300, None), "list_members": (300, None)}
+    for ln in LANE_NAMES:
+        c, (x15, x24) = fast_pace_caps(ln), X_LANE_LIMITS[ln]
+        assert x15 == LANE_SPEC[ln]["per_15min"] and x24 == LANE_SPEC[ln]["per_24h"], ln
+        assert c["per_15min"] < x15 and c["per_15min"] == int(x15 * 0.85), ln
+        assert c["gap_s"] * c["per_15min"] >= 900, ln  # gaps alone keep a window under the cap
+        assert c["per_24h"] <= c["per_15min"] * 96 and c["per_24h"] <= FAST_LANE_PER_DAY, ln
+        if x24:
+            assert c["per_24h"] < x24, ln
+    assert [fast_pace_caps(x)["per_15min"] for x in ("unfollow", "lists")] == [42, 255]
+    assert fast_pace_caps("unlike")["per_24h"] == 850 and fast_pace_caps("bookmarks")["per_24h"] == 4000
+    assert fast_pace_caps("unfollow")["gap_s"] == 22 and fast_pace_caps("list_members")["gap_s"] == 4
+    # prices: docs.x.com pricing and the live console of 2026-12-05 (six one-item writes = $0.04)
+    assert {ln: LANE_SPEC[ln]["write_mills"] for ln in LANE_NAMES} == {"unfollow": 10, "unrepost": 5, "unlike": 10, "bookmarks": 5, "lists": 5, "list_members": 5}
+    assert sum(LANE_SPEC[ln]["write_mills"] for ln in LANE_NAMES) == 40 and LANE_LIVE_TESTS["charged_usd"] == "0.04"
+    assert LANE_CATEGORY["unrepost"] == "Content: Manage" and "Content: Manage $0.005" in LANE_SPEC["unrepost"]["write_price"]
+    e = lane_cost_estimate("bookmarks", 1234)
+    assert e["total_mills"] == 6170 and e["total_usd"] == "$6.17" and e["per_item_usd"] == "$0.005" and e["free_days"] == 13 and e["fast_days"] == 1
+    assert lane_cost_estimate("unfollow", 100)["total_usd"] == "$1.00" and lane_cost_estimate("unrepost", 100, reads=100)["total_mills"] == 600
+    assert lane_cost_estimate("list_members", 10, reads=10)["read_mills"] == 100
+    # cost is shown before the owner can turn it on
+    passed = {ln: {"passed": True, "at": "2026-12-05T22:33:00-08:00"} for ln in LANE_NAMES}
+    items = [{"id": str(2129457264742322432 + n)} for n in range(1200)]
+    keys = [_lane_item_key("unlike", it) for it in items]
+    run = {"lane": "unlike", "mode": "fast", "kind": "run", "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "source": "owner_chat", "fixture": True}
+    offer = lane_pace_offer("unlike", items, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))
+    for need in ("1,200 × $0.010 (Interaction: Delete) is about $12.00", "42 per 15 minutes (X allows 50)", "at most 850 a day", "Pay Per Use",
+                 "Stop at $X", "stays off unless you turn it on", "Developer Console"):
+        assert need in offer["text"], need
+    assert offer["cost_shown"]["count"] == 1200 and offer["cost_shown"]["est_mills"] == 12000 and offer["cost_shown"]["ids_sha256"] == run["ids_sha256"]
+    fp = {"lane": "unlike", "kind": "fast_pace", "plan": "pay_per_use", "source": "owner_chat", "approved_at": "2026-12-05T23:05:00-08:00",
+          "cost_shown": offer["cost_shown"], "fixture": True}
+    # default: no fast_pace -> the Free pace, exactly the 1.2.21 numbers
+    p0 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
+    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 42 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0
+    p1 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True, fast_pace=fp)
+    assert p1["pace"] == "fast" and p1["planned_count"] == 850 and p1["stopped"] == "daily_budget" and p1["per_15min_cap"] == 42
+    assert p1["gap_s"] == [22, 25] and p1["on_429"] == "lane-backoff" and p1["window_s"] == 900
+    assert lane_plan("unlike", "fast", items, run, tests=passed, actions_today=800, owner_id="1", allow_fixture=True, fast_pace=fp)["planned_count"] == 50
+    bad = {"cost_not_shown": dict(fp, cost_shown=None), "cost_stale": dict(fp, cost_shown=dict(offer["cost_shown"], count=1199)),
+           "cost_after_enable": dict(fp, approved_at="2026-12-05T22:59:00-08:00"), "not_pay_per_use": dict(fp, plan="basic"),
+           "not_owner_chat": dict(fp, source="page_tap"), "bad_kind": dict(fp, kind="run"), "wrong_lane": dict(fp, lane="bookmarks")}
+    bad["cost_stale_price"] = dict(fp, cost_shown=dict(offer["cost_shown"], per_item_mills=5))
+    for why, b in bad.items():
+        p = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True, fast_pace=b)
+        assert p["ok"] and p["pace"] == "free" and p["fast_pace_refused"] == why.replace("_price", "") and p["planned_count"] == 350, (why, p.get("fast_pace_refused"))
+    assert fast_pace_gate("unlike", fp, run["ids_sha256"], 1200, tests={}, allow_fixture=True)["reason"] == "needs_test"
+    assert fast_pace_gate("unlike", fp, run["ids_sha256"], 1200, tests=passed)["reason"] == "fixture_only"
+    assert fast_pace_gate("unlike", fp, run["ids_sha256"], 1200, tests=passed, allow_fixture=True)["ok"]
+    free_run = dict(run, mode="free")
+    pf = lane_plan("unlike", "free", items, free_run, owner_id="1", allow_fixture=True, fast_pace=fp)
+    assert pf["pace"] == "free" and pf["fast_pace_refused"] == "free_lane"
+    # list lanes: 255 per 15 min; the spending limit still applies at the Fast pace
+    li = [{"list_id": str(900 + n), "owner_id": "1"} for n in range(5000)]
+    lk = [_lane_item_key("lists", x) for x in li]
+    lrun = {"lane": "lists", "mode": "fast", "kind": "run", "count": len(lk), "ids_sha256": lane_ids_sha256(lk), "source": "owner_chat", "fixture": True}
+    lfp = dict(fp, lane="lists", cost_shown=lane_pace_offer("lists", li, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))["cost_shown"])
+    pl = lane_plan("lists", "fast", li, lrun, tests=passed, owner_id="1", allow_fixture=True, fast_pace=lfp)
+    assert pl["pace"] == "fast" and pl["per_15min_cap"] == 255 and pl["planned_count"] == 4000 and pl["gap_s"][0] == 4
+    pl = lane_plan("lists", "fast", li, lrun, tests=passed, owner_id="1", allow_fixture=True, fast_pace=lfp, limit_cents=100)
+    assert pl["planned_count"] == 200 and pl["stopped"] == "spending_limit"
+    # 429 backoff honors X's headers (never earlier than X says)
+    now = 1796174058
+    b = lane_backoff(429, {"Retry-After": "42", "x-rate-limit-reset": str(now + 600)}, now=now)
+    assert b["action"] == "wait" and b["wait_s"] == 47 and b["why"] == "retry-after" and b["retry_same_item"]
+    b = lane_backoff(429, {"X-Rate-Limit-Reset": str(now + 300), "x-rate-limit-remaining": "0"}, now=now)
+    assert b["action"] == "wait" and b["wait_s"] == 305 and b["resume_at"] == now + 305 and b["why"] == "x-rate-limit-reset"
+    assert lane_backoff(429, {}, now=now, body={"retry_after": 42, "reset": now + 42})["wait_s"] == 47
+    assert lane_backoff(429, {}, now=now)["wait_s"] == 905
+    assert lane_backoff(429, {"x-rate-limit-reset": str(now - 30)}, now=now)["wait_s"] == 6  # reset already passed: never negative
+    assert lane_backoff(429, {"retry-after": "42"}, now=now, consecutive_429=1)["action"] == "stop"
+    b = lane_backoff(429, {"x-rate-limit-reset": str(now + 7200)}, now=now)
+    assert b["action"] == "stop" and b["why"].startswith("wait_over_1h") and b["resume_at"] == now + 7205
+    b = lane_backoff(200, {"x-rate-limit-remaining": "0", "x-rate-limit-reset": str(now + 120)}, now=now)
+    assert b["action"] == "wait" and b["wait_s"] == 125 and b["retry_same_item"] is False
+    assert lane_backoff(200, {"x-rate-limit-limit": "50", "x-rate-limit-remaining": "49", "x-rate-limit-reset": str(now + 900)}, now=now)["action"] == "continue"
+    assert lane_backoff(200, {"x-user-limit-24hour-remaining": "0", "x-user-limit-24hour-reset": str(now + 40000)}, now=now)["why"] == "daily_limit"
+    d = parse_header_dump("HTTP/2 200\r\nx-rate-limit-remaining: 49\r\n\r\nHTTP/2 429\r\nRetry-After: 42\r\nx-rate-limit-reset: 1796174100\r\n\r\n")
+    assert d["status"] == 429 and d["headers"] == {"retry-after": "42", "x-rate-limit-reset": "1796174100"}
+    # CLI: offer, plan with --fast-pace, backoff from a curl -D dump
+    td = tempfile.mkdtemp(prefix="xpc-pace-")
+    try:
+        itf, apf, rnf, tsf, of, hd = (os.path.join(td, n) for n in ("items.json", "fp.json", "run.json", "tests.json", "offer.json", "h.txt"))
+        json.dump(items, open(itf, "w")); json.dump(run, open(rnf, "w")); json.dump(passed, open(tsf, "w"))
+        with contextlib.redirect_stdout(io.StringIO()) as so:
+            assert _cli(["lane-pace-offer", "--lane", "unlike", "--items", itf, "--out", of]) == 0
+        assert json.load(open(of))["cost_shown"]["count"] == 1200 and "$12.00" in so.getvalue()
+        open(hd, "w").write("HTTP/2 429\r\nretry-after: 42\r\n\r\n")
+        with contextlib.redirect_stdout(io.StringIO()) as so:
+            assert _cli(["lane-backoff", "--headers-file", hd, "--now", str(now)]) == 0
+        assert json.loads(so.getvalue())["wait_s"] == 47
+        with contextlib.redirect_stdout(io.StringIO()) as so:
+            assert _cli(["lane-backoff", "--headers-file", hd, "--now", str(now), "--consecutive-429", "1"]) == 1
+        # an approval file holding the fixture flag is refused by the CLI (no allow_fixture there): Free pace
+        json.dump(fp, open(apf, "w"))
+        with contextlib.redirect_stdout(io.StringIO()) as so:
+            _cli(["lane-plan", "--lane", "unlike", "--mode", "fast", "--items", itf, "--approval", rnf, "--tests", tsf, "--owner-id", "1", "--fast-pace", apf])
+        assert '"gate": "fixture_only"' in so.getvalue()
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    # the new helpers never run anything and make no network calls
+    src = "".join(inspect.getsource(f) for f in (fast_pace_caps, lane_cost_estimate, lane_pace_offer, fast_pace_gate, parse_header_dump, lane_backoff))
+    for badw in ("urlopen", "requests.", "http.client", "socket", "subprocess", "os.system", "Popen"):
+        assert badw not in src, badw
+
+
 def _run_token_selftests():
     """1.2.21 key fix. Fails if any generated argv or command could contain a token. Fixtures only: no X calls."""
     import tempfile, shutil, subprocess, sys, stat, shlex, inspect
@@ -3742,6 +4043,7 @@ def _cli(argv=None):
     lp.add_argument("--spent-mills", type=int, default=0)
     lp.add_argument("--limit-cents", type=int)
     lp.add_argument("--owner-id", default="")
+    lp.add_argument("--fast-pace", help="1.2.22: <home>/state/approved_<lane>_fastpace.json (owner's own Fast pace Approve); missing or refused = Free pace")
     ur = sub.add_parser("unrepost-resolve", help="fill original post ids from a read-only lookup; not found = skipped and logged (no X calls)")
     ur.add_argument("--items", required=True, help="json list or jsonl of reposts (id, optional original_id)")
     ur.add_argument("--lookup", required=True, help="jsonl rows: id + referenced_tweets, or id + original_id")
@@ -3749,6 +4051,18 @@ def _cli(argv=None):
     ur.add_argument("--out", required=True, help="resolved items json")
     li = sub.add_parser("lane-info", help="endpoints, scopes, prices and limits for the opt-in lanes")
     li.add_argument("--lane", choices=list(LANE_NAMES))
+    lpo = sub.add_parser("lane-pace-offer", help="1.2.22: per-item cost, estimate for this exact list and time at each pace, shown before the owner can turn on the Fast pace; writes the offer (cost_shown) only")
+    lpo.add_argument("--lane", required=True, choices=list(LANE_NAMES))
+    lpo.add_argument("--items", required=True, help="json list or jsonl of the frozen items")
+    lpo.add_argument("--reads", type=int, default=0, help="lookup reads this list needs (billed per resource)")
+    lpo.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    lpo.add_argument("--out", required=True)
+    lbo = sub.add_parser("lane-backoff", help="1.2.22: wait / continue / stop after one write, from X's rate-limit headers (curl -D dump); no network")
+    lbo.add_argument("--status", type=int, help="HTTP status (default: from the header dump)")
+    lbo.add_argument("--headers-file", help="curl -D output of the write")
+    lbo.add_argument("--body-file", help="response body (429 Problem Details)")
+    lbo.add_argument("--now", type=int, help="epoch seconds (tests)")
+    lbo.add_argument("--consecutive-429", type=int, default=0, help="429s already seen in a row for this item")
     sub.add_parser("mask", help="mask SSN-shaped numbers in stdin")
     tsc = sub.add_parser("token-scan", help="1.2.21: flag lines in .md files (or folders) that would put a token on a command line")
     tsc.add_argument("paths", nargs="+")
@@ -4136,7 +4450,8 @@ def _cli(argv=None):
         tests = json.load(open(a.tests, encoding="utf-8")) if a.tests and os.path.exists(a.tests) else None
         done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LANE_DONE}
         plan = lane_plan(a.lane, a.mode, items, approval, done=done, tests=tests, pace=a.pace, actions_today=a.actions_today,
-                         spent_mills=a.spent_mills, limit_cents=a.limit_cents, owner_id=a.owner_id or None)
+                         spent_mills=a.spent_mills, limit_cents=a.limit_cents, owner_id=a.owner_id or None,
+                         fast_pace=json.load(open(a.fast_pace, encoding="utf-8")) if a.fast_pace and os.path.exists(a.fast_pace) else None)
         print(json.dumps(plan, ensure_ascii=False))
         return 0 if plan["ok"] else 3
     if a.cmd == "unrepost-resolve":
@@ -4152,8 +4467,23 @@ def _cli(argv=None):
                         f.write(json.dumps(dict(row, at=datetime.now(TZ).isoformat()), ensure_ascii=False) + "\n")
         print(json.dumps({"ok": True, "resolved": len(res["resolved"]), "skipped": len(res["skipped"])}))
         return 0
+    if a.cmd == "lane-pace-offer":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        off = lane_pace_offer(a.lane, items, reads=a.reads, pace=a.pace)
+        open(a.out, "w", encoding="utf-8").write(json.dumps(off, ensure_ascii=False, indent=1) + "\n")
+        print(json.dumps({"ok": True, "text": off["text"], "estimate": off["estimate"], "out": a.out}, ensure_ascii=False))
+        return 0
+    if a.cmd == "lane-backoff":
+        dump = parse_header_dump(open(a.headers_file, encoding="utf-8", errors="replace").read()) if a.headers_file else {"status": None, "headers": {}}
+        st = a.status if a.status is not None else dump["status"]
+        if st is None:
+            print(json.dumps({"ok": False, "error": "pass --status or a --headers-file with a status line"})); return 2
+        body = json.load(open(a.body_file, encoding="utf-8")) if a.body_file else None
+        rec = lane_backoff(st, dump["headers"], now=a.now, consecutive_429=a.consecutive_429, body=body)
+        print(json.dumps(rec)); return 1 if rec["action"] == "stop" else 0
     if a.cmd == "lane-info":
-        info = {k: v for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}
+        info = {k: dict(v, category=LANE_CATEGORY[k], fast_pace=fast_pace_caps(k)) for k, v in LANE_SPEC.items() if not a.lane or k == a.lane}
         if not a.lane:
             info["_live_tests"] = LANE_LIVE_TESTS
         else:
@@ -4817,6 +5147,7 @@ def _cli(argv=None):
         _run_oauth_selftests()
         _run_lane_selftests()
         _run_token_selftests()
+        _run_fastpace_selftests()
         # deleted-tweets.js ids land in state/deleted_ids.jsonl (ids only)
         import tempfile
         _td = tempfile.mkdtemp(prefix="xpc-delids-")
@@ -4905,6 +5236,13 @@ def _cli(argv=None):
             assert need in fls, need
         for need in ("-H @", "owner_id", "Not Found", "passed", "$0.04", "Free pace", "not approved"):
             assert need in fxe, need
+        # 1.2.22: opt-in Fast pace for the extras (cost first, own Approve, under X's limits, header backoff); opt-in Wayback review
+        for need in ("## Fast pace for extras (opt-in", "Off by default", "LANE_FAST_PACE", "Pay Per Use", "lane-pace-offer", "cost_shown", "fastpace",
+                     "42 per 15 min", "255 per 15 min", "850", "Content: Manage", "lane-backoff", "retry-after", "x-rate-limit-reset", "50 / 49", "Interaction Delete 2"):
+            assert need in fxe, need
+        for need in ("## Older Wayback copies review (opt-in, off by default)", "kit-wayback-optin", "kit-wayback-review", "kit-wayback-request",
+                     "deleted_ids.jsonl", "Read-only", "info@archive.org", "help.archive.org", "can help", "no promise", "wayback_review_receipts.jsonl", "Ids stay text"):
+            assert need in kitp, need
         # 1.2.20 Page: Unfollow toggle beside likes and bookmarks, with the approximate-follows note
         assert 'label="Unfollow accounts"' in at_f and "X gives no follow dates" in at_f and "approximate" in at_f
         assert "LOADED_FOLLOWING" in at_f and ("uf: unfollowOn" in at_f or "uf:unfollowOn" in at_f)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""X Post Cleaner after-cleanup kit helpers (1.2.18).
+"""X Post Cleaner after-cleanup kit helpers (1.2.18; opt-in older Wayback copies review 1.2.22).
 
 Local URL lists, Wayback CDX queries, and the public oEmbed gone-check.
 No X writes, no email send, no Google submit. The bot (or this CLI) may
@@ -11,6 +11,9 @@ CLI:
   python3 xpc_kit.py kit-cdx --urls-file FILE [--fetch] --out cdx.json
   python3 xpc_kit.py kit-email --handle HANDLE --cdx FILE --gone FILE --out draft.json
   python3 xpc_kit.py kit-log --log FILE --ids ID [ID ...] [--src proof]
+  python3 xpc_kit.py kit-wayback-optin --file FILE (--on | --off)
+  python3 xpc_kit.py kit-wayback-review --handle HANDLE --ids-file FILE --optin FILE [--receipts FILE] [--cap 200] [--fetch] --out review.json
+  python3 xpc_kit.py kit-wayback-request --handle HANDLE --review review.json --out request.json
   python3 xpc_kit.py selftest
 """
 from __future__ import annotations
@@ -24,7 +27,7 @@ GOOGLE_REMOVE = "https://search.google.com/search-console/remove-outdated-conten
 RESULTS_ABOUT_YOU = "https://myactivity.google.com/results-about-you"
 RETRY_STATUS = {429, 502, 503, 504}
 RETRY_DELAYS = (2, 6, 18)
-USER_AGENT = "XPostCleaner/1.2.18 (kit; +https://github.com/SpamFortress/xpc-bundle)"
+USER_AGENT = "XPostCleaner/1.2.22 (kit; +https://github.com/SpamFortress/xpc-bundle)"
 
 
 def handle_of(handle: str) -> str:
@@ -288,6 +291,169 @@ def parse_cdx_json(raw) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- 1.2.22 opt-in older Wayback copies review
+# Off by default (John's go 2026-12-05 11:37 PM PT). Only on the owner's own ask after a cleanup. Read-only GET lookups of
+# the Wayback CDX API (fallback: the availability API) for the exact status URLs of posts logged as deleted in
+# deleted_ids.jsonl; lists the copies found, oldest first, with the archive.org removal-request path; prepares request
+# text the owner sends. Never sends, never posts a form, never calls Save Page Now, never a wildcard. Ids stay text.
+WAYBACK_REVIEW_DEFAULT_ON = False
+AVAILABLE = "https://archive.org/wayback/available"
+REVIEW_HOSTS = (CDX + "?", AVAILABLE + "?")
+REVIEW_CAP = 200              # deleted posts per review (two status URLs each)
+REVIEW_MAX = 1000             # hard ceiling, even if the owner asks for more
+REVIEW_GAP_S = 3              # polite gap between lookups
+REVIEW_PAUSE_AFTER = 3        # failed lookups in a row -> pause; resume later from the receipts
+ARCHIVE_TO = "info@archive.org"
+ARCHIVE_HELP = "https://help.archive.org/help/how-do-i-request-to-remove-something-from-archive-org/"
+REVIEW_NOTE = ("A request can help. The Internet Archive reviews each request and makes no promise about the outcome; "
+               "copies elsewhere need their own requests.")
+NO_PROMISE_RES = tuple(re.compile(p, re.I) for p in (
+    r"\bguarantee", r"\bwill (?:be )?(?:removed|remove|deleted|excluded|gone)", r"\bpermanent(?:ly)?\b", r"\b(?:erase|erased|wipe|wiped)\b",
+    r"\b100 ?%", r"\bfor good\b", r"\bwe (?:remove|removed|delete|deleted)\b", r"\bfully removed\b", r"\bpromise (?:to|that|removal)\b", r"\bensure\b"))
+
+
+def no_promise_hits(text: str) -> list[str]:
+    return [m.group(0) for rx in NO_PROMISE_RES for m in rx.finditer(text or "")]
+
+
+def review_opted_in(path) -> bool:
+    """True only when the owner turned the review on in chat (kit-wayback-optin). Missing file = off."""
+    try:
+        rec = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return isinstance(rec, dict) and rec.get("on") is True and rec.get("source") == "owner_chat"
+
+
+def available_url(url: str) -> str:
+    """Availability API, oldest capture first (closest to 1996). Exact URL only."""
+    if "*" in (url or ""):
+        raise ValueError("availability url must be exact, not a wildcard")
+    return AVAILABLE + "?" + urlencode({"url": url, "timestamp": "19960101"})
+
+
+def parse_available(raw, original: str) -> list[dict]:
+    if isinstance(raw, (bytes, bytearray)):
+        raw = raw.decode("utf-8", "replace")
+    try:
+        c = ((json.loads(raw) or {}).get("archived_snapshots") or {}).get("closest") or {}
+    except (ValueError, AttributeError):
+        return []
+    ts = re.sub(r"\D", "", str(c.get("timestamp") or ""))
+    if c.get("available") is True and str(c.get("status") or "").startswith("2") and ts:
+        return [{"original": original, "timestamp": ts, "kind": "snapshot", "snapshot": snapshot_url(original, ts)}]
+    return []
+
+
+def _snap_ts(u: str) -> str:
+    m = re.search(r"/web/(\d+)/", u or "")
+    return m.group(1) if m else ""
+
+
+def _review_ids(ids):
+    good, bad, seen = [], [], set()
+    for i in ids or []:
+        # ids stay text: a JSON number past 2^53 loses digits in JavaScript, so numbers are refused, never converted
+        if isinstance(i, str) and ID_RE.match(i.strip()):
+            if i.strip() not in seen:
+                seen.add(i.strip()); good.append(i.strip())
+        else:
+            bad.append(repr(i)[:40])
+    return good, bad
+
+
+def load_review_receipts(path) -> dict:
+    done = {}
+    if path and os.path.isfile(path):
+        for line in open(path, encoding="utf-8"):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(r, dict) and r.get("result") in ("found", "none") and r.get("url"):
+                done[str(r["url"])] = list(r.get("snapshot_urls") or [])
+    return done
+
+
+def wayback_review(handle, ids, opted_in=False, fetch=False, cap=REVIEW_CAP, done=None, curl_fn=_curl, sleep=time.sleep, now=None) -> dict:
+    """Read-only review of older Wayback copies of deleted posts. Off unless opted_in. GET lookups only."""
+    if not opted_in:
+        return {"ok": False, "reason": "off_by_default", "lookups": 0, "read_only": True}
+    cap = max(1, min(int(cap or REVIEW_CAP), REVIEW_MAX))
+    good, bad = _review_ids(ids)
+    todo, done = good[:cap], dict(done or {})
+    stamp = now or time.strftime("%Y-%m-%dT%H:%M:%S%z")
+    posts, receipts, lookups, fails, paused = [], [], 0, 0, False
+
+    def get(q):
+        nonlocal lookups
+        if lookups:
+            sleep(REVIEW_GAP_S)
+        lookups += 1
+        return fetch_with_retry(q, curl_fn=curl_fn, sleep=sleep)
+    for i in todo:
+        rec = {"id": i, "urls": status_urls(handle, i), "snapshots": [], "index_rows": 0}
+        for u in rec["urls"]:
+            if u in done:
+                rec["snapshots"] += [{"url": s, "timestamp": _snap_ts(s)} for s in done[u]]
+                continue
+            row = {"at": stamp, "id": i, "url": u, "via": "cdx", "query": cdx_query_url(u), "result": "planned"}
+            if fetch and paused:
+                row["result"] = "paused"
+            elif fetch:
+                rows, got = None, get(row["query"])
+                if got is not None and int(got[0]) == 200:
+                    rows, row["http"] = parse_cdx_json(got[1]), 200
+                else:
+                    # CDX drops TLS connections at times (seen 2026-12-05): one availability lookup instead
+                    row.update(via="available", query=available_url(u))
+                    got = get(row["query"])
+                    row["http"] = int(got[0]) if got is not None else None
+                    if got is not None and int(got[0]) == 200:
+                        rows = parse_available(got[1], u)
+                if rows is None:
+                    row["result"], fails = "error", fails + 1
+                    paused = fails >= REVIEW_PAUSE_AFTER
+                else:
+                    fails = 0
+                    snaps = sorted({r["snapshot"] for r in rows if r.get("kind") == "snapshot" and r.get("snapshot")}, key=_snap_ts)
+                    rec["snapshots"] += [{"url": s, "timestamp": _snap_ts(s)} for s in snaps]
+                    rec["index_rows"] += sum(1 for r in rows if r.get("kind") == "index")
+                    row.update(result="found" if snaps else "none", snapshots=len(snaps), snapshot_urls=snaps)
+            receipts.append(row)
+        rec["snapshots"].sort(key=lambda s: s["timestamp"])
+        posts.append(rec)
+    found = [p for p in posts if p["snapshots"]]
+    return {"ok": True, "read_only": True, "handle": handle_of(handle), "reviewed_ids": len(todo), "cap": cap,
+            "capped": len(good) > cap, "skipped_not_text": bad, "lookups": lookups, "paused": paused,
+            "found_posts": len(found), "snapshots": sum(len(p["snapshots"]) for p in posts), "posts": posts,
+            "receipts": receipts, "path": {"to": ARCHIVE_TO, "help": ARCHIVE_HELP}, "note": REVIEW_NOTE}
+
+
+def wayback_review_request(handle: str, review: dict) -> dict:
+    """Request text for the owner to send (draft only; the bot never sends it)."""
+    h = handle_of(handle)
+    snaps = [s["url"] for p in (review or {}).get("posts", []) for s in p.get("snapshots", []) if s.get("url")]
+    body = "\n".join([
+        "Hello,",
+        "",
+        f"I own the X account @{h}. I deleted the posts below from X. Could these archived copies of them be excluded from the Wayback Machine?",
+        "",
+        "Archived copies (oldest first):",
+        *(snaps or ["(none found)"]),
+        "",
+        "Period to exclude: [start] to [end]",
+        "Period I controlled the account: [start] to [end]",
+        "",
+        "I am writing from the email address on the account where I can, to show that I control it.",
+        "",
+        "Thank you for considering this request.",
+    ])
+    return {"draft_only": True, "send": False, "sent_by": "owner", "to": ARCHIVE_TO,
+            "subject": f"Request to exclude archived copies of deleted posts from my X account @{h}",
+            "body": body, "count": len(snaps), "help": ARCHIVE_HELP, "note": REVIEW_NOTE}
+
+
 def _cli(argv=None):
     import argparse
     ap = argparse.ArgumentParser(prog="xpc_kit.py")
@@ -313,6 +479,23 @@ def _cli(argv=None):
     pl.add_argument("--log", required=True)
     pl.add_argument("--ids", nargs="+", required=True)
     pl.add_argument("--src", default="proof")
+    po = sub.add_parser("kit-wayback-optin")
+    po.add_argument("--file", required=True)
+    g = po.add_mutually_exclusive_group(required=True)
+    g.add_argument("--on", action="store_true")
+    g.add_argument("--off", action="store_true")
+    pw = sub.add_parser("kit-wayback-review")
+    pw.add_argument("--handle", required=True)
+    pw.add_argument("--ids-file", required=True)
+    pw.add_argument("--optin", required=True)
+    pw.add_argument("--receipts")
+    pw.add_argument("--cap", type=int, default=REVIEW_CAP)
+    pw.add_argument("--fetch", action="store_true")
+    pw.add_argument("--out", required=True)
+    pq = sub.add_parser("kit-wayback-request")
+    pq.add_argument("--handle", required=True)
+    pq.add_argument("--review", required=True)
+    pq.add_argument("--out", required=True)
     sub.add_parser("selftest")
     a = ap.parse_args(argv)
     if a.cmd == "selftest":
@@ -368,6 +551,33 @@ def _cli(argv=None):
         draft["skipped_live_ids"] = live
         open(a.out, "w", encoding="utf-8").write(json.dumps(draft, indent=1) + "\n")
         print(json.dumps({"ok": True, "confirmed_snapshots": len(snaps), "google_urls": len(draft["google"]["urls"]), "out": a.out}))
+        return 0
+    if a.cmd == "kit-wayback-optin":
+        rec = {"on": bool(a.on), "source": "owner_chat", "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+        if os.path.dirname(a.file):
+            os.makedirs(os.path.dirname(a.file), exist_ok=True)
+        open(a.file, "w", encoding="utf-8").write(json.dumps(rec) + "\n")
+        print(json.dumps(dict(rec, ok=True, file=a.file)))
+        return 0
+    if a.cmd == "kit-wayback-review":
+        if not review_opted_in(a.optin):
+            print(json.dumps({"ok": False, "reason": "off_by_default", "lookups": 0}))
+            return 3
+        res = wayback_review(a.handle, load_ids(a.ids_file), opted_in=True, fetch=a.fetch, cap=a.cap, done=load_review_receipts(a.receipts))
+        if a.fetch and a.receipts:
+            if os.path.dirname(a.receipts):
+                os.makedirs(os.path.dirname(a.receipts), exist_ok=True)
+            with open(a.receipts, "a", encoding="utf-8") as f:
+                for r in res["receipts"]:
+                    if r["result"] in ("found", "none", "error"):
+                        f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        open(a.out, "w", encoding="utf-8").write(json.dumps(res, indent=1, ensure_ascii=False) + "\n")
+        print(json.dumps({k: res[k] for k in ("ok", "reviewed_ids", "capped", "lookups", "paused", "found_posts", "snapshots")} | {"out": a.out}))
+        return 0
+    if a.cmd == "kit-wayback-request":
+        draft = wayback_review_request(a.handle, json.load(open(a.review, encoding="utf-8")))
+        open(a.out, "w", encoding="utf-8").write(json.dumps(draft, indent=1, ensure_ascii=False) + "\n")
+        print(json.dumps({"ok": True, "snapshots": draft["count"], "send": False, "out": a.out}))
         return 0
     if a.cmd == "kit-log":
         n = append_ids(a.log, a.ids, src=a.src)
@@ -433,6 +643,104 @@ def selftest():
         assert "hello" not in open(p, encoding="utf-8").read()
     finally:
         shutil.rmtree(d, ignore_errors=True)
+    _selftest_wayback_review()
+
+
+def _selftest_wayback_review():
+    """1.2.22: off by default, read-only (GET only, never a send), polite pace and caps, receipts, ids as text, no promise words."""
+    import inspect, io, contextlib, tempfile, shutil
+    assert WAYBACK_REVIEW_DEFAULT_ON is False
+    big = "2129457264742322432"
+    calls = []
+    def boom(url):
+        calls.append(url); raise AssertionError("no lookup while off")
+    off = wayback_review("Ada", [big], opted_in=False, fetch=True, curl_fn=boom, sleep=lambda s: None)
+    assert off == {"ok": False, "reason": "off_by_default", "lookups": 0, "read_only": True} and calls == []
+    d = tempfile.mkdtemp(prefix="xpc-wb-")
+    try:
+        assert not review_opted_in(os.path.join(d, "missing.json"))
+        p = os.path.join(d, "optin.json")
+        json.dump({"on": True, "source": "page_tap"}, open(p, "w")); assert not review_opted_in(p)
+        json.dump({"on": "yes", "source": "owner_chat"}, open(p, "w")); assert not review_opted_in(p)
+        ids = os.path.join(d, "deleted_ids.jsonl")
+        open(ids, "w").write('{"id":"%s","src":"proof"}\n{"id":%s,"src":"archive"}\n{"id":2.1294572647423224e18}\n' % (big, int(big) + 1))
+        assert load_ids(ids) == [big, str(int(big) + 1)]  # JSON numbers that kept every digit read back as text; floats dropped
+        out = os.path.join(d, "review.json")
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert _cli(["kit-wayback-review", "--handle", "Ada", "--ids-file", ids, "--optin", p, "--out", out]) == 3
+        assert not os.path.exists(out)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert _cli(["kit-wayback-optin", "--file", p, "--on"]) == 0
+        assert review_opted_in(p)
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert _cli(["kit-wayback-review", "--handle", "Ada", "--ids-file", ids, "--optin", p, "--out", out]) == 0
+        rv = json.load(open(out))
+        assert rv["lookups"] == 0 and rv["receipts"][0]["result"] == "planned" and rv["posts"][0]["id"] == big
+        assert ('"id": "%s"' % big) in open(out).read()
+        with contextlib.redirect_stdout(io.StringIO()):
+            assert _cli(["kit-wayback-optin", "--file", p, "--off"]) == 0
+        assert not review_opted_in(p)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    # read-only lookups, polite gap, oldest first, availability fallback, pause, resume, caps
+    cdx_body = json.dumps([["original", "timestamp", "statuscode", "mimetype", "length", "digest"],
+                           [f"https://x.com/Ada/status/{big}", "20230101000000", "200", "text/html", "900", "B"],
+                           [f"https://x.com/Ada/status/{big}", "20190101000000", "200", "text/html", "900", "A"],
+                           [f"https://x.com/Ada/status/{big}", "20200101000000", "200", "application/json", "-", "C"]]).encode()
+    seen, slept = [], []
+    def fake(url):
+        seen.append(url)
+        if url.startswith(CDX) and "twitter.com" in url:
+            raise OSError("TLS connect error")
+        if url.startswith(AVAILABLE):
+            return 200, json.dumps({"archived_snapshots": {"closest": {"available": True, "status": "200", "timestamp": "20150505050505",
+                                                                       "url": "http://web.archive.org/web/20150505050505/https://twitter.com/Ada/status/" + big}}}).encode(), "application/json"
+        return 200, cdx_body, "application/json"
+    rv = wayback_review("@Ada", [big, 7, "bad", big], opted_in=True, fetch=True, curl_fn=fake, sleep=slept.append, now="2026-12-05T23:50:00-0800")
+    assert rv["ok"] and rv["read_only"] and rv["reviewed_ids"] == 1 and rv["skipped_not_text"] == ["7", "'bad'"]
+    assert all(u.startswith(REVIEW_HOSTS) for u in seen) and not [u for u in seen if "/save" in u or "*" in u]
+    snaps = rv["posts"][0]["snapshots"]
+    assert [s["timestamp"] for s in snaps] == ["20150505050505", "20190101000000", "20230101000000"]  # oldest first
+    assert snaps[0]["url"] == f"https://web.archive.org/web/20150505050505/https://twitter.com/Ada/status/{big}"
+    assert rv["posts"][0]["index_rows"] == 1 and rv["found_posts"] == 1 and rv["snapshots"] == 3
+    assert REVIEW_GAP_S in slept and slept.count(REVIEW_GAP_S) == rv["lookups"] - 1
+    assert {r["via"] for r in rv["receipts"]} == {"cdx", "available"} and all(r["result"] == "found" for r in rv["receipts"])
+    assert rv["path"] == {"to": "info@archive.org", "help": ARCHIVE_HELP}
+    # resume: URLs already in the receipts are not looked up again
+    done = {r["url"]: r["snapshot_urls"] for r in rv["receipts"]}
+    seen.clear()
+    rv2 = wayback_review("Ada", [big], opted_in=True, fetch=True, curl_fn=fake, sleep=slept.append, done=done)
+    assert seen == [] and rv2["lookups"] == 0 and rv2["snapshots"] == 3
+    # caps: default 200, hard ceiling 1,000
+    many = [str(10 ** 18 + n) for n in range(1500)]
+    assert wayback_review("Ada", many, opted_in=True)["reviewed_ids"] == REVIEW_CAP == 200
+    r = wayback_review("Ada", many, opted_in=True, cap=5000)
+    assert r["reviewed_ids"] == REVIEW_MAX == 1000 and r["capped"] and r["lookups"] == 0
+    # pause after 3 failed lookups in a row (archive busy), resume later
+    def down(url):
+        raise OSError("down")
+    rp = wayback_review("Ada", many[:5], opted_in=True, fetch=True, curl_fn=down, sleep=lambda s: None)
+    assert rp["paused"] and [x["result"] for x in rp["receipts"]].count("error") == REVIEW_PAUSE_AFTER and rp["receipts"][-1]["result"] == "paused"
+    # request text: draft only, the owner sends it, no promise words
+    req = wayback_review_request("Ada", rv)
+    assert req["draft_only"] is True and req["send"] is False and req["sent_by"] == "owner" and req["to"] == "info@archive.org"
+    assert snaps[0]["url"] in req["body"] and req["count"] == 3 and "can help" in req["note"] and "no promise" in req["note"]
+    for t in (req["subject"], req["body"], req["note"], REVIEW_NOTE):
+        assert not no_promise_hits(t), no_promise_hits(t)
+    for t in ("Your copies will be removed.", "Guaranteed removal", "We remove them for good", "permanently deleted"):
+        assert no_promise_hits(t), t
+    pb = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "playbooks", "after-cleanup-kit.md")
+    if os.path.isfile(pb):
+        t = open(pb, encoding="utf-8").read()
+        k = t.index("## Older Wayback copies review (opt-in, off by default)")
+        sec = t[k:].split("\n## ", 1)[0]
+        assert not no_promise_hits(sec), no_promise_hits(sec)
+        for need in ("Off by default", "Read-only", "kit-wayback-optin", "info@archive.org", "can help", "no promise", "never sends"):
+            assert need in sec, need
+    # read-only: the review path builds GET URLs only; no POST, no form, no mail, no Save Page Now
+    src = "".join(inspect.getsource(f) for f in (_curl, fetch_with_retry, wayback_review, wayback_review_request, available_url, parse_available, review_opted_in))
+    for bad in ("POST", "--data", '"-X"', "-d ", "smtplib", "sendmail", "urlopen", "requests.", "/save", "http.client"):
+        assert bad not in src, bad
 
 
 if __name__ == "__main__":

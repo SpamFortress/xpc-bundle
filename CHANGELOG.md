@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.22
+
+Two opt-ins John picked on 2026-12-05 (11:37 PM PT): an older Wayback copies review and a faster pace for the Fast-lane extras. Both are off by default. No Page change: `page.min.tsx` and `page_build.result_sha256` are unchanged. Everything shipped in 1.2.21 is kept.
+
+- Older Wayback copies review (`playbooks/after-cleanup-kit.md`, `scripts/xpc_kit.py`): only on the owner's own ask after a cleanup (`kit-wayback-optin`). Read-only GET lookups of the Wayback CDX API (availability API as a fallback) for the exact status URLs of posts logged as deleted in `deleted_ids.jsonl`, 3 s apart, at most 200 posts per review (hard ceiling 1,000), pause after 3 failed lookups, receipts in `wayback_review_receipts.jsonl` and resume from them. Lists each older copy (oldest first) with the archive.org removal-request path; `kit-wayback-request` prepares the request text and the owner sends it. Wording says a request can help, never that copies go away. Selftest: off by default, GET only (no POST, mail or Save Page Now), caps, pause and resume, ids as text, no promise words.
+- Fast pace for the extras (`playbooks/fast-lane-extras.md`, `scripts/xpc_core.py`): per extra, for Pay Per Use owners, after its passed one-item test and its own Approve (`approved_<lane>_fastpace.json`). `lane-pace-offer` shows the per-item cost and the estimate for the exact list first; the Approve carries that `cost_shown` record and `lane-plan --fast-pace` refuses a missing, stale or later-shown cost. Caps are 85% of X's documented limits: 42 per 15 min for unfollow, unlike, unrepost and bookmarks (X: 50), 255 per 15 min for lists and list members (X: 300), unlike at most 850 a day (X: 1,000 per 24 h), others at most 4,000 a day. `lane-backoff` honors `retry-after` and `x-rate-limit-reset` / `-remaining` (and the 24-hour user headers), retries an item once after the wait and stops on a second 429. `LANE_FAST_PACE` stays False; without the Approve every number is unchanged from 1.2.21.
+- Prices from the live console of 2026-12-05: unrepost is billed as Content: Manage ($0.005, was estimated at $0.010); unfollow and unlike as Interaction: Delete ($0.010). Six one-item writes = $0.04, as charged.
+- Skills: XPC paced delete (extras stub) and XPC preview confirm name the opt-in Fast pace; XPC maintenance names the opt-in Wayback review; XPC logging resume lists the new state files. Release lines say xpc-v1.2.22; the XPC bundle install pin moves to xpc-v1.2.22 at the pin-swap after the merge and tag.
+
 ## 1.2.21
 
 Setup fixes and the key fix, from the first live Fast-lane setup and the six live one-item tests (2026-12-05). No Page change: `page.min.tsx` and `page_build.result_sha256` are unchanged. Everything shipped in 1.2.20 is kept.
