@@ -49,18 +49,19 @@ STATE_FILE, LOG_FILE, LOCK_FILE = "error_reports.json", "error_reports.log.jsonl
 
 # ---- v1 allow-lists: identical to the Worker's src/validate.js (the authoritative copy) ----
 LANES = ("free", "fast", "unfollow", "unrepost", "unlike", "bookmarks", "lists", "list_members")
-SPEEDS = ("steady", "faster", "fastest", "cap45", "cap47")
+SPEEDS = ("steady", "faster", "fastest", "cap45", "cap47", "cap270", "cap285")
 COUNT_B = ("0", "1-24", "25-99", "100-499", "500-1999", "2000+")
 ELAPSED = ("<10m", "10-60m", "1-6h", "6-24h", "1-3d", ">3d")
 ARCHIVE = ("<500", "500-1k", "1k-5k", "5k-20k", "20k+")
 LIKES = ("off", "0", "1-2", "3-10", "11+")
 WORDS = ("0", "1-5", "6-25", "26+")
 STUCK = ("no_menu", "no_delete_item", "no_confirm", "login_wall", "captcha", "unusual_activity", "page_not_loaded",
-         "post_not_found", "rate_limit_banner", "still_live_after_delete", "session_expired", "timeout", "unknown")
+         "post_not_found", "rate_limit_banner", "still_live_after_delete", "session_expired", "timeout", "unknown",
+         "account_locked", "verify_phone_id", "account_warning", "suspended", "network_error", "x_error_page", "no_undo_repost")
 RULE_SPEC = {
     "types": ("set", ("posts", "replies", "reposts", "quotes", "community")),
     "media": ("set", ("photos", "videos", "gifs", "text")),
-    "time": ("enum", ("none", "older", "years", "date")),
+    "time": ("enum", ("none", "all", "older", "years", "date")),
     "older": ("enum", ("n/a", "<=30d", "31-90d", "91-365d", "366-730d", ">730d")),
     "protect": ("enum", ("0", "1-30d", "31-365d", ">365d")),
     "likes_posts": ("enum", LIKES), "likes_replies": ("enum", LIKES), "replies_max": ("enum", LIKES),
@@ -255,6 +256,8 @@ def speed_for(lane, pace) -> str:
         return p if p in ("steady", "faster", "fastest") else "steady"
     if lane == "fast":
         return "cap47"
+    if lane in ("lists", "list_members"):  # 300 per 15 min at X: Fast pace 285 (95%), Free pace 270 (90%)
+        return "cap285" if p == "fast" else "cap270"
     return "cap47" if p == "fast" else "cap45"  # extras: Fast pace (own Approve) or Free pace window cap
 
 
@@ -266,10 +269,10 @@ def rules_buckets(r, today=None) -> dict:
     tm = str(r.get("timeMode") or "none")
     if tm == "older" and r.get("olderDate"):
         time_v = "date"
-    elif tm in ("older", "years", "date"):
-        time_v = tm
+    elif tm in ("older", "years", "date", "all"):
+        time_v = tm  # "all" = no date limit chosen on purpose; "none" = no time rule at all
     else:
-        time_v = "none"  # "none" and "all" (no date limit); see README-build gap note
+        time_v = "none"
     older = days_bucket(r.get("olderDays")) if time_v == "older" else "n/a"
     pd = _int(r.get("protectDays"), 0) or 0
     if not pd and r.get("protectDate"):
@@ -764,6 +767,35 @@ def selftest(verbose=False) -> list:
             ok("no_leak:" + leak, leak not in blob)
         ok("rules_buckets", rep["rules"]["older"] == "366-730d" and rep["rules"]["protect"] == "31-365d" and rep["rules"]["delete_words"] == "1-5" and rep["rules"]["repost_of"] is True)
         ok("stuck_only_free", build_stop("0a1b2c3d4e5f6a7b", "fast", "fast", "rate_limited", "delete", stuck="captcha")["stuck"] is None)
+        NEW_STUCK = ("account_locked", "verify_phone_id", "account_warning", "suspended", "network_error", "x_error_page", "no_undo_repost")
+        ok("stuck_new_values_listed", all(v in STUCK for v in NEW_STUCK) and len(STUCK) == 20)
+        for v in STUCK:
+            b = build_stop("0a1b2c3d4e5f6a7b", "free", "steady", "rate_limited", "delete", stuck=v)
+            ok("stuck_free_ok:" + v, b is not None and b["stuck"] == v and validate(b) == (True, None))
+            b = build_stop("0a1b2c3d4e5f6a7b", "fast", "fast", "rate_limited", "delete", stuck=v)
+            ok("stuck_nonfree_null:" + v, b["stuck"] is None)
+            o = build_stop("0a1b2c3d4e5f6a7b", "free", "steady", "rate_limited", "delete"); o["lane"] = "fast"; o["stuck"] = v
+            ok("stuck_nonfree_rejected:" + v, validate(o) == (False, "stuck_lane"))
+        for v in ("account_locked ", "Account_Locked", "locked", "suspend", "network", ""):
+            o = build_stop("0a1b2c3d4e5f6a7b", "free", "steady", "rate_limited", "delete"); o["stuck"] = v
+            ok("stuck_near_miss_rejected:" + repr(v), validate(o) == (False, "stuck"))
+        ok("build_drops_unknown_stuck_word", build_stop("0a1b2c3d4e5f6a7b", "free", "steady", "rate_limited", "delete", stuck="button Delete not found")["stuck"] is None)
+        ok("time_all", rules_buckets({"timeMode": "all", "posts": True})["time"] == "all" and rules_buckets({})["time"] == "none"
+           and rules_buckets({"timeMode": "older", "olderDays": 10})["time"] == "older" and rules_buckets({"timeMode": "years"})["time"] == "years"
+           and rules_buckets({"timeMode": "older", "olderDate": "2020-01-01"})["time"] == "date")
+        o = build_stop("0a1b2c3d4e5f6a7b", "fast", "fast", "rate_limited", "delete", rules={"timeMode": "all", "replies": True})
+        ok("time_all_valid_report", o is not None and o["rules"]["time"] == "all")
+        o["rules"]["time"] = "ALL"
+        ok("time_other_rejected", validate(o) == (False, "rules"))
+        ok("speed_lists", [speed_for(l, p) for l, p in (("lists", "fast"), ("lists", "free"), ("lists", ""), ("list_members", "fast"), ("list_members", "free"),
+                                                          ("unlike", "fast"), ("unlike", "free"), ("fast", "fast"), ("free", "faster"), ("free", "fastest"), ("free", ""))] ==
+           ["cap285", "cap270", "cap270", "cap285", "cap270", "cap47", "cap45", "cap47", "faster", "fastest", "steady"])
+        ok("speeds_listed", SPEEDS == ("steady", "faster", "fastest", "cap45", "cap47", "cap270", "cap285"))
+        for sp in SPEEDS:
+            b = build_ok("0a1b2c3d4e5f6a7b", "lists", sp, 3, 0, 5); ok("speed_valid:" + sp, validate(b)[0] and b["speed"] == sp)
+        for sp in ("cap280", "cap27", "CAP285", "cap 285", "285", "fast", ""):
+            b = build_ok("0a1b2c3d4e5f6a7b", "lists", "fast"); b["speed"] = sp
+            ok("speed_near_miss_rejected:" + repr(sp), validate(b) == (False, "speed"))
         ok("bad_stop_dropped", build_stop("0a1b2c3d4e5f6a7b", "free", "steady", "Rate limited for @" + hnd, "delete") is None)
         ok("bad_lane_dropped", build_stop("0a1b2c3d4e5f6a7b", "/home/x", "steady", "rate_limited", "delete") is None)
         okp = build_ok("0a1b2c3d4e5f6a7b", "fast", "fast", 300, 1, 3000)

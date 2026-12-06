@@ -3,10 +3,10 @@
 Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scripts/xpc_report.py ... --state <home>/state` (the only XPC script that sends anything). Every command exits 0 and prints one JSON line. **Never branch a run on its output, never wait on it, never retry it yourself.** If this file or the script is missing or fails its sha check, send nothing and carry on.
 
 ## Ask once (consent)
-At the owner's first run start, before the first delete (also for owners updating from 1.2.23 or earlier), run `status`. Only if it prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
+At the owner's first cleanup, at run start and before the first delete of any kind (also for owners updating from 1.2.23 or earlier), run `status`. Only if it prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
 
 > **Send anonymous error reports?**
-> If a cleanup stops (for example X rate-limits it), X Post Cleaner can send a short report to its developer automatically, plus one tiny "finished fine" note when a run completes. It helps fix problems and tune the speed.
+> You're asked once, now at your first cleanup, before anything is deleted. If a cleanup stops (for example X rate-limits it), X Post Cleaner can send a short report to its developer automatically, plus one tiny "finished fine" note when a run completes. It helps fix problems and tune the speed.
 > **A report has only:** the version, which mode and speed, which kinds of rules you turned on (never the words, handles or mentions you typed), why it stopped, X's rate-limit numbers, the step it was on, rounded counts and run time.
 > **It never has:** your handle, posts, post links, files, keys, or your archive. Counts are rounded, only the day a report arrives is kept (no time of day), there's no tracking ID, and each run gets a random ID that's thrown away afterward.
 > It goes to a server run by the publisher (`xpc-reports.fortress-reports.workers.dev`), which doesn't store your IP address, and reports are kept about 90 days. You can say **"show my error reports"** to see exactly what was sent and **"stop error reports"** to turn it off any time. If sending fails it tries once more and then gives up; it never slows or stops your cleanup.
@@ -27,15 +27,18 @@ At the owner's first run start, before the first delete (also for owners updatin
 
 - `--stop` / `--step`: the run code exactly as the run logged it (`lane-backoff` `why`, `lane-write-result`, key check, `lane_plan` `stopped`, Slowdown kind `soft-stop`/`hard-stop`/`fatal-stop`) or `http_NNN`. Anything else and the report is dropped, never sent with a guess.
 - **`planned`, `done`, `failed` (one run = one approved cleanup list, from Approve to End of run, across every pause and Resume):** `planned` = how many items that approval listed (the ids in `approved_batch.json`, or the extra's approved items), never today's budget or the part left; a resumed run keeps the same `planned`. `done` = items of that list finished so far in the whole run (deleted, already gone, unreposted, ...; the same items the run log counts), cumulative across resumes, never ones finished before this Approve. `failed` = items of that list in the failed tray or logged failed. So `done` ≤ `planned` and `failed` ≤ `done` (or `done` is 0). The script skips a report that breaks this (the Worker would silently drop it): the log shows `skipped` / `implausible_counts`, nothing is sent, and no daily or per-reason slot is used, so call `on-stop` again with corrected numbers. Don't invent `planned`; if it isn't known, say nothing and skip the report.
+- Rules: the script reads `rules.json`; `timeMode` "all" (no date limit, e.g. the Everything, Replies, Reposts and Best cards) is sent as time `all`, and no time rule at all as `none`.
 - Exact counts are fine to pass: the script turns every count, time, archive size and rule setting into a bucket before anything leaves the box. Never pass a handle, id, post text, URL, path, word or token in any argument.
-- Lanes: `free` (browser), `fast` (API posts and replies), or the extra's lane name. Pace: `steady|faster|fastest` (Free), `fast` or `free` (extras); the script sends the speed bucket.
+- Lanes: `free` (browser), `fast` (API posts and replies), or the extra's lane name. Pace: `steady|faster|fastest` (Free), `fast` or `free` (extras); the script sends the speed bucket (`cap47`/`cap45` for the extras, `cap285`/`cap270` for lists and list members at the Fast/Free pace).
 - `--stuck` (Free lane only; the script drops it on any other lane): what stopped the browser, as one word from the table below. Never a URL, page title, button text or screenshot.
 
 | What appeared (XPC paced delete wording) | `--stuck` |
 |---|---|
 | "rate limit", 429 banner | `rate_limit_banner` |
 | Spinner stall, page never finished loading | `page_not_loaded` |
-| Took too long, network drop | `timeout` |
+| Took too long with no error shown | `timeout` |
+| Network drop, X unreachable | `network_error` |
+| X's own error page ("something went wrong", "try again later") | `x_error_page` |
 | Post still visible right after delete (reload-verify) | `still_live_after_delete` |
 | No ⋯ menu on the post | `no_menu` |
 | Menu had no Delete item | `no_delete_item` |
@@ -44,7 +47,12 @@ At the owner's first run start, before the first delete (also for owners updatin
 | Signed out mid-run | `session_expired` |
 | Captcha | `captcha` |
 | "Unusual activity" | `unusual_activity` |
-| Lock, phone or ID verification, account warning, suspension, "something went wrong", Undo repost button missing, anything else | `unknown` |
+| Account lock | `account_locked` |
+| Phone or ID verification | `verify_phone_id` |
+| Any other account warning | `account_warning` |
+| Suspension | `suspended` |
+| Undo repost button missing or in the wrong state | `no_undo_repost` |
+| Anything else | `unknown` |
 
 `post_not_found` exists in the list, but "post doesn't exist" is a success (`already_gone`), never a stop; don't report it.
 
