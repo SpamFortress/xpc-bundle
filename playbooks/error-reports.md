@@ -8,7 +8,7 @@ At the owner's first run start, before the first delete (also for owners updatin
 > **Send anonymous error reports?**
 > If a cleanup stops (for example X rate-limits it), X Post Cleaner can send a short report to its developer automatically, plus one tiny "finished fine" note when a run completes. It helps fix problems and tune the speed.
 > **A report has only:** the version, which mode and speed, which kinds of rules you turned on (never the words, handles or mentions you typed), why it stopped, X's rate-limit numbers, the step it was on, rounded counts and run time.
-> **It never has:** your handle, posts, post links, files, keys, or your archive. Counts are rounded, there's no timestamp or tracking ID, and each run gets a random ID that's thrown away afterward.
+> **It never has:** your handle, posts, post links, files, keys, or your archive. Counts are rounded, only the day a report arrives is kept (no time of day), there's no tracking ID, and each run gets a random ID that's thrown away afterward.
 > It goes to a server run by the publisher (`xpc-reports.fortress-reports.workers.dev`), which doesn't store your IP address, and reports are kept about 90 days. You can say **"show my error reports"** to see exactly what was sent and **"stop error reports"** to turn it off any time. If sending fails it tries once more and then gives up; it never slows or stops your cleanup.
 > **[Yes, send automatically] [No thanks] [Show an example first]**
 
@@ -26,6 +26,7 @@ At the owner's first run start, before the first delete (also for owners updatin
 | After End of run | `run-end` (the run id is thrown away) |
 
 - `--stop` / `--step`: the run code exactly as the run logged it (`lane-backoff` `why`, `lane-write-result`, key check, `lane_plan` `stopped`, Slowdown kind `soft-stop`/`hard-stop`/`fatal-stop`) or `http_NNN`. Anything else and the report is dropped, never sent with a guess.
+- **`planned`, `done`, `failed` (one run = one approved cleanup list, from Approve to End of run, across every pause and Resume):** `planned` = how many items that approval listed (the ids in `approved_batch.json`, or the extra's approved items), never today's budget or the part left; a resumed run keeps the same `planned`. `done` = items of that list finished so far in the whole run (deleted, already gone, unreposted, ...; the same items the run log counts), cumulative across resumes, never ones finished before this Approve. `failed` = items of that list in the failed tray or logged failed. So `done` ≤ `planned` and `failed` ≤ `done` (or `done` is 0). The script skips a report that breaks this (the Worker would silently drop it): the log shows `skipped` / `implausible_counts`, nothing is sent, and no daily or per-reason slot is used, so call `on-stop` again with corrected numbers. Don't invent `planned`; if it isn't known, say nothing and skip the report.
 - Exact counts are fine to pass: the script turns every count, time, archive size and rule setting into a bucket before anything leaves the box. Never pass a handle, id, post text, URL, path, word or token in any argument.
 - Lanes: `free` (browser), `fast` (API posts and replies), or the extra's lane name. Pace: `steady|faster|fastest` (Free), `fast` or `free` (extras); the script sends the speed bucket.
 - `--stuck` (Free lane only; the script drops it on any other lane): what stopped the browser, as one word from the table below. Never a URL, page title, button text or screenshot.
@@ -48,10 +49,10 @@ At the owner's first run start, before the first delete (also for owners updatin
 `post_not_found` exists in the list, but "post doesn't exist" is a success (`already_gone`), never a stop; don't report it.
 
 ## Limits (enforced by the script)
-One report per stop code per run · at most 5 stop reports and 3 "finished fine" pings a day · no ping for a run that sent a stop report · a network error, timeout or 5xx is retried once (next `retry`/`run-start`), then dropped · 400/401/403/413/429 are never retried · a 410 switches this version off for good · selftests, fixture runs and `run-start --test` never send.
+One report per stop code per run · at most 5 stop reports and 3 "finished fine" pings a day · no ping for a run that sent a stop report · a network error, timeout or 5xx is retried once (next `retry`/`run-start`), then dropped · 400/401/403/413/429 are never retried · a 410 switches this version off for good · selftests, fixture runs and `run-start --test` never send · the background sender re-checks consent and the allow-list itself and gives up after 20 seconds in all. Bad arguments print `usage_error` and still exit 0.
 
 ## Owner phrases
-- **"show my error reports"** → `show` (add `--last 50` if they ask for more). Show the lines as a code block: each has the exact JSON that was sent (`sent_json`) and its result (`sent`, `failed_retry_pending`, `dropped`, `suppressed_dup`, `suppressed_cap`, ...). It holds no handle. Say plainly if it's empty.
+- **"show my error reports"** → `show` (add `--last 50` if they ask for more). Show the lines as a code block: each has the exact JSON that was sent (`sent_json`) and its result (`sent`, `failed_retry_pending`, `dropped`, `skipped` with a reason, `suppressed_dup`, `suppressed_cap`, ...). It holds no handle. Say plainly if it's empty.
 - **"stop error reports"** → `consent no` (also stops the pings and drops anything pending). One short line: "Error reports are off."
 - **"start error reports"** → `consent yes`. One short line: "Error reports are on."
 - "Show an example" → `example`.

@@ -24,7 +24,7 @@ CLI (state lives in <home>/state/error_reports.json and the owner-viewable log e
   python3 xpc_report.py selftest                            # local stub server only; never contacts the report host
 """
 from __future__ import annotations
-import fcntl, hashlib, hmac, json, os, re, secrets, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import fcntl, hashlib, hmac, json, os, re, secrets, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 
@@ -43,6 +43,7 @@ USER_AGENT = f"xpc/{BUNDLE}"
 STOPS_PER_DAY, OKS_PER_DAY = 5, 3
 LOG_MAX, PENDING_MAX = 200, 5
 TIMEOUT_S, CONNECT_TIMEOUT_S = 8, 4
+DEADLINE_S = 20  # hard overall limit for the background child; XPC_REPORT_DEADLINE_S (1-20) can only shorten it (tests)
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 STATE_FILE, LOG_FILE, LOCK_FILE = "error_reports.json", "error_reports.log.jsonl", ".error_reports.lock"
 
@@ -156,6 +157,24 @@ def validate(o):
         if o["archive"] not in ARCHIVE:
             return False, "archive"
     return True, None
+
+
+def plausible(o) -> bool:
+    """The Worker's plausibility rule on the bucketed report: failed <= done unless done is 0; for a stop report also
+    done <= planned. The Worker silently drops (202) anything else, so the bot never sends it or logs it as sent."""
+    ci = COUNT_B.index
+    ok_ = ci(o["failed"]) <= ci(o["done"]) or o["done"] == "0"
+    if o.get("kind") == "stop" and ci(o["done"]) > ci(o["planned"]):
+        ok_ = False
+    return ok_
+
+
+def plausible_exact(done, failed, planned=None) -> bool:
+    """Same rule on the exact numbers the run passed in (they never leave the box)."""
+    done, failed = max(0, _int(done, 0)), max(0, _int(failed, 0))
+    if planned is not None and done > max(0, _int(planned, 0)):
+        return False
+    return failed <= done or done == 0
 
 
 # ---- buckets (exact numbers stay on the box) ----
@@ -411,12 +430,11 @@ def _post(url, body: str, headers: dict, timeout=TIMEOUT_S):
         return None
 
 
-def send_now(sd, report, attempt=1):
-    """Send one report (sign with a fresh timestamp), then record the result. Runs in the background child."""
-    body = json.dumps(report, separators=(",", ":"))
-    ts = str(int(time.time()))
-    status = _post(target_url(), body, {"Content-Type": "application/json", "User-Agent": USER_AGENT,
-                                        "X-XPC-Kid": REPORT_KID, "X-XPC-Ts": ts, "X-XPC-Sig": sign(body, ts)})
+_PROGRESS = {"sd": None, "report": None, "attempt": 1, "posted": False}
+
+
+def _record(sd, report, status, attempt, **extra):
+    """Record the outcome of one POST (status None = network error, timeout or deadline) and return the result name."""
     with _Locked(sd):
         st = load_state(sd)
         if status is not None and 200 <= status <= 299:
@@ -433,8 +451,62 @@ def send_now(sd, report, attempt=1):
         else:
             result = "dropped"
         save_state(sd, st)
-        log(sd, result, report, http=status, attempt=attempt)
+        log(sd, result, report, http=status, attempt=attempt, **extra)
     return result
+
+
+def send_now(sd, report, attempt=1):
+    """Send one report, then record the result. Runs in the background child, which takes its payload from stdin, so
+    nothing is trusted here: re-check consent (and the revoked and test switches), then the allow-list, this bundle's
+    version and the Worker's plausibility rule, all before signing. Anything that fails sends nothing."""
+    with _Locked(sd):
+        g = _gate(load_state(sd))
+    if g == "suppressed_off":
+        return g  # consent not yes: nothing built, logged or sent
+    if g:
+        log(sd, g, kind=report.get("kind") if isinstance(report, dict) else None)
+        return g
+    ok_, reason = validate(report)
+    if ok_ and report["bundle"] != BUNDLE:
+        ok_, reason = False, "bundle"
+    if ok_ and not plausible(report):
+        ok_, reason = False, "implausible_counts"
+    if not ok_:
+        log(sd, "skipped", reason=reason if reason == "implausible_counts" else "invalid_" + str(reason))  # payload not logged
+        return "skipped"
+    _PROGRESS.update(sd=sd, report=report, attempt=attempt, posted=False)
+    body = json.dumps(report, separators=(",", ":"))
+    ts = str(int(time.time()))
+    status = _post(target_url(), body, {"Content-Type": "application/json", "User-Agent": USER_AGENT,
+                                        "X-XPC-Kid": REPORT_KID, "X-XPC-Ts": ts, "X-XPC-Sig": sign(body, ts)})
+    _PROGRESS["posted"] = True
+    return _record(sd, report, status, attempt)
+
+
+def _deadline_s() -> int:
+    try:
+        return max(1, min(DEADLINE_S, int(os.environ.get("XPC_REPORT_DEADLINE_S", DEADLINE_S))))
+    except ValueError:
+        return DEADLINE_S
+
+
+def _arm_deadline():
+    """Hard overall deadline for the background child. SIGALRM fires even in the middle of a slow response; a watchdog
+    thread backs it up in case the main thread is stuck in a C call (DNS). A report still in flight is treated like a
+    network error (kept for the one retry); nothing ever outlives the deadline."""
+    n = _deadline_s()
+
+    def on_alarm(_sig=None, _frm=None):
+        try:
+            if _PROGRESS["report"] is not None and not _PROGRESS["posted"]:
+                _record(_PROGRESS["sd"], _PROGRESS["report"], None, _PROGRESS["attempt"], reason="deadline")
+        finally:
+            os._exit(0)
+    signal.signal(signal.SIGALRM, on_alarm)
+    signal.alarm(n)
+    wd = threading.Timer(n + 3, lambda: os._exit(0))
+    wd.daemon = True
+    wd.start()
 
 
 def _dispatch(sd, report, attempt=1, wait=False):
@@ -521,6 +593,10 @@ def cmd_on_stop(sd, a, wait=False):
                          archive_count=a.get("archive_count", 0), rules=a.get("rules"))
         if rep is None:
             save_state(sd, st); log(sd, "dropped", reason="invalid_field"); return {"result": "dropped"}
+        if not (plausible(rep) and plausible_exact(a.get("done", 0), a.get("failed", 0), a.get("planned", 0))):
+            save_state(sd, st)
+            log(sd, "skipped", reason="implausible_counts", stop=code, planned=rep["planned"], done=rep["done"], failed=rep["failed"])
+            return {"result": "skipped", "reason": "implausible_counts"}  # no cap or dup slot used; call again with right numbers
         run["stops_sent"].append(code)
         st["stops_today"] += 1
         save_state(sd, st)
@@ -546,6 +622,10 @@ def cmd_on_ok(sd, a, wait=False):
         rep = build_ok(run["id"], a.get("lane"), a.get("pace"), a.get("done", 0), a.get("failed", 0), elapsed)
         if rep is None:
             save_state(sd, st); log(sd, "dropped", reason="invalid_field"); return {"result": "dropped"}
+        if not (plausible(rep) and plausible_exact(a.get("done", 0), a.get("failed", 0))):
+            save_state(sd, st)
+            log(sd, "skipped", reason="implausible_counts", kind="ok", done=rep["done"], failed=rep["failed"])
+            return {"result": "skipped", "reason": "implausible_counts"}
         run["ok_sent"] = True
         st["oks_today"] += 1
         save_state(sd, st)
@@ -794,6 +874,108 @@ def selftest(verbose=False) -> list:
             # schema change resets a yes (consent covers only the schema seen)
             st = load_state(sd); st["consent_schema"] = 0; save_state(sd, st)
             ok("schema_reconsent", cmd_status(sd)["consent"] == "ask")
+        def child(args, payload=None, env=None, timeout=60):
+            e = dict(os.environ); e.update(env or {})
+            return subprocess.run([sys.executable, os.path.abspath(__file__)] + args, input=payload, capture_output=True,
+                                  text=True, timeout=timeout, env=e)
+        with tempfile.TemporaryDirectory() as sd2:
+            # 1. argparse errors: every command exits 0 and prints one JSON line (no key, no stack trace)
+            for argv in (["on-stop", "--state", sd2, "--lane", "fast", "--stop", "rate_limited", "--step", "delete", "--done", "1,969"],
+                         ["on-ok", "--state", sd2, "--lane", "fast", "--failed", "x"], ["on-stop", "--state", sd2],
+                         ["consent", "--state", sd2, "maybe"], ["bogus"], [], ["show", "--state", sd2, "--last", "ten"]):
+                c = child(argv)
+                ok("usage_exit0:" + " ".join(argv[:1] + argv[-1:]), c.returncode == 0 and json.loads(c.stdout)["result"] == "usage_error")
+            ok("usage_nothing_sent", got == [] or all(g[3] for g in got))
+            n0 = len(got)
+            import contextlib, io
+            with contextlib.redirect_stdout(io.StringIO()):
+                _rc = _cli(["status", "--state", sd2, "--bogus"])
+            ok("usage_inprocess", _rc == 0)
+            # 2. _send re-checks consent and validates before signing
+            good = build_ok("0a1b2c3d4e5f6a7b", "fast", "fast", 40, 0, 900)
+            for state_name, setter in (("unset", None), ("no", "no")):
+                if setter:
+                    cmd_consent(sd2, setter)
+                c = child(["_send", "--state", sd2], json.dumps(good))
+                ok("send_consent_" + state_name + "_exit0", c.returncode == 0)
+            ok("send_consent_off_nothing_sent", len(got) == n0 and not any(e["result"] == "sent" for e in cmd_show(sd2, 500)))
+            ok("send_consent_off_nothing_logged", all(e["result"].startswith("consent_") for e in cmd_show(sd2, 500)))
+            ok("send_now_consent_off", send_now(sd2, good) == "suppressed_off" and len(got) == n0)
+            cmd_consent(sd2, "yes")
+            bad_payloads = {
+                "extra_key": {**good, "note": "hello"}, "not_object": ["x"], "bad_run": {**good, "run": "SecretHandle"},
+                "bad_enum": {**good, "done": "1969"}, "bundle_old": {**good, "bundle": "1.2.23"},
+                "implausible": {**good, "done": "1-24", "failed": "100-499"},
+                "stop_missing": {k: v for k, v in rep.items() if k != "rules"},
+            }
+            for name, payload in bad_payloads.items():
+                c = child(["_send", "--state", sd2], json.dumps(payload))
+                ok("send_invalid_exit0:" + name, c.returncode == 0)
+                ok("send_invalid_nothing_sent:" + name, len(got) == n0)
+            c = child(["_send", "--state", sd2], "not json {")
+            ok("send_garbage_exit0_nothing_sent", c.returncode == 0 and len(got) == n0)
+            lg2 = cmd_show(sd2, 500)
+            ok("send_invalid_logged_skipped", sum(1 for e in lg2 if e["result"] == "skipped") == len(bad_payloads)
+               and not any(e["result"] == "sent" for e in lg2) and not any("sent_json" in e for e in lg2 if e["result"] == "skipped"))
+            ok("send_implausible_reason", any(e.get("reason") == "implausible_counts" for e in lg2))
+            c = child(["_send", "--state", sd2], json.dumps(good))
+            ok("send_valid_control", c.returncode == 0 and len(got) == n0 + 1 and cmd_show(sd2, 1)[0]["result"] == "sent" and got[-1][2] and got[-1][3])
+            # 3. plausibility pre-check (Worker parity): done <= planned, failed <= done unless done is 0
+            ok("plausible_table", [plausible({"kind": "stop", "planned": pl, "done": d, "failed": f}) for pl, d, f in (
+                ("100-499", "100-499", "0"), ("25-99", "100-499", "0"), ("100-499", "25-99", "100-499"), ("100-499", "0", "25-99"),
+                ("0", "0", "0"), ("2000+", "2000+", "2000+"), ("1-24", "1-24", "25-99"))] == [True, False, False, True, True, True, False])
+            ok("plausible_ok_kind", plausible({"kind": "ok", "done": "25-99", "failed": "1-24"}) and not plausible({"kind": "ok", "done": "1-24", "failed": "25-99"}))
+            st = load_state(sd2); st.update(stops_today=0, oks_today=0, run=None); save_state(sd2, st)
+            cmd_run_start(sd2, wait=True)
+            n1 = len(got)
+            for nm, kw in (("done_gt_planned", {"planned": 10, "done": 500, "failed": 0}),
+                           ("failed_gt_done", {"planned": 500, "done": 10, "failed": 400}),
+                           ("same_bucket_exact", {"planned": 100, "done": 101, "failed": 0})):
+                r = cmd_on_stop(sd2, {"lane": "fast", "pace": "fast", "stop": "rate_limited", "step": "delete", "elapsed_s": 60, "archive_count": 900, **kw}, wait=True)
+                ok("precheck_skipped:" + nm, r == {"result": "skipped", "reason": "implausible_counts"})
+            ok("precheck_nothing_sent", len(got) == n1)
+            ok("precheck_no_slot_used", load_state(sd2)["stops_today"] == 0 and load_state(sd2)["run"]["stops_sent"] == [])
+            lg3 = cmd_show(sd2, 500)
+            sk = [e for e in lg3 if e["result"] == "skipped" and e.get("stop") == "rate_limited"]
+            ok("precheck_logged_skipped_not_sent", len(sk) == 3 and all(e["reason"] == "implausible_counts" for e in sk) and "sent_json" not in sk[0] and lg3[-1]["result"] == "skipped")
+            ok("precheck_ok_ping", cmd_on_ok(sd2, {"lane": "fast", "pace": "fast", "done": 5, "failed": 9}, wait=True)["result"] == "skipped" and len(got) == n1)
+            ok("precheck_zero_done_allowed", cmd_on_stop(sd2, {"lane": "fast", "pace": "fast", "stop": "rate_limited", "step": "delete", "planned": 50, "done": 0, "failed": 3, "elapsed_s": 5}, wait=True)["result"] == "sent" and len(got) == n1 + 1)
+            ok("precheck_corrected_retry_sends", cmd_on_stop(sd2, {"lane": "fast", "pace": "fast", "stop": "403_back_to_free", "step": "delete", "planned": 500, "done": 10, "failed": 1, "elapsed_s": 5}, wait=True)["result"] == "sent")
+            # 4. hard overall deadline: a stub that drips its response one byte at a time keeps every socket read alive
+            drip = {"conn": 0, "bytes": 0, "stop": False}
+
+            def drip_server(ls):
+                while not drip["stop"]:
+                    try:
+                        ls.settimeout(0.2); cn, _ = ls.accept()
+                    except OSError:
+                        continue
+                    drip["conn"] += 1
+                    try:
+                        cn.settimeout(2); cn.recv(65536)
+                        cn.sendall(b"HTTP/1.1 202 Accepted\r\nX-Pad: ")
+                        for _ in range(400):
+                            if drip["stop"]:
+                                break
+                            time.sleep(0.25); cn.sendall(b"a"); drip["bytes"] += 1
+                    except OSError:
+                        pass
+                    finally:
+                        cn.close()
+            ls = socket.socket(); ls.bind(("127.0.0.1", 0)); ls.listen(4)
+            dth = threading.Thread(target=drip_server, args=(ls,), daemon=True); dth.start()
+            st = load_state(sd2); st["pending"] = []; save_state(sd2, st)
+            slow_rep = build_ok("1a2b3c4d5e6f7a8b", "free", "steady", 10, 0, 300)
+            t0 = time.time()
+            c = child(["_send", "--state", sd2], json.dumps(slow_rep), env={"XPC_REPORT_URL": f"http://127.0.0.1:{ls.getsockname()[1]}", "XPC_REPORT_DEADLINE_S": "2"})
+            dt = time.time() - t0
+            drip["stop"] = True; ls.close()
+            ok("deadline_child_exit0", c.returncode == 0)
+            ok("deadline_kills_slow_drip", 1.5 <= dt < 7.5 and drip["conn"] == 1 and drip["bytes"] >= 3)  # socket timeout is 8 s per read; the drip never lets it fire
+            last = cmd_show(sd2, 1)[0]
+            ok("deadline_logged_pending", last["result"] == "failed_retry_pending" and last.get("reason") == "deadline" and last["attempt"] == 1 and len(load_state(sd2)["pending"]) == 1)
+            ok("deadline_not_sent", not any(e["result"] == "sent" and e.get("sent_json", {}).get("run") == "1a2b3c4d5e6f7a8b" for e in cmd_show(sd2, 500)))
+            ok("deadline_constants", _deadline_s() == DEADLINE_S == 20)
         ok("live_host_never_contacted", REPORT_HOST not in contacted and all(h in LOCAL_HOSTS for h in contacted))
         ok("all_stub_requests_signed_valid", all(g[2] and g[3] for g in got))
     finally:
@@ -809,7 +991,14 @@ def selftest(verbose=False) -> list:
 
 def _cli(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(prog="xpc_report.py")
+
+    class _Usage(Exception):
+        pass
+
+    class _Parser(argparse.ArgumentParser):
+        def error(self, message):  # every command exits 0 (reports never break a run), even on bad arguments
+            raise _Usage(message)
+    ap = _Parser(prog="xpc_report.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("status", "show", "run-start", "run-end", "retry", "on-stop", "on-ok", "consent", "_send"):
         p = sub.add_parser(name)
@@ -842,7 +1031,11 @@ def _cli(argv=None):
             p.add_argument("--rules")
     sub.add_parser("example")
     sub.add_parser("selftest")
-    a = ap.parse_args(argv)
+    try:
+        a = ap.parse_args(argv)
+    except _Usage as e:
+        print(json.dumps({"result": "usage_error", "hint": str(e)[:160]}, separators=(",", ":")))
+        return 0
     try:
         if a.cmd == "selftest":
             res = selftest()
@@ -863,6 +1056,7 @@ def _cli(argv=None):
         elif a.cmd == "retry":
             out = cmd_retry(a.state)
         elif a.cmd == "_send":
+            _arm_deadline()  # first: a stalled stdin, DNS or slow response can never keep this child alive
             out = {"result": send_now(a.state, json.loads(sys.stdin.read()), a.attempt)}
         else:
             d = {k: getattr(a, k) for k in ("lane", "pace", "done", "failed", "elapsed_s")}
@@ -885,7 +1079,9 @@ def _cli(argv=None):
                 out = cmd_on_stop(a.state, d, a.wait)
     except AssertionError:
         raise
-    except Exception:  # noqa: BLE001  reports never break a run
+    except Exception:
+        if a.cmd == "selftest":
+            raise  # a selftest problem must be loud (non-zero), unlike a report problem  # noqa: BLE001  reports never break a run
         out = {"result": "error_ignored"}
     print(json.dumps(out, separators=(",", ":")) if not isinstance(out, list) else "\n".join(json.dumps(x, separators=(",", ":")) for x in out))
     return 0
