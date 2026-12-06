@@ -1,6 +1,6 @@
 {
   "version": "1.2.22",
   "tag": "xpc-v1.2.22",
-  "manifest_sha256": "dadba1aeb07235e74c8a1148d0599ccd289e4667e5fc20fa50d8ec320e62d990",
+  "manifest_sha256": "e4e786b98ad57aec451ef685e56e1e26623da2153abb28029e91f2a2c80255c3",
   "notes": "Two opt-ins, both off by default: a read-only review of older Wayback copies of deleted posts (request text the owner sends), and a faster pace for the Fast-lane extras on Pay Per Use (cost shown first, own Approve, under X's limits, backs off on X's rate-limit headers)."
 }

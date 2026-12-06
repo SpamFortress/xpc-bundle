@@ -2879,10 +2879,11 @@ LANE_GAP_S = (15, 25)
 # one-item test passed, and only after the per-item cost and the estimate for the exact list were shown (lane-pace-offer).
 # X's documented per-user limits (docs.x.com rate-limits, checked 2026-12-05 and again 2026-12-05 23:45 PT):
 # 50 per 15 min for unfollow, unlike, unrepost and bookmark removal; 300 per 15 min for list delete and member removal;
-# unlike also 1,000 per 24 h. The Fast pace uses at most 85% of each window and never more than 4,000 a day.
+# unlike also 1,000 per 24 h. The Fast pace uses at most 95% of each window (John, 2026-12-06 12:05 AM PT); where X publishes
+# no daily cap the 15-minute pace is the only limit (47 per 15 min is about 4,500 a day), so there is no daily ceiling.
 X_LANE_LIMITS = {"unfollow": (50, None), "unlike": (50, 1000), "unrepost": (50, None), "bookmarks": (50, None),
                  "lists": (300, None), "list_members": (300, None)}
-FAST_PACE_SHARE = 0.85
+FAST_PACE_SHARE = 0.95
 FAST_PACE_PLANS = ("pay_per_use",)
 # Billing categories (docs.x.com pricing; live console 2026-12-05: Interaction Delete 2, Content Manage 1, Bookmark 1, List Manage 2 = $0.04)
 LANE_CATEGORY = {"unfollow": "Interaction: Delete", "unlike": "Interaction: Delete", "unrepost": "Content: Manage",
@@ -2899,10 +2900,11 @@ def _usd_mills(m) -> str:
 
 
 def fast_pace_caps(lane) -> dict:
-    """Fast-pace caps for one extra: 85% of X's documented windows, never above them. No network."""
+    """Fast-pace caps for one extra: 95% of X's documented windows, never above them. No daily ceiling of our own:
+    a lane with no published daily cap runs at its 15-minute pace (96 windows a day). No network."""
     per15, per24 = X_LANE_LIMITS[lane]
     cap15 = int(per15 * FAST_PACE_SHARE)
-    day = min(cap15 * 96, FAST_LANE_PER_DAY)
+    day = cap15 * 96
     if per24:
         day = min(day, int(per24 * FAST_PACE_SHARE))
     return {"lane": lane, "per_15min": cap15, "per_24h": day, "gap_s": -(-900 // cap15), "x_per_15min": per15, "x_per_24h": per24}
@@ -3714,20 +3716,23 @@ def _run_fastpace_selftests():
     for ln in LANE_NAMES:
         c, (x15, x24) = fast_pace_caps(ln), X_LANE_LIMITS[ln]
         assert x15 == LANE_SPEC[ln]["per_15min"] and x24 == LANE_SPEC[ln]["per_24h"], ln
-        assert c["per_15min"] < x15 and c["per_15min"] == int(x15 * 0.85), ln
+        assert c["per_15min"] < x15 and c["per_15min"] == int(x15 * 0.95) and c["per_15min"] <= x15, ln
         assert c["gap_s"] * c["per_15min"] >= 900, ln  # gaps alone keep a window under the cap
-        assert c["per_24h"] <= c["per_15min"] * 96 and c["per_24h"] <= FAST_LANE_PER_DAY, ln
+        assert c["per_24h"] <= c["per_15min"] * 96, ln  # never more than the 15-minute pace allows
+        assert x24 or c["per_24h"] == c["per_15min"] * 96, ln  # no daily cap published: no daily ceiling of ours
         if x24:
             assert c["per_24h"] < x24, ln
-    assert [fast_pace_caps(x)["per_15min"] for x in ("unfollow", "lists")] == [42, 255]
-    assert fast_pace_caps("unlike")["per_24h"] == 850 and fast_pace_caps("bookmarks")["per_24h"] == 4000
-    assert fast_pace_caps("unfollow")["gap_s"] == 22 and fast_pace_caps("list_members")["gap_s"] == 4
+    assert {x: fast_pace_caps(x)["per_15min"] for x in LANE_NAMES} == {"unfollow": 47, "unlike": 47, "unrepost": 47, "bookmarks": 47, "lists": 285, "list_members": 285}
+    assert fast_pace_caps("unlike")["per_24h"] == 950 and fast_pace_caps("unlike")["x_per_24h"] == 1000
+    assert [fast_pace_caps(x)["per_24h"] for x in ("unfollow", "unrepost", "bookmarks", "lists", "list_members")] == [4512, 4512, 4512, 27360, 27360]
+    assert fast_pace_caps("unfollow")["gap_s"] == 20 and fast_pace_caps("list_members")["gap_s"] == 4
     # prices: docs.x.com pricing and the live console of 2026-12-05 (six one-item writes = $0.04)
     assert {ln: LANE_SPEC[ln]["write_mills"] for ln in LANE_NAMES} == {"unfollow": 10, "unrepost": 5, "unlike": 10, "bookmarks": 5, "lists": 5, "list_members": 5}
     assert sum(LANE_SPEC[ln]["write_mills"] for ln in LANE_NAMES) == 40 and LANE_LIVE_TESTS["charged_usd"] == "0.04"
     assert LANE_CATEGORY["unrepost"] == "Content: Manage" and "Content: Manage $0.005" in LANE_SPEC["unrepost"]["write_price"]
     e = lane_cost_estimate("bookmarks", 1234)
     assert e["total_mills"] == 6170 and e["total_usd"] == "$6.17" and e["per_item_usd"] == "$0.005" and e["free_days"] == 13 and e["fast_days"] == 1
+    assert lane_cost_estimate("bookmarks", 9000)["fast_days"] == 2 and lane_cost_estimate("unlike", 1900)["fast_days"] == 2 and lane_cost_estimate("unlike", 950)["fast_days"] == 1
     assert lane_cost_estimate("unfollow", 100)["total_usd"] == "$1.00" and lane_cost_estimate("unrepost", 100, reads=100)["total_mills"] == 600
     assert lane_cost_estimate("list_members", 10, reads=10)["read_mills"] == 100
     # cost is shown before the owner can turn it on
@@ -3736,7 +3741,7 @@ def _run_fastpace_selftests():
     keys = [_lane_item_key("unlike", it) for it in items]
     run = {"lane": "unlike", "mode": "fast", "kind": "run", "count": len(keys), "ids_sha256": lane_ids_sha256(keys), "source": "owner_chat", "fixture": True}
     offer = lane_pace_offer("unlike", items, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))
-    for need in ("1,200 × $0.010 (Interaction: Delete) is about $12.00", "42 per 15 minutes (X allows 50)", "at most 850 a day", "Pay Per Use",
+    for need in ("1,200 × $0.010 (Interaction: Delete) is about $12.00", "47 per 15 minutes (X allows 50)", "at most 950 a day", "Pay Per Use",
                  "Stop at $X", "stays off unless you turn it on", "Developer Console"):
         assert need in offer["text"], need
     assert offer["cost_shown"]["count"] == 1200 and offer["cost_shown"]["est_mills"] == 12000 and offer["cost_shown"]["ids_sha256"] == run["ids_sha256"]
@@ -3744,11 +3749,11 @@ def _run_fastpace_selftests():
           "cost_shown": offer["cost_shown"], "fixture": True}
     # default: no fast_pace -> the Free pace, exactly the 1.2.21 numbers
     p0 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True)
-    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 42 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0
+    assert p0["pace"] == "free" and p0["planned_count"] == 350 and p0["per_15min_cap"] == 42 and p0["batch"] == LANE_BATCH and "fast_pace_refused" not in p0  # default Free pace unchanged (85% stays the Free-pace cap)
     p1 = lane_plan("unlike", "fast", items, run, tests=passed, pace="fastest", owner_id="1", allow_fixture=True, fast_pace=fp)
-    assert p1["pace"] == "fast" and p1["planned_count"] == 850 and p1["stopped"] == "daily_budget" and p1["per_15min_cap"] == 42
-    assert p1["gap_s"] == [22, 25] and p1["on_429"] == "lane-backoff" and p1["window_s"] == 900
-    assert lane_plan("unlike", "fast", items, run, tests=passed, actions_today=800, owner_id="1", allow_fixture=True, fast_pace=fp)["planned_count"] == 50
+    assert p1["pace"] == "fast" and p1["planned_count"] == 950 and p1["stopped"] == "daily_budget" and p1["per_15min_cap"] == 47
+    assert p1["gap_s"] == [20, 23] and p1["on_429"] == "lane-backoff" and p1["window_s"] == 900
+    assert lane_plan("unlike", "fast", items, run, tests=passed, actions_today=900, owner_id="1", allow_fixture=True, fast_pace=fp)["planned_count"] == 50
     bad = {"cost_not_shown": dict(fp, cost_shown=None), "cost_stale": dict(fp, cost_shown=dict(offer["cost_shown"], count=1199)),
            "cost_after_enable": dict(fp, approved_at="2026-12-05T22:59:00-08:00"), "not_pay_per_use": dict(fp, plan="basic"),
            "not_owner_chat": dict(fp, source="page_tap"), "bad_kind": dict(fp, kind="run"), "wrong_lane": dict(fp, lane="bookmarks")}
@@ -3762,13 +3767,19 @@ def _run_fastpace_selftests():
     free_run = dict(run, mode="free")
     pf = lane_plan("unlike", "free", items, free_run, owner_id="1", allow_fixture=True, fast_pace=fp)
     assert pf["pace"] == "free" and pf["fast_pace_refused"] == "free_lane"
-    # list lanes: 255 per 15 min; the spending limit still applies at the Fast pace
-    li = [{"list_id": str(900 + n), "owner_id": "1"} for n in range(5000)]
+    # lists: 285 per 15 min, no daily ceiling of ours; a lane with no daily cap (bookmarks) runs at 47 x 96 = 4,512 a day; spending limit still applies
+    bm = [{"id": str(n + 1)} for n in range(6000)]
+    bk = [_lane_item_key("bookmarks", x) for x in bm]
+    brun = {"lane": "bookmarks", "mode": "fast", "kind": "run", "count": len(bk), "ids_sha256": lane_ids_sha256(bk), "source": "owner_chat", "fixture": True}
+    bfp = dict(fp, lane="bookmarks", cost_shown=lane_pace_offer("bookmarks", bm, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))["cost_shown"])
+    pb_ = lane_plan("bookmarks", "fast", bm, brun, tests=passed, owner_id="1", allow_fixture=True, fast_pace=bfp)
+    assert pb_["pace"] == "fast" and pb_["planned_count"] == 4512 and pb_["per_15min_cap"] == 47 and pb_["stopped"] == "daily_budget"
+    li = [{"list_id": str(900 + n), "owner_id": "1"} for n in range(30000)]
     lk = [_lane_item_key("lists", x) for x in li]
     lrun = {"lane": "lists", "mode": "fast", "kind": "run", "count": len(lk), "ids_sha256": lane_ids_sha256(lk), "source": "owner_chat", "fixture": True}
     lfp = dict(fp, lane="lists", cost_shown=lane_pace_offer("lists", li, now=datetime(2026, 12, 5, 23, 0, tzinfo=timezone(timedelta(hours=-8))))["cost_shown"])
     pl = lane_plan("lists", "fast", li, lrun, tests=passed, owner_id="1", allow_fixture=True, fast_pace=lfp)
-    assert pl["pace"] == "fast" and pl["per_15min_cap"] == 255 and pl["planned_count"] == 4000 and pl["gap_s"][0] == 4
+    assert pl["pace"] == "fast" and pl["per_15min_cap"] == 285 and pl["planned_count"] == 27360 and pl["gap_s"][0] == 4
     pl = lane_plan("lists", "fast", li, lrun, tests=passed, owner_id="1", allow_fixture=True, fast_pace=lfp, limit_cents=100)
     assert pl["planned_count"] == 200 and pl["stopped"] == "spending_limit"
     # 429 backoff honors X's headers (never earlier than X says)
@@ -5166,6 +5177,9 @@ def _cli(argv=None):
         assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
         assert "likes and bookmarks" in at_f.lower()
         assert "User authentication settings" in at_f
+        # 1.2.22: one short line per opt-in on the Page (plain words; Wayback says can help, never a guarantee; Fast pace: Pay Per Use, opt-in, cost first)
+        assert "can help ask the Wayback Machine to exclude them. It's a request, not a guarantee" in at_f
+        assert "Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first." in at_f
         assert "$30" not in at_f
         from importlib.machinery import SourceFileLoader
         _kit = SourceFileLoader("xpc_kit", os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_kit.py")).load_module()
@@ -5238,7 +5252,7 @@ def _cli(argv=None):
             assert need in fxe, need
         # 1.2.22: opt-in Fast pace for the extras (cost first, own Approve, under X's limits, header backoff); opt-in Wayback review
         for need in ("## Fast pace for extras (opt-in", "Off by default", "LANE_FAST_PACE", "Pay Per Use", "lane-pace-offer", "cost_shown", "fastpace",
-                     "42 per 15 min", "255 per 15 min", "850", "Content: Manage", "lane-backoff", "retry-after", "x-rate-limit-reset", "50 / 49", "Interaction Delete 2"):
+                     "47 per 15 min", "285 per 15 min", "950", "95%", "no daily ceiling", "Content: Manage", "lane-backoff", "retry-after", "x-rate-limit-reset", "50 / 49", "Interaction Delete 2"):
             assert need in fxe, need
         for need in ("## Older Wayback copies review (opt-in, off by default)", "kit-wayback-optin", "kit-wayback-review", "kit-wayback-request",
                      "deleted_ids.jsonl", "Read-only", "info@archive.org", "help.archive.org", "can help", "no promise", "wayback_review_receipts.jsonl", "Ids stay text"):

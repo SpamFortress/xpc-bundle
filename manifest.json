@@ -6,27 +6,27 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "f4725aae6ac04ea522f0165e097b532e455f3c42860fb8279431fec5e6fbe902",
+  "result_sha256": "3965b829b1a6f7ee67f6b47e8bef4541ea2c241ef950a55dc6ded2a8d0478b36",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 138666,
-   "sha256": "f4725aae6ac04ea522f0165e097b532e455f3c42860fb8279431fec5e6fbe902",
+   "bytes": 138995,
+   "sha256": "3965b829b1a6f7ee67f6b47e8bef4541ea2c241ef950a55dc6ded2a8d0478b36",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.22/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 192940,
-   "sha256": "a43855e9778b722a3dccc1abe728b6f4868e92c39be2376b91ff4384b397f296",
+   "bytes": 193432,
+   "sha256": "1ca5f7bf969850aaffc6e9d2659c999a3ec8e1c61c56eb55e959f1a5ae42ed85",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.22/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 310377,
-   "sha256": "a3fa39cb08231b5f988a9d4f64b9c156d5aabfb752a48e29f1cd5a4ba241701a",
+   "bytes": 312389,
+   "sha256": "e4e2605b6f1043310437d2fbcca722b3983065131c4228ba89286e162a23834b",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.22/scripts/xpc_core.py"
   },
   {
@@ -44,7 +44,7 @@
   {
    "path": "README.md",
    "bytes": 10886,
-   "sha256": "c85bbc57714ee418643e7b54c5c843de1a58ea9dd0f462f3b618406dc87d5134",
+   "sha256": "130e4a8c26083169d7270d31c03526a53bfbe0eadb739ab0bb4f8c7c59581249",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.22/README.md"
   },
   {
@@ -91,8 +91,8 @@
   },
   {
    "path": "playbooks/fast-lane-extras.md",
-   "bytes": 11055,
-   "sha256": "f5a21e1e345d29530468d8e463d15326ff50870f124fdebfa9553b8323dcc65f",
+   "bytes": 11246,
+   "sha256": "fd30d92c8019e44bdd00563ad01b731ab09fe1fbca0606e6fbae28bb201c417c",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.22/playbooks/fast-lane-extras.md"
   },
   {
@@ -130,7 +130,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 138666,
+  "page_min_bytes": 138995,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",
