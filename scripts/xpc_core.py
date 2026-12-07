@@ -3140,12 +3140,12 @@ def oauth_key_check_result(status, body, saved_scopes, owner_id=None) -> dict:
 
 FAST_SETUP_FILE = "fast_setup.json"
 # 1.2.26: Set it up for me, in order. The marker lets an owner who walks away come back to the step they were on.
-FAST_SETUP_STEPS = ("signin", "terms", "app", "settings", "save_yes", "secret_closed", "credits", "pay_card", "authorize", "tokens", "key_check", "first_delete")
+FAST_SETUP_STEPS = ("signin", "terms", "app", "settings", "save_yes", "secret_closed", "pay_card", "credits", "authorize", "tokens", "key_check", "first_delete")  # the card comes before anything is bought
 FAST_SETUP_OWNER = {"signin": "Sign in to X (and 2FA if it's on) in the bot's browser.", "terms": "Accept X's developer terms.",
-                    "save_yes": "Say yes so the bot can click Save on the filled settings.", "credits": "Add a card or credits in console.x.com.",
-                    "pay_card": "Tap the payment card (it shows the exact amount, with your Stop at $ limit).", "authorize": "Click Authorize app on X's prompt."}
+                    "save_yes": "Say yes so the bot can click Save on the filled settings.", "pay_card": "Tap the payment card (it shows the exact amount, with your Stop at $ limit).",
+                    "credits": "Add the credits the card showed in console.x.com.", "authorize": "Click Authorize app on X's prompt."}
 FAST_SETUP_STOPS = {"terms_declined": ("terms", "You didn't accept X's developer terms, so the Fast lane isn't set up and nothing was charged. The Free lane still works."),
-                    "no_credits": ("credits", "Your X developer account has no credits or card yet, so nothing was deleted or charged. Add credits in console.x.com, then say resume."),
+                    "no_credits": ("credits", "Your X developer account still has no credits, so nothing was deleted or charged. Add the credits the card showed in console.x.com, then say resume."),
                     "approval_denied": ("authorize", "You declined the app access prompt, so the bot has no key and nothing was deleted. Say resume to try again, or stay on the Free lane."),
                     "key_invalid": ("key_check", "Your X developer key was refused after one refresh, so nothing was deleted. Say resume to rerun setup."),
                     "pay_declined": ("pay_card", "You didn't approve the payment card, so nothing was charged or deleted."),
@@ -3221,13 +3221,15 @@ def fast_pay_card(balance_usd, estimate_usd, stop_usd=1.0, min_purchase_usd=0.0)
         raise ValueError("amounts must be 0 or more")
     covered = bal >= est and bal > 0
     charge = 0.0 if covered else max(mn, round(est - bal, 2))
-    ask = (not covered) and charge > stop
+    unknown_min = (not covered) and mn <= 0  # X's minimum purchase must be read from the console first, or the charge could be understated
+    ask = (not covered) and (charge > stop or unknown_min)
     label = ("" if ask else
              f"Pay for this from your X credits: $0.00 new charge, about ${est:.2f} deducted from ${bal:.2f}, Stop at ${stop:.2f}" if covered else
              f"Buy ${charge:.2f} of X API credits (X bills your card directly; minimum purchase ${mn:.2f}), then run with Stop at ${stop:.2f}")
     return {"ok": True, "covered_by_credits": covered, "charge_usd": charge, "estimate_usd": est, "stop_usd": stop,
             "ask_owner": ask, "card_label": label,
-            "note": "minimum purchase is over your Stop at $ limit: ask the owner before any card" if ask else ""}
+            "note": ("X's minimum purchase isn't known: read it from the console's purchase page (data only), then run this again" if unknown_min else
+                     "minimum purchase is over your Stop at $ limit: ask the owner before any card") if ask else ""}
 
 
 def oauth_callback(url, start_state) -> dict:
@@ -6240,6 +6242,8 @@ def _cli(argv=None):
             assert _pc["charge_usd"] == 0 and "$0.00 new charge" in _pc["card_label"] and not _pc["ask_owner"]
             _pc = fast_pay_card(0, 0.02, 1, min_purchase_usd=5)
             assert _pc["ask_owner"] and _pc["card_label"] == ""
+            _pc = fast_pay_card(0, 0.02, 1)
+            assert _pc["ask_owner"] and "minimum purchase isn't known" in _pc["note"]
             _pc = fast_pay_card(0, 0.02, 10, min_purchase_usd=5)
             assert _pc["charge_usd"] == 5 and "$5.00" in _pc["card_label"]
             assert oauth_callback("http://127.0.0.1:18787/callback?error=access_denied&state=s1", "s1")["reason"] == "approval_denied"

@@ -2,6 +2,34 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.26
+
+Follow-up to the 1.2.25 live test and stress test (the owner's go, 2026-12-06, relayed by Spam Fortress). Everything shipped in 1.2.25 is kept; the payload, endpoint and key of the error reports are unchanged. Reports say `bundle` 1.2.26 (key `k124`): the Worker must list 1.2.26 before tagging.
+
+Page (owner-approved fixes from the 1280x800 visual check):
+- Counts get thousands separators everywhere (Review table, totals line, summary list); the table never wraps its numbers.
+- Cooling-off: the label follows the switch ("Cooling-off is on: ..."), the note says the wait adds one day and gives the finish date, and the Run-side finish line says "includes the 1-day cooling-off".
+- The "Delete all my replies" card says how many replies to yourself (or marked Keep) are not counted; each rule box says "match this rule alone", with one line that Review shows the combined result; the box subtitles wrap instead of being cut off.
+- Captions and notes have more contrast (secondary ink 78%, tertiary 70%); the Quotes row reads n/a in both columns with the explanation in a full-width note.
+- The "About:" line is dropped when it only repeats the post's own text; the Pick list uses page scroll instead of a small scroll box; the Fast lane says "unconfirmed" once.
+- The Page opens at the owner's current step (Run, else Review once picks are loaded, else Pick once posts are ready, else Sign in); it never lands on Archive and only a tap moves tabs afterwards. (Open question for the owner: this replaces "always opens on step 1".)
+- The Fast lane "Stop at $" field is loadable: `LOADED_SPEND_LIMIT`, `page-state --spend-limit N|clear`, and a picks code carries it (`spend_limit`).
+
+Stress-test fixes (B1-B10 of the 1.2.25 stress test):
+- B1: a `protectDate` that is not YYYY-MM-DD keeps everything (fails closed, with a `rule_notes` line in `verdict`), in the scripts and in the Page. (Open question for the owner: 1.2.25 ignored an unreadable date.)
+- B2: `parse` writes `posts.jsonl` and `import_meta.json` through temporary files and replaces them posts first, meta last; `verdict`, `export`, `page-pool` and `page-finish` refuse a posts.jsonl whose line count differs from `import_meta.json` ("the last archive read did not finish").
+- B3: `update-gate judge` reads up to 256 KB of latest.json (was 16 KB). B8: versions are ASCII digits without leading zeros.
+- B4-B6 (`xpc_report.py`): a state file that is not an object, or has wrong field types, is ignored or healed instead of breaking every command; the report lock gives up after 2 s (result `busy`); `show` skips a damaged log line and counts it.
+- B7: a missing archive path gives the normal JSON (`missing_files`), not a traceback. B9: a word or handle list given as one string is one item. B10: a reversed year range is swapped (and says so in `rule_notes`).
+- `export-check` accepts the numeric cells of a JSON export (it crashed on integer likes).
+
+From the live test:
+- New `playbooks/browser-delete-brief.md` (sha-pinned): the bot times the 15-25 s gap itself with `pace-gap --last T --sleep`, one item per browser helper; on a reply page the helper opens the More menu of the owner's own article (handle and id), never the parent post's, and reports `not_found_on_page` if none matches.
+- Fast-lane key check: a first 401 means refresh once, then retry. `oauth key-check --log F --first-status 401` writes one token-free `key_check` line (`type`, `at`, `http`, `scopes`, `result`, `ok`, and `refreshed`, `http_before`, `http_after`); a second 401 is `key_invalid`.
+- Set it up for me (`playbooks/fast-lane-setup.md`): `fast-setup get|done|stop|reset` is a resume marker (step names only; an owner who walks away resumes at the current step), `fast-pay-card` gives the exact new charge for the one payment card before anything is bought (credits that cover it mean $0.00 new charge; an unread or over-the-stop minimum purchase means no card, ask the owner), and `oauth callback` reads the loopback callback (state checked, code saved 0600, `approval_denied` named).
+- The mocked first-time setup test (stress harness group 8) covers the happy path and terms declined, no credits, approval denied, expired token (one refresh, logged) and abandon-then-return.
+- Skills: XPC paced delete (bot-timed gap, own article, key-check log, spend-limit save), XPC fast lane setup (pointer to the marker, card and callback), XPC logging resume (`fast_setup.json`), XPC getting started (picks include the spend limit). Release lines say xpc-v1.2.26.
+
 ## 1.2.25
 
 A small fix to the opt-in error reports (the owner's go for a local build, 2026-12-06 3:35 PM PT, relayed by Spam Fortress): sending a report must never stall a cleanup on an owner's computer. Everything shipped in 1.2.24 is kept. The payload, the endpoint and the key are unchanged.
