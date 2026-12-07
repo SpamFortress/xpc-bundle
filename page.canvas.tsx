@@ -447,6 +447,11 @@ function dailyCap(speed: Speed): number {
   return 100;
 }
 
+// 1.2.27: "1 post", "2 posts" (never "1 posts").
+function pl(n: number, one: string, many: string): string {
+  return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+}
+
 function usd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
@@ -466,7 +471,7 @@ const LOADED_VERIFIED = 0;
 const LOADED_LEFT = 0;
 const LOADED_UNCHECKED = 0;
 const LOADED_LIKES = 0;
-type LoadedTotals = { scanned: number; matched: number; kept: number; noDate: number; fastCount: number; byType: Array<[string, string, string]> };
+type LoadedTotals = { scanned: number; matched: number; kept: number; noDate: number; fastCount: number; byType: Array<[string, string, string]>; protected?: number };
 
 type StrangerSample = { id: string; text: string };
 type StrangerCategory = { count: number; samples: StrangerSample[] };
@@ -477,8 +482,14 @@ const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
-// likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
-const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
+// likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count, 64 pinned profile post), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
+const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
+// 1.2.27: every post id (11 base-64 chars) and its COUNT_INDEX row (2 chars), written with the counts and split over four
+// consts so each edit stays small. "!" first = every post is listed; "?" = only some (the kept ones first).
+const ID_INDEX_1: string = "";
+const ID_INDEX_2: string = "";
+const ID_INDEX_3: string = "";
+const ID_INDEX_4: string = "";
 const LOADED_BOOKMARKS = -1;
 const LOADED_FOLLOWING = -1;
 const LOADED_STRANGER: StrangerReport | null = null;
@@ -708,8 +719,51 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin)
+    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !COUNT_INDEX.pin)
   );
+}
+
+const ID_DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+// Base-64 id back to its decimal post id (no BigInt: base 1e7 limbs).
+function idFrom64(s: string): string {
+  const limbs = [0];
+  for (const ch of s) {
+    let carry = ID_DIGITS.indexOf(ch);
+    for (let i = 0; i < limbs.length; i++) {
+      const v = limbs[i] * 64 + carry;
+      limbs[i] = v % 10000000;
+      carry = Math.floor(v / 10000000);
+    }
+    while (carry > 0) {
+      limbs.push(carry % 10000000);
+      carry = Math.floor(carry / 10000000);
+    }
+  }
+  return String(limbs[limbs.length - 1]) + limbs.slice(0, -1).reverse().map((x) => String(x).padStart(7, "0")).join("");
+}
+
+let idIndexMemo: { all: boolean; rows: Map<string, number> } | null = null;
+function idIndex(): { all: boolean; rows: Map<string, number> } {
+  if (idIndexMemo) return idIndexMemo;
+  const s = ID_INDEX_1 + ID_INDEX_2 + ID_INDEX_3 + ID_INDEX_4;
+  const rows = new Map<string, number>();
+  for (let i = 1; i + 13 <= s.length; i += 13) rows.set(idFrom64(s.slice(i, i + 11)), ID_DIGITS.indexOf(s[i + 11]) * 64 + ID_DIGITS.indexOf(s[i + 12]));
+  idIndexMemo = { all: s.charAt(0) === "!" && COUNT_INDEX.rows.length > 0, rows };
+  return idIndexMemo;
+}
+
+// A kept id as the index sees it: its COUNT_INDEX row (so a Keep moves the whole-archive counts by exactly that post),
+// "absent" when the id is not in the archive (the bot ignores it too), or null when the Page can't tell (counts wait for Done picking).
+function pinPost(id: string, pool: Post[]): Post | "absent" | null {
+  const ix = idIndex();
+  const row = ix.rows.get(id);
+  if (row !== undefined) {
+    const r = indexRows()[row];
+    return r ? r[0] : null;
+  }
+  if (ix.all) return "absent";
+  const p = pool.find((x) => x.id === id);
+  return p || null;
 }
 
 function typeSlot(p: Post): number {
@@ -725,6 +779,7 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
   let matched = 0;
   let noDate = 0;
   let fast = 0;
+  let prot = 0;
   for (const [p, n] of indexRows()) {
     const slot = typeSlot(p);
     scanned += n;
@@ -733,24 +788,32 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
       noDate += n;
       continue;
     }
-    if (!scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+    if (!scopeParts(p, r)) continue;
+    if (explicitKeep(p, r) !== "") {
+      prot += n;
+      continue;
+    }
     matched += n;
     del[slot] += n;
     if (effectiveType(p) !== "repost") fast += n;
   }
-  for (const id of pins) {
-    const p = pool.find((x) => x.id === id);
-    // A kept post that is not in the sampled POOL has no row in COUNT_INDEX (the index has no ids), so it cannot be
-    // taken off the delete count here. Say "can't count live" (null) instead of counting it as a delete.
-    if (!p) return null;
-    if (p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+  for (const id of Array.from(new Set(pins))) {
+    // 1.2.27: every kept id is placed by its own COUNT_INDEX row (ID_INDEX), also when it is not in the sample.
+    // An id the Page can't place makes the counts wait for Done picking (null), never a guess.
+    const p = pinPost(id, pool);
+    if (p === null) return null;
+    if (p === "absent" || p.daysAgo < 0) continue;
+    const inScope = !!scopeParts(p, r);
+    if (inScope && explicitKeep(p, r) !== "") continue;
+    prot += 1;
+    if (!inScope) continue;
     matched -= 1;
     del[typeSlot(p)] -= 1;
     if (effectiveType(p) !== "repost") fast -= 1;
   }
   const labels = ["Posts", "Replies", "Reposts", "Quotes", "Community"];
   const byType = labels.map((l, i): [string, string, string] => (l === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields ? ["Quotes", "n/a", "n/a"] : [l, String(del[i]), String(all[i] - del[i])]));
-  return { scanned, matched, kept: scanned - matched, noDate, fastCount: fast, byType };
+  return { scanned, matched, kept: scanned - matched, noDate, fastCount: fast, byType, protected: prot };
 }
 
 // One Keep / Un-keep changes the loaded counts by exactly that post: start from the bot's own whole-archive totals
@@ -763,18 +826,23 @@ function pinDeltaTotals(base: LoadedTotals, r: Rules, from: string[], to: string
   const changed = [...from.filter((id) => !now.has(id)), ...to.filter((id) => !was.has(id))];
   let matched = base.matched;
   let fast = base.fastCount;
+  let prot = base.protected;
   const byType = base.byType.map((row): [string, string, string] => [row[0], row[1], row[2]]);
-  for (const id of changed) {
-    const p = pool.find((x) => x.id === id);
-    if (!p) return null;
-    if (p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+  for (const id of Array.from(new Set(changed))) {
+    const p = pinPost(id, pool);
+    if (p === null) return null;
+    if (p === "absent" || p.daysAgo < 0) continue;
+    const inScope = !!scopeParts(p, r);
+    if (inScope && explicitKeep(p, r) !== "") continue;
     const sign = was.has(id) ? 1 : -1;
+    if (prot !== undefined) prot -= sign;
+    if (!inScope) continue;
     matched += sign;
     if (effectiveType(p) !== "repost") fast += sign;
     const row = byType[typeSlot(p)];
     if (row && /^\d+$/.test(row[1]) && /^\d+$/.test(row[2])) byType[typeSlot(p)] = [row[0], String(Number(row[1]) + sign), String(Number(row[2]) - sign)];
   }
-  return { ...base, matched, kept: base.scanned - matched, fastCount: fast, byType };
+  return { ...base, matched, kept: base.scanned - matched, fastCount: fast, byType, protected: prot };
 }
 
 // Whole-archive totals for the current picks, or null when they can't be counted live.
@@ -790,12 +858,15 @@ function wholeTotalsFor(r: Rules, pins: string[], pool: Post[], qa: QAId | "", q
 }
 
 // Rebuilt COUNT_INDEX rows as [post, count], so per-group counts cover the whole archive too.
+let indexRowsMemo: [Post, number][] | null = null;
 function indexRows(): [Post, number][] {
+  if (indexRowsMemo) return indexRowsMemo;
   const half = Math.floor(COUNT_INDEX.g / 2);
-  return COUNT_INDEX.rows.map((row): [Post, number] => [
-    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: (row[3] & 28) !== 0, gif: (row[3] & 16) === 16, mediaKind: (row[3] & 4) === 4 ? "photo" : (row[3] & 8) === 8 ? "video" : (row[3] & 16) === 16 ? "animated_gif" : undefined, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2, likesUnknown: (row[3] & 32) === 32 },
+  indexRowsMemo = COUNT_INDEX.rows.map((row): [Post, number] => [
+    { id: "", daysAgo: row[0] < 0 ? -1 : row[0] * COUNT_INDEX.g + half, type: INDEX_TYPES[row[1]] || "post", likes: row[2], replies: 0, text: "", summary: "", media: (row[3] & 28) !== 0, gif: (row[3] & 16) === 16, mediaKind: (row[3] & 4) === 4 ? "photo" : (row[3] & 8) === 8 ? "video" : (row[3] & 16) === 16 ? "animated_gif" : undefined, community: (row[3] & 1) === 1, selfReply: (row[3] & 2) === 2, likesUnknown: (row[3] & 32) === 32, profilePin: (row[3] & 64) === 64 },
     row[4] || 0,
   ]);
+  return indexRowsMemo;
 }
 
 // Whole-archive group lines for When, What kind and Likes; text, media and keep lines wait for Done picking.
@@ -1180,6 +1251,8 @@ export default function App() {
   const [keepDraft, setKeepDraft] = useState("");
   const [deleteDraft, setDeleteDraft] = useState("");
   const [pinDraft, setPinDraft] = useState("");
+  const [pinNote, setPinNote] = useState("");
+  const preCardRules = useRef<Rules | null>(null);
   const [keepFind, setKeepFind] = useState("");
   const [ignoredWords, setIgnoredWords] = useState<string[]>([]);
   const [wipeConfirm, setWipeConfirm] = useState("");
@@ -1342,8 +1415,11 @@ export default function App() {
         if (x.kind === "delete") n += 1;
       });
       const live = LOADED_TOTALS ? indexTotals(cardRules, pins, pool) : null;
-      const whole = live || (LOADED_TOTALS && (activeQA !== q.id || qaUnchanged) ? LOADED_CARDS[q.id] : undefined);
-      m[q.id] = whole ? whole.matched : n;
+      // 1.2.27: the bot's card count only while it still describes this card (unedited, no keep words), moved by any Keep
+      // changes since; otherwise -1, shown as — until Done picking. Never a stale number.
+      const loadedCard = LOADED_TOTALS && (activeQA !== q.id || qaUnchanged) && cardRules.keepWords.length === 0 ? LOADED_CARDS[q.id] : undefined;
+      const whole = live || (loadedCard ? (sameIds(pins, LOADED_KEPT) ? loadedCard : pinDeltaTotals(loadedCard, cardRules, LOADED_KEPT, pins, pool)) : null);
+      m[q.id] = whole ? whole.matched : LOADED_TOTALS ? -1 : n;
     }
     return m;
   }, [pool, rules, activeQA, pins, qaUnchanged]);
@@ -1363,14 +1439,10 @@ export default function App() {
   const pinsAsLoaded = sameIds(pins, LOADED_KEPT);
   const wholeTotals: LoadedTotals | null = wholeTotalsFor(rules, pins, pool, activeQA, qaUnchanged);
   const countsExact = !LOADED_TOTALS || wholeTotals !== null;
-  // Numbers never disappear once the archive is loaded: when a rule can't be counted live (for example a text rule),
-  // the last good numbers stay on screen with a small "updating" note until Done picking recounts the whole archive.
-  const lastGoodRef = useRef<LoadedTotals | null>(null);
-  const shownTotals: LoadedTotals | null = (() => {
-    if (wholeTotals) lastGoodRef.current = wholeTotals;
-    return wholeTotals || (LOADED_TOTALS ? lastGoodRef.current || LOADED_TOTALS : null);
-  })();
-  const countsStale = !!LOADED_TOTALS && wholeTotals === null;
+  // 1.2.27 (owner's rule): never show stale numbers that contradict the selection. When a rule can't be counted live
+  // (a text, thread or mention rule), the counts show — with "counts update after Done picking" until the bot recounts.
+  const shownTotals: LoadedTotals | null = wholeTotals;
+  const countsStale = false;
   const scanned = LOADED_TOTALS ? LOADED_TOTALS.scanned : pool.length;
   const matched = shownTotals ? shownTotals.matched : doomed.length;
   const kept = shownTotals ? shownTotals.kept : scanned - matched;
@@ -1383,7 +1455,9 @@ export default function App() {
   const counting = (phase === "ready" && !LOADED_TOTALS && pool.length === 0) || unpacking;
   const postsPending = phase === "ready" && !(LOADED_TOTALS && LOADED_TOTALS.scanned > 0);
   const countsApprox = COUNT_INDEX.g > 1 && shownTotals !== null && shownTotals !== LOADED_TOTALS;
-  const fmt = (n: number) => (counting ? "…" : countsExact || countsStale ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
+  const fmt = (n: number) => (counting ? "…" : countsExact ? `${countsApprox ? "~" : ""}${n.toLocaleString("en-US")}` : "—");
+  // 1.2.27: Review's protected count is the whole archive's (kept by you + kept by a rule), not the sample's.
+  const protectedCount = shownTotals ? (shownTotals.protected !== undefined ? shownTotals.protected : -1) : LOADED_TOTALS ? -1 : keptByRule;
   const groupsFromIndex = !(countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS) && !!LOADED_TOTALS;
   const groupNums = countsExact && wholeTotals === LOADED_TOTALS && LOADED_TOTALS ? LOADED_GROUPS : !LOADED_TOTALS ? groupCounts(pool, rules, verdicts) : indexGroupCounts(rules);
   const fastReposts = Math.max(0, matched - fastCount);
@@ -1406,7 +1480,12 @@ export default function App() {
   const daily = lane === "fast" ? FAST_LANE_PER_DAY : dailyCap(speed);
   const days = matched === 0 ? 0 : (lane === "fast" ? Math.max(Math.ceil(fastCount / FAST_LANE_PER_DAY), Math.ceil(fastReposts / dailyCap(speed))) : Math.ceil(matched / daily)) + (coolOn ? 1 : 0);
   const fastCost = fastCount * 0.01;
-  const limitUsd = spendLimit === "" ? Math.ceil(fastCost) : Math.max(0, Number(spendLimit) || 0);
+  // 1.2.27: Stop at $ is dollars and cents, 0 to 100,000. Anything else is refused with a message (never zeroed or dropped),
+  // and Approve stays off on the Fast lane until it's valid.
+  const stopText = spendLimit.trim();
+  const stopValid = spendLimit === "" || (/^\d+(\.\d{1,2})?$/.test(stopText) && Number(stopText) <= 100000);
+  const limitUsd = spendLimit === "" ? Math.ceil(fastCost) : stopValid ? Math.round(Number(stopText) * 100) / 100 : -1;
+  const stopBlocks = lane === "fast" && !stopValid;
   const failedCount = LOADED_FAILED.length;
   const deletedSoFar = LOADED_DELETED;
   const verifiedGone = LOADED_VERIFIED;
@@ -1459,7 +1538,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -1509,16 +1588,15 @@ export default function App() {
     setOlderCustom(false);
     setTimeKindsAuto(false);
     if (activeQA === id) {
+      // 1.2.27: tapping the card off brings back the rules from before the card was tapped (not an empty BASE).
       setActiveQA("");
-      setRules({ ...BASE, keepWords: rules.keepWords });
+      setRules({ ...(preCardRules.current || BASE), keepWords: rules.keepWords });
+      preCardRules.current = null;
       return;
     }
-    const next = mergeQA(id, rules.keepWords);
-    if (id === "era") {
-      const from = rules.timeMode === "years" ? rules.yearFrom : oldestYear;
-      next.yearFrom = from;
-      next.yearTo = rules.timeMode === "years" ? rules.yearTo : Math.min(from + 1, newestYear);
-    }
+    if (activeQA === "") preCardRules.current = rules;
+    // 1.2.27: the tap applies exactly the rules the card counted (the bot's card_rules), e.g. Past era = oldest year + 1.
+    const next = rulesForCard(id);
     setActiveQA(id);
     setRules(next);
     if (id === "everything") setOrder("newest");
@@ -1550,9 +1628,22 @@ export default function App() {
     }
   };
   const addPinByLink = () => {
-    const m = pinDraft.match(/(\d{6,})/);
-    if (!m) return;
-    if (!pins.includes(m[1])) setPins([...pins, m[1]]);
+    // 1.2.27: a link the Page can't read says so; an id that isn't in the archive is kept but flagged (it may be newer).
+    const t = pinDraft.trim();
+    const m = t.match(/\/status(?:es)?\/(\d{6,20})(?!\d)/) || t.match(/^(\d{6,20})$/);
+    if (!m) {
+      setPinNote(t === "" ? "Paste a post link first, like https://x.com/you/status/1234567890123456789." : "Couldn't read a post link there. Paste the full link, like https://x.com/you/status/1234567890123456789.");
+      return;
+    }
+    const id = m[1];
+    const who = (t.match(/x\.com\/([A-Za-z0-9_]{1,15})\/status/i) || t.match(/twitter\.com\/([A-Za-z0-9_]{1,15})\/status/i) || ["", ""])[1];
+    const mine = SIGNED_IN_HANDLE === "" || who === "" || who.toLowerCase() === "i" || handleOf(who) === handleOf(SIGNED_IN_HANDLE);
+    const known = pool.some((p) => p.id === id) || idIndex().rows.has(id);
+    if (pins.includes(id)) setPinNote("That post is already kept.");
+    else {
+      setPins([...pins, id]);
+      setPinNote(!mine ? `Kept, but that link is to @${who}'s post, not yours, so it was never going to be deleted.` : idIndex().all && !known ? "Kept, but that post isn't in your archive (it may be newer than your archive). The bot checks it when you tap Done picking." : "Kept.");
+    }
     setPinDraft("");
   };
 
@@ -1887,7 +1978,7 @@ export default function App() {
     when: `${timeSummary}${rules.protectDate ? ` · never touch on or after ${formatIsoDate(rules.protectDate)}` : rules.protectDays > 0 ? ` · never the last ${spanLabel(rules.protectDays)}` : ""}`,
     kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${hasMediaFilter(rules) ? ` · ${contentOnLabels(rules).join(", ") || "no content types"}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
     engage:
-      [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${rules.postsLikesMax.toLocaleString("en-US")} likes`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${rules.repliesLikesMax.toLocaleString("en-US")} likes`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
+      [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${pl(rules.postsLikesMax, "like", "likes")}`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${pl(rules.repliesLikesMax, "like", "likes")}`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
       [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ") || "None set",
     keep: `${pins.length} kept by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads (${threadExtraKept} extra)` : " · whole threads") : ""}${rules.keepMedia ? " · photos/art" : ""}`,
@@ -1896,8 +1987,8 @@ export default function App() {
 
   const listViewOptions: SegmentedOption<ListView>[] = [
     { value: "all", label: "All", count: counting ? undefined : scanned },
-    { value: "delete", label: "Will delete", count: (countsExact || countsStale) && !counting ? matched : undefined },
-    { value: "keep", label: "Staying", count: (countsExact || countsStale) && !counting ? kept : undefined },
+    { value: "delete", label: "Will delete", count: countsExact && !counting ? matched : undefined },
+    { value: "keep", label: "Staying", count: countsExact && !counting ? kept : undefined },
   ];
   const groupLine = (id: GroupId): string => {
     if (counting) return id === "more" ? "" : "Counting…";
@@ -1906,12 +1997,13 @@ export default function App() {
     const n = groupNums[id];
     if (!n) return groupsFromIndex && ((id === "words" && (rules.deleteWords.length > 0 || rules.deleteSlurs)) || (id === "kind" && hasDeleteScope({ ...BASE, timeMode: "all", posts: rules.posts, replies: rules.replies, selfReplies: rules.selfReplies, reposts: rules.reposts, quotes: rules.quotes, community: rules.community }))) ? "Count updates after Done picking" : "";
     if (id === "engage") {
-      const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
-      const extra = [n[1] >= 0 && (n[2] || 0) > 0 ? `${n[2].toLocaleString("en-US")} replies to you aren't in this count` : "", (n[0] >= 0 || n[1] >= 0) && (n[3] || 0) > 0 ? `${n[3].toLocaleString("en-US")} community posts aren't in this count` : ""].filter(Boolean);
-      return [...(parts.length ? [`${parts.join(" · ")} match this rule alone`] : []), ...extra].join(" · ");
+      const parts = [n[0] >= 0 ? pl(n[0], "post", "posts") : "", n[1] >= 0 ? pl(n[1], "reply", "replies") : ""].filter(Boolean);
+      const one = parts.length === 1 && (n[0] >= 0 ? n[0] : n[1]) === 1;
+      const extra = [n[1] >= 0 && (n[2] || 0) > 0 ? `${pl(n[2], "reply to you isn't", "replies to you aren't")} in this count` : "", (n[0] >= 0 || n[1] >= 0) && (n[3] || 0) > 0 ? `${pl(n[3], "community post isn't", "community posts aren't")} in this count` : ""].filter(Boolean);
+      return [...(parts.length ? [`${parts.join(" · ")} ${one ? "matches" : "match"} this rule alone`] : []), ...extra].join(" · ");
     }
-    if (id === "keep") return `${n[0].toLocaleString("en-US")} posts kept`;
-    return `${n[0].toLocaleString("en-US")} posts match this rule alone`;
+    if (id === "keep") return `${pl(n[0], "post", "posts")} kept`;
+    return `${pl(n[0], "post", "posts")} ${n[0] === 1 ? "matches" : "match"} this rule alone`;
   };
   // 1.2.26: why the replies card is smaller than Review's Replies row (replies to yourself stay with your threads).
   const repliesAllRow = LOADED_TOTALS ? LOADED_TOTALS.byType.find((row) => row[0] === "Replies") : undefined;
@@ -1953,7 +2045,7 @@ export default function App() {
     const shownType = effectiveType(p);
     const typeLabel = p.community ? `community ${shownType}` : shownType === "quote" ? (p.quoteOf ? `quote of @${p.quoteOf}` : "quote") : shownType;
     const mediaLabel = p.gif && !p.media ? "GIF" : p.gif ? "photo/video/GIF" : p.media ? "photo/video" : "";
-    const meta = [`${ageLabel(p.daysAgo)} (${monthYear(p.daysAgo)})`, typeLabel, p.replyTo ? `to @${p.replyTo}` : "", p.repostOf ? `of @${p.repostOf}` : "", mediaLabel, `${p.likes} likes`, ARCHIVE_CAPS.hasReplyCount ? `${p.replies} replies` : "", ARCHIVE_CAPS.hasPinFlag && p.profilePin ? "pinned on profile" : ""].filter(Boolean).join("  ·  ");
+    const meta = [`${ageLabel(p.daysAgo)} (${monthYear(p.daysAgo)})`, typeLabel, p.replyTo ? `to @${p.replyTo}` : "", p.repostOf ? `of @${p.repostOf}` : "", mediaLabel, pl(p.likes, "like", "likes"), ARCHIVE_CAPS.hasReplyCount ? pl(p.replies, "reply", "replies") : "", ARCHIVE_CAPS.hasPinFlag && p.profilePin ? "pinned on profile" : ""].filter(Boolean).join("  ·  ");
     const foundHere = rules.deleteWords.filter((w) => wordHit(matchText(p), w));
     return (
       <div key={p.id} className="xpc-row" style={{ borderTop: i === 0 ? "none" : `1px solid ${theme.border.subtle}`, background: pinned ? theme.fill.successSubtle : "transparent" }}>
@@ -1962,7 +2054,7 @@ export default function App() {
           className="xpc-keep"
           aria-pressed={pinned}
           onClick={() => togglePin(p.id)}
-          title={pinned ? "Kept. Click to undo." : "Kept posts are never deleted"}
+          title={pinned ? "Kept posts are never deleted. Click to undo." : "Keep this post so it is never deleted"}
           style={
             pinned
               ? { background: theme.text.success, color: theme.text.onColor, border: `1.5px solid ${theme.text.success}` }
@@ -2032,13 +2124,17 @@ export default function App() {
   const finishLine =
     step === "run"
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
-      : matched === 0
+      : !countsExact
+        ? "Finish date updates after Done picking"
+        : matched === 0
         ? "Pick a cleanup to see a finish date"
         : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : daily.toLocaleString("en-US")} a day${coolOn ? " · includes the 1-day cooling-off" : ""}`;
+  // 1.2.27: only a number is a profile post count (an older Page could carry a handle here).
+  const profileCount = /^\d{1,3}(,\d{3})*$|^\d+$/.test(PROFILE_POST_COUNT_LABEL.trim()) ? Number(PROFILE_POST_COUNT_LABEL.replace(/,/g, "")).toLocaleString("en-US") : "";
   const archiveVsProfileLine = recentOnly
     ? "Recent only · not your full history. This list is only about the last 3,200 posts X can show now."
-    : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${PROFILE_POST_COUNT_LABEL !== "" ? ` · ${PROFILE_POST_COUNT_LABEL} on your profile` : ""}.`;
-  const profileCounterNote = !recentOnly && PROFILE_POST_COUNT_LABEL !== "" ? "Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load." : "";
+    : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${profileCount !== "" ? ` · ${profileCount} on your profile` : ""}.`;
+  const profileCounterNote = !recentOnly && profileCount !== "" ? "Your profile number is X's lifetime counter. It includes deleted and older posts that aren't in your archive, so it's usually higher. Nothing failed to load." : "";
   const archiveVsProfileNote = recentOnly
     ? "Your official archive is still the way to clean your full history."
     : "";
@@ -2053,7 +2149,7 @@ export default function App() {
   const totalsRows: Array<[string, string, string]> = LOADED_TOTALS
     ? shownTotals
       ? [...shownTotals.byType, ["Total", String(matched), String(kept)]]
-      : [["Total", String(matched), String(kept)]]
+      : [["Total", "—", "—"]]
     : (
     [
       ["Posts", (p: Post) => !p.community && effectiveType(p) === "post"],
@@ -2406,7 +2502,7 @@ export default function App() {
                             <span style={{ fontSize: 15, fontWeight: 650 }}>{q.title}</span>
                             <span style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, flex: 1 }}>{q.detail}</span>
                             <span style={{ fontSize: 13, fontWeight: 600, color: on ? theme.text.accent : theme.text.tertiary }}>
-                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match${q.id === "replies" ? repliesLeftOutNote : ""}`) : unpacking ? "Counting…" : "Count after archive loads"}
+                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${pl(groupNums.engage[0], "post", "posts")} · ${pl(groupNums.engage[1], "reply", "replies")} match` : `${qaCounts[q.id] < 0 ? "— posts match · counts update after Done picking" : `${pl(qaCounts[q.id], "post", "posts")} ${qaCounts[q.id] === 1 ? "matches" : "match"}`}${q.id === "replies" ? repliesLeftOutNote : ""}`) : unpacking ? "Counting…" : "Count after archive loads"}
                               {on ? (edited ? " · selected, edited" : " · selected") : ""}
                             </span>
                           </button>
@@ -2457,6 +2553,7 @@ export default function App() {
                         variant="quiet"
                         onClick={() => {
                           setActiveQA("");
+                          preCardRules.current = null;
                           setIgnoredWords([]);
                           setLikesLast({ posts: 5, replies: 5 });
                           setLikesFocus("posts");
@@ -2707,7 +2804,7 @@ export default function App() {
                                     </button>
                                     <div style={{ minWidth: 0 }}>
                                       <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{maskSsn(p.text)}</div>
-                                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${ageLabel(p.daysAgo)} · ${effectiveType(p)} · ${p.likes} likes`}</div>
+                                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${ageLabel(p.daysAgo)} · ${effectiveType(p)} · ${pl(p.likes, "like", "likes")}`}</div>
                                     </div>
                                   </div>
                                 );
@@ -2721,6 +2818,7 @@ export default function App() {
                             <Input value={pinDraft} onChange={setPinDraft} placeholder="https://x.com/you/status/…" />
                             <Button label="Keep" onClick={addPinByLink} />
                           </div>
+                          {pinNote !== "" && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>{pinNote}</div>}
                         </div>
                       </>
                     )}
@@ -2755,14 +2853,14 @@ export default function App() {
                     <div>
                       <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
                     </div>
-                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Updating: these numbers are from your last count. Tap Done picking and the bot recounts your whole archive.</div>}
+                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>— means this rule can't be counted on the Page: counts update after Done picking, when the bot recounts your whole archive.</div>}
                     {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
                 {archiveReady && (
                   <div id="pick-posts">
                     <div style={subhead}>Your posts</div>
-                    <div style={subhint}>Only posts that match your rules are marked for deletion.</div>
+                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${pool.length.toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
                         <Input label="Search posts" value={search} onChange={setSearch} placeholder="e.g. giveaway, old job, truck" />
@@ -2809,7 +2907,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  {archiveReady && <div style={subhint}>{!countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete. ${keptByRule.toLocaleString("en-US")} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after Done picking: tap Done picking in Pick and the bot recounts your whole archive." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -2902,7 +3000,7 @@ export default function App() {
                       {LOADED_STRANGER.suggested !== "" && <div style={{ marginTop: 8 }}>{`Suggested template (a hint only): ${LOADED_STRANGER.suggested}.`}</div>}
                     </div>
                   ) : (
-                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>After your archive loads, a short summary of posts that may be worth a second look appears here.</div>
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>{archiveReady ? "No second-look summary has been added for this archive yet." : "After your archive loads, a short summary of posts that may be worth a second look appears here."}</div>
                   )}
                 </div>
 
@@ -2952,11 +3050,14 @@ export default function App() {
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                         {matched === 0
                           ? "About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Pick a cleanup to see the cost."
-                          : `About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${fastCount.toLocaleString("en-US")} deletes (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${fastReposts.toLocaleString("en-US")} reposts run in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          : !countsExact
+                          ? "About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. The cost shows after Done picking recounts your archive."
+                          : `About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>
-                          <Input label="Stop at $ (spending limit)" type="number" value={spendLimit === "" ? String(Math.ceil(fastCost)) : spendLimit} onChange={setSpendLimit} />
+                          <Input label="Stop at $ (spending limit)" value={spendLimit === "" ? String(Math.ceil(fastCost)) : spendLimit} onChange={setSpendLimit} />
+                          {!stopValid && <div style={{ fontSize: 13, color: theme.text.warning, lineHeight: 1.45, marginTop: 6 }}>That isn't a stop the bot can use. Type dollars from 0 to 100,000, like 25 or 1.50. Approve stays off until it's fixed.</div>}
                         </div>
                       )}
                       <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; revoke them anytime in X settings. This lane uses only X's official API — no browser clicking — so it stays inside X's developer rules. It deletes posts only (not likes).</div>
@@ -2990,7 +3091,7 @@ export default function App() {
                 <div id="rev-sample">
                   <div style={subhead}>Summary</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary }}>
-                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS ? " Totals cover the whole archive. Pick shows a sample, including the Worst 50." : ""}` : "Counts appear once your archive loads."}
+                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Pick shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
                   </div>
                   {archiveReady && matched > 0 && (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
@@ -3058,13 +3159,14 @@ export default function App() {
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
                   {!approveAsk && handoff !== "approve" && (
                     <div>
-                      <Button label={`Approve ${countsExact ? matched.toLocaleString("en-US") : ""} deletes`.replace("  ", " ")} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk)} onClick={() => setApproveAsk(true)} />
+                      <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks} onClick={() => setApproveAsk(true)} />
                     </div>
                   )}
                   {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Pick first, so the bot can recount your whole archive.</div>}
+                  {stopBlocks && <div style={{ fontSize: 13, color: theme.text.warning }}>Fix the Stop at $ amount in the Fast lane first.</div>}
                   {approveAsk && (
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{`Delete ${matched.toLocaleString("en-US")} posts from X? This can't be undone.`}</div>
+                      <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{`Delete ${pl(matched, "post", "posts")} from X? This can't be undone.`}</div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                         <Button label="Yes, approve" variant="primary" onClick={() => { setApproveAsk(false); setCopied(false); setHandoff("approve"); }} />
                         <Button label="Cancel" variant="quiet" onClick={() => setApproveAsk(false)} />

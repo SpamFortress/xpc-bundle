@@ -1586,6 +1586,7 @@ PAGE_DATA_CONSTS = (
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "PRICES_CHECKED",
+    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
 
@@ -1696,6 +1697,17 @@ def _const_edit(src, name, expr):
     return {"name": name, "old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
+def profile_count_label(label):
+    """1.2.27: PROFILE_POST_COUNT_LABEL is the profile post count (state/account.json tweet_count), e.g. "11,572".
+    "" clears it. A handle or any other text is refused (1.2.26 Pages showed "@handle on your profile")."""
+    t = str(label).strip()
+    if t == "":
+        return ""
+    if re.fullmatch(r"\d{1,3}(,\d{3})*|\d+", t):
+        return f"{int(t.replace(',', '')):,}"
+    raise ValueError("profile_label must be the profile post count, a number such as 11,572 (state/account.json tweet_count), not a handle or text")
+
+
 def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kept=None,
                      lane=None, pace=None, cooling=None, failed=None, deleted=None, verified=None,
                      left=None, unchecked=None, likes=None, totals=None, proof=None, posts=None,
@@ -1728,7 +1740,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if size_label is not None:
         edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
     if profile_label is not None:
-        edits.append(_const_edit(src, "PROFILE_POST_COUNT_LABEL", _ts_string(profile_label)))
+        edits.append(_const_edit(src, "PROFILE_POST_COUNT_LABEL", _ts_string(profile_count_label(profile_label))))
     if build_started_ms is not None:
         edits.append(_const_edit(src, "BUILD_STARTED_MS", str(int(build_started_ms))))
     if load_started_ms is not None:
@@ -1766,13 +1778,14 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if cooling is not None:
         edits.append(_const_edit(src, "LOADED_COOLING", "true" if cooling else "false"))
     if spend_limit is not None:
-        # 1.2.26: the owner's Fast-lane "Stop at $" (whole dollars), loadable like the other picks; "clear" = default (estimate rounded up)
+        # 1.2.26: the owner's Fast-lane "Stop at $", loadable like the other picks; "clear" = default (estimate rounded up)
+        # 1.2.27: dollars and cents (e.g. 1.5, 0.99) carry exactly; anything else is refused, never zeroed
         if spend_limit == "clear":
             edits.append(_const_edit(src, "LOADED_SPEND_LIMIT", "null"))
         else:
-            v = int(spend_limit)
-            if v < 0 or v > 100000:
-                raise ValueError("spend_limit must be 0 to 100000 dollars, or clear")
+            v = spend_limit_value(spend_limit)
+            if v is None:
+                raise ValueError("spend_limit must be 0 to 100000 dollars with at most 2 decimals (e.g. 25 or 1.50), or clear")
             edits.append(_const_edit(src, "LOADED_SPEND_LIMIT", str(v)))
     if failed is not None:
         edits.append(_const_edit(src, "LOADED_FAILED", _ts_value(failed)))
@@ -2616,6 +2629,8 @@ def verdict_totals(result, caps):
     return {
         "scanned": result["scanned"], "matched": result["matched"], "kept": result["kept"],
         "noDate": result["no_date"], "fastCount": result["fast_count"], "byType": rows,
+        # 1.2.27: staying posts protected by a keep rule or marked Keep by you (Review's "N of the staying posts are protected")
+        "protected": sum(1 for v in result["verdicts"].values() if v["kind"] == "keep"),
     }
 
 
@@ -2746,24 +2761,75 @@ def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
     """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n] (flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), identical rows merged, so the
     Page counts any time/type/likes rule live over the whole archive. Days per bucket g grows (1, 7, 30) until the
     edit fits one payload; g > 1 makes the Page show counts as approximate. None if even monthly rows don't fit."""
-    me = (handle or "").lstrip("@").lower()
-    tcode = {"post": 0, "reply": 1, "repost": 2, "quote": 3}
     own_likes = [int(p.get("likes") or 0) for p in page_posts if p.get("type") != "repost"]
     max_likes = max(own_likes) if own_likes else 0
     for g in (1, 7, 30):
         rows = {}
         for p in page_posts:
-            d = int(p.get("daysAgo", -1))
-            t = p.get("type") if p.get("type") in tcode else "post"
-            selfr = bool(p.get("selfReply")) or (t == "reply" and me != "" and (p.get("replyTo") or "").lstrip("@").lower() == me)
-            mk = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
-            mbit = 4 if mk == "photo" else 8 if mk == "video" else 16 if mk == "animated_gif" else 0
-            key = (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0), (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit | (32 if p.get("likesUnknown") else 0))
+            key = _count_key(p, g, handle)
             rows[key] = rows.get(key, 0) + 1
-        value = {"g": g, "maxLikes": max_likes, "media": True, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
+        # 1.2.27: flag 64 = the pinned profile post, so "Keep my pinned profile post" counts live too (pin: True)
+        value = {"g": g, "maxLikes": max_likes, "media": True, "pin": True, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
         if len(_ts_value(value)) <= limit:
             return value
     return None
+
+
+def _count_key(p, g, handle=""):
+    me = (handle or "").lstrip("@").lower()
+    tcode = {"post": 0, "reply": 1, "repost": 2, "quote": 3}
+    d = int(p.get("daysAgo", -1))
+    t = p.get("type") if p.get("type") in tcode else "post"
+    selfr = bool(p.get("selfReply")) or (t == "reply" and me != "" and (p.get("replyTo") or "").lstrip("@").lower() == me)
+    mk = p.get("mediaKind") or ("animated_gif" if p.get("gif") else "")
+    mbit = 4 if mk == "photo" else 8 if mk == "video" else 16 if mk == "animated_gif" else 0
+    return (d // g if d >= 0 else -1, tcode[t], int(p.get("likes") or 0),
+            (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit | (32 if p.get("likesUnknown") else 0) | (64 if p.get("profilePin") else 0))
+
+
+ID_INDEX_CONSTS = ("ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4")
+ID_INDEX_CHUNK = 9400  # characters per const, so old_string + new_string stays under PAGE_POOL_MAX on a refresh
+_B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
+
+
+def _b64n(n, width):
+    out = ""
+    for _ in range(width):
+        out = _B64[n % 64] + out
+        n //= 64
+    return out
+
+
+def id_index(page_posts, cindex, handle="", first_ids=()):
+    """1.2.27: ID_INDEX for the Page: every post id (11 chars, base 64) and its COUNT_INDEX row (2 chars), so a Keep or
+    Un-keep of ANY post (also outside the sample, or kept by link) moves the live counts by exactly that post.
+    The first const starts with "!" when every post is listed, "?" when the archive is too big (kept ids go first);
+    then an id that is not listed is either not in the archive ("!") or unknown ("?", the Page shows — until Done picking)."""
+    if not cindex:
+        return ["" for _ in ID_INDEX_CONSTS]
+    g = cindex["g"]
+    row_of = {tuple(r[:4]): i for i, r in enumerate(cindex["rows"])}
+    if len(cindex["rows"]) > 64 * 64:
+        return ["" for _ in ID_INDEX_CONSTS]
+    want = set(str(x) for x in first_ids)
+    order = sorted(page_posts, key=lambda p: 0 if str(p.get("id")) in want else 1)
+    cap = ID_INDEX_CHUNK * len(ID_INDEX_CONSTS) - 1
+    body, n_listed, n_numeric = [], 0, 0
+    for p in order:
+        pid = str(p.get("id") or "")
+        if not re.fullmatch(r"\d{1,20}", pid) or int(pid) >= 64 ** 11:
+            continue
+        n_numeric += 1
+        row = row_of.get(_count_key(p, g, handle))
+        if row is None:
+            continue
+        if (n_listed + 1) * 13 > cap:
+            continue
+        body.append(_b64n(int(pid), 11) + _b64n(row, 2))
+        n_listed += 1
+    complete = n_listed == len(page_posts)
+    s = ("!" if complete else "?") + "".join(body)
+    return [s[i * ID_INDEX_CHUNK:(i + 1) * ID_INDEX_CHUNK] for i in range(len(ID_INDEX_CONSTS))]
 
 
 def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR, counts_only=False):
@@ -2795,6 +2861,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
         cards[q] = verdict_totals(cres, caps)
     groups = group_counts(result, result.get("rules") or rules, handle, today)
     cindex = count_index(result["posts"], handle)
+    idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 20, 80
     edits = []
     while True:
@@ -2807,7 +2874,9 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             _const_edit(src, "LOADED_TOTALS", _ts_value(totals)),
             _const_edit(src, "LOADED_CARDS", _ts_value(cards)),
             _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
-        ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
+        ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + (
+            [_const_edit(src, n, _ts_string(v)) for n, v in zip(ID_INDEX_CONSTS, idx_parts)] if _const_decl(src, ID_INDEX_CONSTS[0]) else []
+        ) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
         edits = [e for e in edits if e["old_string"] != e["new_string"]]
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
         if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n == 0):
@@ -2824,6 +2893,29 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
 
 
 EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule"]
+
+
+SPEND_LIMIT_MAX = 100000
+
+
+def spend_limit_value(v):
+    """1.2.27: the Fast-lane Stop at $ in dollars and cents, 0 to 100000, at most 2 decimals. None when missing or invalid
+    (a typed "abc", "-5", "1e9", "100001" or "1.999" is never zeroed or rounded into a different stop)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, str):
+        t = v.strip()
+        if not re.fullmatch(r"\d+(\.\d{1,2})?", t):
+            return None
+        v = float(t) if "." in t else int(t)
+    if not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+        return None
+    if v < 0 or v > SPEND_LIMIT_MAX:
+        return None
+    cents = round(v * 100)
+    if abs(v * 100 - cents) > 1e-6:
+        return None
+    return cents // 100 if cents % 100 == 0 else cents / 100
 
 
 def decode_picks(code, posts=None, handle="", today=None):
@@ -2845,7 +2937,7 @@ def decode_picks(code, posts=None, handle="", today=None):
     out = {"handle": body.get("h") or "", "qa": qa, "rules": rules, "kept": [str(x) for x in body.get("k") or [] if re.fullmatch(r"\d{1,20}", str(x))],
            "lane": body.get("l") if body.get("l") in ("free", "fast") else "free",
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
-           "cooling": bool(body.get("c")), "spend_limit": int(body["s"]) if isinstance(body.get("s"), int) and 0 <= body["s"] <= 100000 else None,
+           "cooling": bool(body.get("c")), "spend_limit": spend_limit_value(body.get("s")),
            "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
@@ -2861,6 +2953,10 @@ def decode_picks(code, posts=None, handle="", today=None):
         out["matched"] = res["matched"]
         out["needs_typed_confirm"] = res["needs_typed_confirm"]
         out["approve_matches"] = out["kind"] == "approve" and out["approve_count"] == res["matched"]
+        if out["kind"] == "approve" and out["lane"] == "fast" and out["spend_limit"] is None:
+            # 1.2.27: a Fast-lane Approve must carry the owner's Stop at $ exactly; never run it with a dropped or zeroed stop
+            out["approve_matches"] = False
+            out["approve_refused"] = "Fast lane Approve code has no valid Stop at $ (0 to 100,000 dollars, up to 2 decimals); ask the owner to set it in Review and tap Approve again"
         out["page_matches"] = out["page_count"] >= 0 and out["page_count"] == res["matched"] and not out.get("topic_ignored")
         have = {p["id"] for p in posts}
         unknown = [k for k in out["kept"] if k not in have]
@@ -4758,7 +4854,7 @@ def _cli(argv=None):
     pstate.add_argument("--lane", choices=["free", "fast"])
     pstate.add_argument("--pace", choices=["steady", "faster", "fastest"])
     pstate.add_argument("--cooling", choices=["on", "off"])
-    pstate.add_argument("--spend-limit", help="1.2.26: Fast-lane Stop at $ (whole dollars) or clear")
+    pstate.add_argument("--spend-limit", help="Fast-lane Stop at $ (dollars, up to 2 decimals, 0 to 100000) or clear")
     pstate.add_argument("--failed", help='JSON array of {"id","reason"}')
     pstate.add_argument("--deleted", type=int)
     pstate.add_argument("--verified", type=int)
