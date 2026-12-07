@@ -2,6 +2,31 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.27
+
+Fixes everything the Page click-through test found on 1.2.26 (the owner's go, 2026-12-06 9:40 PM PT, relayed by Spam Fortress). Everything shipped in 1.2.26 is kept. Reports say `bundle` 1.2.27 (key `k124`): the Worker must list 1.2.27 before tagging.
+
+Release holds fixed:
+- Stop at $ (Fast lane): a typed stop is carried exactly in dollars and cents (1.5, 0.99), 0 to 100,000. Anything else (abc, -5, over 100,000, 1e9) is refused on the Page with a clear message and Approve stays off until it is fixed; it is never silently zeroed or dropped. The bot refuses a Fast-lane Approve code with a missing or invalid stop (`approve_matches` false, `approve_refused` says why); `page-state --spend-limit` takes cents too.
+- "Delete a past era" card: the tap applies exactly the year range and count the card shows (it said 4 posts for 2023-2024 but applied 2026-2026, 1,896).
+
+Counts (the owner's rule: exact, live where possible, never stale numbers that contradict the selection):
+- A Keep toggle moves Keep and Delete by exactly that one post: kept posts outside the Page's sample are never counted as deletes (an `ID_INDEX` gives the Page every archive post id and its count row; 1.2.26 counted 48 instead of 2).
+- After likes, kind, time, years or keep-by-link edits the totals are recounted live, or show a dash with "Counts update after Done picking" where the Page can't count exactly; never the last count under an "Updating" note. The Your posts tabs show the same dash instead of dropping the number. Turning every card off or Clear all shows the real totals (1,970 / 0).
+- Quick cleanup cards that weren't tapped no longer drift by 1 after a Keep toggle.
+- Review's "N of the staying posts are protected" counts the whole archive (66), not the sample (20).
+- Turning a quick cleanup card off restores the rules from before it was tapped, instead of clearing them.
+- The likes chips are toggles: a second tap puts back the cap from before the first.
+
+Wording:
+- The profile line shows the profile post count ("11,572"), not "@handle on your profile"; `--profile-label` refuses a handle or other text.
+- Singulars: 1 like, 1 delete, 1 reply, 1 post, 1 post matches, "Delete 1 post from X?", the Review type line and the export panel.
+- "Pick shows a sample of N posts" replaces "including the Worst 50" (the sample can be smaller); the "After your archive loads" note no longer shows once it has loaded; the "All" tab notes that the list is a sample.
+- The Keep button's tooltip says "Kept posts are never deleted" only on kept posts; other rows say "Keep this post so it is never deleted".
+- Keep by link: a link the Page can't read says so; an id that isn't in the archive is kept with a note on the Page (the bot also warns with `unknown_kept`).
+
+Checks: new core selftests (Stop at $ cents and refusal, profile label, protected total, ID_INDEX, never-stale guards); the Page click-through suite (938 snapshots, 27,477 assertions, every control exercised) finds nothing on the 1.2.27 Page in both the pre-run and live variants.
+
 ## 1.2.26
 
 Follow-up to the 1.2.25 live test and stress test (the owner's go, 2026-12-06, relayed by Spam Fortress). Everything shipped in 1.2.25 is kept; the payload, endpoint and key of the error reports are unchanged. Reports say `bundle` 1.2.26 (key `k124`): the Worker must list 1.2.26 before tagging.
