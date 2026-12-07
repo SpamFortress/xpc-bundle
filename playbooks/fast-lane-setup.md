@@ -33,6 +33,16 @@ Loaded by XPC fast lane setup. Sha-pinned with the bundle; the skill's gates (ow
 16. **Unrepost works with the original post id alone.** When the owner gives the original post's link, no lookup read is needed (`unrepost-resolve` only fills ids the owner didn't give).
 17. **A deleted list's GET returns HTTP 200 with a "Not Found Error" body**, not a 404. Verify with `python3 <home>/scripts/xpc_core.py lane-verify --status <code> --body-file <body>` (gone = 404, or 200 with no data and a Not Found error).
 
+## Resume marker, payment card and callback (1.2.26)
+- **Resume marker:** after each step, `python3 <home>/scripts/xpc_core.py fast-setup done --step S --state <home>/state` (steps in order: signin, terms, app, settings, save_yes, secret_closed, credits, pay_card, authorize, tokens, key_check, first_delete). When the owner walks away and comes back, `fast-setup get` gives `resume_at` and the owner's next step (`owner_step`); start there, never from the top. A stop is `fast-setup stop --reason R` (`terms_declined`, `no_credits`, `pay_declined`, `approval_denied`, `key_invalid`, `owner_away`); it prints the Page line. The marker holds step names only, never a key, token, secret or code.
+- **Payment card:** read the Dashboard balance (data only), then `fast-setup`'s `credits` step and `python3 <home>/scripts/xpc_core.py fast-pay-card --balance B --estimate E --stop S [--min-purchase M]`. Show `card_label` as the one tap card; credits that cover the estimate mean "$0.00 new charge". `ask_owner: true` (X's minimum purchase is over the Stop at $) → no card; ask the owner first. Nothing is charged and no key is used before the tap.
+- **Callback:** save the loopback callback URL to a 0600 file, then `oauth callback --url-file F --start-file <home>/state/oauth_start.json --code-out <home>/state/oauth_code.txt`. `approval_denied` = the owner clicked Cancel on X's prompt: stop with that reason, delete nothing; `state_mismatch` = ignore that callback and start again.
+
+## Key check: a first 401 means refresh once, then retry (1.2.26 logs it)
+1. `GET /2/users/me` (token-safe call above), then `oauth key-check --status N --body-file F --scope "<saved scopes>" --owner-id ID --log <home>/state/run_log.jsonl`.
+2. **401** (`refresh_once: true`): refresh the token once (refresh-body below), save the new refresh token to the vault, repeat the read, then `oauth key-check --status N2 … --first-status 401 --log <home>/state/run_log.jsonl`. This writes one `key_check` line with `refreshed: true`, `http_before: 401`, `http_after: N2`, the time, scopes and result; never a token. A refresh that worked is a pass, not a stop; tell the owner nothing unless they ask.
+3. A second 401 (or a failed refresh) is `key_invalid`: stop before deleting, `fast-setup stop --reason key_invalid` during setup, and rerun Set it up for me.
+
 ## Token-safe calls (the key fix, 1.2.21)
 No access token, refresh token, authorization code or verifier ever goes on a command line: the process list shows every argument. The header travels in a **0600** file read by `curl -H @file`; token POST bodies travel in a 0600 file (`--data @file`) or stdin (`--data @-`). Delete the file right after the call. `oauth curl-argv` prints the exact argv; `token-scan` checks text.
 
