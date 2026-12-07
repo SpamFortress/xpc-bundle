@@ -1,6 +1,6 @@
 {
-  "version": "1.2.26",
-  "tag": "xpc-v1.2.26",
-  "manifest_sha256": "6516939021dd7fad421101c0c27148797422cb0b52cfffdfaf9435981c1515f7",
-  "notes": "Fixes from the live test and stress test: the Page opens at your current step, counts have thousands separators, cooling-off and rule counts are explained; safer archive reads and rules; a clearer Fast-lane setup (resume where you left off, one payment card before anything is bought, one token refresh logged). Never automatic: tap Update."
+  "version": "1.2.27",
+  "tag": "xpc-v1.2.27",
+  "manifest_sha256": "ccb7883852e070d4cb34f2ca159e1ec630820d40dec62c7207ee42a29fca199f",
+  "notes": "Fixes from the Page click-through test: your Stop at $ keeps its cents or the Page says what's wrong (never zeroed), the past-era card applies exactly what it shows, Keep taps move the counts by exactly one post, counts are exact or a dash (never stale), the protected count covers your whole archive, and clearer wording. Never automatic: tap Update."
 }
