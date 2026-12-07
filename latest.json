@@ -1,6 +1,6 @@
 {
   "version": "1.2.25",
   "tag": "xpc-v1.2.25",
-  "manifest_sha256": "b54a6d6fba4263b0808f4e0d6eb0d27ab47bbabc1a4c054e62bbf72074a2e0fe",
-  "notes": "Error reports never stall a cleanup: each one is sent in the background on the bot's own box, and a report that is blocked, needs approval or errors is simply skipped. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
+  "manifest_sha256": "4ff10cf3dc14dd671ec03a88d32253705bf88ad8780b02b31ae9d1169be6dd2c",
+  "notes": "A short update check runs at the start of a new cleanup (once a day, never automatic). Error reports never stall a cleanup: each one is sent in the background on the bot's own box, and a report that is blocked, needs approval or errors is simply skipped. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
 }

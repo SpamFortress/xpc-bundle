@@ -25,8 +25,8 @@
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 351013,
-   "sha256": "97574cf1f1eb35a04d80c64e114ec368820579ea120575148a6b63b132e6df8f",
+   "bytes": 351558,
+   "sha256": "14501d5e3411d37450f77f8d1b4a37e6de1e50bca019ddbded88885f564ee0b4",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.25/scripts/xpc_core.py"
   },
   {
@@ -139,14 +139,14 @@
   },
   {
    "path": "playbooks/error-reports.md",
-   "bytes": 9900,
-   "sha256": "adcc13c9ec73f14c9b19d06eb7ba39ceef5db9ade8233bca45e991da393ab304",
+   "bytes": 9571,
+   "sha256": "735545904fc4f81e4829f27abf6d55e4d602ece7113b60bf897e79187243ee4b",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.25/playbooks/error-reports.md"
   },
   {
    "path": "playbooks/update-check.md",
-   "bytes": 2536,
-   "sha256": "955dc0a7eda70e222492cab89e4721984f02d3d245d43979346c2b94cab6b0ed",
+   "bytes": 2434,
+   "sha256": "f46e8b87d8fa014c68893dd5b5030402f05fde72405153b002f2d00b3432e910",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.25/playbooks/update-check.md"
   }
  ],

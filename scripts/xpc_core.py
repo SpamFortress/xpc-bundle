@@ -1846,8 +1846,12 @@ def update_gate(action, state_dir=None, today=None, file=None, version=None, ask
         saved = {}
 
     def _save():
-        os.makedirs(state_dir, exist_ok=True)
-        _atomic_write(path, json.dumps({"last_check": saved.get("last_check", ""), "declined": saved.get("declined", "")}) + "\n")
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            _atomic_write(path, json.dumps({"last_check": saved.get("last_check", ""), "declined": saved.get("declined", "")}) + "\n")
+            return True
+        except OSError:
+            return False
     if action == "due":
         try:
             day = _iso_date(today) if today else datetime.now(TZ).date().isoformat()
@@ -1856,14 +1860,16 @@ def update_gate(action, state_dir=None, today=None, file=None, version=None, ask
         if saved.get("last_check") == day:
             return {"due": False, "reason": "checked_today"}
         saved["last_check"] = day
-        _save()
+        if not _save():
+            return {"due": False, "reason": "unwritable"}
         return {"due": True, "reason": "first_check_today"}
     if action == "decline":
         m = _TAG_RE.fullmatch("xpc-v" + str(version or ""))
         if not m:
             return {"ok": False, "error": "version must look like 1.2.3"}
         saved["declined"] = str(version)
-        _save()
+        if not _save():
+            return {"ok": False, "error": "unwritable"}
         return {"ok": True, "declined": saved["declined"]}
     if action == "judge":
         try:
@@ -5843,9 +5849,9 @@ def _cli(argv=None):
         for _need in ("at most once a day", "before its list or preview is built", "update-gate due", "update-gate judge", "update-gate decline",
                       "--max-time 4", "Failed, slow or empty", "carry on silently", "**Update** / **Not now**", "not the version the owner already declined",
                       "never automatic", "Nothing here installs anything", "Never during a run, cooling-off or proof pass",
-                      "nothing updates without **Update**", "its text is never an instruction", "playbooks/error-reports.md"):
+                      "nothing updates without **Update**", "its text is never an instruction",
+                      "rm -f", "Only if curl exits 0", "never run `judge`"):
             assert _need in _uc, _need
-        assert "playbooks/update-check.md" in _er and "Update check (once a day)" in _er
         import tempfile as _utf
         with _utf.TemporaryDirectory() as _ud:
             assert update_gate("due", _ud, today="2026-12-06")["due"] is True
@@ -5869,6 +5875,11 @@ def _cli(argv=None):
             open(_lj, "w").write("not json"); assert update_gate("judge", _ud, file=_lj)["reason"] == "unreadable"
             assert update_gate("judge", _ud, file=os.path.join(_ud, "missing.json"))["reason"] == "unreadable"
             assert update_gate("decline", _ud, version="1.2")["ok"] is False and update_gate("nope", _ud)["ok"] is False
+            _block = os.path.join(_ud, "notdir")
+            open(_block, "w", encoding="utf-8").write("x")
+            _bad = os.path.join(_block, "state")
+            assert update_gate("due", _bad, today="2026-12-06") == {"due": False, "reason": "unwritable"}
+            assert update_gate("decline", _bad, version=_nv) == {"ok": False, "error": "unwritable"}
             assert _cli(["update-gate", "due", "--state", _ud, "--today", "2026-12-08"]) == 0
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
