@@ -19,14 +19,14 @@
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 197234,
-   "sha256": "8db8d782395e9ac21387cf1631c728f1fa1292ccb13f8c3bfd66fcd19229884b",
+   "bytes": 197237,
+   "sha256": "d0e8396268e6816ce9aafef63e53e5909b932a54c1817cc68156bc6e6c3c6c7e",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.26/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 382282,
-   "sha256": "7ab6502fc6cdc2c123e38062d91034784a4ecdc539bc1142af2add8bded55182",
+   "bytes": 383102,
+   "sha256": "0b3cc848ce93143b8d731b4829b4dc6b522dabecfa9eacd50d823724cdfdb176",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.26/scripts/xpc_core.py"
   },
   {

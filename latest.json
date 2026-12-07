@@ -1,6 +1,6 @@
 {
   "version": "1.2.26",
   "tag": "xpc-v1.2.26",
-  "manifest_sha256": "5e486c4233ae098d5b0769bb276dcb38a9bd7560e400f73808637d445b623261",
+  "manifest_sha256": "6516939021dd7fad421101c0c27148797422cb0b52cfffdfaf9435981c1515f7",
   "notes": "Fixes from the live test and stress test: the Page opens at your current step, counts have thousands separators, cooling-off and rule counts are explained; safer archive reads and rules; a clearer Fast-lane setup (resume where you left off, one payment card before anything is bought, one token refresh logged). Never automatic: tap Update."
 }
