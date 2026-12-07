@@ -56,7 +56,7 @@ const ALL_BUILT: boolean = true;
 const BUILD_DONE: boolean = true;
 const BUILD_STARTED_MS: number = 0;
 const BUILD_ETA_MIN: number = 10;
-// Kept for boot-line compatibility (page-state can still set it). The Page always opens on step 1 and ignores this for landing; only a tap moves tabs.
+// Kept for boot-line compatibility (page-state can still set it). The Page opens at the current step and ignores this for landing; only a tap moves tabs.
 const OPEN_STEP: Step | "" = "";
 // Archive unpacking: set once when loading starts. The Page counts progress and time left from these; no mid-load edits.
 const LOAD_STARTED_MS: number = 0;
