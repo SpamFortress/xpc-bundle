@@ -225,6 +225,15 @@ function daysSinceDate(iso: string): number {
   return Math.floor((TODAY.getTime() - d.getTime()) / 86400000);
 }
 
+// 1.2.26: thousands separators for count cells that arrive as digit strings ("1970" -> "1,970").
+function numCell(cell: string): string {
+  return /^\d+$/.test(cell) ? Number(cell).toLocaleString("en-US") : cell;
+}
+
+function isIsoDate(iso: string): boolean {
+  return /^(\d{4})-(\d{2})-(\d{2})$/.test(iso.trim());
+}
+
 function formatIsoDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
   if (!m) return iso;
@@ -236,6 +245,14 @@ function finishDate(d: number): string {
   const t = new Date();
   t.setDate(t.getDate() + d);
   return t.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+// 1.2.26: the About line is dropped when it only repeats the post's own words (the row already shows the text).
+function sameGist(text: string, summary: string): boolean {
+  const norm = (x: string) => x.toLowerCase().replace(/…/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const a = norm(text || "");
+  const b = norm(summary || "");
+  return b === "" || a.startsWith(b) || b.startsWith(a) || a.includes(b);
 }
 
 function clampWords(s: string, max: number): string {
@@ -442,6 +459,7 @@ const LOADED_KEPT: string[] = [];
 const LOADED_LANE: Lane | "" = "";
 const LOADED_PACE: Speed | "" = "";
 const LOADED_COOLING: boolean | null = null;
+const LOADED_SPEND_LIMIT: number | null = null;
 const LOADED_FAILED: Array<{ id: string; reason: string }> = [];
 const LOADED_DELETED = 0;
 const LOADED_VERIFIED = 0;
@@ -599,6 +617,7 @@ function scopeParts(p: Post, r: Rules): string[] | null {
 function explicitKeep(p: Post, r: Rules): string {
   if (ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && p.profilePin) return "your pinned profile post";
   if (r.protectDate) {
+    if (!isIsoDate(r.protectDate)) return "unreadable keep date (use YYYY-MM-DD); everything kept";
     const d = daysSinceDate(r.protectDate);
     if (d >= 0 && p.daysAgo < d) return `on or after ${formatIsoDate(r.protectDate)}`;
   } else if (r.protectDays > 0 && p.daysAgo < r.protectDays) {
@@ -727,7 +746,7 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
     if (effectiveType(p) !== "repost") fast -= 1;
   }
   const labels = ["Posts", "Replies", "Reposts", "Quotes", "Community"];
-  const byType = labels.map((l, i): [string, string, string] => (l === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields ? ["Quotes", "n/a", "not available from this archive"] : [l, String(del[i]), String(all[i] - del[i])]));
+  const byType = labels.map((l, i): [string, string, string] => (l === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields ? ["Quotes", "n/a", "n/a"] : [l, String(del[i]), String(all[i] - del[i])]));
   return { scanned, matched, kept: scanned - matched, noDate, fastCount: fast, byType };
 }
 
@@ -822,14 +841,14 @@ function likesCapLabel(name: string, n: number): string {
 
 // One switch row for the What kind of post box: the switch keeps its size (flex-shrink 0) and the label stays on one line
 // (white-space nowrap), so "Replies", "Reposts", "Community posts" and "Text only" never wrap or push the switch out of the box.
-// Secondary ink at 72% and tertiary at 60% of the primary ink (kit: 60% / 40%), so help text, notes and
+// Secondary ink at 78% and tertiary at 70% of the primary ink (1.2.26: raised from 72% / 60% for captions and table notes) (kit: 60% / 40%), so help text, notes and
 // captions meet WCAG AA (4.5:1) on dark and light paper and still read as secondary to body text.
 function inkAt(primary: string, alphaHex: string, fallback: string): string {
   return /^#[0-9a-fA-F]{6}$/.test(primary) ? `${primary}${alphaHex}` : fallback;
 }
 function useXpcTheme() {
   const base = useGrokTheme();
-  return { ...base, text: { ...base.text, secondary: inkAt(base.text.primary, "B8", base.text.secondary), tertiary: inkAt(base.text.primary, "99", base.text.secondary) } };
+  return { ...base, text: { ...base.text, secondary: inkAt(base.text.primary, "C7", base.text.secondary), tertiary: inkAt(base.text.primary, "B3", base.text.secondary) } };
 }
 
 function KindToggle(props: { label: string; value: boolean; onChange: (v: boolean) => void }) {
@@ -1089,8 +1108,9 @@ export default function App() {
   const theme = useXpcTheme();
   const pool = POOL;
 
-  // The Page always opens on step 1 (Sign in), including after every remount. Only a tap moves tabs.
-  // OPEN_STEP and the window memo are not used for the landing step (the bot must never jump to Archive).
+  // 1.2.26: the Page opens at the owner's current step (Run once a run started, else Review once picks are loaded,
+  // else Pick once posts are ready, else Sign in). It never lands on Archive. OPEN_STEP and the window memo are not
+  // used for landing; after landing only a tap moves tabs.
   const stepAllowed = (id: Step): boolean => {
     if (id === "signin") return true;
     if (id === "archive") return SIGNED_IN_HANDLE !== "";
@@ -1099,7 +1119,13 @@ export default function App() {
     if (id === "run") return START_RUN !== "idle";
     return false;
   };
-  const [step, setStep] = useState<Step>("signin");
+  const landingStep = (): Step => {
+    if (stepAllowed("run")) return "run";
+    if (stepAllowed("review") && (LOADED_QA !== "" || LOADED_RULES !== null)) return "review";
+    if (stepAllowed("pick")) return "pick";
+    return "signin";
+  };
+  const [step, setStep] = useState<Step>(landingStep);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
   const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
@@ -1125,7 +1151,7 @@ export default function App() {
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
   const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
-  const [spendLimit, setSpendLimit] = useState("");
+  const [spendLimit, setSpendLimit] = useState(LOADED_SPEND_LIMIT !== null && LOADED_SPEND_LIMIT >= 0 ? String(LOADED_SPEND_LIMIT) : "");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
   const [protectCustom, setProtectCustom] = useState(false);
@@ -1400,7 +1426,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: matched, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -1849,11 +1875,16 @@ export default function App() {
     if (id === "engage") {
       const parts = [n[0] >= 0 ? `${n[0].toLocaleString("en-US")} posts` : "", n[1] >= 0 ? `${n[1].toLocaleString("en-US")} replies` : ""].filter(Boolean);
       const extra = [n[1] >= 0 && (n[2] || 0) > 0 ? `${n[2].toLocaleString("en-US")} replies to you aren't in this count` : "", (n[0] >= 0 || n[1] >= 0) && (n[3] || 0) > 0 ? `${n[3].toLocaleString("en-US")} community posts aren't in this count` : ""].filter(Boolean);
-      return [...(parts.length ? [`${parts.join(" · ")} match`] : []), ...extra].join(" · ");
+      return [...(parts.length ? [`${parts.join(" · ")} match this rule alone`] : []), ...extra].join(" · ");
     }
     if (id === "keep") return `${n[0].toLocaleString("en-US")} posts kept`;
-    return `${n[0].toLocaleString("en-US")} posts match`;
+    return `${n[0].toLocaleString("en-US")} posts match this rule alone`;
   };
+  // 1.2.26: why the replies card is smaller than Review's Replies row (replies to yourself stay with your threads).
+  const repliesAllRow = LOADED_TOTALS ? LOADED_TOTALS.byType.find((row) => row[0] === "Replies") : undefined;
+  const repliesAll = repliesAllRow && /^\d+$/.test(repliesAllRow[1]) && /^\d+$/.test(repliesAllRow[2]) ? Number(repliesAllRow[1]) + Number(repliesAllRow[2]) : -1;
+  const repliesLeftOut = repliesAll >= 0 && qaCounts.replies !== undefined ? repliesAll - qaCounts.replies : 0;
+  const repliesLeftOutNote = repliesLeftOut > 0 ? ` · ${repliesLeftOut.toLocaleString("en-US")} ${repliesLeftOut === 1 ? "reply" : "replies"} to yourself${pins.length ? " or marked Keep" : ""} ${repliesLeftOut === 1 ? "isn't" : "aren't"} counted` : "";
   const deletingKinds = [rules.posts ? "posts" : "", rules.replies ? "replies" : "", rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && rules.quotes ? "quote posts" : "", rules.community ? "community posts" : ""].filter(Boolean);
   const keepingKinds = [!rules.posts ? "posts" : "", !rules.replies ? "replies" : "", !rules.reposts ? "reposts" : "", ARCHIVE_CAPS.hasQuoteFields && !rules.quotes ? "quote posts" : "", !rules.community ? "community posts" : ""].filter(Boolean);
   const deletingLine = noContentFilter(rules) ? deletingKinds : [...deletingKinds, ...contentOnLabels(rules)];
@@ -1874,7 +1905,7 @@ export default function App() {
           <span style={{ flex: 1, minWidth: 0 }}>
             <span style={{ display: "block", fontSize: 15, fontWeight: 600 }}>{title}</span>
             {archiveReady && groupLine(id) !== "" && <span style={{ display: "block", fontSize: 13, fontWeight: 600, color: theme.text.accent, marginTop: 2 }}>{groupLine(id)}</span>}
-            <span style={{ display: "block", fontSize: 13, color: theme.text.secondary, marginTop: 2, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{groupSummary[id]}</span>
+            <span style={{ display: "block", fontSize: 13, color: theme.text.secondary, marginTop: 2, whiteSpace: "normal", overflowWrap: "anywhere" }}>{groupSummary[id]}</span>
           </span>
         </button>
         {open && <div style={{ padding: "4px 16px 18px 34px", display: "flex", flexDirection: "column", gap: 14, minWidth: 0 }}>{body}</div>}
@@ -1915,10 +1946,12 @@ export default function App() {
           {foundHere.length > 0 && (
             <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 4, lineHeight: 1.4 }}>{`Found in this post: ${foundHere.map((w) => maskSsn(w)).join(", ")}`}</div>
           )}
-          <div className="xpc-about" style={{ color: theme.text.secondary }}>
-            <span style={{ color: theme.text.tertiary }}>About: </span>
-            {clampWords(maskSsn(p.summary), 18)}
-          </div>
+          {!sameGist(p.text, p.summary) && (
+            <div className="xpc-about" style={{ color: theme.text.secondary }}>
+              <span style={{ color: theme.text.tertiary }}>About: </span>
+              {clampWords(maskSsn(p.summary), 18)}
+            </div>
+          )}
           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>{meta}</div>
         </div>
         <div className="xpc-verdict">
@@ -1968,7 +2001,7 @@ export default function App() {
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
       : matched === 0
         ? "Pick a cleanup to see a finish date"
-        : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : String(daily)} a day`;
+        : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : daily.toLocaleString("en-US")} a day${coolOn ? " · includes the 1-day cooling-off" : ""}`;
   const archiveVsProfileLine = recentOnly
     ? "Recent only · not your full history. This list is only about the last 3,200 posts X can show now."
     : `${ARCHIVE_POST_COUNT.toLocaleString("en-US")} in your archive${PROFILE_POST_COUNT_LABEL !== "" ? ` · ${PROFILE_POST_COUNT_LABEL} on your profile` : ""}.`;
@@ -1998,7 +2031,7 @@ export default function App() {
     ] as Array<[string, (p: Post) => boolean]>
   ).map(([label, f]) => {
     if (label === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields) {
-      return [label, "n/a", "not available from this archive"] as [string, string, string];
+      return [label, "n/a", "n/a"] as [string, string, string];
     }
     const all = pool.filter(f);
     const del = all.filter((p) => verdicts.get(p.id)?.kind === "delete").length;
@@ -2273,10 +2306,10 @@ export default function App() {
                   .xpc-groups-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
                   .xpc-likes-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
                   .xpc-likes-pick { min-width: 0; width: 100%; box-sizing: border-box; }
-                  .xpc-list { max-height: 640px; overflow: auto; border-radius: 16px; }
+                  .xpc-list { border-radius: 16px; overflow: hidden; }
                   .xpc-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 220px; gap: 16px; align-items: start; padding: 16px 20px; }
                   .xpc-keep { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; font-family: inherit; }
-                  .xpc-text { font-size: 15px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+                  .xpc-text { font-size: 15px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
                   .xpc-about { font-size: 13.5px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
                   .xpc-verdict { text-align: right; }
                   .xpc-engage { display: flex; flex-direction: column; gap: 8px; }
@@ -2340,7 +2373,7 @@ export default function App() {
                             <span style={{ fontSize: 15, fontWeight: 650 }}>{q.title}</span>
                             <span style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, flex: 1 }}>{q.detail}</span>
                             <span style={{ fontSize: 13, fontWeight: 600, color: on ? theme.text.accent : theme.text.tertiary }}>
-                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match`) : unpacking ? "Counting…" : "Count after archive loads"}
+                              {archiveReady ? (counting ? "Counting…" : q.id === "best" && on && groupNums && groupNums.engage && groupNums.engage[0] >= 0 && groupNums.engage[1] >= 0 ? `${groupNums.engage[0].toLocaleString("en-US")} posts · ${groupNums.engage[1].toLocaleString("en-US")} replies match` : `${qaCounts[q.id].toLocaleString("en-US")} posts match${q.id === "replies" ? repliesLeftOutNote : ""}`) : unpacking ? "Counting…" : "Count after archive loads"}
                               {on ? (edited ? " · selected, edited" : " · selected") : ""}
                             </span>
                           </button>
@@ -2402,6 +2435,7 @@ export default function App() {
                       />
                     )}
                   </div>
+                  {archiveReady && <div style={subhint}>Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller.</div>}
                   <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. Keep rules always win over delete rules.</div>
                   <div className="xpc-groups">
                     {groupBox(
@@ -2742,7 +2776,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  {archiveReady && <div style={subhint}>{!countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned} scanned = ${kept} staying + ${matched} to delete. ${keptByRule} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Updating: showing your last count. Tap Done picking in Pick and the bot recounts your whole archive." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete. ${keptByRule.toLocaleString("en-US")} of the staying posts are protected by a keep rule or marked Keep by you.${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -2781,10 +2815,10 @@ export default function App() {
                                   textAlign: j === 0 ? "left" : "right",
                                   borderTop: last ? `1px solid ${theme.border.default}` : "none",
                                   paddingTop: last ? 8 : 5,
-                                  whiteSpace: cell.length > 18 ? "normal" : "nowrap",
+                                  whiteSpace: "nowrap",
                                 }}
                               >
-                                {cell}
+                                {j === 0 ? cell : numCell(cell)}
                               </td>
                             ))}
                           </tr>
@@ -2793,7 +2827,7 @@ export default function App() {
                     </tbody>
                   </table>
                   {!ARCHIVE_CAPS.hasQuoteFields && (
-                    <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Quotes are not available from this archive, so that row is left out of the type counts. Posts, replies, reposts, community, and the total still add up.</div>
+                    <div style={{ fontSize: 13, color: theme.text.secondary, marginTop: 8, lineHeight: 1.5, maxWidth: 640 }}>Quotes (n/a): not available from this archive, so that row is left out of the type counts. Posts, replies, reposts, community, and the total still add up.</div>
                   )}
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 10, lineHeight: 1.5 }}>
                     {archiveReady && <div>{archiveVsProfileLine}</div>}
@@ -2848,8 +2882,8 @@ export default function App() {
 
                 <div id="rev-pace">
                   <div style={subhead}>How it runs</div>
-                  <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete (not yet confirmed for posts), billed by X to you. We never charge you or take a cut.</div>
-                  <div style={{ fontSize: 12.5, color: theme.text.tertiary, margin: "-6px 0 12px" }}>{`X prices and limits last checked ${formatIsoDate(PRICES_CHECKED)}`}</div>
+                  <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete, billed by X to you. We never charge you or take a cut.</div>
+                  <div style={{ fontSize: 13, color: theme.text.secondary, margin: "-6px 0 12px" }}>{`X prices and limits last checked ${formatIsoDate(PRICES_CHECKED)}`}</div>
                   <Segmented
                     value={lane}
                     onChange={(v: Lane) => setLane(v)}
@@ -2929,7 +2963,7 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
                       {totalsRows
                         .filter((row) => row[0] !== "Total" && row[1] !== "0" && row[1] !== "n/a")
-                        .map((row) => `${row[1]} ${row[0].toLowerCase()}`)
+                        .map((row) => `${numCell(row[1])} ${row[0].toLowerCase()}`)
                         .join(" · ")}
                     </div>
                   )}
@@ -2964,8 +2998,8 @@ export default function App() {
                     </div>
                   )}
                   {exportNote !== "" && <div style={{ fontSize: 13, color: theme.text.success }}>{exportNote}</div>}
-                  <Toggle label="Cooling-off: nothing is deleted for 24 hours after you approve, so you can change your mind. Off by default." value={coolOn} onChange={setCoolOn} />
-                  {coolOn && <div style={{ fontSize: 13, color: theme.text.secondary }}>{`First batch starts ${finishDate(1)}. You can cancel or change rules until then.`}</div>}
+                  <Toggle label={coolOn ? "Cooling-off is on: nothing is deleted for 24 hours after you approve, so you can change your mind." : "Cooling-off: nothing is deleted for 24 hours after you approve, so you can change your mind. Off by default."} value={coolOn} onChange={setCoolOn} />
+                  {coolOn && <div style={{ fontSize: 13, color: theme.text.secondary }}>{`First batch starts ${finishDate(1)}. You can cancel or change rules until then. The wait adds one day, so the finish date is ${finishDate(days)}.`}</div>}
                 </div>
 
                 <div id="rev-more">
