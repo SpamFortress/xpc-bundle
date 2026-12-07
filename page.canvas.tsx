@@ -740,7 +740,10 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
   }
   for (const id of pins) {
     const p = pool.find((x) => x.id === id);
-    if (!p || p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+    // A kept post that is not in the sampled POOL has no row in COUNT_INDEX (the index has no ids), so it cannot be
+    // taken off the delete count here. Say "can't count live" (null) instead of counting it as a delete.
+    if (!p) return null;
+    if (p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
     matched -= 1;
     del[typeSlot(p)] -= 1;
     if (effectiveType(p) !== "repost") fast -= 1;
@@ -748,6 +751,42 @@ function indexTotals(r: Rules, pins: string[], pool: Post[]): LoadedTotals | nul
   const labels = ["Posts", "Replies", "Reposts", "Quotes", "Community"];
   const byType = labels.map((l, i): [string, string, string] => (l === "Quotes" && !ARCHIVE_CAPS.hasQuoteFields ? ["Quotes", "n/a", "n/a"] : [l, String(del[i]), String(all[i] - del[i])]));
   return { scanned, matched, kept: scanned - matched, noDate, fastCount: fast, byType };
+}
+
+// One Keep / Un-keep changes the loaded counts by exactly that post: start from the bot's own whole-archive totals
+// (computed with every kept id) and move only the posts whose kept state differs from LOADED_KEPT. A changed post that is
+// not in the sampled POOL can't be placed, so the answer is null (the Page says the counts update after Done picking).
+function pinDeltaTotals(base: LoadedTotals, r: Rules, from: string[], to: string[], pool: Post[]): LoadedTotals | null {
+  if (!indexCountable(r)) return null;
+  const was = new Set(from);
+  const now = new Set(to);
+  const changed = [...from.filter((id) => !now.has(id)), ...to.filter((id) => !was.has(id))];
+  let matched = base.matched;
+  let fast = base.fastCount;
+  const byType = base.byType.map((row): [string, string, string] => [row[0], row[1], row[2]]);
+  for (const id of changed) {
+    const p = pool.find((x) => x.id === id);
+    if (!p) return null;
+    if (p.daysAgo < 0 || !scopeParts(p, r) || explicitKeep(p, r) !== "") continue;
+    const sign = was.has(id) ? 1 : -1;
+    matched += sign;
+    if (effectiveType(p) !== "repost") fast += sign;
+    const row = byType[typeSlot(p)];
+    if (row && /^\d+$/.test(row[1]) && /^\d+$/.test(row[2])) byType[typeSlot(p)] = [row[0], String(Number(row[1]) + sign), String(Number(row[2]) - sign)];
+  }
+  return { ...base, matched, kept: base.scanned - matched, fastCount: fast, byType };
+}
+
+// Whole-archive totals for the current picks, or null when they can't be counted live.
+function wholeTotalsFor(r: Rules, pins: string[], pool: Post[], qa: QAId | "", qaUnchanged: boolean): LoadedTotals | null {
+  if (!LOADED_TOTALS) return null;
+  const loaded: LoadedTotals | null = rulesEqual(r, LOADED_RULES || BASE)
+    ? LOADED_TOTALS
+    : qaUnchanged && qa !== "" && LOADED_CARDS[qa]
+      ? { ...LOADED_TOTALS, ...(LOADED_CARDS[qa] as LoadedTotals), scanned: LOADED_TOTALS.scanned }
+      : null;
+  if (loaded && sameIds(pins, LOADED_KEPT)) return loaded;
+  return (loaded ? pinDeltaTotals(loaded, r, LOADED_KEPT, pins, pool) : null) || indexTotals(r, pins, pool);
 }
 
 // Rebuilt COUNT_INDEX rows as [post, count], so per-group counts cover the whole archive too.
@@ -1322,13 +1361,7 @@ export default function App() {
   // Whole archive: LOADED_TOTALS (the rules the bot loaded) or LOADED_CARDS (an unedited quick card).
   // After other edits on a sample Page, counts wait for Done picking, when the bot recounts the archive.
   const pinsAsLoaded = sameIds(pins, LOADED_KEPT);
-  const wholeTotals: LoadedTotals | null = !LOADED_TOTALS
-    ? null
-    : pinsAsLoaded && rulesEqual(rules, LOADED_RULES || BASE)
-      ? LOADED_TOTALS
-      : pinsAsLoaded && qaUnchanged && LOADED_CARDS[activeQA as QAId]
-        ? { ...LOADED_TOTALS, ...(LOADED_CARDS[activeQA as QAId] as LoadedTotals), scanned: LOADED_TOTALS.scanned }
-        : indexTotals(rules, pins, pool);
+  const wholeTotals: LoadedTotals | null = wholeTotalsFor(rules, pins, pool, activeQA, qaUnchanged);
   const countsExact = !LOADED_TOTALS || wholeTotals !== null;
   // Numbers never disappear once the archive is loaded: when a rule can't be counted live (for example a text rule),
   // the last good numbers stay on screen with a small "updating" note until Done picking recounts the whole archive.
