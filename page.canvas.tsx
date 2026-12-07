@@ -982,6 +982,8 @@ function KindToggle(props: { label: string; value: boolean; onChange: (v: boolea
 function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: LikesTarget; restore: { posts: number; replies: number }; onFocus: (t: LikesTarget) => void; onChange: (t: LikesTarget, n: number) => void; presets: number[] }) {
   const theme = useXpcTheme();
   const [touched, setTouched] = useState(false);
+  // 1.2.27: remember the cap from before a chip tap, so tapping the same chip again puts it back.
+  const [chipPrev, setChipPrev] = useState<{ t: LikesTarget; n: number; prev: number } | null>(null);
   const anyOn = props.postsCap >= 0 || props.repliesCap >= 0;
   const cap = props.focus === "posts" ? props.postsCap : props.repliesCap;
   const off = cap < 0;
@@ -1096,7 +1098,7 @@ function LikesCapPicker(props: { postsCap: number; repliesCap: number; focus: Li
         {props.presets.map((n) => {
           const on = !off && cap === n;
           return (
-            <button key={n} type="button" aria-pressed={on} onClick={() => apply(n)} className="xpc-engage-chip" style={chipStyle(on)}>
+            <button key={n} type="button" aria-pressed={on} onClick={() => { if (on) { const back = chipPrev && chipPrev.t === props.focus && chipPrev.n === n ? chipPrev.prev : -1; setChipPrev(null); apply(back); } else { setChipPrev({ t: props.focus, n, prev: cap }); apply(n); } }} className="xpc-engage-chip" style={chipStyle(on)}>
               {formatEngage(n)}
             </button>
           );
@@ -1986,9 +1988,10 @@ export default function App() {
   };
 
   const listViewOptions: SegmentedOption<ListView>[] = [
-    { value: "all", label: "All", count: counting ? undefined : scanned },
-    { value: "delete", label: "Will delete", count: countsExact && !counting ? matched : undefined },
-    { value: "keep", label: "Staying", count: countsExact && !counting ? kept : undefined },
+    // 1.2.27: a count that isn't live shows a dash (as in the summary box), never a missing or stale number.
+    { value: "all", label: counting ? "All —" : "All", count: counting ? undefined : scanned },
+    { value: "delete", label: countsExact && !counting ? "Will delete" : "Will delete —", count: countsExact && !counting ? matched : undefined },
+    { value: "keep", label: countsExact && !counting ? "Staying" : "Staying —", count: countsExact && !counting ? kept : undefined },
   ];
   const groupLine = (id: GroupId): string => {
     if (counting) return id === "more" ? "" : "Counting…";
@@ -3097,7 +3100,7 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
                       {totalsRows
                         .filter((row) => row[0] !== "Total" && row[1] !== "0" && row[1] !== "n/a")
-                        .map((row) => `${numCell(row[1])} ${row[0].toLowerCase()}`)
+                        .map((row) => `${numCell(row[1])} ${row[1] === "1" ? ({ Posts: "post", Replies: "reply", Reposts: "repost", Quotes: "quote post", Community: "community post" } as Record<string, string>)[row[0]] || row[0].toLowerCase() : row[0] === "Community" ? "community posts" : row[0].toLowerCase()}`)
                         .join(" · ")}
                     </div>
                   )}
@@ -3123,7 +3126,7 @@ export default function App() {
                       <div>
                         <Button label="Download the delete list" disabled={!countsExact || matched === 0} onClick={() => { setCopied(false); setHandoff("export"); }} />
                       </div>
-                      {handoff === "export" && codePanel(`Your full list has ${matched.toLocaleString("en-US")} posts, too many to fit in this Page. Paste this code and the bot sends the file in the chat.`, handoffCode("export"))}
+                      {handoff === "export" && codePanel(`Your full list has ${pl(matched, "post", "posts")}, too many to fit in this Page. Paste this code and the bot sends the file in the chat.`, handoffCode("export"))}
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end" }}>
