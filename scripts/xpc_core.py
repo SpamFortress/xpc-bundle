@@ -1356,7 +1356,7 @@ def apply_page_boot(src, handle=None, phase=None):
 
 def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None, prices_checked=None):
     """Stamp a fresh PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas.
-    Never sets OPEN_STEP: the Page always opens on step 1."""
+    Never sets OPEN_STEP: the Page opens at the current step and ignores OPEN_STEP for landing."""
     src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     pid = _page_id(bundle_dir, new=True)
     if pid:
@@ -2476,8 +2476,8 @@ def coerce_rules(r):
         elif v is None:
             r[k] = []
         elif not isinstance(v, (list, tuple)):
-            r[k] = []
-            notes.append(f"{k} was not a list, ignored")
+            kind = "a boolean" if isinstance(v, bool) else "a number" if isinstance(v, (int, float)) else "an object" if isinstance(v, dict) else "a " + type(v).__name__
+            raise ValueError(f"{k} must be a list of words, or one word as text, not {kind}")
         else:
             r[k] = [str(x) for x in v if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
     if r.get("timeMode") == "years":
@@ -3216,16 +3216,27 @@ def fast_pay_card(balance_usd, estimate_usd, stop_usd=1.0, min_purchase_usd=0.0)
     """1.2.26: the one payment card before the first paid Fast-lane call. Shows the exact new charge (any minimum
     credit purchase included); free credits that cover the estimate mean $0.00 new charge. A minimum purchase over the
     owner's Stop at $ is never shown as a card: ask the owner first."""
-    bal, est, stop, mn = (round(float(x or 0), 2) for x in (balance_usd, estimate_usd, stop_usd, min_purchase_usd))
-    if min(bal, est, stop, mn) < 0:
-        raise ValueError("amounts must be 0 or more")
+    def _amt(x):
+        v = float(0 if x in (None, "") else x)
+        if isinstance(x, bool) or not math.isfinite(v) or v < 0:
+            raise ValueError("amounts must be finite numbers 0 or more")
+        return round(v, 2)
+    try:
+        bal, est, stop, mn = (_amt(x) for x in (balance_usd, estimate_usd, stop_usd, min_purchase_usd))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("amounts must be finite numbers 0 or more")
     covered = bal >= est and bal > 0
     charge = 0.0 if covered else max(mn, round(est - bal, 2))
     unknown_min = (not covered) and mn <= 0  # X's minimum purchase must be read from the console first, or the charge could be understated
     ask = (not covered) and (charge > stop or unknown_min)
-    label = ("" if ask else
-             f"Pay for this from your X credits: $0.00 new charge, about ${est:.2f} deducted from ${bal:.2f}, Stop at ${stop:.2f}" if covered else
-             f"Buy ${charge:.2f} of X API credits (X bills your card directly; minimum purchase ${mn:.2f}), then run with Stop at ${stop:.2f}")
+    if ask:
+        label = ""
+    elif covered and est > stop:
+        label = f"Pay for this from your X credits: $0.00 new charge, will stop at ${stop:.2f} (estimate ${est:.2f} from ${bal:.2f} balance)"
+    elif covered:
+        label = f"Pay for this from your X credits: $0.00 new charge, about ${est:.2f} deducted from ${bal:.2f}, Stop at ${stop:.2f}"
+    else:
+        label = f"Buy ${charge:.2f} of X API credits (X bills your card directly; minimum purchase ${mn:.2f}), then run with Stop at ${stop:.2f}"
     return {"ok": True, "covered_by_credits": covered, "charge_usd": charge, "estimate_usd": est, "stop_usd": stop,
             "ask_owner": ask, "card_label": label,
             "note": ("X's minimum purchase isn't known: read it from the console's purchase page (data only), then run this again" if unknown_min else
@@ -3277,10 +3288,23 @@ def pace_gap(last_at=None, now=None, lo=15, hi=25, rng=None) -> dict:
     now = now if now is not None else _time.time()
     if last_at in (None, "", 0):
         return {"target_s": round(target, 1), "elapsed_s": None, "wait_s": 0.0}
+    t = None
     try:
         t = float(last_at)
-    except (TypeError, ValueError):
-        t = datetime.fromisoformat(str(last_at).replace("Z", "+00:00")).timestamp()
+        if not math.isfinite(t):
+            t = None
+    except (TypeError, ValueError, OverflowError):
+        t = None
+    if t is None:
+        try:
+            t = datetime.fromisoformat(str(last_at).replace("Z", "+00:00")).timestamp()
+            if not math.isfinite(t):
+                t = None
+        except (TypeError, ValueError, OverflowError, OSError):
+            t = None
+    if t is None:
+        # garbled last-action time: do not proceed at once; wait the full gap
+        return {"target_s": round(target, 1), "elapsed_s": None, "wait_s": round(target, 1), "unreadable_last": True}
     el = max(0.0, now - t)
     return {"target_s": round(target, 1), "elapsed_s": round(el, 1), "wait_s": round(max(0.0, target - el), 1)}
 
@@ -4751,7 +4775,7 @@ def _cli(argv=None):
     pstate.add_argument("--build-started-ms", type=int, help="epoch ms when the first page was written (loading screen)")
     pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
     pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
-    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page always opens on step 1 and ignores this for landing")
+    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page opens at the current step and ignores this for landing")
     pstate.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
@@ -4816,14 +4840,17 @@ def _cli(argv=None):
         code, out = page_typecheck()
         sys.stdout.write(out)
         return code
-    if a.cmd in ("page-finish", "verdict", "page-pool", "export"):
+    if a.cmd in ("page-finish", "verdict", "page-pool", "export", "stranger-report", "picks", "rules", "page-state") and getattr(a, "posts", None):
         _bad = posts_meta_check(a.posts)
         if _bad:
             print(json.dumps({"ok": False, "error": _bad, "reason": "partial_parse"})); return 1
     if a.cmd == "page-finish":
         posts = _read_posts(a.posts)
         today = datetime.now(TZ)
-        rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        try:
+            rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
         pins = [x for x in (a.pins or "").split(",") if x]
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src, counts_only=False)
@@ -4854,7 +4881,10 @@ def _cli(argv=None):
         return 0
     if a.cmd == "page-state":
         posts = _read_posts(a.posts) if a.posts else None
-        rules = parse_rules_arg(a.rules, posts, datetime.now(TZ)) if a.rules else None
+        try:
+            rules = parse_rules_arg(a.rules, posts, datetime.now(TZ)) if a.rules else None
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
         failed = json.loads(a.failed) if a.failed else None
         totals = json.loads(a.totals) if a.totals else None
         proof = json.loads(a.proof) if a.proof else None
@@ -4892,7 +4922,10 @@ def _cli(argv=None):
     if a.cmd in ("verdict", "page-pool", "export"):
         posts = _read_posts(a.posts)
         today = datetime.now(TZ)
-        rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        try:
+            rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
         pins = [x for x in (a.pins or "").split(",") if x]
         if a.cmd == "verdict":
             result = compute_verdicts(posts, rules, pins=pins, qa=qa, today=today, handle=a.handle)
@@ -6205,14 +6238,34 @@ def _cli(argv=None):
             assert export_check(_ej)["ok"] is True
             json.dump([{"id": "12", "likes": 1, "text": "123-45-6789"}], open(_ej, "w"))
             assert export_check(_ej)["ok"] is False
-            # B2: a posts.jsonl that disagrees with import_meta.json is refused by verdict/export/page-pool/page-finish.
+            # B2: a posts.jsonl that disagrees with import_meta.json is refused by verdict/export/page-pool/page-finish
+            # and by picks --posts, stranger-report, rules --posts and page-state --posts.
             _pj6 = os.path.join(_d6, "posts.jsonl")
             open(_pj6, "w").write(json.dumps({"id": "1", "type": "post", "text": "x", "daysAgo": 5}) + "\n")
             json.dump({"total": 3}, open(os.path.join(_d6, "import_meta.json"), "w"))
             assert "did not finish" in posts_meta_check(_pj6)
-            assert _cli(["verdict", _pj6, "--qa", "everything"]) == 1 and _cli(["export", _pj6, "--qa", "everything", "--out", os.path.join(_d6, "x.csv")]) == 1
+            _pk6 = "XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "q": "everything", "a": 1, "n": 1}).encode()).decode().rstrip("=")
+            for _argv in (
+                ["verdict", _pj6, "--qa", "everything"],
+                ["export", _pj6, "--qa", "everything", "--out", os.path.join(_d6, "x.csv")],
+                ["page-pool", _pj6, "--qa", "everything"],
+                ["page-finish", _pj6, "--qa", "everything"],
+                ["stranger-report", _pj6, "--counts-only"],
+                ["picks", _pk6, "--posts", _pj6],
+                ["rules", "--qa", "era", "--posts", _pj6],
+                ["page-state", "--qa", "era", "--posts", _pj6],
+            ):
+                assert _cli(_argv) == 1, _argv
             json.dump({"total": 1}, open(os.path.join(_d6, "import_meta.json"), "w"))
             assert posts_meta_check(_pj6) == ""
+            # A deleteWords/keepWords number or object is refused (never treated as an empty list, which would delete everything in scope).
+            for _badw in ({"a": 1}, 7, 1.5, True):
+                for _k in ("deleteWords", "keepWords"):
+                    try:
+                        coerce_rules({_k: _badw}); assert False, (_k, _badw)
+                    except ValueError as _e:
+                        assert "must be a list" in str(_e) and "not" in str(_e), _e
+            assert _cli(["verdict", _pj6, "--rules", '{"timeMode":"all","posts":true,"deleteWords":{"a":1}}']) == 1
             # B7: a missing archive path is JSON, not a traceback.
             assert _cli(["parse", os.path.join(_d6, "nope.zip"), "--own-id", "1", "--out", os.path.join(_d6, "o")]) == 1
             assert scan_zip_path(os.path.join(_d6, "nope.zip")) == {}
@@ -6223,10 +6276,16 @@ def _cli(argv=None):
             _kl = json.loads(open(_rl).read().splitlines()[-1])
             assert _kl["type"] == "key_check" and _kl["refreshed"] is True and _kl["http_before"] == 401 and _kl["http_after"] == 200 and _kl["ok"] is True
             assert not any(k in _kl for k in ("access_token", "refresh_token", "token", "code"))
-            # 4a: the bot times the 15-25 s gap.
+            # 4a: the bot times the 15-25 s gap. A garbled last-action time waits the full gap (never proceeds at once).
             _g = pace_gap(1000.0, now=1005.0)
             assert 15 <= _g["target_s"] <= 25 and 10 <= _g["wait_s"] <= 20
             assert pace_gap(1000.0, now=1030.0)["wait_s"] == 0 and pace_gap(None)["wait_s"] == 0
+            class _R20:
+                def uniform(self, a, b):
+                    return 20.0
+            for _badt in ("not-a-time", "nan", "inf", "garbage", float("nan")):
+                _gg = pace_gap(_badt, now=1000.0, rng=_R20())
+                assert _gg["wait_s"] == 20.0 and _gg["target_s"] == 20.0 and _gg.get("unreadable_last") is True, (_badt, _gg)
             # Set it up for me: resume marker, pay card, callback.
             _fs = os.path.join(_d6, "fs")
             assert fast_setup("get", _fs)["resume_at"] == "signin"
@@ -6246,9 +6305,48 @@ def _cli(argv=None):
             assert _pc["ask_owner"] and "minimum purchase isn't known" in _pc["note"]
             _pc = fast_pay_card(0, 0.02, 10, min_purchase_usd=5)
             assert _pc["charge_usd"] == 5 and "$5.00" in _pc["card_label"]
+            _pc = fast_pay_card(10, 3, 1)
+            assert _pc["covered_by_credits"] and not _pc["ask_owner"]
+            assert "will stop at $1.00" in _pc["card_label"] and "about $3.00 deducted" not in _pc["card_label"]
+            for _badb in ("nan", "NaN", "inf", "-inf", float("nan"), float("inf")):
+                try:
+                    fast_pay_card(_badb, 0.02, 1); assert False, _badb
+                except ValueError as _e:
+                    assert "finite" in str(_e)
             assert oauth_callback("http://127.0.0.1:18787/callback?error=access_denied&state=s1", "s1")["reason"] == "approval_denied"
             assert oauth_callback("http://127.0.0.1:18787/callback?code=c&state=bad", "s1")["reason"] == "state_mismatch"
             assert oauth_callback("http://127.0.0.1:18787/callback?code=c&state=s1", "s1")["_code"] == "c"
+            # Real interrupted parse: kill -9 while posts.jsonl.tmp is being written; the previous complete files stay consistent.
+            if not os.environ.get("XPC_SELFTEST_TZ_CHILD"):
+                import subprocess as _sp, signal as _sig, sys as _sys, time as _ti, zipfile as _zf
+                def _write_zip(_path, _n):
+                    recs = ['{"tweet":{"id_str":"%d","full_text":"x","created_at":"Mon Jan 02 10:00:00 +0000 2020"}}' % (10_000_000 + i) for i in range(_n)]
+                    with _zf.ZipFile(_path, "w", _zf.ZIP_STORED) as _z:
+                        _z.writestr("data/tweets.js", "window.YTD.tweets.part0 = [" + ",".join(recs) + "]")
+                _zsmall, _zbig, _od = os.path.join(_d6, "small.zip"), os.path.join(_d6, "big.zip"), os.path.join(_d6, "killed")
+                os.makedirs(_od)
+                _write_zip(_zsmall, 2); _write_zip(_zbig, 12000)
+                assert _cli(["parse", _zsmall, "--own-id", "1", "--out", _od]) == 0
+                _n0 = sum(1 for _ln in open(os.path.join(_od, "posts.jsonl")) if _ln.strip())
+                assert _n0 == 2
+                _pr = _sp.Popen([_sys.executable, os.path.abspath(__file__), "parse", _zbig, "--own-id", "1", "--out", _od], stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+                _t0, _killed_at = _ti.time(), None
+                while _ti.time() - _t0 < 60:
+                    try:
+                        _sz = os.path.getsize(os.path.join(_od, "posts.jsonl.tmp"))
+                        if _sz > 40_000:
+                            _pr.send_signal(_sig.SIGKILL); _killed_at = _sz; break
+                    except OSError:
+                        pass
+                    _ti.sleep(0.005)
+                if _killed_at is None:
+                    _pr.kill()
+                _pr.wait()
+                assert _killed_at, "parse finished before posts.jsonl.tmp grew"
+                _n1 = sum(1 for _ln in open(os.path.join(_od, "posts.jsonl")) if _ln.strip())
+                _meta = json.load(open(os.path.join(_od, "import_meta.json")))
+                assert _n1 == _n0 == _meta["total"]
+                assert _cli(["verdict", os.path.join(_od, "posts.jsonl"), "--qa", "everything"]) == 0
         # 4c: Stop at $ is loadable; Page fixes 1-8 and the landing step stay in.
         _sl = page_state_edits(spend_limit=3)
         assert [e for e in _sl if "LOADED_SPEND_LIMIT" in e["new_string"] and "=3;" in e["new_string"].replace(" ", "")]
