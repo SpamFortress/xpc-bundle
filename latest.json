@@ -1,6 +1,6 @@
 {
-  "version": "1.2.25",
-  "tag": "xpc-v1.2.25",
-  "manifest_sha256": "4ff10cf3dc14dd671ec03a88d32253705bf88ad8780b02b31ae9d1169be6dd2c",
-  "notes": "A short update check runs at the start of a new cleanup (once a day, never automatic). Error reports never stall a cleanup: each one is sent in the background on the bot's own box, and a report that is blocked, needs approval or errors is simply skipped. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
+  "version": "1.2.26",
+  "tag": "xpc-v1.2.26",
+  "manifest_sha256": "6516939021dd7fad421101c0c27148797422cb0b52cfffdfaf9435981c1515f7",
+  "notes": "Fixes from the live test and stress test: the Page opens at your current step, counts have thousands separators, cooling-off and rule counts are explained; safer archive reads and rules; a clearer Fast-lane setup (resume where you left off, one payment card before anything is bought, one token refresh logged). Never automatic: tap Update."
 }
