@@ -1478,7 +1478,7 @@ def page_show(n, part=None, bundle_dir=BUNDLE_DIR, limit=PAGE_CHUNK_MAX, handle=
     """Exact text for step n. Step 1 is long, so it prints in parts (--part 1, 2, ...): the
     WriteCanvas contents are the parts joined with nothing between them.
     --handle and --phase rewrite the boot lines before the first page is split,
-    so the first write already shows the handle and the archive phase (it still opens on step 1)."""
+    so the first write already shows the handle and the archive phase (it still opens at the current step)."""
     plan = page_steps(bundle_dir)
     st = plan["steps"][n - 1]
     text = open(os.path.join(bundle_dir, st["file"]), encoding="utf-8").read()
@@ -2479,7 +2479,10 @@ def coerce_rules(r):
             kind = "a boolean" if isinstance(v, bool) else "a number" if isinstance(v, (int, float)) else "an object" if isinstance(v, dict) else "a " + type(v).__name__
             raise ValueError(f"{k} must be a list of words, or one word as text, not {kind}")
         else:
-            r[k] = [str(x) for x in v if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
+            kept = [str(x) for x in v if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
+            if len(v) > 0 and len(kept) < len(v):
+                raise ValueError(f"{k} must be a list of words, or one word as text, not a list with unusable items")
+            r[k] = kept
     if r.get("timeMode") == "years":
         try:
             a, b = int(r.get("yearFrom") or 0), int(r.get("yearTo") or 0)
@@ -6266,6 +6269,14 @@ def _cli(argv=None):
                     except ValueError as _e:
                         assert "must be a list" in str(_e) and "not" in str(_e), _e
             assert _cli(["verdict", _pj6, "--rules", '{"timeMode":"all","posts":true,"deleteWords":{"a":1}}']) == 1
+            # A non-empty list whose items are all unusable (e.g. objects) is refused; it must not become an empty filter.
+            for _k in ("deleteWords", "keepWords", "replyHandles"):
+                for _badl in ([{"a": 1}], [None], [True], [{"a": 1}, {"b": 2}], ["ok", {"a": 1}]):
+                    try:
+                        coerce_rules({_k: _badl}); assert False, (_k, _badl)
+                    except ValueError as _e:
+                        assert "unusable items" in str(_e), _e
+            assert _cli(["verdict", _pj6, "--rules", '{"timeMode":"all","posts":true,"deleteWords":[{"a":1}]}']) == 1
             # B7: a missing archive path is JSON, not a traceback.
             assert _cli(["parse", os.path.join(_d6, "nope.zip"), "--own-id", "1", "--out", os.path.join(_d6, "o")]) == 1
             assert scan_zip_path(os.path.join(_d6, "nope.zip")) == {}
