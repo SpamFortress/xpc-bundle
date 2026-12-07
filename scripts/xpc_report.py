@@ -337,14 +337,29 @@ def _paths(sd):
     return os.path.join(sd, STATE_FILE), os.path.join(sd, LOG_FILE), os.path.join(sd, LOCK_FILE)
 
 
+class LockBusy(Exception):
+    """1.2.26: another process held the report lock for over LOCK_WAIT_S; the command gives up with result busy."""
+
+
+LOCK_WAIT_S = 2.0
+
+
 class _Locked:
     def __init__(self, sd):
         os.makedirs(sd, exist_ok=True)
         self.f = open(_paths(sd)[2], "a+")
 
     def __enter__(self):
-        fcntl.flock(self.f, fcntl.LOCK_EX)
-        return self
+        end = time.time() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return self
+            except BlockingIOError:
+                if time.time() >= end:
+                    self.f.close()
+                    raise LockBusy()
+                time.sleep(0.05)
 
     def __exit__(self, *a):
         fcntl.flock(self.f, fcntl.LOCK_UN)
@@ -360,13 +375,47 @@ def load_state(sd) -> dict:
           "run": None, "pending": [], "disabled_until_version": None}
     try:
         with open(_paths(sd)[0], encoding="utf-8") as f:
-            st.update(json.load(f))
+            saved = json.load(f)
+        if isinstance(saved, dict):  # 1.2.26: a list, number or null is ignored, never breaks every command
+            st.update(saved)
     except (OSError, ValueError):
         pass
+    _coerce_state(st)
     if st.get("consent_schema") != SCHEMA and st.get("consent") == "yes":
         st.update(consent="unset", asked=False, consent_schema=SCHEMA)  # new fields need new consent; never default on
     if st.get("day") != _utc_day():
         st.update(day=_utc_day(), stops_today=0, oks_today=0)
+    return st
+
+
+def _coerce_state(st):
+    """1.2.26: wrong field types heal instead of breaking reports (pending list, counters int, run dict or None, consent enum)."""
+    if st.get("consent") not in ("yes", "no", "unset"):
+        st["consent"] = "unset"
+    st["asked"] = bool(st.get("asked")) if isinstance(st.get("asked"), bool) else False
+    for k in ("stops_today", "oks_today"):
+        v = st.get(k)
+        try:
+            st[k] = max(0, int(v)) if not isinstance(v, bool) else 0
+        except (TypeError, ValueError):
+            st[k] = 0
+    if not isinstance(st.get("pending"), list):
+        st["pending"] = []
+    st["pending"] = [x for x in st["pending"] if isinstance(x, dict)]
+    run = st.get("run")
+    if run is not None and not (isinstance(run, dict) and isinstance(run.get("id"), str)):
+        st["run"] = None
+    elif run is not None:
+        if not isinstance(run.get("stops_sent"), list):
+            run["stops_sent"] = []
+        run["ok_sent"] = bool(run.get("ok_sent")) if isinstance(run.get("ok_sent"), bool) else False
+        run["test"] = bool(run.get("test")) if isinstance(run.get("test"), bool) else False
+        if not isinstance(run.get("started"), int) or isinstance(run.get("started"), bool):
+            run["started"] = int(time.time())
+    if not isinstance(st.get("day"), str):
+        st["day"] = _utc_day()
+    if st.get("disabled_until_version") is not None and not isinstance(st.get("disabled_until_version"), str):
+        st["disabled_until_version"] = None
     return st
 
 
@@ -652,8 +701,20 @@ def cmd_retry(sd, wait=False):
 
 def cmd_show(sd, last=20):
     p = _paths(sd)[1]
-    lines = open(p, encoding="utf-8").read().splitlines() if os.path.exists(p) else []
-    return [json.loads(x) for x in lines[-last:]] if lines else []
+    lines = open(p, encoding="utf-8", errors="replace").read().splitlines() if os.path.exists(p) else []
+    out, bad = [], 0
+    for x in lines[-last:]:  # 1.2.26: a damaged line is skipped (and counted), never hides the rest
+        try:
+            rec = json.loads(x)
+            if isinstance(rec, dict):
+                out.append(rec)
+            else:
+                bad += 1
+        except ValueError:
+            bad += 1 if x.strip() else 0
+    if bad:
+        out.append({"skipped_damaged_lines": bad})
+    return out
 
 
 def example():
@@ -1111,6 +1172,8 @@ def _cli(argv=None):
                 out = cmd_on_stop(a.state, d, a.wait)
     except AssertionError:
         raise
+    except LockBusy:
+        out = {"result": "busy"}
     except Exception:
         if a.cmd == "selftest":
             raise  # a selftest problem must be loud (non-zero), unlike a report problem  # noqa: BLE001  reports never break a run
