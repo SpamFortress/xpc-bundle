@@ -5606,14 +5606,15 @@ def _cli(argv=None):
         # Regression guards (1.2.10+): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap, always tab 1.
         assert "Settingupyourpage" not in tight and 'position:"fixed"' not in tight, "no setup overlay"
         assert tight.count("Next:Archive→") == 1, "exactly one Next: Archive"
-        assert "lastGoodRef" in tight and "COUNT_INDEX.media" in tight and '[["Total","—","—"]]' not in tight, "counts keep the last numbers"
+        # 1.2.27 (owner's rule): counts are exact or —, never stale numbers that contradict the selection
+        assert "lastGoodRef" not in tight and "COUNT_INDEX.media" in tight and "constshownTotals:LoadedTotals|null=wholeTotals;" in tight, "counts are exact or —, never the last numbers"
         for lab in ("Posts", "Replies", "Reposts", "Quoteposts", "Photos", "Videos", "GIFs", "Textonly", "Communityposts"):
             assert '<Togglelabel="%s"' % lab not in tight, "kind toggles use KindToggle: " + lab
         kt = tight[tight.index("functionKindToggle"):]
         kt = kt[:kt.index("functionLikesCapPicker")]
         assert 'whiteSpace:"nowrap"' in kt and 'flex:"0028px"' in kt and "minWidth:0" in kt, "kind toggle label nowrap, switch fixed"
         assert "repeat(auto-fit,minmax(min(max(168px,calc(50%-10px)),100%),1fr))" in tight, "kind toggles stack when narrow, two columns at most"
-        assert "LOADED_TOTALS&&(activeQA!==q.id||qaUnchanged)?LOADED_CARDS[q.id]" in tight, "a modified active card never shows the preset count"
+        assert "LOADED_TOTALS&&(activeQA!==q.id||qaUnchanged)&&cardRules.keepWords.length===0?LOADED_CARDS[q.id]" in tight, "a modified active card never shows the preset count"
         assert 'step!=="signin"&&step!=="archive"&&setupItems.some' in tight, "setup banner stays off steps 1 and 2"
         gb = tight[tight.index("id={`rules-${id}`}"):]
         assert "overflow" not in gb[:gb.index("toggleGroup")], "rules card must not clip"
@@ -6459,10 +6460,83 @@ def _cli(argv=None):
         assert [e for e in _sl if "LOADED_SPEND_LIMIT" in e["new_string"] and "=3;" in e["new_string"].replace(" ", "")]
         assert decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "l": "fast", "s": 4}).encode()).decode().rstrip("="))["spend_limit"] == 4
         _p6 = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
-        for _need in ("function numCell(", "numCell(cell)", "Cooling-off is on:", "The wait adds one day", "repliesLeftOutNote", "match this rule alone",
+        for _need in ("function numCell(", "numCell(cell)", "Cooling-off is on:", "The wait adds one day", "repliesLeftOutNote", "this rule alone",
                       "Each box counts its own rule", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
-                      "useState(LOADED_SPEND_LIMIT", "s: lane === \"fast\" ? limitUsd", "unreadable keep date", "\"C7\"", "\"B3\""):
+                      "useState(LOADED_SPEND_LIMIT", "s: lane === \"fast\" && limitUsd >= 0 ? limitUsd", "unreadable keep date", "\"C7\"", "\"B3\""):
             assert _need in _p6, _need
+        # ---- 1.2.27 selftests ----
+        def _code(b):
+            return "XPC1." + base64.urlsafe_b64encode(json.dumps(b).encode()).decode().rstrip("=")
+        # fix 1: Stop at $ carries dollars and cents exactly, refuses the rest, never zeroes it
+        for _v, _want in ((1.5, 1.5), (0.99, 0.99), (4, 4), (0, 0), (100000, 100000), ("2", 2), (" 2.50 ", 2.5), (100001, None), (1e9, None),
+                          (-5, None), ("abc", None), ("-5", None), ("1e9", None), (1.999, None), (True, None), (None, None), (float("nan"), None)):
+            assert spend_limit_value(_v) == _want and type(spend_limit_value(_v)) is type(_want), (_v, spend_limit_value(_v))
+            if not isinstance(_v, float) or _v == _v:
+                assert decode_picks(_code({"v": 1, "l": "fast", "s": _v}))["spend_limit"] == _want, _v
+        _sp = [{"id": "901", "type": "post", "daysAgo": 3, "likes": 0, "text": "a"}, {"id": "902", "type": "post", "daysAgo": 4, "likes": 0, "text": "b"}]
+        _ok = decode_picks(_code({"v": 1, "l": "fast", "s": 1.5, "r": {"timeMode": "all", "posts": True}, "a": 2, "n": 2}), _sp)
+        assert _ok["approve_matches"] and _ok["spend_limit"] == 1.5 and "approve_refused" not in _ok, _ok
+        for _bad in ({}, {"s": "abc"}, {"s": 100001}, {"s": -5}, {"s": 1e9}):
+            _no = decode_picks(_code({"v": 1, "l": "fast", "r": {"timeMode": "all", "posts": True}, "a": 2, "n": 2, **_bad}), _sp)
+            assert not _no["approve_matches"] and "Stop at $" in _no["approve_refused"], (_bad, _no)
+        _free = decode_picks(_code({"v": 1, "l": "free", "r": {"timeMode": "all", "posts": True}, "a": 2, "n": 2}), _sp)
+        assert _free["approve_matches"] and _free["spend_limit"] is None
+        assert [e for e in page_state_edits(spend_limit="1.5") if "=1.5;" in e["new_string"].replace(" ", "")]
+        assert [e for e in page_state_edits(spend_limit="0.99") if "=0.99;" in e["new_string"].replace(" ", "")]
+        for _bad in ("abc", "-5", "100001", "1e9", "1.999"):
+            try:
+                page_state_edits(spend_limit=_bad)
+                raise AssertionError("spend limit accepted: " + _bad)
+            except ValueError:
+                pass
+        # fix 7: the profile label is a number (account.json tweet_count), never a handle
+        assert profile_count_label("11572") == "11,572" and profile_count_label("11,572") == "11,572" and profile_count_label("") == ""
+        for _bad in ("@John_wintersIV", "John", "11,57", "about 11k"):
+            try:
+                page_state_edits(profile_label=_bad)
+                raise AssertionError("profile label accepted: " + _bad)
+            except ValueError:
+                pass
+        assert [e for e in page_state_edits(profile_label="11572") if '"11,572"' in e["new_string"]]
+        # fix 5: totals carry the protected count (kept by you + kept by a rule)
+        _vr = compute_verdicts(_sp + [{"id": "903", "type": "post", "daysAgo": 5, "likes": 9, "text": "c"}], {"timeMode": "all", "posts": True, "protectDays": 5}, pins=["901"], today=datetime.now(TZ))
+        _vt = verdict_totals(_vr, {})
+        assert _vt["protected"] == 2 and _vt["matched"] == 1, _vt
+        # fix 3: COUNT_INDEX flag 64 = pinned profile post; ID_INDEX maps every id to its row ("!" = complete)
+        _ip = [{"id": str(2087412422843969837 + i), "daysAgo": i % 9, "type": "reply" if i % 2 else "post", "likes": i % 3, "profilePin": i == 4} for i in range(40)]
+        _ci = count_index(_ip, "owner")
+        assert _ci["pin"] is True and sum(r[4] for r in _ci["rows"] if r[3] & 64) == 1
+        _parts = id_index(_ip, _ci, "owner", first_ids=[_ip[7]["id"]])
+        _s = "".join(_parts)
+        assert _s[0] == "!" and len(_s) == 1 + 13 * 40 and all(len(x) <= ID_INDEX_CHUNK for x in _parts)
+        def _from64(t):
+            n = 0
+            for ch in t:
+                n = n * 64 + _B64.index(ch)
+            return n
+        _got = {str(_from64(_s[i:i + 11])): _from64(_s[i + 11:i + 13]) for i in range(1, len(_s), 13)}
+        assert _s[1:12] == _b64n(int(_ip[7]["id"]), 11), "kept ids go first"
+        for _p in _ip:
+            assert tuple(_ci["rows"][_got[_p["id"]]][:4]) == _count_key(_p, _ci["g"], "owner"), _p
+        _chunk = globals()["ID_INDEX_CHUNK"]
+        globals()["ID_INDEX_CHUNK"] = 40
+        try:
+            _pp = "".join(id_index(_ip, _ci, "owner", first_ids=[_ip[9]["id"]]))
+        finally:
+            globals()["ID_INDEX_CHUNK"] = _chunk
+        assert _pp[0] == "?" and _pp[1:12] == _b64n(int(_ip[9]["id"]), 11), "partial index lists kept ids first"
+        _pf = page_pool_payloads(_ip, {"timeMode": "all", "posts": True, "replies": True}, handle="owner", pins=[_ip[0]["id"]], src=_p6)
+        _names = [e["name"] for e in _pf["edits"]]
+        assert all(n in _names for n in ID_INDEX_CONSTS[:1]) and max(_pf["bytes"]) <= PAGE_POOL_MAX and _pf["totals"]["protected"] >= 1, _names
+        # fixes 2, 3, 4, 6, 7 stay in the Page source
+        for _need in ("const next = rulesForCard(id);", "preCardRules.current = rules", "...(preCardRules.current || BASE)", "function pinPost(", "ID_INDEX_1 + ID_INDEX_2 + ID_INDEX_3 + ID_INDEX_4",
+                      "stopValid", "Approve stays off until it's fixed", "stopBlocks", "Couldn't read a post link there", "isn't in your archive", "function pl(",
+                      "Kept posts are never deleted. Click to undo.", "Keep this post so it is never deleted", "(a sample)", "protectedCount", "profilePin: (row[3] & 64) === 64",
+                      "counts update after Done picking", "n: countsExact ? matched : -1", "No second-look summary"):
+            assert _need in _p6, _need
+        for _gone in ("lastGoodRef", "Worst 50", "Updating: these numbers are from your last count", "Updating: showing your last count", "Math.max(0, Number(spendLimit) || 0)",
+                      "rules.timeMode === \"years\" ? rules.yearFrom : oldestYear", "} posts from X?", "} likes`", "${PROFILE_POST_COUNT_LABEL} on your profile"):
+            assert _gone not in _p6, _gone
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
