@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.25"
+__version__ = "1.2.26"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -158,7 +158,10 @@ def scan_zip_path(path, want=WANT):
         return got
     except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError):
         pass
-    size = os.path.getsize(path)
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return got  # 1.2.26: a missing part is reported by parse as missing_files, never a traceback
     if size == 0:
         return got
     with open(path, "rb") as f:
@@ -1578,7 +1581,7 @@ def _set_const_initializer(src, name, expr):
 PAGE_DATA_CONSTS = (
     "POOL", "ARCHIVE_CAPS", "ARCHIVE_POST_COUNT", "PROFILE_POST_COUNT_LABEL",
     "LOADED_RULES", "LOADED_QA", "LOADED_KEPT", "LOADED_LANE", "LOADED_PACE",
-    "LOADED_COOLING", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
+    "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
@@ -1699,14 +1702,14 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
                      accounts=None, size_label=None, profile_label=None, build_started_ms=None,
                      load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None,
-                     prices_checked=None, stranger=None, following=None):
+                     prices_checked=None, stranger=None, following=None, spend_limit=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
     if src is None:
         src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     if rules is not None:
-        rules = {**base_rules(), **rules}
+        rules = coerce_rules({**base_rules(), **rules})[0]
     elif qa:
         rules = card_rules(qa, posts or [], today or datetime.now(TZ))
     edits = []
@@ -1762,6 +1765,15 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
         edits.append(_const_edit(src, "LOADED_PACE", _ts_string(pace)))
     if cooling is not None:
         edits.append(_const_edit(src, "LOADED_COOLING", "true" if cooling else "false"))
+    if spend_limit is not None:
+        # 1.2.26: the owner's Fast-lane "Stop at $" (whole dollars), loadable like the other picks; "clear" = default (estimate rounded up)
+        if spend_limit == "clear":
+            edits.append(_const_edit(src, "LOADED_SPEND_LIMIT", "null"))
+        else:
+            v = int(spend_limit)
+            if v < 0 or v > 100000:
+                raise ValueError("spend_limit must be 0 to 100000 dollars, or clear")
+            edits.append(_const_edit(src, "LOADED_SPEND_LIMIT", str(v)))
     if failed is not None:
         edits.append(_const_edit(src, "LOADED_FAILED", _ts_value(failed)))
     if deleted is not None:
@@ -1828,7 +1840,8 @@ def import_check(state_dir=None) -> dict:
 
 
 UPDATE_STATE = "update_check.json"
-_TAG_RE = re.compile(r"xpc-v(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
+_TAG_RE = re.compile(r"xpc-v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})", re.ASCII)  # 1.2.26: ASCII digits, no leading zeros
+LATEST_JSON_MAX = 262144  # 1.2.26: judge reads up to 256 KB (was 16 KB); release check keeps latest.json under it
 
 
 def update_gate(action, state_dir=None, today=None, file=None, version=None, ask=False, installed=None) -> dict:
@@ -1873,7 +1886,9 @@ def update_gate(action, state_dir=None, today=None, file=None, version=None, ask
         return {"ok": True, "declined": saved["declined"]}
     if action == "judge":
         try:
-            raw = open(file, "rb").read(16384) if file else b""
+            raw = open(file, "rb").read(LATEST_JSON_MAX + 1) if file else b""
+            if len(raw) > LATEST_JSON_MAX:
+                return {"offer": False, "reason": "unreadable"}
             d = json.loads(raw.decode("utf-8"))
         except Exception:
             return {"offer": False, "reason": "unreadable"}
@@ -2376,6 +2391,17 @@ def _strong_keep(p, r, pins, has_pin_flag=False):
     return False
 
 
+PROTECT_ALL = 10 ** 7
+
+
+def _protect_date_ok(d):
+    try:
+        datetime.strptime((d or "").strip(), "%Y-%m-%d")
+        return True
+    except ValueError:
+        return False
+
+
 def _protect_days(r, today):
     """Days back that "Never touch the last" protects (the Page's explicitKeep): a custom date wins over a span."""
     d = (r.get("protectDate") or "").strip()
@@ -2383,7 +2409,7 @@ def _protect_days(r, today):
         try:
             cut = datetime.strptime(d, "%Y-%m-%d").date()
         except ValueError:
-            return -1
+            return PROTECT_ALL  # 1.2.26: an unreadable keep date fails closed (keeps everything), never drops protection
         today_d = _local_date(today) if isinstance(today, datetime) else today
         return (today_d - cut).days
     n = int(r.get("protectDays") or 0)
@@ -2399,7 +2425,10 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
-            return "Keep rule: " + (f'on or after {r.get("protectDate")}' if (r.get("protectDate") or "").strip() else f'newer than {days} days')
+            pd = (r.get("protectDate") or "").strip()
+            if pd and not _protect_date_ok(pd):
+                return "Keep rule: unreadable keep date (use YYYY-MM-DD); everything kept"
+            return "Keep rule: " + (f'on or after {pd}' if pd else f'newer than {days} days')
     word = _keep_word(p, r)
     if word:
         return f'Keep rule: keep word "{word}"'
@@ -2434,11 +2463,43 @@ def _delete_reason(p, r, qa):
     return "Matches"
 
 
+def coerce_rules(r):
+    """1.2.26: hand- or chat-built rules: a word or handle list given as one string is one item (never letters);
+    a reversed year range is swapped. Returns (rules, notes)."""
+    r = dict(r or {})
+    notes = []
+    for k in ("deleteWords", "keepWords", "replyHandles"):
+        v = r.get(k)
+        if isinstance(v, str):
+            r[k] = [v] if v.strip() else []
+            notes.append(f"{k} was one text, read as one item")
+        elif v is None:
+            r[k] = []
+        elif not isinstance(v, (list, tuple)):
+            r[k] = []
+            notes.append(f"{k} was not a list, ignored")
+        else:
+            r[k] = [str(x) for x in v if isinstance(x, (str, int, float)) and not isinstance(x, bool)]
+    if r.get("timeMode") == "years":
+        try:
+            a, b = int(r.get("yearFrom") or 0), int(r.get("yearTo") or 0)
+            if a > 0 and b > 0 and a > b:
+                r["yearFrom"], r["yearTo"] = b, a
+                notes.append(f"year range {a}-{b} was reversed, read as {b}-{a}")
+        except (TypeError, ValueError):
+            pass
+    pd = r.get("protectDate")
+    if isinstance(pd, str) and pd.strip() and not _protect_date_ok(pd):
+        notes.append(f"keep date {pd.strip()!r} is not YYYY-MM-DD, so everything is kept until it is fixed")
+    return r, notes
+
+
 def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle=""):
     """Same decisions as the Page's computeVerdicts. Posts with no readable date are not deleted."""
     today = today or datetime.now(TZ)
     pins = set(str(x) for x in (pins or []))
     rules = card_rules(qa, posts, today) if qa else {**base_rules(), **(rules or {})}
+    rules, rule_notes = coerce_rules(rules)
     if qa == "" and rules.get("timeMode") == "years" and int(rules.get("yearFrom") or 0) == 0:
         dated = [normalize_post(p, today)["daysAgo"] for p in posts]
         dated = [d for d in dated if d >= 0]
@@ -2487,6 +2548,7 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
         "kept": kept, "no_date": no_date, "fast_count": fast,
         "needs_typed_confirm": needs_typed_confirm(len(matched), len(norm), delete_everything),
         "confirm_phrase": confirm_phrase(len(matched)) if needs_typed_confirm(len(matched), len(norm), delete_everything) else "",
+        "rule_notes": rule_notes,
     }
 
 
@@ -2592,6 +2654,28 @@ def _compact_post(p, text_cap):
     return row
 
 
+def posts_meta_check(path):
+    """1.2.26: a posts.jsonl whose line count differs from import_meta.json total (an interrupted parse) is refused.
+    Only for a file named posts.jsonl with an import_meta.json beside it. Returns "" when fine, else the error."""
+    if os.path.basename(str(path)) != "posts.jsonl":
+        return ""
+    mp = os.path.join(os.path.dirname(os.path.abspath(path)), "import_meta.json")
+    try:
+        total = json.load(open(mp, encoding="utf-8")).get("total")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    if not isinstance(total, int):
+        return ""
+    n = 0
+    with open(path, "rb") as f:
+        for line in f:
+            if line.strip():
+                n += 1
+    if n != total:
+        return f"posts.jsonl has {n} posts but import_meta.json says {total}: the last archive read did not finish. Re-read the archive (parse) before building a list."
+    return ""
+
+
 def _read_posts(path):
     posts = []
     with open(path, encoding="utf-8") as f:
@@ -2616,7 +2700,7 @@ def parse_rules_arg(text, posts=None, today=None):
     partial = data.get("rules", data) if isinstance(data, dict) else data
     if not isinstance(partial, dict):
         raise ValueError("rules must be a JSON object")
-    return {**base_rules(), **partial}
+    return coerce_rules({**base_rules(), **partial})[0]
 
 
 def load_rules_file(path, qa, posts, today):
@@ -2630,7 +2714,7 @@ def group_counts(result, rules, handle="", today=None):
     """Whole-archive "N posts match" line for each rule box, same meaning as the Page's groupCounts."""
     today = today or datetime.now(TZ)
     posts = [p for p in result["posts"] if p["daysAgo"] >= 0]
-    r = {**base_rules(), **(rules or {})}
+    r = coerce_rules({**base_rules(), **(rules or {})})[0]
     out = {}
     if r["timeMode"] != "none":
         t = {**base_rules(), **{k: r[k] for k in ("timeMode", "olderDays", "olderDate", "yearFrom", "yearTo")},
@@ -2758,7 +2842,8 @@ def decode_picks(code, posts=None, handle="", today=None):
     out = {"handle": body.get("h") or "", "qa": qa, "rules": rules, "kept": [str(x) for x in body.get("k") or [] if re.fullmatch(r"\d{1,20}", str(x))],
            "lane": body.get("l") if body.get("l") in ("free", "fast") else "free",
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
-           "cooling": bool(body.get("c")), "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
+           "cooling": bool(body.get("c")), "spend_limit": int(body["s"]) if isinstance(body.get("s"), int) and 0 <= body["s"] <= 100000 else None,
+           "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
            # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
@@ -2825,7 +2910,8 @@ def export_check(path, include_ids=False):
     rows = _export_rows(path)
     ids = []
     for row in rows:
-        raw = row.get("id") or ""
+        raw = row.get("id") if isinstance(row, dict) else ""
+        raw = "" if raw is None else str(raw)
         uid = unwrap_export_id(raw)
         if not re.fullmatch(r"\d{1,20}", uid):
             out = {"ok": False, "rows": len(rows), "error": f"bad id {raw!r}"}
@@ -2834,9 +2920,9 @@ def export_check(path, include_ids=False):
             return out
         ids.append(uid)
         for key, val in row.items():
-            if key == "id" or not val:
+            if key == "id" or val is None or val == "":
                 continue
-            if SSN_RE.search(val):
+            if SSN_RE.search(str(val)):  # 1.2.26: JSON exports carry likes as numbers
                 out = {"ok": False, "rows": len(rows), "error": f"unmasked number in {key}"}
                 if include_ids:
                     out["ids"] = ids
@@ -3050,6 +3136,151 @@ def oauth_key_check_result(status, body, saved_scopes, owner_id=None) -> dict:
     if owner_id and got_id and got_id != str(owner_id):
         return {"ok": False, "reason": "key_wrong_account", "status": status, "id": got_id}
     return {"ok": True, "reason": "ok", "status": status, "id": got_id}
+
+
+FAST_SETUP_FILE = "fast_setup.json"
+# 1.2.26: Set it up for me, in order. The marker lets an owner who walks away come back to the step they were on.
+FAST_SETUP_STEPS = ("signin", "terms", "app", "settings", "save_yes", "secret_closed", "credits", "pay_card", "authorize", "tokens", "key_check", "first_delete")
+FAST_SETUP_OWNER = {"signin": "Sign in to X (and 2FA if it's on) in the bot's browser.", "terms": "Accept X's developer terms.",
+                    "save_yes": "Say yes so the bot can click Save on the filled settings.", "credits": "Add a card or credits in console.x.com.",
+                    "pay_card": "Tap the payment card (it shows the exact amount, with your Stop at $ limit).", "authorize": "Click Authorize app on X's prompt."}
+FAST_SETUP_STOPS = {"terms_declined": ("terms", "You didn't accept X's developer terms, so the Fast lane isn't set up and nothing was charged. The Free lane still works."),
+                    "no_credits": ("credits", "Your X developer account has no credits or card yet, so nothing was deleted or charged. Add credits in console.x.com, then say resume."),
+                    "approval_denied": ("authorize", "You declined the app access prompt, so the bot has no key and nothing was deleted. Say resume to try again, or stay on the Free lane."),
+                    "key_invalid": ("key_check", "Your X developer key was refused after one refresh, so nothing was deleted. Say resume to rerun setup."),
+                    "pay_declined": ("pay_card", "You didn't approve the payment card, so nothing was charged or deleted."),
+                    "owner_away": ("", "Setup is paused. Say resume and it picks up at the same step.")}
+
+
+def fast_setup(action, state_dir=None, step=None, reason=None, now=None) -> dict:
+    """1.2.26: resume marker for Set it up for me (state/fast_setup.json). Steps only, never a key, token, secret or code.
+    get: where to resume · done STEP: mark it (in order) · stop REASON: record a stop at its step · reset."""
+    state_dir = state_dir or DEFAULT_STATE_DIR
+    path = os.path.join(state_dir, FAST_SETUP_FILE)
+    try:
+        st = json.load(open(path, encoding="utf-8"))
+        st = st if isinstance(st, dict) else {}
+    except (OSError, ValueError):
+        st = {}
+    done = [x for x in (st.get("done") or []) if x in FAST_SETUP_STEPS]
+    at = (now or datetime.now(TZ)).isoformat(timespec="seconds")
+
+    def _view(extra=None):
+        nxt = next((x for x in FAST_SETUP_STEPS if x not in done), "")
+        out = {"ok": True, "done": done, "resume_at": nxt, "stopped": st.get("stopped"), "complete": nxt == "",
+               "owner_step": FAST_SETUP_OWNER.get(nxt, ""), "updated_at": st.get("updated_at", "")}
+        if st.get("stopped"):
+            out["line"] = FAST_SETUP_STOPS.get(st["stopped"], ("", ""))[1]
+        out.update(extra or {})
+        return out
+
+    def _save():
+        st.update(done=done, updated_at=at)
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(st, f)
+            os.replace(tmp, path)
+            return True
+        except OSError:
+            return False
+
+    if action == "get":
+        return _view()
+    if action == "reset":
+        st.clear(); done = []
+        return _view({"saved": _save()})
+    if action == "done":
+        if step not in FAST_SETUP_STEPS:
+            return {"ok": False, "error": "unknown step"}
+        nxt = next((x for x in FAST_SETUP_STEPS if x not in done), "")
+        if step != nxt and step not in done:
+            return {"ok": False, "error": f"out of order: resume at {nxt}", "resume_at": nxt}
+        if step not in done:
+            done.append(step)
+        st["stopped"] = None
+        return _view({"saved": _save()})
+    if action == "stop":
+        if reason not in FAST_SETUP_STOPS:
+            return {"ok": False, "error": "unknown reason"}
+        at_step = FAST_SETUP_STOPS[reason][0]
+        if at_step and at_step in done:
+            done = done[:done.index(at_step)]  # that step has to be done again
+        st["stopped"] = reason
+        return _view({"saved": _save()})
+    return {"ok": False, "error": "action must be get, done, stop or reset"}
+
+
+def fast_pay_card(balance_usd, estimate_usd, stop_usd=1.0, min_purchase_usd=0.0) -> dict:
+    """1.2.26: the one payment card before the first paid Fast-lane call. Shows the exact new charge (any minimum
+    credit purchase included); free credits that cover the estimate mean $0.00 new charge. A minimum purchase over the
+    owner's Stop at $ is never shown as a card: ask the owner first."""
+    bal, est, stop, mn = (round(float(x or 0), 2) for x in (balance_usd, estimate_usd, stop_usd, min_purchase_usd))
+    if min(bal, est, stop, mn) < 0:
+        raise ValueError("amounts must be 0 or more")
+    covered = bal >= est and bal > 0
+    charge = 0.0 if covered else max(mn, round(est - bal, 2))
+    ask = (not covered) and charge > stop
+    label = ("" if ask else
+             f"Pay for this from your X credits: $0.00 new charge, about ${est:.2f} deducted from ${bal:.2f}, Stop at ${stop:.2f}" if covered else
+             f"Buy ${charge:.2f} of X API credits (X bills your card directly; minimum purchase ${mn:.2f}), then run with Stop at ${stop:.2f}")
+    return {"ok": True, "covered_by_credits": covered, "charge_usd": charge, "estimate_usd": est, "stop_usd": stop,
+            "ask_owner": ask, "card_label": label,
+            "note": "minimum purchase is over your Stop at $ limit: ask the owner before any card" if ask else ""}
+
+
+def oauth_callback(url, start_state) -> dict:
+    """1.2.26: read the loopback callback. Returns the code only when the state matches; access_denied and other X
+    errors become a clear reason (the owner declined). Never prints the code."""
+    q = parse_qs(urlparse(str(url or "").strip()).query)
+    got_state = (q.get("state") or [""])[0]
+    if (q.get("error") or [""])[0]:
+        return {"ok": False, "reason": "approval_denied" if q["error"][0] == "access_denied" else "oauth_error", "error": q["error"][0][:40]}
+    if not start_state or got_state != start_state:
+        return {"ok": False, "reason": "state_mismatch"}
+    code = (q.get("code") or [""])[0]
+    if not code:
+        return {"ok": False, "reason": "no_code"}
+    return {"ok": True, "reason": "ok", "_code": code}
+
+
+def key_check_log(path, rec, scope="", first_status=None, now=None) -> bool:
+    """1.2.26: one run_log.jsonl line per key check: type key_check, at, http, scopes, result, and after the one
+    401 refresh also refreshed true with http_before/http_after. Never a token, code or key. Returns True if written."""
+    line = {"type": "key_check", "at": (now or datetime.now(TZ)).isoformat(timespec="seconds"),
+            "http": int(rec.get("status") or 0), "scopes": " ".join(sorted(set(str(scope or "").split()))),
+            "result": rec.get("reason", ""), "ok": bool(rec.get("ok"))}
+    if first_status is not None:
+        line.update(refreshed=int(first_status) == 401, http_before=int(first_status), http_after=int(rec.get("status") or 0))
+    text = json.dumps(line, ensure_ascii=False)
+    if token_scan_text(text):
+        return False
+    try:
+        parent = os.path.dirname(os.path.abspath(path))
+        os.makedirs(parent, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def pace_gap(last_at=None, now=None, lo=15, hi=25, rng=None) -> dict:
+    """1.2.26: the wait before the next Free-lane browser action. The bot times the gap itself (never the helper):
+    a random target of 15-25 s from the last confirmed action; wait_s is what is still left (0 when the gap has passed)."""
+    import random as _r
+    target = (rng or _r).uniform(lo, hi)
+    import time as _time
+    now = now if now is not None else _time.time()
+    if last_at in (None, "", 0):
+        return {"target_s": round(target, 1), "elapsed_s": None, "wait_s": 0.0}
+    try:
+        t = float(last_at)
+    except (TypeError, ValueError):
+        t = datetime.fromisoformat(str(last_at).replace("Z", "+00:00")).timestamp()
+    el = max(0.0, now - t)
+    return {"target_s": round(target, 1), "elapsed_s": round(el, 1), "wait_s": round(max(0.0, target - el), 1)}
 
 
 def _oauth_public(d: dict, drop=("verifier", "code", "refresh_token", "access_token", "code_verifier")) -> dict:
@@ -4369,6 +4600,12 @@ def _cli(argv=None):
     pkc.add_argument("--body-file")
     pkc.add_argument("--scope", default="")
     pkc.add_argument("--owner-id")
+    pkc.add_argument("--first-status", type=int, help="1.2.26: HTTP status of the first read when this is the retry after the one 401 refresh")
+    pkc.add_argument("--log", help="1.2.26: append one key_check line (no token) to this run_log.jsonl")
+    pcb = pso.add_parser("callback", help="1.2.26: read the loopback callback URL (file); saves the code 0600, or names approval_denied")
+    pcb.add_argument("--url-file", required=True)
+    pcb.add_argument("--start-file", required=True, help="JSON from oauth start (for the state check)")
+    pcb.add_argument("--code-out", required=True)
     pmg = pso.add_parser("merge-tokens")
     pmg.add_argument("--existing-file", required=True)
     pmg.add_argument("--response-file", required=True)
@@ -4459,6 +4696,19 @@ def _cli(argv=None):
     af.add_argument("--downloads", action="append", help="folder with twitter-*.zip (default ~/Downloads)")
     af.add_argument("--root", action="append", help="folder holding XPC homes (default /workspace)")
     af.add_argument("--max-age-days", type=int, default=30)
+    fsu = sub.add_parser("fast-setup", help="1.2.26: Set it up for me resume marker (steps only, never a key or token)")
+    fsu.add_argument("action", choices=["get", "done", "stop", "reset"])
+    fsu.add_argument("--step", choices=list(FAST_SETUP_STEPS))
+    fsu.add_argument("--reason", choices=list(FAST_SETUP_STOPS))
+    fsu.add_argument("--state", default=None)
+    fpc = sub.add_parser("fast-pay-card", help="1.2.26: exact new charge for the one payment card (credits, minimum purchase, Stop at $)")
+    fpc.add_argument("--balance", type=float, required=True)
+    fpc.add_argument("--estimate", type=float, required=True)
+    fpc.add_argument("--stop", type=float, default=1.0)
+    fpc.add_argument("--min-purchase", type=float, default=0.0)
+    pgap = sub.add_parser("pace-gap", help="1.2.26: seconds still to wait before the next Free-lane browser action (15-25 s gap)")
+    pgap.add_argument("--last", default="", help="ISO time or epoch seconds of the last confirmed action (resume marker last_action_at)")
+    pgap.add_argument("--sleep", action="store_true", help="also sleep wait_s before printing")
     leta = sub.add_parser("load-eta", help="LOAD_ETA_SEC from archive ZIP size (download + unzip)")
     leta.add_argument("--bytes", type=int, default=0, help="ZIP size in bytes; 0 or omitted means unknown (default 600)")
     stest = sub.add_parser("selftest")
@@ -4479,6 +4729,7 @@ def _cli(argv=None):
     pstate.add_argument("--lane", choices=["free", "fast"])
     pstate.add_argument("--pace", choices=["steady", "faster", "fastest"])
     pstate.add_argument("--cooling", choices=["on", "off"])
+    pstate.add_argument("--spend-limit", help="1.2.26: Fast-lane Stop at $ (whole dollars) or clear")
     pstate.add_argument("--failed", help='JSON array of {"id","reason"}')
     pstate.add_argument("--deleted", type=int)
     pstate.add_argument("--verified", type=int)
@@ -4563,6 +4814,10 @@ def _cli(argv=None):
         code, out = page_typecheck()
         sys.stdout.write(out)
         return code
+    if a.cmd in ("page-finish", "verdict", "page-pool", "export"):
+        _bad = posts_meta_check(a.posts)
+        if _bad:
+            print(json.dumps({"ok": False, "error": _bad, "reason": "partial_parse"})); return 1
     if a.cmd == "page-finish":
         posts = _read_posts(a.posts)
         today = datetime.now(TZ)
@@ -4607,7 +4862,7 @@ def _cli(argv=None):
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
         stranger = json.loads(a.stranger) if getattr(a, 'stranger', None) else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None, a.following is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, a.spend_limit is not None, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None, a.following is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -4621,7 +4876,7 @@ def _cli(argv=None):
             build_started_ms=a.build_started_ms,
             load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
             last_checked_ms=a.last_checked_ms, prices_checked=a.prices_checked,
-            stranger=stranger, following=a.following,
+            stranger=stranger, following=a.following, spend_limit=a.spend_limit,
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -4642,8 +4897,10 @@ def _cli(argv=None):
             caps = {"hasQuoteFields": any(p.get("quote_fields") or p.get("quoteOf") for p in posts), "hasPinFlag": False, "hasReplyCount": False}
             out = {**verdict_totals(result, caps), "needs_typed_confirm": result["needs_typed_confirm"], "confirm_phrase": result["confirm_phrase"],
                    "years_text": years_text(result["posts"], today)}
+            if result.get("rule_notes"):
+                out["rule_notes"] = result["rule_notes"]
             if result["matched"] == 0:
-                out["zero_hint"] = year_zero_hint(result["posts"], rules, today, a.handle)
+                out["zero_hint"] = year_zero_hint(result["posts"], result["rules"], today, a.handle)
             ic = import_check(os.path.dirname(os.path.abspath(a.posts)))
             if ic["stale"] and ic["reason"] != "no_import":
                 out["import_warning"] = ic["note"]
@@ -4796,8 +5053,23 @@ def _cli(argv=None):
             if a.body_file:
                 body = json.load(open(a.body_file, encoding="utf-8"))
             rec = oauth_key_check_result(a.status, body, a.scope, a.owner_id)
+            if a.log:
+                rec["logged"] = key_check_log(a.log, rec, a.scope, first_status=a.first_status)
             print(json.dumps(rec, ensure_ascii=False))
             return 0 if rec["ok"] else 1
+        if a.oauth_cmd == "callback":
+            try:
+                st_ = json.load(open(a.start_file, encoding="utf-8")).get("state", "")
+            except (OSError, ValueError, AttributeError):
+                st_ = ""
+            rec = oauth_callback(open(a.url_file, encoding="utf-8").read(), st_)
+            code_ = rec.pop("_code", None)
+            if code_:
+                fd = os.open(a.code_out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "w") as f:
+                    f.write(code_)
+                rec["code_file"] = a.code_out
+            print(json.dumps(rec)); return 0 if rec["ok"] else 1
         if a.oauth_cmd == "merge-tokens":
             merged = oauth_merge_tokens(json.load(open(a.existing_file, encoding="utf-8")), json.load(open(a.response_file, encoding="utf-8")))
             open(a.out, "w", encoding="utf-8").write(json.dumps(merged, indent=1) + "\n")
@@ -4917,6 +5189,24 @@ def _cli(argv=None):
         print(json.dumps({"use": use, "found": rows}, indent=1)); return 0
     if a.cmd == "load-eta":
         print(load_eta_sec(a.bytes)); return 0
+    if a.cmd == "fast-setup":
+        r_ = fast_setup(a.action, a.state, step=a.step, reason=a.reason)
+        print(json.dumps(r_, ensure_ascii=False)); return 0 if r_.get("ok") else 1
+    if a.cmd == "fast-pay-card":
+        try:
+            r_ = fast_pay_card(a.balance, a.estimate, a.stop, a.min_purchase)
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
+        print(json.dumps(r_, ensure_ascii=False)); return 0
+    if a.cmd == "pace-gap":
+        try:
+            g = pace_gap(a.last or None)
+        except ValueError:
+            print(json.dumps({"ok": False, "error": "--last must be an ISO time or epoch seconds"})); return 1
+        if a.sleep and g["wait_s"] > 0:
+            import time as _time
+            _time.sleep(g["wait_s"])
+        print(json.dumps({"ok": True, **g})); return 0
     if a.cmd == "selftest":
         if not os.environ.get("XPC_SELFTEST_TZ_CHILD"):
             _run_tz_selftests()
@@ -5169,7 +5459,10 @@ def _cli(argv=None):
         assert normalize_page_boot(booted_load) == base
         # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
-        assert 'useState<Step>("signin")' in tight, "Page always opens on tab 1"
+        # 1.2.26: the Page opens at the current step (Run > Review with picks > Pick > Sign in), never on Archive.
+        assert 'useState<Step>(landingStep)' in tight, "Page opens at the current step"
+        _ls = tight[tight.index("constlandingStep=()"):tight.index("useState<Step>(landingStep)")]
+        assert '"archive"' not in _ls and 'return"signin"' in _ls and _ls.index('"run"') < _ls.index('"review"') < _ls.index('"pick"'), "landing never on Archive"
         assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
         assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
         assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight
@@ -5375,7 +5668,15 @@ def _cli(argv=None):
         assert _dels(lf, {**t_all, "protectDays": 365}) == ["p3", "r2"]
         cdate = (fixed.date() - timedelta(days=100)).isoformat()
         assert _dels(lf, {**t_all, "protectDate": cdate}) == ["p3", "r2"]
-        assert _dels(lf, {**t_all, "protectDate": "not-a-date"}) == _dels(lf, t_all)
+        # 1.2.26 (B1): an unreadable keep date fails closed: everything is kept (with or without a span), and verdict says why.
+        assert _dels(lf, {**t_all, "protectDate": "not-a-date"}) == []
+        assert _dels(lf, {**t_all, "protectDays": 500, "protectDate": "12/01/2025"}) == []
+        assert compute_verdicts(lf, rules={**t_all, "protectDate": "12/01/2025"}, today=fixed)["rule_notes"]
+        # 1.2.26 (B9/B10): one string is one word or handle; a reversed year range is swapped.
+        assert coerce_rules({"deleteWords": "bat", "replyHandles": "bob", "keepWords": None})[0] == {"deleteWords": ["bat"], "replyHandles": ["bob"], "keepWords": []}
+        _cy = coerce_rules({"timeMode": "years", "yearFrom": 2024, "yearTo": 2020})
+        assert (_cy[0]["yearFrom"], _cy[0]["yearTo"]) == (2020, 2024) and _cy[1]
+        assert compute_verdicts([{"id": "41", "type": "post", "text": "plan a or plan b", "daysAgo": 10}], rules={**base_rules(), "timeMode": "all", "posts": True, "deleteWords": "bat"}, today=fixed)["matched"] == 0
         # Older than → Custom date: the Page now keeps the date field open (same as Never touch the last); the core already used olderDate.
         cut = (fixed.date() - timedelta(days=100)).isoformat()
         t_cut = {**allk, "timeMode": "older", "olderDate": cut}
@@ -5817,7 +6118,8 @@ def _cli(argv=None):
         _missing = {n: v for n, v in _missing.items() if v}
         assert not _missing, _missing
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
-        assert "not yet confirmed" in _pg and "unconfirmed" in _pg
+        # 1.2.26: the Fast lane says the price is unconfirmed exactly once (Page fix 8).
+        assert _pg.count("unconfirmed") == 1 and "not yet confirmed" not in _pg
         # 1.2.24: opt-in error reports (scripts/xpc_report.py): allow-list, buckets, signing, caps, retry-once, consent-off,
         # log; local stub server only, the report host is never contacted.
         import importlib.util as _ilu
@@ -5881,6 +6183,77 @@ def _cli(argv=None):
             assert update_gate("due", _bad, today="2026-12-06") == {"due": False, "reason": "unwritable"}
             assert update_gate("decline", _bad, version=_nv) == {"ok": False, "error": "unwritable"}
             assert _cli(["update-gate", "due", "--state", _ud, "--today", "2026-12-08"]) == 0
+        # ---- 1.2.26 ----
+        import tempfile as _tf
+        with _tf.TemporaryDirectory() as _d6:
+            # B3 / B8: update gate reads up to 256 KB; ASCII versions only, no leading zeros; the shipped latest.json fits.
+            _lj6 = os.path.join(_d6, "l.json")
+            json.dump({"version": "9.9.9", "tag": "xpc-v9.9.9", "manifest_sha256": "a" * 64, "notes": "n" * 20000}, open(_lj6, "w"))
+            assert update_gate("judge", _d6, file=_lj6)["offer"] is True
+            for _bv in ("1.2.\u0662\u0666", "01.002.026", "1.02.3"):
+                json.dump({"version": _bv, "tag": "xpc-v" + _bv, "manifest_sha256": "a" * 64}, open(_lj6, "w"))
+                assert update_gate("judge", _d6, file=_lj6)["reason"] == "invalid", _bv
+                assert update_gate("decline", _d6, version=_bv)["ok"] is False
+            _shipped = os.path.join(BUNDLE_DIR, "latest.json")
+            if os.path.exists(_shipped):
+                assert os.path.getsize(_shipped) <= LATEST_JSON_MAX
+            # export-check: JSON exports carry likes as numbers (TypeError before 1.2.26).
+            _ej = os.path.join(_d6, "e.json")
+            json.dump([{"id": "1234567890123456789", "likes": 3, "community": "false", "text": "hi"}], open(_ej, "w"))
+            assert export_check(_ej)["ok"] is True
+            json.dump([{"id": "12", "likes": 1, "text": "123-45-6789"}], open(_ej, "w"))
+            assert export_check(_ej)["ok"] is False
+            # B2: a posts.jsonl that disagrees with import_meta.json is refused by verdict/export/page-pool/page-finish.
+            _pj6 = os.path.join(_d6, "posts.jsonl")
+            open(_pj6, "w").write(json.dumps({"id": "1", "type": "post", "text": "x", "daysAgo": 5}) + "\n")
+            json.dump({"total": 3}, open(os.path.join(_d6, "import_meta.json"), "w"))
+            assert "did not finish" in posts_meta_check(_pj6)
+            assert _cli(["verdict", _pj6, "--qa", "everything"]) == 1 and _cli(["export", _pj6, "--qa", "everything", "--out", os.path.join(_d6, "x.csv")]) == 1
+            json.dump({"total": 1}, open(os.path.join(_d6, "import_meta.json"), "w"))
+            assert posts_meta_check(_pj6) == ""
+            # B7: a missing archive path is JSON, not a traceback.
+            assert _cli(["parse", os.path.join(_d6, "nope.zip"), "--own-id", "1", "--out", os.path.join(_d6, "o")]) == 1
+            assert scan_zip_path(os.path.join(_d6, "nope.zip")) == {}
+            # 4d: key check log line after the one 401 refresh; never a token.
+            _rl = os.path.join(_d6, "run_log.jsonl")
+            _kc = oauth_key_check_result(200, {"data": {"id": "1"}}, "tweet.read tweet.write users.read offline.access", owner_id="1")
+            assert key_check_log(_rl, _kc, "tweet.read tweet.write users.read offline.access", first_status=401)
+            _kl = json.loads(open(_rl).read().splitlines()[-1])
+            assert _kl["type"] == "key_check" and _kl["refreshed"] is True and _kl["http_before"] == 401 and _kl["http_after"] == 200 and _kl["ok"] is True
+            assert not any(k in _kl for k in ("access_token", "refresh_token", "token", "code"))
+            # 4a: the bot times the 15-25 s gap.
+            _g = pace_gap(1000.0, now=1005.0)
+            assert 15 <= _g["target_s"] <= 25 and 10 <= _g["wait_s"] <= 20
+            assert pace_gap(1000.0, now=1030.0)["wait_s"] == 0 and pace_gap(None)["wait_s"] == 0
+            # Set it up for me: resume marker, pay card, callback.
+            _fs = os.path.join(_d6, "fs")
+            assert fast_setup("get", _fs)["resume_at"] == "signin"
+            assert fast_setup("done", _fs, step="terms")["ok"] is False
+            for _st in ("signin", "terms", "app"):
+                assert fast_setup("done", _fs, step=_st)["ok"]
+            assert fast_setup("get", _fs)["resume_at"] == "settings"
+            assert fast_setup("stop", _fs, reason="owner_away")["resume_at"] == "settings"
+            _vf = fast_setup("stop", _fs, reason="terms_declined")
+            assert _vf["resume_at"] == "terms" and _vf["stopped"] == "terms_declined" and _vf["line"]
+            assert "token" not in open(os.path.join(_fs, FAST_SETUP_FILE)).read()
+            _pc = fast_pay_card(29.96, 0.02, 1)
+            assert _pc["charge_usd"] == 0 and "$0.00 new charge" in _pc["card_label"] and not _pc["ask_owner"]
+            _pc = fast_pay_card(0, 0.02, 1, min_purchase_usd=5)
+            assert _pc["ask_owner"] and _pc["card_label"] == ""
+            _pc = fast_pay_card(0, 0.02, 10, min_purchase_usd=5)
+            assert _pc["charge_usd"] == 5 and "$5.00" in _pc["card_label"]
+            assert oauth_callback("http://127.0.0.1:18787/callback?error=access_denied&state=s1", "s1")["reason"] == "approval_denied"
+            assert oauth_callback("http://127.0.0.1:18787/callback?code=c&state=bad", "s1")["reason"] == "state_mismatch"
+            assert oauth_callback("http://127.0.0.1:18787/callback?code=c&state=s1", "s1")["_code"] == "c"
+        # 4c: Stop at $ is loadable; Page fixes 1-8 and the landing step stay in.
+        _sl = page_state_edits(spend_limit=3)
+        assert [e for e in _sl if "LOADED_SPEND_LIMIT" in e["new_string"] and "=3;" in e["new_string"].replace(" ", "")]
+        assert decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "l": "fast", "s": 4}).encode()).decode().rstrip("="))["spend_limit"] == 4
+        _p6 = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        for _need in ("function numCell(", "numCell(cell)", "Cooling-off is on:", "The wait adds one day", "repliesLeftOutNote", "match this rule alone",
+                      "Each box counts its own rule", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
+                      "useState(LOADED_SPEND_LIMIT", "s: lane === \"fast\" ? limitUsd", "unreadable keep date", "\"C7\"", "\"B3\""):
+            assert _need in _p6, _need
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
@@ -5895,8 +6268,15 @@ def _cli(argv=None):
             with open(tmpf, "w", encoding="utf-8") as pf:
                 json.dump(d, pf)
             os.replace(tmpf, a.progress)
+    missing = [p for p in a.paths if not os.path.exists(p)]
+    if missing:
+        print(json.dumps({"ok": False, "error": "archive path not found", "total": 0, "ready_for_review": False,
+                          "missing_files": [os.path.basename(p) for p in missing], "missing_parts": []}))
+        return 1
     posts, report = parse_archive(a.paths, a.own_id, progress=_progress if a.progress else None)
-    with open(os.path.join(a.out, "posts.jsonl"), "w", encoding="utf-8") as f:
+    # 1.2.26: write both files to .tmp, then replace posts first and meta last, so a killed parse never leaves a partial list
+    _pj = os.path.join(a.out, "posts.jsonl")
+    with open(_pj + ".tmp", "w", encoding="utf-8") as f:
         for p in posts:
             f.write(json.dumps(_post_row(p), ensure_ascii=False) + "\n")
     counts = {}
@@ -5909,8 +6289,11 @@ def _cli(argv=None):
     meta = {"xpc_core": __version__, "parsed_at": datetime.now(TZ).isoformat(), "tz": str(TZ),
             "counts_by_type": counts, "total": len(posts),
             "own_media": sum(1 for p in posts if p["media_kinds"] and p["type"] != "repost"), **report}
-    with open(os.path.join(a.out, "import_meta.json"), "w", encoding="utf-8") as f:
+    _mj = os.path.join(a.out, "import_meta.json")
+    with open(_mj + ".tmp", "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1, default=str)
+    os.replace(_pj + ".tmp", _pj)
+    os.replace(_mj + ".tmp", _mj)
     print(json.dumps({"total": len(posts), "counts_by_type": counts, "ready_for_review": report["ready_for_review"],
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
