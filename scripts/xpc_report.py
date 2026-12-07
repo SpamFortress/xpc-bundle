@@ -1069,6 +1069,36 @@ def selftest(verbose=False) -> list:
             ok("deadline_logged_pending", last["result"] == "failed_retry_pending" and last.get("reason") == "deadline" and last["attempt"] == 1 and len(load_state(sd2)["pending"]) == 1)
             ok("deadline_not_sent", not any(e["result"] == "sent" and e.get("sent_json", {}).get("run") == "1a2b3c4d5e6f7a8b" for e in cmd_show(sd2, 500)))
             ok("deadline_constants", _deadline_s() == DEADLINE_S == 20)
+        # B4–B6 (1.2.26): bad state files heal, the lock gives up after LOCK_WAIT_S, show skips damaged lines.
+        sd4 = tempfile.mkdtemp()
+        open(_paths(sd4)[0], "w", encoding="utf-8").write("[1,2]")
+        s4 = cmd_status(sd4)
+        ok("b4_array_state_status", s4["consent"] == "ask" and "host" in s4)
+        c4 = cmd_consent(sd4, "no")
+        ok("b4_consent_heals", c4["consent"] == "no" and isinstance(json.load(open(_paths(sd4)[0], encoding="utf-8")), dict))
+        open(_paths(sd4)[0], "w", encoding="utf-8").write("null")
+        ok("b4_null_state_status", cmd_status(sd4)["consent"] == "ask")
+        sd5 = tempfile.mkdtemp()
+        prev_w = LOCK_WAIT_S
+        globals()["LOCK_WAIT_S"] = 0.3
+        holder = _Locked(sd5)
+        holder.__enter__()
+        t0 = time.time()
+        try:
+            try:
+                cmd_consent(sd5, "no")
+                ok("b5_lock_gives_up", False)
+            except LockBusy:
+                ok("b5_lock_gives_up", 0.25 <= time.time() - t0 < 1.5)
+        finally:
+            holder.__exit__(None, None, None)
+            globals()["LOCK_WAIT_S"] = prev_w
+        sd6 = tempfile.mkdtemp()
+        cmd_consent(sd6, "no")
+        open(_paths(sd6)[1], "a", encoding="utf-8").write('{"at":"x"\n')
+        shown = cmd_show(sd6)
+        ok("b6_skips_damaged", any(x.get("skipped_damaged_lines") == 1 for x in shown))
+        ok("b6_keeps_good_lines", any(x.get("result") == "consent_no" for x in shown))
         ok("live_host_never_contacted", REPORT_HOST not in contacted and all(h in LOCAL_HOSTS for h in contacted))
         ok("all_stub_requests_signed_valid", all(g[2] and g[3] for g in got))
     finally:
