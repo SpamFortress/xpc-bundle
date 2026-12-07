@@ -1,6 +1,6 @@
 {
-  "version": "1.2.24",
-  "tag": "xpc-v1.2.24",
-  "manifest_sha256": "9056687750ce4e32030a1213c22a90698c1472c68aad563d88e1436817f56c6d",
-  "notes": "Opt-in anonymous error reports: asked once at your first cleanup, then a short bucketed report when a run stops and a tiny note when it finishes, never blocking deletes. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
+  "version": "1.2.25",
+  "tag": "xpc-v1.2.25",
+  "manifest_sha256": "4ff10cf3dc14dd671ec03a88d32253705bf88ad8780b02b31ae9d1169be6dd2c",
+  "notes": "A short update check runs at the start of a new cleanup (once a day, never automatic). Error reports never stall a cleanup: each one is sent in the background on the bot's own box, and a report that is blocked, needs approval or errors is simply skipped. Say \"show my error reports\" to see what was sent or \"stop error reports\" to turn it off."
 }

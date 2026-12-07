@@ -2,6 +2,16 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.25
+
+A small fix to the opt-in error reports (the owner's go for a local build, 2026-12-06 3:35 PM PT, relayed by Spam Fortress): sending a report must never stall a cleanup on an owner's computer. Everything shipped in 1.2.24 is kept. The payload, the endpoint and the key are unchanged.
+
+- `playbooks/error-reports.md` gains a "Sending never stalls a run" section: `run-start`, `on-stop`, `on-ok`, `retry` and `run-end` run as a background Shell call (`block_until_ms` 0) and their output is never waited on, read or acted on (if an approval card appears, leave it and carry on); `status`, `consent`, `show` and `example` face the owner and run normally. Every command still runs only on the bot's own box, never with a `machineId` on the owner's computer. If Auto-review blocks a send, an approval card appears or the call errors, skip that report silently and keep the delete run going; never ask for approval for a report mid-run and never retry one by hand. The consent card adds a clause: a blocked report is simply skipped.
+- XPC paced delete's Error reports line says the same in one sentence. Release lines in every skill say xpc-v1.2.25.
+- Reports say `bundle` 1.2.25 (same key `k124`): the Worker lists 1.2.24 and 1.2.25 for that key, so deploy that Worker change before tagging. `xpc_report.py` otherwise unchanged (payload, endpoint, key). `xpc_core.py` `__version__` is 1.2.25.
+- Update check at the start of each cleanup (the owner's go, 2026-12-06 3:52 PM PT): the Updates rule of XPC bundle install also runs once at the start of each new cleanup, before its list or preview is built. At most once a day (the last-check date is kept in `state/update_check.json`); the bot fetches `latest.json` as data only with a short timeout (`curl --max-time 4`) and a failed, slow or empty fetch is silent; a newer, valid tag the owner hasn't declined gets the usual **Update** / **Not now** card; **Not now** stores the declined version (not asked again for it until the owner asks or a newer version comes out); never during a run, cooling-off or proof pass; nothing updates without **Update**. New `playbooks/update-check.md` holds the steps; XPC bundle install (Updates) and XPC preview confirm carry the rule in the skills. Bundle-updated 1.2.24 installs keep relying on the weekly maintenance tick and "check for updates". New `xpc_core.py update-gate due|judge|decline` does only the bookkeeping (network-free; `--ask` ignores a declined version).
+- `xpc_core.py selftest` checks that the playbook carries the scoped no-stall rules and the update-check rule text, and exercises `update-gate` (once a day, declined and newer versions, invalid, not-newer and unreadable files).
+
 ## 1.2.24
 
 Opt-in anonymous error reports (the owner's choices, relayed by Spam Fortress 2026-12-06 afternoon PT; design `error-report-design.md` section 7, Worker schema v1 as the allow-list). Local build; the Page gains one data-panel row (see below). Everything shipped in 1.2.23 is kept, including the local `stoppage-report` draft.

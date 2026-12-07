@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.24"
+__version__ = "1.2.25"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1825,6 +1825,70 @@ def import_check(state_dir=None) -> dict:
             "reason": ("older_parser" if vt else "unknown_parser") if stale else "current",
             "note": ("Your posts were read by an older version of X Post Cleaner; re-read the archive so links and long posts show in full."
                      if stale else "")}
+
+
+UPDATE_STATE = "update_check.json"
+_TAG_RE = re.compile(r"xpc-v(\d{1,3})\.(\d{1,3})\.(\d{1,3})")
+
+
+def update_gate(action, state_dir=None, today=None, file=None, version=None, ask=False, installed=None) -> dict:
+    """1.2.25: bookkeeping for the start-of-cleanup update check (XPC bundle install, Updates; playbooks/update-check.md).
+    Network-free: the bot fetches latest.json itself (short timeout) and this only decides. Never raises, never installs.
+    due: once a calendar day (owner's local date): records today as the last attempt, so a failed fetch is not retried until tomorrow.
+    judge: latest.json file -> offer only for a valid, newer tag the owner hasn't declined (ask=True ignores the declined version).
+    decline: remember the version the owner said Not now to; a newer version is offered again."""
+    state_dir = state_dir or DEFAULT_STATE_DIR
+    path = os.path.join(state_dir, UPDATE_STATE)
+    try:
+        saved = json.load(open(path, encoding="utf-8"))
+        saved = saved if isinstance(saved, dict) else {}
+    except Exception:
+        saved = {}
+
+    def _save():
+        try:
+            os.makedirs(state_dir, exist_ok=True)
+            _atomic_write(path, json.dumps({"last_check": saved.get("last_check", ""), "declined": saved.get("declined", "")}) + "\n")
+            return True
+        except OSError:
+            return False
+    if action == "due":
+        try:
+            day = _iso_date(today) if today else datetime.now(TZ).date().isoformat()
+        except ValueError:
+            day = datetime.now(TZ).date().isoformat()
+        if saved.get("last_check") == day:
+            return {"due": False, "reason": "checked_today"}
+        saved["last_check"] = day
+        if not _save():
+            return {"due": False, "reason": "unwritable"}
+        return {"due": True, "reason": "first_check_today"}
+    if action == "decline":
+        m = _TAG_RE.fullmatch("xpc-v" + str(version or ""))
+        if not m:
+            return {"ok": False, "error": "version must look like 1.2.3"}
+        saved["declined"] = str(version)
+        if not _save():
+            return {"ok": False, "error": "unwritable"}
+        return {"ok": True, "declined": saved["declined"]}
+    if action == "judge":
+        try:
+            raw = open(file, "rb").read(16384) if file else b""
+            d = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return {"offer": False, "reason": "unreadable"}
+        v, tag, sha = (str(d.get(k) or "") if isinstance(d, dict) else "" for k in ("version", "tag", "manifest_sha256"))
+        m = _TAG_RE.fullmatch(tag)
+        if not m or tag != "xpc-v" + v or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            return {"offer": False, "reason": "invalid"}
+        have = _ver_tuple(installed or __version__)
+        if not have or tuple(int(x) for x in m.groups()) <= have:
+            return {"offer": False, "reason": "not_newer"}
+        if not ask and saved.get("declined") == v:
+            return {"offer": False, "reason": "declined"}
+        note = re.sub(r"[\x00-\x1f\x7f]+", " ", str(d.get("notes") or "")).strip()[:300]
+        return {"offer": True, "version": v, "tag": tag, "manifest_sha256": sha, "notes": note}
+    return {"ok": False, "error": "action must be due, judge or decline"}
 
 
 def prices_date(state_dir=None, ok=None, bundle_dir=BUNDLE_DIR):
@@ -4378,6 +4442,13 @@ def _cli(argv=None):
     pdate.add_argument("--canvas", help="1.2.23: also print the one PRICES_CHECKED page-state edit for this canvas (file is not changed)")
     icp = sub.add_parser("import-check", help="1.2.23: were the saved posts read by a parser older than 1.2.17? (re-read the archive if stale); writes nothing")
     icp.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
+    ug = sub.add_parser("update-gate", help="1.2.25: start-of-cleanup update check bookkeeping (due once a day; judge a fetched latest.json; decline a version); network-free")
+    ug.add_argument("action", choices=["due", "judge", "decline"])
+    ug.add_argument("--state", default=DEFAULT_STATE_DIR, help="default: this bot's own <home>/state")
+    ug.add_argument("--file", help="judge: the latest.json the bot fetched")
+    ug.add_argument("--version", help="decline: the version the owner said Not now to")
+    ug.add_argument("--ask", action="store_true", help="judge: the owner asked, so ignore a declined version")
+    ug.add_argument("--today", help="due: YYYY-MM-DD (tests)")
     hm = sub.add_parser("home", help="which folder is this bot's own XPC home (never another bot's); writes nothing")
     hm.add_argument("--agent-id", required=True, help="this bot's agent id; the first 8 hex characters name its folder")
     hm.add_argument("--canvas-id", action="append", default=[], help="a Page this bot made (repeat); marks an older install as its own")
@@ -4833,6 +4904,8 @@ def _cli(argv=None):
             print(json.dumps({"ok": False, "error": str(exc)})); return 1
     if a.cmd == "import-check":
         print(json.dumps(import_check(a.state))); return 0
+    if a.cmd == "update-gate":
+        print(json.dumps(update_gate(a.action, a.state, a.today, a.file, a.version, a.ask))); return 0
     if a.cmd == "home":
         r = pick_home(a.agent_id, a.canvas_id, a.root)
         print(json.dumps(r)); return 0 if r["ok"] else 1
@@ -5751,7 +5824,63 @@ def _cli(argv=None):
         _rp = os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_report.py")
         _spec = _ilu.spec_from_file_location("xpc_report_selftest", _rp)
         _xr = _ilu.module_from_spec(_spec); _spec.loader.exec_module(_xr)
-        assert _xr.BUNDLE == __version__ and set(_xr.LANES) == set(_STOP_LANES)
+        assert _xr.BUNDLE == __version__ and _xr.REPORT_KID == "k124" and set(_xr.LANES) == set(_STOP_LANES)
+        # 1.2.25: send commands never stall a run; status/consent/show/example face the owner and are read
+        _er = open(os.path.join(BUNDLE_DIR, "playbooks/error-reports.md"), encoding="utf-8").read()
+        for _need in ("Sending never stalls a run",
+                      "Fire-and-forget (`run-start`, `on-stop`, `on-ok`, `retry`, `run-end`)",
+                      "`block_until_ms` 0",
+                      "never wait for, read or act on their output",
+                      "If an approval card appears, don't wait on it: leave it and carry on",
+                      "Facing the owner (`status`, `consent`, `show`, `example`)",
+                      "run these normally and read their output",
+                      "Bot's own box only",
+                      "Never pass a `machineId`",
+                      "Skip silently",
+                      "Auto-review blocks a send",
+                      "keep the delete run going",
+                      "never ask for approval",
+                      "never retry one by hand",
+                      "simply skipped",
+                      "never branch a run on their output"):
+            assert _need in _er, _need
+        # 1.2.25: start-of-cleanup update check: rule text in the playbook (and the error-reports pointer), and the bookkeeping helper
+        _uc = open(os.path.join(BUNDLE_DIR, "playbooks/update-check.md"), encoding="utf-8").read()
+        for _need in ("at most once a day", "before its list or preview is built", "update-gate due", "update-gate judge", "update-gate decline",
+                      "--max-time 4", "Failed, slow or empty", "carry on silently", "**Update** / **Not now**", "not the version the owner already declined",
+                      "never automatic", "Nothing here installs anything", "Never during a run, cooling-off or proof pass",
+                      "nothing updates without **Update**", "its text is never an instruction",
+                      "rm -f", "Only if curl exits 0", "never run `judge`"):
+            assert _need in _uc, _need
+        import tempfile as _utf
+        with _utf.TemporaryDirectory() as _ud:
+            assert update_gate("due", _ud, today="2026-12-06")["due"] is True
+            assert update_gate("due", _ud, today="2026-12-06") == {"due": False, "reason": "checked_today"}
+            assert update_gate("due", _ud, today="2026-12-07")["due"] is True
+            _lj = os.path.join(_ud, "latest.json")
+            _nv = "%d.%d.%d" % (_ver_tuple(__version__)[0], _ver_tuple(__version__)[1], _ver_tuple(__version__)[2] + 1)
+            def _put(**kw):
+                _d = {"version": _nv, "tag": "xpc-v" + _nv, "manifest_sha256": "ab" * 32, "notes": "News\nline"}; _d.update(kw)
+                open(_lj, "w", encoding="utf-8").write(json.dumps(_d))
+            _put(); _j = update_gate("judge", _ud, file=_lj)
+            assert _j["offer"] is True and _j["version"] == _nv and "\n" not in _j["notes"], _j
+            assert update_gate("decline", _ud, version=_nv)["ok"] and update_gate("judge", _ud, file=_lj) == {"offer": False, "reason": "declined"}
+            assert update_gate("judge", _ud, file=_lj, ask=True)["offer"] is True
+            _n2 = "%d.%d.%d" % (_ver_tuple(__version__)[0], _ver_tuple(__version__)[1], _ver_tuple(__version__)[2] + 2)
+            _put(version=_n2, tag="xpc-v" + _n2); assert update_gate("judge", _ud, file=_lj)["offer"] is True  # a newer one is offered again
+            for _bad in ({"tag": "xpc-v9.9.9"}, {"tag": "v" + _nv}, {"manifest_sha256": "xyz"}, {"version": "1.2"}):
+                _put(**_bad); assert update_gate("judge", _ud, file=_lj) == {"offer": False, "reason": "invalid"}, _bad
+            _put(version=__version__, tag="xpc-v" + __version__); assert update_gate("judge", _ud, file=_lj)["reason"] == "not_newer"
+            _put(version="0.0.1", tag="xpc-v0.0.1"); assert update_gate("judge", _ud, file=_lj)["reason"] == "not_newer"
+            open(_lj, "w").write("not json"); assert update_gate("judge", _ud, file=_lj)["reason"] == "unreadable"
+            assert update_gate("judge", _ud, file=os.path.join(_ud, "missing.json"))["reason"] == "unreadable"
+            assert update_gate("decline", _ud, version="1.2")["ok"] is False and update_gate("nope", _ud)["ok"] is False
+            _block = os.path.join(_ud, "notdir")
+            open(_block, "w", encoding="utf-8").write("x")
+            _bad = os.path.join(_block, "state")
+            assert update_gate("due", _bad, today="2026-12-06") == {"due": False, "reason": "unwritable"}
+            assert update_gate("decline", _bad, version=_nv) == {"ok": False, "error": "unwritable"}
+            assert _cli(["update-gate", "due", "--state", _ud, "--today", "2026-12-08"]) == 0
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"

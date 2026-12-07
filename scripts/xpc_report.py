@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""X Post Cleaner anonymous error reports (1.2.24, opt-in). The only XPC script that sends anything over the network.
+"""X Post Cleaner anonymous error reports (1.2.24, opt-in; 1.2.25 adds the run-never-stalls rules in the playbook; reports carry the bundle version, which the Worker must list for key k124). The only XPC script that sends anything over the network.
 
 After the owner says yes once (playbooks/error-reports.md), a run that stops sends one short, allow-listed report, and a
 run that finishes sends one tiny "finished fine" ping, to the publisher's report host. Exact counts never leave the box:
