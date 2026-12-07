@@ -4,7 +4,7 @@ Loaded by XPC paced delete before any Free-lane browser delete. Sha-pinned with 
 
 ## The bot times the gap, never the helper
 - One item per helper dispatch. Never hand a browser helper a list with "wait 15–25 s between them"; it may not wait.
-- Before each dispatch, run `python3 <home>/scripts/xpc_core.py pace-gap --last <resume marker last_action_at> --sleep`. It waits out a random 15–25 s target measured from the last confirmed action (deletes, undo-reposts, unlikes, retries, browser proof checks), then prints `{"wait_s": …}`. Never dispatch the next item before it returns.
+- Before each dispatch, run `python3 <home>/scripts/xpc_core.py pace-gap --last <resume marker last_action_at> --sleep`. It waits out a random 15–25 s target measured from the last confirmed action (deletes, undo-reposts, unlikes, retries, browser proof checks), then prints `{"wait_s": …}`. A garbled last-action time waits the full gap (never proceeds at once). Never dispatch the next item before it returns.
 - After a confirmed action, write `last_action_at` (ISO time) to the resume marker. A Soft failure's longer gap (× 1.5, max 15 min) is on top of this, never instead of it.
 
 ## Brief text for one item (copy, fill the brackets)
