@@ -1,6 +1,6 @@
 {
-  "version": "1.2.27",
-  "tag": "xpc-v1.2.27",
-  "manifest_sha256": "ccb7883852e070d4cb34f2ca159e1ec630820d40dec62c7207ee42a29fca199f",
-  "notes": "Fixes from the Page click-through test: your Stop at $ keeps its cents or the Page says what's wrong (never zeroed), the past-era card applies exactly what it shows, Keep taps move the counts by exactly one post, counts are exact or a dash (never stale), the protected count covers your whole archive, and clearer wording. Never automatic: tap Update."
+  "version": "1.2.28",
+  "tag": "xpc-v1.2.28",
+  "manifest_sha256": "95089212a53eeb8ba39c57be2af29780d17889924491f0560a610baba83b93fc",
+  "notes": "Fixes the after-cleanup gone check: it uses publish.x.com and reads the final response, so a redirect no longer turns a live or gone post into an error. A bare 404 is still not proof of gone. Never automatic: tap Update."
 }
