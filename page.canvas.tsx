@@ -1295,6 +1295,8 @@ export default function App() {
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
   const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
+  // Sign-in "Yes, send error reports". Off unless the owner turns it on. goStep only changes the step, so this stays through Archive, Pick and Review.
+  const [errorReports, setErrorReports] = useState(false);
   const [spendLimit, setSpendLimit] = useState(LOADED_SPEND_LIMIT !== null && LOADED_SPEND_LIMIT >= 0 ? String(LOADED_SPEND_LIMIT) : "");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
@@ -1570,7 +1572,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -1883,7 +1885,7 @@ export default function App() {
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
           { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else. The only thing the bot sends to its publisher is the optional anonymous error report below." },
-          { label: "Reports", value: "Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. Say \"show my error reports\" to see exactly what was sent, or \"stop error reports\" to turn it off." },
+          { label: "Reports", value: "Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The switch under this note starts off. Turn it on to say yes, send error reports. Leaving it off does not turn off a yes you already gave. Say \"show my error reports\" to see exactly what was sent, \"start error reports\" to turn them on in chat, or \"stop error reports\" to turn them off." },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
   ];
@@ -2372,7 +2374,12 @@ export default function App() {
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
-                  <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
+                  <Properties items={dataGoesItems.filter((x) => x.label === "Your archive" || x.label === "Sharing" || x.label === "Reports")} />
+                  <div style={{ marginTop: 8 }}>
+                    <Toggle label="Yes, send error reports" value={errorReports} onChange={setErrorReports} />
+                    <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Off unless you turn this on. On means yes, send anonymous error reports.</div>
+                  </div>
+                  <Properties items={dataGoesItems.filter((x) => x.label === "Deletes" || x.label === "After the run")} />
                 </div>
               </div>
             )}

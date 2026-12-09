@@ -10,7 +10,7 @@ Loaded from XPC paced delete, section Error reports. Script: `python3 <home>/scr
 - **No approvals, no retries:** never ask for approval for a report in the middle of a run, and never retry one by hand (the script's own single retry is all there is).
 
 ## Ask once (consent)
-At the start of a cleanup, before the first delete of any kind, run `status`. That is a new owner's first cleanup, or the next cleanup for someone updating from 1.2.23 or earlier who has not been asked yet. Only if it prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
+At the start of a cleanup, before the first delete of any kind, honor the Page toggle in the XPC1 code the owner pasted (Done picking, Approve, or Download the delete list), as in Page toggle below. Then run `status`. That status check is a new owner's first cleanup, or the next cleanup for someone updating from 1.2.23 or earlier who has not been asked yet. Only if that code has no toggle field (`error_reports` is null) and status prints `"consent":"ask"`, show this one tap card, word for word (it is a Silent bot decision card):
 
 > **Send anonymous error reports?**
 > You're asked once, at your first cleanup — or at your next one if you already use X Post Cleaner and haven't been asked — before anything is deleted. If a cleanup stops (for example X rate-limits it), X Post Cleaner can send a short report to its developer automatically, plus one tiny "finished fine" note when a run completes. It helps fix problems and tune the speed.
@@ -22,6 +22,21 @@ At the start of a cleanup, before the first delete of any kind, run `status`. Th
 - Yes → `consent yes`. No thanks → `consent no`. Show an example first → `example`, show its two JSON objects as code, then the same card once more.
 - Showing the card: `consent asked` at once. No answer → nothing is ever sent and the card is not shown again (the owner can still say "start error reports"). The run never waits for this answer.
 - **Never default on.** Never ask in the middle of deletes, never ask twice, never nag.
+
+## Page toggle (1.2.31)
+Sign in, directly under the Reports note in Where your data goes, has one switch labeled **Yes, send error reports**. It starts off. Turning it on means yes, send anonymous error reports. The choice stays while the owner moves through Archive, Pick and Review. Done picking, Approve and Download the delete list carry it in the same XPC1 code (`er`: a real `true` or `false`, nothing extra to copy). `python3 <home>/scripts/xpc_core.py picks CODE` reports it as `error_reports`:
+
+- `true` — the owner turned the toggle on.
+- `false` — the toggle was left off.
+- `null` — the code has no `er` field (an older Page), or `er` is not a real true or false (`1`, `0`, `"true"`, `"yes"`). That must not turn reports on.
+
+When that code is read, before any delete:
+
+- `true`: run `consent yes` now, before any delete. Do not show the consent card again for this choice.
+- `false`: do not enable sending. Do not run `consent yes`. Do not run `consent no` or `consent asked`. Do not treat a left-off toggle as "stop error reports", and do not erase a yes already saved by the card or by "start error reports". If they had not already said yes, error reports stay off. Do not show the consent card for this code.
+- `null`: keep today's consent behavior (the card above, only when `status` prints `"consent":"ask"`). A missing field must not turn reports on.
+
+A pasted off must not turn reports on. Never default the toggle on. "show my error reports", "stop error reports" and "start error reports" stay as in Owner phrases. This choice never starts a delete and never sends a report by itself.
 
 ## During a run (all background, never between two deletes)
 | When | Command |

@@ -2957,9 +2957,22 @@ def spend_limit_value(v):
     return cents // 100 if cents % 100 == 0 else cents / 100
 
 
+def error_reports_choice(body):
+    """1.2.31 Sign-in toggle, carried as `er` in the XPC1 code. True only for a real JSON true (the owner turned it on).
+    False only for a real JSON false (left off). Missing, 1, 0, "true", "yes" and anything else are None: not on, and not a recorded off.
+    A None or False must not be saved as consent yes. False must not be saved as consent no."""
+    if not isinstance(body, dict) or "er" not in body:
+        return None
+    v = body.get("er")
+    if isinstance(v, bool):
+        return v
+    return None
+
+
 def decode_picks(code, posts=None, handle="", today=None):
     """Read a Done picking / Approve / Download code from the Page (XPC1.<base64url JSON>).
-    Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count."""
+    Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count.
+    `error_reports` is the Sign-in toggle: true, false, or null when the code has no toggle field."""
     import base64
     code = (code or "").strip()
     m = re.search(r"XPC1\.([A-Za-z0-9_-]+)", code)
@@ -2978,6 +2991,7 @@ def decode_picks(code, posts=None, handle="", today=None):
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
            "cooling": bool(body.get("c")), "spend_limit": spend_limit_value(body.get("s")),
            "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
+           "error_reports": error_reports_choice(body),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
            # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
@@ -6349,8 +6363,54 @@ def _cli(argv=None):
                       "never ask for approval",
                       "never retry one by hand",
                       "simply skipped",
-                      "never branch a run on their output"):
+                      "never branch a run on their output",
+                      "Yes, send error reports",
+                      "`error_reports`:",
+                      "run `consent yes` now, before any delete",
+                      "Do not show the consent card again for this choice.",
+                      "do not enable sending",
+                      "Do not run `consent yes`.",
+                      "Do not run `consent no` or `consent asked`.",
+                      "do not erase a yes already saved",
+                      'as "stop error reports"',
+                      "error reports stay off",
+                      "keep today's consent behavior",
+                      "must not turn reports on",
+                      "Never default the toggle on.",
+                      "show my error reports",
+                      "stop error reports",
+                      "start error reports",
+                      "never starts a delete and never sends a report"):
             assert _need in _er, _need
+        # 1.2.31: the Sign-in toggle rides in the XPC1 code. Off and a missing field must not turn reports on.
+        # False is not consent no: the playbook says not to erase a yes already saved.
+        def _erc(body):
+            return "XPC1." + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+        assert decode_picks(_erc({"v": 1, "er": True}))["error_reports"] is True
+        assert decode_picks(_erc({"v": 1, "er": False}))["error_reports"] is False
+        assert decode_picks(_erc({"v": 1}))["error_reports"] is None
+        assert error_reports_choice({}) is None and error_reports_choice({"er": False}) is False and error_reports_choice({"er": True}) is True
+        for _bad in (1, 0, "true", "false", "yes", "on", "off", None, "1", 2):
+            assert decode_picks(_erc({"v": 1, "er": _bad}))["error_reports"] is None, _bad
+            assert error_reports_choice({"er": _bad}) is None, _bad
+        _pg_er = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        _min_er = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
+        assert "const [errorReports, setErrorReports] = useState(false);" in _pg_er
+        assert "setErrorReports(false)" not in _pg_er and "setErrorReports(true)" not in _pg_er
+        assert "er: errorReports" in _pg_er
+        _go = _pg_er[_pg_er.index("const goStep"):_pg_er.index("useEffect", _pg_er.index("const goStep"))]
+        assert "errorReports" not in _go, "changing steps must not reset the toggle"
+        _sig = _pg_er[_pg_er.index('id="sig-data"'):_pg_er.index('{step === "archive"')]
+        assert 'label="Yes, send error reports"' in _sig
+        assert _sig.index("Yes, send error reports") > _sig.index("Reports") and _sig.index("Yes, send error reports") < _sig.index('"Deletes"')
+        assert "Off unless you turn this on. On means yes, send anonymous error reports." in _sig
+        assert _pg_er.index("const [errorReports, setErrorReports] = useState(false);") < _pg_er.index('id="sig-data"')
+        for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
+            assert _call in _pg_er, _call
+        _tight_er = _min_er.replace(" ", "")
+        assert "const[errorReports,setErrorReports]=useState(false)" in _tight_er
+        assert "er:errorReports" in _tight_er and 'label="Yes, send error reports"' in _min_er
+        assert "setErrorReports(false)" not in _min_er and "setErrorReports(true)" not in _min_er
         # 1.2.25: start-of-cleanup update check: rule text in the playbook (and the error-reports pointer), and the bookkeeping helper
         _uc = open(os.path.join(BUNDLE_DIR, "playbooks/update-check.md"), encoding="utf-8").read()
         for _need in ("at most once a day", "before its list or preview is built", "update-gate due", "update-gate judge", "update-gate decline",
