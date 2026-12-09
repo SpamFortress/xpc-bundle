@@ -68,6 +68,36 @@ const LOAD_PROGRESS: { download: number; extract: number; read: number; note: st
 const PRICES_CHECKED: string = "2026-12-05";
 // Every X account this owner cleans. Each has its own archive, rules and run.
 const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
+type XpcAccount = { handle: string; status: string; active: boolean };
+// 1.2.31: rows for the top-right Accounts box. The box showed the signed-in account only while ACCOUNTS was empty
+// (fallback), so an "add account" edit saved from that empty list could leave only the pending row. Now the
+// signed-in account is listed first whenever ACCOUNTS does not include it. Repeated pending rows (empty handle)
+// show once. Keys are stable: the normalized handle (an occurrence suffix for a repeated handle) or "pending".
+const accountsBoxRows = (accounts: XpcAccount[], signedIn: string): Array<XpcAccount & { key: string }> => {
+  const norm = (h: string) => String(h || "").replace(/^@/, "").toLowerCase();
+  const signed = String(signedIn || "").replace(/^@/, "");
+  const rows: Array<XpcAccount & { key: string }> = [];
+  const seen = new Set<string>();
+  const count = new Map<string, number>();
+  let pendingSeen = false;
+  for (const acc of accounts) {
+    const h = norm(acc.handle);
+    if (h === "") {
+      if (pendingSeen) continue;
+      pendingSeen = true;
+      rows.push({ ...acc, key: "pending" });
+      continue;
+    }
+    seen.add(h);
+    const n = (count.get(h) || 0) + 1;
+    count.set(h, n);
+    rows.push({ ...acc, key: n === 1 ? `h:${h}` : `h:${h}:${n}` });
+  }
+  if (signed !== "" && !seen.has(norm(signed))) {
+    rows.unshift({ handle: signed, status: "This account", active: true, key: `h:${norm(signed)}` });
+  }
+  return rows;
+};
 const PHONE_FORTRESS_URL: string = "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";
 const EMAIL_FORTRESS_URL: string = "https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym";
 
@@ -1750,10 +1780,8 @@ export default function App() {
   const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
-    step === "signin"
+    step === "signin" || step === "archive"
       ? []
-      : step === "archive"
-      ? [["arc-get", "Get your archive"], ["arc-data", "What to expect"]]
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
         : step === "review"
@@ -1869,8 +1897,6 @@ export default function App() {
         <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
         <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
         <li style={{ marginBottom: 6 }}>After-cleanup kit: optional help with Google Remove Outdated Content and a Wayback request. We prepare the list and the draft; you sign in to Google and you hit Send. No outcome is guaranteed.</li>
-        <li style={{ marginBottom: 6 }}>Worth a second look: after the archive loads, a short summary flags personal-leak patterns, job-hunt wording, fighty replies, old media, and giveaway replies. Counts and a few masked samples only. Nothing is deleted from this summary.</li>
-        <li style={{ marginBottom: 6 }}>Grok and X privacy: guidance only, on this Page. Turning a setting off does not undo past training.</li>
       </ul>
     </>
   );
@@ -3325,8 +3351,8 @@ export default function App() {
             {SIGNED_IN_HANDLE !== "" && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
-                {(ACCOUNTS.length > 0 ? ACCOUNTS : [{ handle: SIGNED_IN_HANDLE, status: "This account", active: true }]).map((acc) => (
-                  <div key={acc.handle} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
+                {accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map((acc) => (
+                  <div key={acc.key} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
                     {acc.handle !== "" && <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>}
                     <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>

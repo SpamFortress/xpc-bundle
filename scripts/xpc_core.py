@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.30"
+__version__ = "1.2.31"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -4435,7 +4435,7 @@ def lane_verify_gone(status, body) -> dict:
 # 1.2.21: long skill text moved verbatim into sha-pinned playbooks to keep the template under its cap. Each playbook holds
 # the moved text from its first heading line to the end of the file; this table pins its exact bytes and sha256.
 MOVED_SECTIONS = (
-    ('playbooks/proof-pass.md', 'xpc-paced-delete', '### Schedule', 1988, '2a04ffc7201f3d7185869cffb3a926e7106caa3fe6afc5ae11bde71ed2af0835'),
+    ('playbooks/proof-pass.md', 'xpc-paced-delete', '### Schedule', 2579, 'a5f3b7903f8df569c92d16ea00a93b9e992fc2387d0740c08b67db6e275bc79d'),
     ('playbooks/word-matching.md', 'xpc-filter-rules', '### How words match (delete words and keep words alike)', 1302, '1d9761247087ccb98740c509bdb3b33e58537b94df17725dfcb45f20f6d65f68'),
     ('playbooks/recent-only-pass.md', 'xpc-archive-import', '## Optional recent-only pass (only if X is slow)', 853, 'aa6c796a9bdf004de2be15e5e8835ea4c07303c730df0c634b9887cd871659a3'),
 )
