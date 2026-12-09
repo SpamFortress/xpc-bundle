@@ -3070,7 +3070,7 @@ export default function App() {
                       {fastSetup === "guide" && (
                       <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>Set it up for me: about 2 minutes of your time (sign in, accept X's terms, add credits)</div>
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open Keys and tokens → User authentication settings → Set up, and fill in Native App, the loopback callback, and the tweet.read, tweet.write, users.read and offline.access scopes. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open the app, then the Settings button at the top right (Authentication settings), and fill in Native App, the loopback callback and the website. The tweet.read, tweet.write, users.read and offline.access scopes are picked later, when you approve access. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, confirm Save, and add your card or credits on X.</div>
                         {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
                         {phraseBox("xpc-copy-fast", "set it up for me")}
@@ -3084,7 +3084,7 @@ export default function App() {
                       {fastSetup === "manual" && (
                         <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>I'll do it myself: about 10–15 minutes</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then User authentication settings → Set up: Native App, callback http://127.0.0.1:18787/callback, and scopes tweet.read, tweet.write, users.read, offline.access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Save only when you're ready. The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
                         </div>
                       )}
                     </div>

@@ -3,10 +3,11 @@
 Loaded by XPC fast lane setup. Sha-pinned with the bundle; the skill's gates (owner's yes before Save, no keys in chat, never print tokens) always win. Written from the first live setup on 2026-12-05 (a new app created after 1 Dec 2026, no user authentication yet) and its 17 friction points.
 
 ## Before you start: new app = first-time setup
-- An app created on or after 1 Dec 2026 starts with **no OAuth 2.0 user authentication**: Keys and tokens shows only an App-only Bearer token and a masked Consumer Key, and User authentication settings has only a **Set up** button. That is a **first-time setup**, not a re-consent. Say so up front.
+- An app created on or after 1 Dec 2026 starts with **no OAuth 2.0 user authentication**: Keys and tokens shows only an App-only Bearer token and a masked Consumer Key. The user-authentication form is **not on the Keys and tokens tab** (no "User authentication settings" section there, and no **Set up** button): open the app, then the **Settings** button at the top right of the app page (the page is titled **Authentication settings**). That is a **first-time setup**, not a re-consent. Say so up front.
 - There is **no Client ID until Save**. Never ask for, or try to copy, a Client ID before the settings are saved (it is about 34 characters and appears only after Save).
 
-## The Set up form (field by field)
+## The Authentication settings form (field by field)
+Reach it from the app page: **Settings** button, top right. Keys and tokens is not where it lives.
 1. **App permissions** is marked "(required)" but the note under it says OAuth 1.0a permissions do not apply to new apps. Pick **Read and write** anyway (harmless). The real permissions are the OAuth 2.0 scopes asked for when the owner authorizes the app.
 2. **Request email from users**: leave it **off** (turning it on demands privacy and terms URLs).
 3. **Type of app**: pick **Native app** ("Native app / Public client", the default). Not "Web app, automated app or bot / Confidential client", even though the word "bot" sounds right.

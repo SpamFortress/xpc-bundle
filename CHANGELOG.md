@@ -2,6 +2,16 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.29
+
+Fixes the Fast lane console path wording found in the 2026-12-08 read-only console walkthrough (the owner's go, 2026-12-08 9:27 PM PT). Everything shipped in 1.2.28 is kept.
+
+- The old text said Keys and tokens → User authentication settings → Set up. On the app, the Keys and tokens tab has no "User authentication settings" section and no "Set up" button. The saved user-authentication form is reached from the **Settings** button at the top right of the app page, and that page is titled **Authentication settings**. The new wording is "open the app, then the Settings button (Authentication settings)". The playbook no longer claims a Set up button exists on that form.
+- Unchanged: Native app / Public client, callback `http://127.0.0.1:18787/callback`, website `https://x.com`, the four scopes (`tweet.read`, `tweet.write`, `users.read`, `offline.access`; they are picked at the authorize step, not on this form), the hard stop before Save, and never clicking Access Token – Generate.
+- Files: `playbooks/fast-lane-setup.md`, the Page's "Set it up for me" and "I'll do it myself" steps (`page.canvas.tsx`, regenerated `page.min.tsx` with `tools/shrink_page.js`), and the core self-test that checks the Page wording. The Page changed, so an installed Page needs a rebuild only if the owner wants the new wording.
+
+Checks: core and kit self-tests; the Page wording assertion now requires the new path and rejects the old one.
+
 ## 1.2.28
 
 Fixes the after-cleanup gone check found in the 1.2.27 link audit (the owner's go, 2026-12-07 11:53 PM PT). Everything shipped in 1.2.27 is kept.
