@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.29"
+__version__ = "1.2.30"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1367,6 +1367,45 @@ def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None, prices_c
     if out:
         _atomic_write(out, src)
     return {"out": out or "", "page_id": pid, "bytes": len(src.encode()), "source": None if out else src}
+
+
+def _page_landing_cases(page_src):
+    """1.2.30: run the Page's own stepAllowed/landingStep (types stripped) under node for new-start and return states.
+    Returns [(want, got, case)] or None when node is not available. A remount re-runs the same function on the same
+    state lines, so it lands the same way."""
+    import shutil, subprocess
+    if not shutil.which("node"):
+        return None
+    a = page_src.index("const stepAllowed=")
+    b = page_src.index("const[step,setStep]=useState<Step>(landingStep)")
+    fn = page_src[a:b].replace("(id:Step):boolean=>", "(id)=>").replace("():Step=>", "()=>")
+    assert ":Step" not in fn and ":boolean" not in fn, fn
+    base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
+            "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
+    cases = [
+        ("signin", {}, "before sign-in"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "waiting"}, "signed in, archive requested"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, "signed in, archive loading"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, "new start: archive ready, no picks"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "pick"}, "new start ignores OPEN_STEP pick"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "archive"}, "new start ignores OPEN_STEP archive"),
+        ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, "return: quick card picked"),
+        ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_RULES": {"posts": True}}, "return: own rules picked"),
+        ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, "return: kept posts loaded"),
+        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing", "LOADED_QA": "oldest"}, "pick saved before the archive is in"),
+        ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest", "START_RUN": "running"}, "return: run started"),
+        ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, "return: run done"),
+    ]
+    js = ["const out=[];"]
+    for want, over, label in cases:
+        st = dict(base, **over)
+        decl = "".join(f"const {k}={json.dumps(v)};" for k, v in st.items())
+        js.append("{" + decl + fn + "out.push(landingStep());}")
+    js.append("console.log(JSON.stringify(out));")
+    proc = subprocess.run(["node", "-e", "".join(js)], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    got = json.loads(proc.stdout)
+    return [(w, g, l) for (w, _, l), g in zip(cases, got)]
 
 
 def page_typecheck(bundle_dir=BUNDLE_DIR):
@@ -5593,10 +5632,16 @@ def _cli(argv=None):
         assert normalize_page_boot(booted_load) == base
         # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
-        # 1.2.26: the Page opens at the current step (Run > Review with picks > Pick > Sign in), never on Archive.
+        # 1.2.26: a return opens at the current step (Run > Review with picks); 1.2.30: anything else is a new start and
+        # opens on Sign in, even with the archive ready (never on Pick or Archive).
         assert 'useState<Step>(landingStep)' in tight, "Page opens at the current step"
         _ls = tight[tight.index("constlandingStep=()"):tight.index("useState<Step>(landingStep)")]
-        assert '"archive"' not in _ls and 'return"signin"' in _ls and _ls.index('"run"') < _ls.index('"review"') < _ls.index('"pick"'), "landing never on Archive"
+        assert '"archive"' not in _ls and 'return"signin"' in _ls and _ls.index('"run"') < _ls.index('"review"') < _ls.index('return"signin"'), "landing never on Archive"
+        assert '"pick"' not in _ls, "1.2.30: a new start (archive ready, nothing picked) never lands on Pick"
+        _landing_cases = _page_landing_cases(at_f)
+        if _landing_cases is not None:
+            for _want, _got, _case in _landing_cases:
+                assert _want == _got, (_case, _want, _got)
         assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
         assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
         assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight

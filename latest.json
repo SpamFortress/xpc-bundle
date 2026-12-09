@@ -1,6 +1,6 @@
 {
-  "version": "1.2.29",
-  "tag": "xpc-v1.2.29",
-  "manifest_sha256": "3aa2a7e863cfafc8b3096a256ddfd0a72572c3c71dab7fa7bd8e8674960ca751",
-  "notes": "Corrects the Fast lane console path: the user-authentication form is under the Settings button at the top right of the app page (Authentication settings), not Keys and tokens. Never automatic: tap Update."
+  "version": "1.2.30",
+  "tag": "xpc-v1.2.30",
+  "manifest_sha256": "445477a55d9cc89e3c18748a39523b31fadfa250d59398f07ffeb971466683a1",
+  "notes": "A new start opens on step 1 (Sign in) again, even when an archive is already loaded; Review or Run open only on a return. Never automatic: tap Update."
 }

@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.30
+
+A new start opens on step 1 again, and the wait shows on the Page (the owner's go, 2026-12-08 10:19 PM PT: "fix the next version like that exactly how we planned it"). Everything shipped in 1.2.29 is kept.
+
+- The Page's landing step (`landingStep` in `page.canvas.tsx`, regenerated `page.min.tsx`) no longer returns Pick. Before, a fresh copy that reused an archive already on the computer had `START_PHASE` "ready" with nothing picked, so its first Page card opened on step 3 (Pick). Now: Run once a run started, else Review once picks are loaded (a quick card, own rules, or kept posts), else Sign in. A remount or refresh during a new start lands on Sign in too, because landing reads only these state lines. It still never lands on Archive, never moves by itself, and ignores `OPEN_STEP`. Gates are unchanged: Archive unlocks after sign-in, Pick once the archive is ready, Review once the archive is in, Run only after Approve.
+- Skills (template draft, not in this bundle): the Page card is posted as soon as sign-in is confirmed, before the archive search, request, download or load; never held for archive work. An archive already on this computer (archive import Step 0) now gets one load-start `EditCanvas` (`--phase grabbing`, `--load-started-ms`, `--load-eta-sec`, info status "Found your archive on this computer. Loading it now.") and the finish edit clears that status, so the Archive step shows it being loaded and then "Archive loaded · 100%". Chat stays silent about the archive; banned chat lines stay banned.
+- Self-test: runs the Page's own `stepAllowed`/`landingStep` under node for new-start and return states (archive ready with no picks lands on Sign in; picks loaded lands on Review; a started or finished run lands on Run; `OPEN_STEP` is ignored) and checks the landing code has no Pick branch.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (version, self-test), README, CHANGELOG, manifest, latest.json. The Page changed, so an installed Page needs a rebuild for the new landing.
+
 ## 1.2.29
 
 Fixes the Fast lane console path wording found in the 2026-12-08 read-only console walkthrough (the owner's go, 2026-12-08 9:27 PM PT). Everything shipped in 1.2.28 is kept.
