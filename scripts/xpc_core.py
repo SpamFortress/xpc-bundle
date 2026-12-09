@@ -6395,7 +6395,9 @@ def _cli(argv=None):
             assert error_reports_choice({"er": _bad}) is None, _bad
         _pg_er = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         _min_er = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
-        assert "const [errorReports, setErrorReports] = useState(false);" in _pg_er
+        assert 'const reportsKey = `xpc-reports-${PAGE_ID}`;' in _pg_er
+        assert 'useState(() => PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1")' in _pg_er
+        assert 'memoSet(reportsKey, errorReports ? "1" : "0")' in _pg_er
         assert "setErrorReports(false)" not in _pg_er and "setErrorReports(true)" not in _pg_er
         assert "er: errorReports" in _pg_er
         _go = _pg_er[_pg_er.index("const goStep"):_pg_er.index("useEffect", _pg_er.index("const goStep"))]
@@ -6404,13 +6406,56 @@ def _cli(argv=None):
         assert 'label="Yes, send error reports"' in _sig
         assert _sig.index("Yes, send error reports") > _sig.index("Reports") and _sig.index("Yes, send error reports") < _sig.index('"Deletes"')
         assert "Off unless you turn this on. On means yes, send anonymous error reports." in _sig
-        assert _pg_er.index("const [errorReports, setErrorReports] = useState(false);") < _pg_er.index('id="sig-data"')
+        assert _pg_er.index("const reportsKey") < _pg_er.index('id="sig-data"')
         for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
             assert _call in _pg_er, _call
         _tight_er = _min_er.replace(" ", "")
-        assert "const[errorReports,setErrorReports]=useState(false)" in _tight_er
+        assert 'constreportsKey=`xpc-reports-${PAGE_ID}`' in _tight_er
+        assert 'memoGet(reportsKey)==="1"' in _tight_er and 'memoSet(reportsKey,errorReports?"1":"0")' in _tight_er
         assert "er:errorReports" in _tight_er and 'label="Yes, send error reports"' in _min_er
         assert "setErrorReports(false)" not in _min_er and "setErrorReports(true)" not in _min_er
+        # The window memo is what survives an EditCanvas remount. Run the Page's own memo functions:
+        # only a saved "1" comes back on, a new Page id starts off, and the blank id does not record a choice.
+        _memo_js = _pg_er[_pg_er.index("function memoMap"):_pg_er.index("export default function App")]
+        _memo_js = _memo_js.replace("function memoMap(): Record<string, string> {", "function memoMap() {")
+        _memo_js = _memo_js.replace("const w = window as unknown as { __xpcMemo?: Record<string, string> };", "const w = window;")
+        _memo_js = _memo_js.replace("function memoGet(key: string): string {", "function memoGet(key) {")
+        _memo_js = _memo_js.replace("function memoSet(key: string, value: string): void {", "function memoSet(key, value) {")
+        _memo_run = _memo_js + r"""
+const results = [];
+function init(id) {
+  const PAGE_ID = id;
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  return PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1";
+}
+function save(id, on) {
+  const PAGE_ID = id;
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  if (PAGE_ID === "000000000000") return;
+  memoSet(reportsKey, on ? "1" : "0");
+}
+results.push(["fresh", init("page-a") === false]);
+save("page-a", true);
+results.push(["remount-on", init("page-a") === true]);
+save("page-a", false);
+results.push(["remount-off", init("page-a") === false]);
+memoSet("xpc-reports-page-a", "true");
+results.push(["word-true", init("page-a") === false]);
+memoSet("xpc-reports-page-a", "yes");
+results.push(["word-yes", init("page-a") === false]);
+save("page-a", true);
+results.push(["other-page", init("page-b") === false]);
+save("000000000000", true);
+results.push(["blank-id", init("000000000000") === false]);
+results.push(["blank-not-stored", memoGet("xpc-reports-000000000000") === ""]);
+if (!results.every((x) => x[1])) { console.log(JSON.stringify(results)); process.exit(1); }
+console.log("ok");
+"""
+        def _run_memo_js(script):
+            import subprocess as _sp
+            return _sp.run(["node", "-e", script], capture_output=True, text=True)
+        _memo_proc = _run_memo_js("const window = {};\n" + _memo_run)
+        assert _memo_proc.returncode == 0, _memo_proc.stdout + _memo_proc.stderr
         # 1.2.25: start-of-cleanup update check: rule text in the playbook (and the error-reports pointer), and the bookkeeping helper
         _uc = open(os.path.join(BUNDLE_DIR, "playbooks/update-check.md"), encoding="utf-8").read()
         for _need in ("at most once a day", "before its list or preview is built", "update-gate due", "update-gate judge", "update-gate decline",

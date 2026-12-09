@@ -1295,8 +1295,12 @@ export default function App() {
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
   const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
-  // Sign-in "Yes, send error reports". Off unless the owner turns it on. goStep only changes the step, so this stays through Archive, Pick and Review.
-  const [errorReports, setErrorReports] = useState(false);
+  // Sign-in "Yes, send error reports". Off unless the owner turns it on. goStep only changes the step.
+  // A page-pool or page-state EditCanvas remounts this component and drops useState. The window memo
+  // (same map as picks) keeps the choice across that remount. Only a saved "1" comes back on. It is not
+  // in the picks stamp: a loaded-rules edit voids that stamp, which would throw the choice away.
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  const [errorReports, setErrorReports] = useState(() => PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1");
   const [spendLimit, setSpendLimit] = useState(LOADED_SPEND_LIMIT !== null && LOADED_SPEND_LIMIT >= 0 ? String(LOADED_SPEND_LIMIT) : "");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
@@ -1392,6 +1396,10 @@ export default function App() {
   useEffect(() => {
     if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
   }, [rules, activeQA, pins]);
+  useEffect(() => {
+    if (PAGE_ID === "000000000000") return;
+    memoSet(reportsKey, errorReports ? "1" : "0");
+  }, [errorReports, reportsKey]);
 
   const archiveReady = phase === "ready";
   const upd = (patch: Partial<Rules>) => setRules({ ...rules, ...patch });

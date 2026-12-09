@@ -1,6 +1,6 @@
 {
   "version": "1.2.31",
   "tag": "xpc-v1.2.31",
-  "manifest_sha256": "c7fc0a38450b9cc4486b916a4230481b868b72d5c1b8742c48bcf2d730e87094",
-  "notes": "Archive step: two notes removed from \"What to expect\" and no left \"On this step\" rail. Accounts box keeps the signed-in account when another is added. Proof pass: set up the read-only +2 and +7 day re-checks after the immediate check. I'll do it myself: choose Native app / Public client, leave Request email off, close the Client Secret dialog without copying it, and do not click Access Token – Generate. Sign in: Yes, send error reports starts off and rides in the paste code. Never automatic: tap Update."
+  "manifest_sha256": "7601c6a3a9b31a4c8d8013822ddaea05956d21ebd9f3bfe1ea00792406d4f9d5",
+  "notes": "Archive step: two notes removed from \"What to expect\" and no left \"On this step\" rail. Accounts box keeps the signed-in account when another is added. Proof pass: set up the read-only +2 and +7 day re-checks after the immediate check. I'll do it myself: choose Native app / Public client, leave Request email off, close the Client Secret dialog without copying it, and do not click Access Token – Generate. Sign in: Yes, send error reports starts off, survives a Page data edit, and rides in the paste code. Never automatic: tap Update."
 }
