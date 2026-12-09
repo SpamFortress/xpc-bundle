@@ -6044,6 +6044,30 @@ def _cli(argv=None):
         assert "likes and bookmarks" in at_f.lower()
         assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
         assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
+        # 1.2.31: the "I'll do it myself" panel keeps that path and the scopes sentence, and names the four setup traps.
+        _head = "I'll do it myself: about 10–15 minutes</div>"
+        _at = at_f.find(_head)
+        assert _at > 0, "manual Fast lane panel"
+        _gt = at_f.find(">", _at + len(_head))
+        _manual = at_f[_gt + 1:at_f.find("</div>", _gt)]
+        for _need in (
+            "Settings button at the top right",
+            "(Authentication settings)",
+            "Native App, callback http://127.0.0.1:18787/callback, website https://x.com.",
+            "Save only when you're ready.",
+            "The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access.",
+            'Choose Native app / Public client, not "Web app, automated app or bot".',
+            'Leave "Request email from users" off.',
+            "After Save, close the Client Secret dialog and do not copy the secret.",
+            "Do not click Access Token – Generate.",
+            "Never paste keys in chat.",
+        ):
+            assert _need in _manual, _need
+        _canvas = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        _ct = _canvas.find(_head)
+        assert _ct > 0, "manual panel missing from page.canvas.tsx"
+        _cgt = _canvas.find(">", _ct + len(_head))
+        assert _canvas[_cgt + 1:_canvas.find("</div>", _cgt)] == _manual, "manual panel and minified Page disagree"
         # 1.2.22: one short line per opt-in on the Page (plain words; Wayback says can help, never a guarantee; Fast pace: Pay Per Use, opt-in, cost first)
         assert "can help ask the Wayback Machine to exclude them. It's a request, not a guarantee" in at_f
         assert "Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first." in at_f
