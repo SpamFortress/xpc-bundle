@@ -2,6 +2,16 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.32
+
+Updates install themselves. Everything shipped in 1.2.31 is kept. Reports say `bundle` 1.2.32 (key `k124`): the Worker must list 1.2.32 before tagging.
+
+- `playbooks/update-check.md` and `update-gate`: a valid newer `latest.json` returns `install: true` and `offer: false`. No Update / Not now card. The same checks as before still gate the swap: the tag is downloaded into `<home>/next/`, `manifest_sha256` and every file must match, then `selftest` must exit 0. Only then does `update-gate outcome --verified` allow the swap (live files to `<home>/prev/`, `state/bundle.json` written). A failed check keeps the installed version, logs it, and puts one Page line (`Update did not apply. <version> stayed; will retry.`). The gate never swaps to an older release.
+- Busy defers the install (`--busy running|in_flight|cooling|proof|unfinished`): a delete batch running or in flight, cooling-off, a proof-pass check, or an unfinished approved batch. The next idle check installs. The owner's approved rules, kept ids, lane, spend limit, and consent stay. The only `state/` data an update rewrites, besides its own bookkeeping, is a stale archive re-parse (`import-check`).
+- `decline` still stores a version so an old state file parses, and judge ignores it. `ask` is accepted and ignored.
+- Checks: the once-a-day `due` throttle and the 4-second fetch stay. A failed fetch is silent. At first setup the bot creates one quiet daily routine for this check, and still checks when the owner asks, at the start of a cleanup, and on the maintenance tick. If the Page source changed, rebuild it as page build says and keep the old canvas until the new one verifies. Success is one Page line `Updated to <version>.` Chat is only "Your X Post Cleaner Page is updated." when the Page was rebuilt.
+- Files: `playbooks/update-check.md`, `scripts/xpc_core.py`, README, CHANGELOG, manifest, latest.json. The Page source is unchanged.
+
 ## 1.2.31
 
 Four owner requests on 2026-12-08: take two notes off the Archive step (11:31 PM PT: "Yes, take those two lines off the archived step"), fix the Add account box and the later proof-check gap (11:33 PM PT: "Let's also work on a fix for the ad account and also the gap for later checks"), and remove the left "On this step" rail on the Archive step (11:35 PM PT). Everything shipped in 1.2.30 is kept, including the new-start landing on Sign in.
