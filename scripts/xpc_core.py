@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.28"
+__version__ = "1.2.29"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -5997,7 +5997,8 @@ def _cli(argv=None):
         # Page show-off copy (Sign-in + Archive) and Fast-lane OAuth 2.0 wording
         assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
         assert "likes and bookmarks" in at_f.lower()
-        assert "User authentication settings" in at_f
+        assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
+        assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
         # 1.2.22: one short line per opt-in on the Page (plain words; Wayback says can help, never a guarantee; Fast pace: Pay Per Use, opt-in, cost first)
         assert "can help ask the Wayback Machine to exclude them. It's a request, not a guarantee" in at_f
         assert "Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first." in at_f
