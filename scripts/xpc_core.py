@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.30"
+__version__ = "1.2.31"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2957,9 +2957,22 @@ def spend_limit_value(v):
     return cents // 100 if cents % 100 == 0 else cents / 100
 
 
+def error_reports_choice(body):
+    """1.2.31 Sign-in toggle, carried as `er` in the XPC1 code. True only for a real JSON true (the owner turned it on).
+    False only for a real JSON false (left off). Missing, 1, 0, "true", "yes" and anything else are None: not on, and not a recorded off.
+    A None or False must not be saved as consent yes. False must not be saved as consent no."""
+    if not isinstance(body, dict) or "er" not in body:
+        return None
+    v = body.get("er")
+    if isinstance(v, bool):
+        return v
+    return None
+
+
 def decode_picks(code, posts=None, handle="", today=None):
     """Read a Done picking / Approve / Download code from the Page (XPC1.<base64url JSON>).
-    Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count."""
+    Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count.
+    `error_reports` is the Sign-in toggle: true, false, or null when the code has no toggle field."""
     import base64
     code = (code or "").strip()
     m = re.search(r"XPC1\.([A-Za-z0-9_-]+)", code)
@@ -2978,6 +2991,7 @@ def decode_picks(code, posts=None, handle="", today=None):
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
            "cooling": bool(body.get("c")), "spend_limit": spend_limit_value(body.get("s")),
            "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
+           "error_reports": error_reports_choice(body),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
            # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
@@ -4435,7 +4449,7 @@ def lane_verify_gone(status, body) -> dict:
 # 1.2.21: long skill text moved verbatim into sha-pinned playbooks to keep the template under its cap. Each playbook holds
 # the moved text from its first heading line to the end of the file; this table pins its exact bytes and sha256.
 MOVED_SECTIONS = (
-    ('playbooks/proof-pass.md', 'xpc-paced-delete', '### Schedule', 1988, '2a04ffc7201f3d7185869cffb3a926e7106caa3fe6afc5ae11bde71ed2af0835'),
+    ('playbooks/proof-pass.md', 'xpc-paced-delete', '### Schedule', 2579, 'a5f3b7903f8df569c92d16ea00a93b9e992fc2387d0740c08b67db6e275bc79d'),
     ('playbooks/word-matching.md', 'xpc-filter-rules', '### How words match (delete words and keep words alike)', 1302, '1d9761247087ccb98740c509bdb3b33e58537b94df17725dfcb45f20f6d65f68'),
     ('playbooks/recent-only-pass.md', 'xpc-archive-import', '## Optional recent-only pass (only if X is slow)', 853, 'aa6c796a9bdf004de2be15e5e8835ea4c07303c730df0c634b9887cd871659a3'),
 )
@@ -6044,6 +6058,30 @@ def _cli(argv=None):
         assert "likes and bookmarks" in at_f.lower()
         assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
         assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
+        # 1.2.31: the "I'll do it myself" panel keeps that path and the scopes sentence, and names the four setup traps.
+        _head = "I'll do it myself: about 10–15 minutes</div>"
+        _at = at_f.find(_head)
+        assert _at > 0, "manual Fast lane panel"
+        _gt = at_f.find(">", _at + len(_head))
+        _manual = at_f[_gt + 1:at_f.find("</div>", _gt)]
+        for _need in (
+            "Settings button at the top right",
+            "(Authentication settings)",
+            "Native App, callback http://127.0.0.1:18787/callback, website https://x.com.",
+            "Save only when you're ready.",
+            "The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access.",
+            'Choose Native app / Public client, not "Web app, automated app or bot".',
+            'Leave "Request email from users" off.',
+            "After Save, close the Client Secret dialog and do not copy the secret.",
+            "Do not click Access Token – Generate.",
+            "Never paste keys in chat.",
+        ):
+            assert _need in _manual, _need
+        _canvas = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        _ct = _canvas.find(_head)
+        assert _ct > 0, "manual panel missing from page.canvas.tsx"
+        _cgt = _canvas.find(">", _ct + len(_head))
+        assert _canvas[_cgt + 1:_canvas.find("</div>", _cgt)] == _manual, "manual panel and minified Page disagree"
         # 1.2.22: one short line per opt-in on the Page (plain words; Wayback says can help, never a guarantee; Fast pace: Pay Per Use, opt-in, cost first)
         assert "can help ask the Wayback Machine to exclude them. It's a request, not a guarantee" in at_f
         assert "Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first." in at_f
@@ -6325,8 +6363,99 @@ def _cli(argv=None):
                       "never ask for approval",
                       "never retry one by hand",
                       "simply skipped",
-                      "never branch a run on their output"):
+                      "never branch a run on their output",
+                      "Yes, send error reports",
+                      "`error_reports`:",
+                      "run `consent yes` now, before any delete",
+                      "Do not show the consent card again for this choice.",
+                      "do not enable sending",
+                      "Do not run `consent yes`.",
+                      "Do not run `consent no` or `consent asked`.",
+                      "do not erase a yes already saved",
+                      'as "stop error reports"',
+                      "error reports stay off",
+                      "keep today's consent behavior",
+                      "must not turn reports on",
+                      "Never default the toggle on.",
+                      "show my error reports",
+                      "stop error reports",
+                      "start error reports",
+                      "never starts a delete and never sends a report"):
             assert _need in _er, _need
+        # 1.2.31: the Sign-in toggle rides in the XPC1 code. Off and a missing field must not turn reports on.
+        # False is not consent no: the playbook says not to erase a yes already saved.
+        def _erc(body):
+            return "XPC1." + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+        assert decode_picks(_erc({"v": 1, "er": True}))["error_reports"] is True
+        assert decode_picks(_erc({"v": 1, "er": False}))["error_reports"] is False
+        assert decode_picks(_erc({"v": 1}))["error_reports"] is None
+        assert error_reports_choice({}) is None and error_reports_choice({"er": False}) is False and error_reports_choice({"er": True}) is True
+        for _bad in (1, 0, "true", "false", "yes", "on", "off", None, "1", 2):
+            assert decode_picks(_erc({"v": 1, "er": _bad}))["error_reports"] is None, _bad
+            assert error_reports_choice({"er": _bad}) is None, _bad
+        _pg_er = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        _min_er = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
+        assert 'const reportsKey = `xpc-reports-${PAGE_ID}`;' in _pg_er
+        assert 'useState(() => PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1")' in _pg_er
+        assert 'memoSet(reportsKey, errorReports ? "1" : "0")' in _pg_er
+        assert "setErrorReports(false)" not in _pg_er and "setErrorReports(true)" not in _pg_er
+        assert "er: errorReports" in _pg_er
+        _go = _pg_er[_pg_er.index("const goStep"):_pg_er.index("useEffect", _pg_er.index("const goStep"))]
+        assert "errorReports" not in _go, "changing steps must not reset the toggle"
+        _sig = _pg_er[_pg_er.index('id="sig-data"'):_pg_er.index('{step === "archive"')]
+        assert 'label="Yes, send error reports"' in _sig
+        assert _sig.index("Yes, send error reports") > _sig.index("Reports") and _sig.index("Yes, send error reports") < _sig.index('"Deletes"')
+        assert "Off unless you turn this on. On means yes, send anonymous error reports." in _sig
+        assert _pg_er.index("const reportsKey") < _pg_er.index('id="sig-data"')
+        for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
+            assert _call in _pg_er, _call
+        _tight_er = _min_er.replace(" ", "")
+        assert 'constreportsKey=`xpc-reports-${PAGE_ID}`' in _tight_er
+        assert 'memoGet(reportsKey)==="1"' in _tight_er and 'memoSet(reportsKey,errorReports?"1":"0")' in _tight_er
+        assert "er:errorReports" in _tight_er and 'label="Yes, send error reports"' in _min_er
+        assert "setErrorReports(false)" not in _min_er and "setErrorReports(true)" not in _min_er
+        # The window memo is what survives an EditCanvas remount. Run the Page's own memo functions:
+        # only a saved "1" comes back on, a new Page id starts off, and the blank id does not record a choice.
+        _memo_js = _pg_er[_pg_er.index("function memoMap"):_pg_er.index("export default function App")]
+        _memo_js = _memo_js.replace("function memoMap(): Record<string, string> {", "function memoMap() {")
+        _memo_js = _memo_js.replace("const w = window as unknown as { __xpcMemo?: Record<string, string> };", "const w = window;")
+        _memo_js = _memo_js.replace("function memoGet(key: string): string {", "function memoGet(key) {")
+        _memo_js = _memo_js.replace("function memoSet(key: string, value: string): void {", "function memoSet(key, value) {")
+        _memo_run = _memo_js + r"""
+const results = [];
+function init(id) {
+  const PAGE_ID = id;
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  return PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1";
+}
+function save(id, on) {
+  const PAGE_ID = id;
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  if (PAGE_ID === "000000000000") return;
+  memoSet(reportsKey, on ? "1" : "0");
+}
+results.push(["fresh", init("page-a") === false]);
+save("page-a", true);
+results.push(["remount-on", init("page-a") === true]);
+save("page-a", false);
+results.push(["remount-off", init("page-a") === false]);
+memoSet("xpc-reports-page-a", "true");
+results.push(["word-true", init("page-a") === false]);
+memoSet("xpc-reports-page-a", "yes");
+results.push(["word-yes", init("page-a") === false]);
+save("page-a", true);
+results.push(["other-page", init("page-b") === false]);
+save("000000000000", true);
+results.push(["blank-id", init("000000000000") === false]);
+results.push(["blank-not-stored", memoGet("xpc-reports-000000000000") === ""]);
+if (!results.every((x) => x[1])) { console.log(JSON.stringify(results)); process.exit(1); }
+console.log("ok");
+"""
+        def _run_memo_js(script):
+            import subprocess as _sp
+            return _sp.run(["node", "-e", script], capture_output=True, text=True)
+        _memo_proc = _run_memo_js("const window = {};\n" + _memo_run)
+        assert _memo_proc.returncode == 0, _memo_proc.stdout + _memo_proc.stderr
         # 1.2.25: start-of-cleanup update check: rule text in the playbook (and the error-reports pointer), and the bookkeeping helper
         _uc = open(os.path.join(BUNDLE_DIR, "playbooks/update-check.md"), encoding="utf-8").read()
         for _need in ("at most once a day", "before its list or preview is built", "update-gate due", "update-gate judge", "update-gate decline",

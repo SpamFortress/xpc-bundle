@@ -68,6 +68,36 @@ const LOAD_PROGRESS: { download: number; extract: number; read: number; note: st
 const PRICES_CHECKED: string = "2026-12-05";
 // Every X account this owner cleans. Each has its own archive, rules and run.
 const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
+type XpcAccount = { handle: string; status: string; active: boolean };
+// 1.2.31: rows for the top-right Accounts box. The box showed the signed-in account only while ACCOUNTS was empty
+// (fallback), so an "add account" edit saved from that empty list could leave only the pending row. Now the
+// signed-in account is listed first whenever ACCOUNTS does not include it. Repeated pending rows (empty handle)
+// show once. Keys are stable: the normalized handle (an occurrence suffix for a repeated handle) or "pending".
+const accountsBoxRows = (accounts: XpcAccount[], signedIn: string): Array<XpcAccount & { key: string }> => {
+  const norm = (h: string) => String(h || "").replace(/^@/, "").toLowerCase();
+  const signed = String(signedIn || "").replace(/^@/, "");
+  const rows: Array<XpcAccount & { key: string }> = [];
+  const seen = new Set<string>();
+  const count = new Map<string, number>();
+  let pendingSeen = false;
+  for (const acc of accounts) {
+    const h = norm(acc.handle);
+    if (h === "") {
+      if (pendingSeen) continue;
+      pendingSeen = true;
+      rows.push({ ...acc, key: "pending" });
+      continue;
+    }
+    seen.add(h);
+    const n = (count.get(h) || 0) + 1;
+    count.set(h, n);
+    rows.push({ ...acc, key: n === 1 ? `h:${h}` : `h:${h}:${n}` });
+  }
+  if (signed !== "" && !seen.has(norm(signed))) {
+    rows.unshift({ handle: signed, status: "This account", active: true, key: `h:${norm(signed)}` });
+  }
+  return rows;
+};
 const PHONE_FORTRESS_URL: string = "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";
 const EMAIL_FORTRESS_URL: string = "https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym";
 
@@ -1265,6 +1295,12 @@ export default function App() {
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
   const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
+  // Sign-in "Yes, send error reports". Off unless the owner turns it on. goStep only changes the step.
+  // A page-pool or page-state EditCanvas remounts this component and drops useState. The window memo
+  // (same map as picks) keeps the choice across that remount. Only a saved "1" comes back on. It is not
+  // in the picks stamp: a loaded-rules edit voids that stamp, which would throw the choice away.
+  const reportsKey = `xpc-reports-${PAGE_ID}`;
+  const [errorReports, setErrorReports] = useState(() => PAGE_ID !== "000000000000" && memoGet(reportsKey) === "1");
   const [spendLimit, setSpendLimit] = useState(LOADED_SPEND_LIMIT !== null && LOADED_SPEND_LIMIT >= 0 ? String(LOADED_SPEND_LIMIT) : "");
   const [likesFocus, setLikesFocus] = useState<LikesTarget>("posts");
   const [likesLast, setLikesLast] = useState({ posts: 5, replies: 5 });
@@ -1360,6 +1396,10 @@ export default function App() {
   useEffect(() => {
     if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
   }, [rules, activeQA, pins]);
+  useEffect(() => {
+    if (PAGE_ID === "000000000000") return;
+    memoSet(reportsKey, errorReports ? "1" : "0");
+  }, [errorReports, reportsKey]);
 
   const archiveReady = phase === "ready";
   const upd = (patch: Partial<Rules>) => setRules({ ...rules, ...patch });
@@ -1540,7 +1580,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
@@ -1750,10 +1790,8 @@ export default function App() {
   const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
-    step === "signin"
+    step === "signin" || step === "archive"
       ? []
-      : step === "archive"
-      ? [["arc-get", "Get your archive"], ["arc-data", "What to expect"]]
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
         : step === "review"
@@ -1855,7 +1893,7 @@ export default function App() {
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
           { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else. The only thing the bot sends to its publisher is the optional anonymous error report below." },
-          { label: "Reports", value: "Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. Say \"show my error reports\" to see exactly what was sent, or \"stop error reports\" to turn it off." },
+          { label: "Reports", value: "Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The switch under this note starts off. Turn it on to say yes, send error reports. Leaving it off does not turn off a yes you already gave. Say \"show my error reports\" to see exactly what was sent, \"start error reports\" to turn them on in chat, or \"stop error reports\" to turn them off." },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
   ];
@@ -1869,8 +1907,6 @@ export default function App() {
         <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
         <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
         <li style={{ marginBottom: 6 }}>After-cleanup kit: optional help with Google Remove Outdated Content and a Wayback request. We prepare the list and the draft; you sign in to Google and you hit Send. No outcome is guaranteed.</li>
-        <li style={{ marginBottom: 6 }}>Worth a second look: after the archive loads, a short summary flags personal-leak patterns, job-hunt wording, fighty replies, old media, and giveaway replies. Counts and a few masked samples only. Nothing is deleted from this summary.</li>
-        <li style={{ marginBottom: 6 }}>Grok and X privacy: guidance only, on this Page. Turning a setting off does not undo past training.</li>
       </ul>
     </>
   );
@@ -2346,7 +2382,12 @@ export default function App() {
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
-                  <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
+                  <Properties items={dataGoesItems.filter((x) => x.label === "Your archive" || x.label === "Sharing" || x.label === "Reports")} />
+                  <div style={{ marginTop: 8 }}>
+                    <Toggle label="Yes, send error reports" value={errorReports} onChange={setErrorReports} />
+                    <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Off unless you turn this on. On means yes, send anonymous error reports.</div>
+                  </div>
+                  <Properties items={dataGoesItems.filter((x) => x.label === "Deletes" || x.label === "After the run")} />
                 </div>
               </div>
             )}
@@ -3084,7 +3125,7 @@ export default function App() {
                       {fastSetup === "manual" && (
                         <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>I'll do it myself: about 10–15 minutes</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Save only when you're ready. The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Choose Native app / Public client, not "Web app, automated app or bot". Leave "Request email from users" off. Save only when you're ready. After Save, close the Client Secret dialog and do not copy the secret. Do not click Access Token – Generate. The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
                         </div>
                       )}
                     </div>
@@ -3325,8 +3366,8 @@ export default function App() {
             {SIGNED_IN_HANDLE !== "" && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
-                {(ACCOUNTS.length > 0 ? ACCOUNTS : [{ handle: SIGNED_IN_HANDLE, status: "This account", active: true }]).map((acc) => (
-                  <div key={acc.handle} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
+                {accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map((acc) => (
+                  <div key={acc.key} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
                     {acc.handle !== "" && <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>}
                     <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>

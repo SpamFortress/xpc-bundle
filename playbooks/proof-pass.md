@@ -4,7 +4,8 @@ Loaded by the Proof pass section of XPC paced delete. Sha-pinned with the bundle
 
 ### Schedule
 1. **Now:** right after the run (or each day's batch), every id the run reached.
-2. **+2 days** and **+7 days:** the same ids (one-off routine or maintenance tick). No 14-day check.
+2. **+2 days** and **+7 days:** the same ids. No 14-day check.
+3. **Set up the later checks (1.2.31):** right after the immediate (Now) proof check of a cleanup, the bot sets up the +2 day and +7 day re-checks of those same ids, without waiting for optional maintenance. Each is read-only (Read-only mode, XPC logging resume) and deletes nothing. Use a one-off scheduled check for each date when the bot can schedule one; if it cannot, run any due re-check at the start of the owner's next X Post Cleaner turn (and on a maintenance tick, if maintenance is on). Put the two dates on the Page with `page-state --proof`. Tell the owner the two dates in the Done line ("Next re-check: <date>.").
 
 ### How to check (read-only, gentle)
 - Prefer the x public read tool lookup by ids (up to 100); deleted → not found.
