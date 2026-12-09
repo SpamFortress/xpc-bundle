@@ -1220,9 +1220,10 @@ export default function App() {
   const theme = useXpcTheme();
   const pool = POOL;
 
-  // 1.2.26: the Page opens at the owner's current step (Run once a run started, else Review once picks are loaded,
-  // else Pick once posts are ready, else Sign in). It never lands on Archive. OPEN_STEP and the window memo are not
-  // used for landing; after landing only a tap moves tabs.
+  // 1.2.26: the Page opens at the owner's current step for a return: Run once a run started, else Review once picks are
+  // loaded. 1.2.30: everything else is a new start and opens on Sign in, even when the archive is ready (never on Pick
+  // or Archive), so the owner can read steps 1 and 2. OPEN_STEP and the window memo are not used for landing; after
+  // landing only a tap moves tabs.
   const stepAllowed = (id: Step): boolean => {
     if (id === "signin") return true;
     if (id === "archive") return SIGNED_IN_HANDLE !== "";
@@ -1233,8 +1234,7 @@ export default function App() {
   };
   const landingStep = (): Step => {
     if (stepAllowed("run")) return "run";
-    if (stepAllowed("review") && (LOADED_QA !== "" || LOADED_RULES !== null)) return "review";
-    if (stepAllowed("pick")) return "pick";
+    if (stepAllowed("review") && (LOADED_QA !== "" || LOADED_RULES !== null || LOADED_KEPT.length > 0)) return "review";
     return "signin";
   };
   const [step, setStep] = useState<Step>(landingStep);
