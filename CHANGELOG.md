@@ -2,6 +2,17 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.28
+
+Fixes the after-cleanup gone check found in the 1.2.27 link audit (the owner's go, 2026-12-07 11:53 PM PT). Everything shipped in 1.2.27 is kept.
+
+- `kit-gone --fetch`: `publish.twitter.com/oembed` now answers 301 to `publish.x.com/oembed`, and the kit read the first status line in curl's header dump (the 301), so a live post and a missing post both came back "error". The oEmbed address is now `https://publish.x.com/oembed`, and the header parser (`split_curl_output`) walks every leading header block and uses the final response's status, content type and Retry-After, so another redirect will not break it the same way. Only blocks that start with a real status line count, so a body is never taken as headers.
+- Unchanged rule: "gone" only on the known 404 dog page; a bare 404 is not proof; 200 with `author_name` is live.
+- The kit user agent says XPostCleaner/1.2.28 (was 1.2.23).
+- Playbook `after-cleanup-kit.md` names the publish.x.com address.
+
+Checks: kit selftests for the redirect case (301 then 200 = live, 301 then 404 dog page = gone, 301 then bare 404 = error, proxy "Connection established" block, body with blank lines).
+
 ## 1.2.27
 
 Fixes everything the Page click-through test found on 1.2.26 (the owner's go, 2026-12-06 9:40 PM PT, relayed by Spam Fortress). Everything shipped in 1.2.26 is kept. Reports say `bundle` 1.2.27 (key `k124`): the Worker must list 1.2.27 before tagging.

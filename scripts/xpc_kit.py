@@ -21,14 +21,14 @@ import json, os, re, subprocess, sys, time
 from urllib.parse import urlencode
 
 ID_RE = re.compile(r"^\d{1,20}$")
-OEMBED = "https://publish.twitter.com/oembed"
+OEMBED = "https://publish.x.com/oembed"  # 1.2.28: publish.twitter.com now answers 301 to publish.x.com
 CDX = "https://web.archive.org/cdx/search/cdx"
 GOOGLE_REMOVE = "https://search.google.com/search-console/remove-outdated-content"
 RESULTS_ABOUT_YOU = "https://myactivity.google.com/results-about-you"
 RETRY_STATUS = {429, 502, 503, 504}
 RETRY_DELAYS = (2, 6, 18)
 RETRY_AFTER_PAD_S, RETRY_AFTER_MAX_S = 5, 300  # 1.2.23: honor Retry-After (+5 s); longer than 5 min = give up for now
-USER_AGENT = "XPostCleaner/1.2.23 (kit; +https://github.com/SpamFortress/xpc-bundle)"
+USER_AGENT = "XPostCleaner/1.2.28 (kit; +https://github.com/SpamFortress/xpc-bundle)"
 
 
 def handle_of(handle: str) -> str:
@@ -205,28 +205,42 @@ def append_ids(path: str, ids, src: str = "proof") -> int:
     return added
 
 
+_HEADER_SEP = b"\r\n\r\n"
+_STATUS_LINE = re.compile(br"HTTP/\d(?:\.\d)? \d{3}(?: |\r|$)")
+
+
+def split_curl_output(raw: bytes) -> tuple[bytes, bytes]:
+    """1.2.28: split curl -L -D - stdout into (final response's header block, body).
+    curl writes one header block per response (a redirect's 301 block first), each ending in a blank line.
+    Only blocks that start with a real status line count, so a body that happens to start with "HTTP/" stays body."""
+    pos, header = 0, b""
+    while _STATUS_LINE.match(raw, pos):
+        end = raw.find(_HEADER_SEP, pos)
+        if end < 0:
+            break  # unterminated header block: leave it as body (status 0)
+        header = raw[pos:end]
+        pos = end + len(_HEADER_SEP)
+    return header, raw[pos:]
+
+
 def _curl(url: str, timeout: int = 20) -> tuple[int, bytes, str]:
     p = subprocess.run(
         ["curl", "-sS", "-L", "--max-time", str(timeout), "-D", "-", "-A", USER_AGENT, url],
         capture_output=True,
     )
-    raw = p.stdout
-    # headers then body: last HTTP header block before a blank line, then body
-    status, ctype, body, retry_after = 0, "", raw, ""
-    text = raw
-    # curl -D - writes headers to stdout in front of the body when mixed; use -w instead if needed.
-    # Split on the last HTTP header block.
-    if b"\r\n\r\n" in raw:
-        header, body = raw.rsplit(b"\r\n\r\n", 1)
-        m = re.search(br"HTTP/\S+\s+(\d+)", header)
-        if m:
-            status = int(m.group(1))
-        cm = re.search(br"(?im)^content-type:\s*([^\r\n]+)", header)
-        if cm:
-            ctype = cm.group(1).decode("ascii", "replace")
-        ra = re.findall(br"(?im)^retry-after:\s*([^\r\n]+)", header)
-        if ra:
-            retry_after = ra[-1].decode("ascii", "replace").strip()
+    # 1.2.28: use the LAST header block (the final response), so a 301 (e.g. publish.twitter.com -> publish.x.com)
+    # is never mistaken for the answer.
+    header, body = split_curl_output(p.stdout)
+    status, ctype, retry_after = 0, "", ""
+    m = re.match(br"HTTP/\S+\s+(\d+)", header)
+    if m:
+        status = int(m.group(1))
+    cm = re.search(br"(?im)^content-type:\s*([^\r\n]+)", header)
+    if cm:
+        ctype = cm.group(1).decode("ascii", "replace")
+    ra = re.findall(br"(?im)^retry-after:\s*([^\r\n]+)", header)
+    if ra:
+        retry_after = ra[-1].decode("ascii", "replace").strip()
     if status == 0 and p.returncode != 0:
         raise OSError(p.stderr.decode("utf-8", "replace") or "curl failed")
     return (status, body, ctype, retry_after) if retry_after else (status, body, ctype)
@@ -661,6 +675,31 @@ def selftest():
     slept = []
     rows = check_gone(["99"], fetch=True, curl_fn=fake, sleep=slept.append)
     assert rows[0]["result"] == "live" and calls["n"] == 2 and slept == [2]
+    # 1.2.28: redirects: the status comes from the FINAL response's header block, not the 301 in front of it
+    assert OEMBED == "https://publish.x.com/oembed"
+    _r301 = b"HTTP/2 301 \r\nlocation: https://publish.x.com/oembed?url=x\r\ncontent-length: 0\r\nretry-after: 99\r\n\r\n"
+    _h200 = b"HTTP/2 200 \r\ncontent-type: application/json; charset=utf-8\r\n\r\n"
+    _h404 = b"HTTP/1.1 404 Not Found\r\ncontent-type: text/html;charset=utf-8\r\n\r\n"
+    _dog = b'<!DOCTYPE html>\n<html><body>\n\n<div class="dog">404</div>\n\n</body></html>'
+    assert split_curl_output(_r301 + _h200 + live) == (_h200[:-4], live)
+    assert split_curl_output(_h200 + live) == (_h200[:-4], live)  # no redirect: unchanged
+    assert split_curl_output(_r301 + _r301 + _h404 + _dog) == (_h404[:-4], _dog)  # two redirects, blank lines in body
+    assert split_curl_output(b"HTTP/1.1 200 Connection established\r\n\r\n" + _h200 + live)[0].startswith(b"HTTP/2 200")
+    assert split_curl_output(b"HTTP/1.1 200 text that is a body, not headers")[0] == b""  # no blank line: nothing split
+    _dumps = {"20": _r301 + _h200 + live, "1": _r301 + _h404 + _dog, "2": _r301 + _h404 + b"not found"}
+    _real_run = subprocess.run
+    class _P:
+        def __init__(self, out): self.stdout, self.stderr, self.returncode = out, b"", 0
+    def _fake_run(cmd, capture_output=False):
+        return _P(_dumps[cmd[-1].rsplit("%2F", 1)[-1]])
+    subprocess.run = _fake_run
+    try:
+        rows = check_gone(["20", "1", "2"], fetch=True, sleep=lambda s: None)
+    finally:
+        subprocess.run = _real_run
+    assert [r["result"] for r in rows] == ["live", "gone", "error"], rows  # 301->200 live, 301->404 dog gone, bare 404 not proof
+    assert [r["status"] for r in rows] == [200, 404, 404], rows
+    assert all(r["url"].startswith("https://publish.x.com/oembed?") for r in rows)
     # log: ids only, no post text, no dups
     import tempfile, shutil
     d = tempfile.mkdtemp(prefix="xpc-kit-")
