@@ -463,7 +463,7 @@ function hasActiveRules(r: Rules, qa: QAId | "", keptCount: number): boolean {
   if (qa !== "") return true;
   if (keptCount > 0) return true;
   if (hasDeleteScope(r)) return true;
-  if (r.keepMedia || r.keepThreads || r.keepWords.length > 0) return true;
+  if (r.keepMedia || r.keepThreads || r.skipMentions || r.keepWords.length > 0) return true;
   if (r.protectDays !== BASE.protectDays || r.protectDate !== "") return true;
   return false;
 }
@@ -1275,6 +1275,7 @@ export default function App() {
   const [openGroups, setOpenGroups] = useState<GroupId[]>([]);
   const [pins, setPins] = useState<string[]>(LOADED_KEPT);
   const [search, setSearch] = useState("");
+  const [listShown, setListShown] = useState(20);
   const [listView, setListView] = useState<ListView>("all");
   const [order, setOrder] = useState<Order>("oldest");
   const [speed, setSpeed] = useState<Speed>(LOADED_PACE || "steady");
@@ -2015,7 +2016,7 @@ export default function App() {
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${pl(rules.postsLikesMax, "like", "likes")}`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${pl(rules.repliesLikesMax, "like", "likes")}`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
       [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ") || "None set",
-    keep: `${pins.length} kept by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads (${threadExtraKept} extra)` : " · whole threads") : ""}${rules.keepMedia ? " · photos/art" : ""}`,
+    keep: `${pins.length} picked by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads on (${threadExtraKept} extra)` : " · whole threads on") : ""}${rules.keepMedia ? " · photos/art on" : ""}`,
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
 
@@ -2160,9 +2161,9 @@ export default function App() {
     step === "run"
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
       : !countsExact
-        ? "Finish date updates after Done picking"
+        ? "Counts and finish date update after you tap Done picking"
         : matched === 0
-        ? "Pick a cleanup to see a finish date"
+        ? "Continue to Review to check your list"
         : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : daily.toLocaleString("en-US")} a day${coolOn ? " · includes the 1-day cooling-off" : ""}`;
   // 1.2.27: only a number is a profile post count (an older Page could carry a handle here).
   const profileCount = /^\d{1,3}(,\d{3})*$|^\d+$/.test(PROFILE_POST_COUNT_LABEL.trim()) ? Number(PROFILE_POST_COUNT_LABEL.replace(/,/g, "")).toLocaleString("en-US") : "";
@@ -2835,7 +2836,7 @@ export default function App() {
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Find posts to keep</div>
                           <Input value={keepFind} onChange={setKeepFind} placeholder="Search words, or a post id" />
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Search your posts and tap Keep. You don't need the link.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Searches the sample of posts loaded on this Page, not your whole archive. To keep a post that isn't shown, use "Keep a post by its link" below.</div>
                           {keepFind.trim() !== "" && (
                             <div style={{ marginTop: 10 }}>
                               {keepFindHits.length === 0 && <div style={{ fontSize: 13, color: theme.text.tertiary }}>No matches.</div>}
@@ -2903,14 +2904,15 @@ export default function App() {
                     <div>
                       <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
                     </div>
-                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>— means this rule can't be counted on the Page: counts update after Done picking, when the bot recounts your whole archive.</div>}
+                    {!rulesActive && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Pick a cleanup or turn on a rule to use Done picking.</div>}
+                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking.</div>}
                     {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
                 {archiveReady && (
                   <div id="pick-posts">
                     <div style={subhead}>Your posts</div>
-                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${pool.length.toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
+                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${Math.min(listShown, visiblePosts.length).toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
                         <Input label="Search posts" value={search} onChange={setSearch} placeholder="e.g. giveaway, old job, truck" />
@@ -2932,7 +2934,12 @@ export default function App() {
                       />
                     </div>
                     <div className="xpc-list" style={{ border: `1px solid ${theme.border.default}`, background: theme.bg.elevated }}>
-                      {visiblePosts.map((p, i) => renderRow(p, i))}
+                      {visiblePosts.slice(0, listShown).map((p, i) => renderRow(p, i))}
+                      {visiblePosts.length > listShown && (
+                        <div style={{ padding: 12, textAlign: "center" }}>
+                          <Button label="Show more" variant="quiet" onClick={() => setListShown(listShown + 20)} />
+                        </div>
+                      )}
                       {visiblePosts.length === 0 && <div style={{ padding: 20, fontSize: 14, color: theme.text.tertiary }}>Nothing here for this search or view.</div>}
                     </div>
                   </div>
@@ -2957,7 +2964,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after Done picking: tap Done picking in Pick and the bot recounts your whole archive." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Pick." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>

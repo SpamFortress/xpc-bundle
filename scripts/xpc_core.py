@@ -2923,7 +2923,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     groups = group_counts(result, result.get("rules") or rules, handle, today)
     cindex = count_index(result["posts"], handle)
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
-    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 20, 80
+    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
     edits = []
     while True:
         sample = [_compact_post(p, text_cap) for p in doomed[:sample_n]]
@@ -6099,6 +6099,19 @@ def _cli(argv=None):
                       "Undo your reposts of one account's posts (type their @handle)",
                       "Undoing a repost only removes your repost. The original author's post stays public."):
             assert _need in at_f, _need
+        # 1.2.33: the Always keep header says "picked by you" (hand-picked Keeps only) and marks rule keeps as "on";
+        # pending counts say to tap Done picking; a mention-keep rule alone enables Done picking.
+        assert "kept by you" not in at_f
+        assert "picked by you" in at_f and '" · photos/art on"' in at_f and '" · whole threads on"' in at_f
+        assert "Finish date updates after Done picking" not in at_f and "Counts and finish date update after you tap Done picking" in at_f
+        assert "means this rule can't be counted on the Page" not in at_f
+        assert "Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking." in at_f
+        assert "r.keepMedia || r.keepThreads || r.skipMentions || r.keepWords.length > 0" in at_f or "r.keepMedia||r.keepThreads||r.skipMentions||r.keepWords.length>0" in at_f
+        assert "Pick a cleanup or turn on a rule to use Done picking." in at_f
+        # 1.2.33: Your posts shows 20 rows at a time with Show more; the finish-date line points to Review; the keep search says it is a sample.
+        assert 'label="Show more"' in at_f and ("visiblePosts.slice(0, listShown)" in at_f or "visiblePosts.slice(0,listShown)" in at_f)
+        assert "Pick a cleanup to see a finish date" not in at_f and "Continue to Review to check your list" in at_f
+        assert "Searches the sample of posts loaded on this Page, not your whole archive." in at_f
         # 1.2.33: the swear/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
         assert "as one group" not in at_f and "Matching also catches endings" not in at_f
         _grp = at_f.find("Swear words and slurs (")

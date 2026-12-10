@@ -1,6 +1,6 @@
 {
   "version": "1.2.33",
   "tag": "xpc-v1.2.33",
-  "manifest_sha256": "9d33875d539b9008a23da2bb80b695a425be708ced5266e9aecfd416a546ba3e",
-  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Pick: the \"save specific posts\" hint links to Your posts, the Adjust rules intro says a post that matches both a keep rule and a delete rule stays, the account rule says it picks your own replies and mentions, and the swear words and slurs toggle shows the whole group's word count and says only words found in your posts are shown."
+  "manifest_sha256": "f7b5d9de4364e1811739c5c2d1a209bee69f1f7d8e9c504bb2505a47d1878037",
+  "notes": "Copy fixes on Sign in and Pick. The Always keep header says \"picked by you\" and marks rules that are on. When counts wait for the recount, the Page says to tap Done picking. Done picking works when only the @mention keep rule is on. Your posts shows 20 rows at a time with Show more, and the loaded sample is a bit bigger."
 }
