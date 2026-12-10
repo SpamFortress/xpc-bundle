@@ -1,6 +1,6 @@
 {
   "version": "1.2.36",
   "tag": "xpc-v1.2.36",
-  "manifest_sha256": "9752e8cdf83d4568332ebe68ded2634feee5aae8cb2cfa65c266cf785be565e5",
+  "manifest_sha256": "555db4a9d6ff6592eccf4d2471c576d95a41c9a15bb99aa20745e276d89d2ef4",
   "notes": "If X says your credits ran out, your key is missing a permission, or a usage cap is reached, the Page now says so in plain words (with a link to the X developer console where it helps) and the Fast lane stops. When X slows things down, it says how much was used and when it resumes. The disconnect step now also suggests revoking old connected apps you no longer use in X Settings. X moved Likes and Bookmarks into a History menu, so those steps now point there."
 }

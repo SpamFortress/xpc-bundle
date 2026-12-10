@@ -7007,6 +7007,15 @@ def _cli(argv=None):
         assert _rm.index('{label:"Reports",value:(') < _rm.index("The toggle under this note starts off.") < _rm.index('label="Yes, send error reports"') < _rm.index("Off by default. Turn it on to send anonymous error reports.") < _rm.index('{label:"Deletes"')
         assert "The switch under this note" not in _min_er and "Off unless you turn this on" not in _min_er
         assert "setErrorReports(false)" not in _min_er and "setErrorReports(true)" not in _min_er
+        # 1.2.36 (John, 2026-12-10 10:16 AM PT): call this control a toggle, never a switch, in every bundle text.
+        _readme_er = open(os.path.join(BUNDLE_DIR, "README.md"), encoding="utf-8").read()
+        assert "has one toggle labeled **Yes, send error reports**" in _er
+        assert 'has a toggle "Yes, send error reports" that starts off' in _readme_er
+        _sw = re.compile(r"\bswitch(?:es)?\b", re.I)
+        for _name, _txt in (("page.canvas.tsx", _pg_er), ("page.min.tsx", _min_er), ("playbooks/error-reports.md", _er), ("README.md", _readme_er)):
+            for _m in _sw.finditer(_txt):
+                _near = _txt[max(0, _m.start() - 160):_m.end() + 160]
+                assert not re.search(r"Yes, send error reports|error.reports? (?:note|toggle)|Reports note", _near, re.I), (_name, _near)
         # The window memo is what survives an EditCanvas remount. Run the Page's own memo functions:
         # only a saved "1" comes back on, a new Page id starts off, and the blank id does not record a choice.
         _memo_js = _pg_er[_pg_er.index("function memoMap"):_pg_er.index("export default function App")]
