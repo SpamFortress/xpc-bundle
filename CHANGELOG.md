@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.34
+
+One small Page fix. Everything shipped in 1.2.33 is kept. Reports say `bundle` 1.2.34 (key `k124`): the Worker must list 1.2.34 before tagging.
+
+- Pick, Adjust rules, "What kind of post" box, the field "Undo your reposts of one account's posts (type their @handle)" (owner: he typed "elon", the suggestion @elonmusk filled the box and the suggestions went away, so nothing showed that the rule had taken, 2026-12-09 PT). A plain line now sits above "Undoing a repost only removes your repost. The original author's post stays public.", in the same small helper style as the other notes. When the box holds a handle the archive has reposts of (matched without regard to upper or lower case, the same match the rule uses) it says how many the rule picks, for example "4 reposts of @elonmusk picked to undo." ("1 repost of @handle picked to undo." for one). When the typed handle has no reposts in the archive and no handle in the archive contains the typed text, it says "No reposts of @handle in your archive." While the box is empty, while the typed text is only part of a handle, and before the archive is loaded, it shows nothing. A list that is only partly loaded never says "No reposts".
+- New Page data line `REPOST_COUNTS`, written by `page-pool` with the other counts as its own edit (the largest single `page-pool` edit is unchanged). It holds the number of the owner's reposts for each account, as handles only (lowercase) and counts, most-reposted first, `!` when every account is listed or `?` when only the most-reposted fit within 9,400 characters. No post text is added. `page-verify` and `page-where` reset it with the other loaded data. New self-tests cover the encoding, the size cap, the Page strings and their position above the existing note.
+- Pick, Your posts, "Search posts" box: the placeholder "e.g. giveaway, old job, truck" is now "Type a word or @name". Search itself is unchanged.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.34, `repost_counts`, the new `page-pool` edit and the self-tests), `README.md`, `latest.json`, `manifest.json`. No playbook changed. Nothing is removed.
+
 ## 1.2.33
 
 Copy fixes on the Page. Everything shipped in 1.2.32 is kept. Reports say `bundle` 1.2.33 (key `k124`): the Worker must list 1.2.33 before tagging.

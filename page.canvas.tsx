@@ -516,6 +516,10 @@ const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 // 1.2.27: every post id (11 base-64 chars) and its COUNT_INDEX row (2 chars), written with the counts and split over four
 // consts so each edit stays small. "!" first = every post is listed; "?" = only some (the kept ones first).
+// 1.2.34: how many reposts the owner made of each account, written with the counts so the repost field can say how many posts the rule picks.
+// "!" first = every account is listed; "?" = only the most-reposted ones. Then groups "count handle handle ...", separated by ";", most reposts first.
+// Handles only (lowercase), no post text. Empty = not loaded yet.
+const REPOST_COUNTS: string = "";
 const ID_INDEX_1: string = "";
 const ID_INDEX_2: string = "";
 const ID_INDEX_3: string = "";
@@ -1566,6 +1570,22 @@ export default function App() {
     for (const p of pool) if (p.type === "repost" && p.repostOf && !m.has(handleOf(p.repostOf))) m.set(handleOf(p.repostOf), p.repostOf);
     return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
   }, [pool]);
+
+  const repostLine = useMemo(() => {
+    const typed = rules.repostOf.replace(/^@/, "").trim();
+    const h = typed.toLowerCase();
+    if (h === "" || REPOST_COUNTS === "") return "";
+    const byHandle = new Map<string, number>();
+    for (const grp of REPOST_COUNTS.slice(1).split(";")) {
+      const parts = grp.split(" ");
+      const n = Number(parts[0]);
+      if (n > 0) for (let i = 1; i < parts.length; i++) if (parts[i] !== "") byHandle.set(parts[i], n);
+    }
+    const n = byHandle.get(h);
+    if (n !== undefined) return `${pl(n, "repost", "reposts")} of @${typed} picked to undo.`;
+    if (REPOST_COUNTS.charAt(0) === "!" && !Array.from(byHandle.keys()).some((k) => k.includes(h))) return `No reposts of @${typed} in your archive.`;
+    return "";
+  }, [rules.repostOf]);
 
   const topReplied = useMemo(() => {
     const m = new Map<string, number>();
@@ -2754,6 +2774,7 @@ export default function App() {
                                 ))}
                             </div>
                           )}
+                          {repostLine !== "" && <div role="status" style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>{repostLine}</div>}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Undoing a repost only removes your repost. The original author's post stays public.</div>
                         </div>
                       </>
@@ -2915,7 +2936,7 @@ export default function App() {
                     <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${Math.min(listShown, visiblePosts.length).toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
-                        <Input label="Search posts" value={search} onChange={setSearch} placeholder="e.g. giveaway, old job, truck" />
+                        <Input label="Search posts" value={search} onChange={setSearch} placeholder="Type a word or @name" />
                       </div>
                       <Segmented
                         value={listView}
