@@ -1,6 +1,6 @@
 {
   "version": "1.2.33",
   "tag": "xpc-v1.2.33",
-  "manifest_sha256": "104159fe23cc08a9e6c2bce6919129bf7323690cdb6daae5cb74af57867e2398",
+  "manifest_sha256": "a3c67387c5aa426afa4a6ac3fcb3d172565ea5189f14a8f1ea1f368ab7d0f591",
   "notes": "Copy fixes on Sign in and Pick. The Always keep header says \"picked by you\" and marks rules that are on. When counts wait for the recount, the Page says to tap Done picking. Done picking works when only the @mention keep rule is on. Your posts shows 20 rows at a time with Show more, and the loaded sample is a bit bigger."
 }
