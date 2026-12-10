@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.32"
+__version__ = "1.2.33"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2923,7 +2923,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     groups = group_counts(result, result.get("rules") or rules, handle, today)
     cindex = count_index(result["posts"], handle)
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
-    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 20, 80
+    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
     edits = []
     while True:
         sample = [_compact_post(p, text_cap) for p in doomed[:sample_n]]
@@ -6083,6 +6083,55 @@ def _cli(argv=None):
         # Page show-off copy (Sign-in + Archive) and Fast-lane OAuth 2.0 wording
         assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
         assert "likes and bookmarks" in at_f.lower()
+        # 1.2.33: the Sign-in feature note is a plain lead-in plus a short list, not one long sentence.
+        assert "Once your archive is in, you can also:" in at_f and "After your archive loads, this Page also covers" not in at_f
+        # 1.2.33: the Pick hint points at the Your posts list (id pick-posts), not the Always keep rule box.
+        assert "bottom of the rules and tap the green Keep button" not in at_f and "Find them under{\" \"}" not in at_f
+        assert "jumpToAlwaysKeep" not in at_f
+        assert "Want to save specific posts? Find them in{\" \"}" in at_f
+        assert "{\" \"}below and tap the green Keep button." in at_f
+        assert 'onClick={()=>scrollToId("pick-posts")}' in at_f or 'onClick={() => scrollToId("pick-posts")}' in at_f
+        # 1.2.33: the "What kind of post" account box names the owner's own replies and mentions, not the accounts.
+        assert "Replies to or mentions of these accounts" not in at_f and "Most replied-to in your archive" not in at_f
+        assert "Matches replies to these accounts" not in at_f and "Undo my reposts of a specific account" not in at_f
+        for _need in ("Your replies to, or posts that mention, these accounts", "Accounts you reply to most",
+                      "Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.",
+                      "Undo your reposts of one account's posts (type their @handle)",
+                      "Undoing a repost only removes your repost. The original author's post stays public."):
+            assert _need in at_f, _need
+        # 1.2.33: the Always keep header says "picked by you" (hand-picked Keeps only) and marks rule keeps as "on";
+        # pending counts say to tap Done picking; a mention-keep rule alone enables Done picking.
+        assert "kept by you" not in at_f
+        assert "picked by you" in at_f and '" · photos/art on"' in at_f and '" · whole threads on"' in at_f
+        assert "Finish date updates after Done picking" not in at_f and "Counts and finish date update after you tap Done picking" in at_f
+        assert "means this rule can't be counted on the Page" not in at_f
+        assert "Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking." in at_f
+        assert "r.keepMedia || r.keepThreads || r.skipMentions || r.keepWords.length > 0" in at_f or "r.keepMedia||r.keepThreads||r.skipMentions||r.keepWords.length>0" in at_f
+        assert "Pick a cleanup or turn on a rule to use Done picking." in at_f
+        # 1.2.33: Your posts shows 20 rows at a time with Show more; the finish-date line points to Review; the keep search says it is a sample.
+        assert 'label="Show more"' in at_f and ("visiblePosts.slice(0, listShown)" in at_f or "visiblePosts.slice(0,listShown)" in at_f)
+        assert "Pick a cleanup to see a finish date" not in at_f and "Continue to Review to check your list" in at_f
+        assert "Searches the sample of posts loaded on this Page, not your whole archive." in at_f
+        # 1.2.33: no user-facing "swear words" on the Page (internal identifiers such as SWEAR_PRESET stay).
+        assert "swear words" not in at_f.lower()
+        # 1.2.33: the profanity/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
+        assert "as one group" not in at_f and "Matching also catches endings" not in at_f
+        _grp = at_f.find("Profanity and slurs (")
+        assert _grp > 0
+        _sz = []
+        for _nm in ("SWEAR_STRONG", "SWEAR_MILD", "SLUR_WORDS"):
+            _mm = re.search(r"const " + _nm + r"(?::string\[\])?=\[(.*?)\];", at_f, re.S)
+            assert _mm, _nm
+            _sz.append(len(re.findall(r'"[^"]*"', _mm.group(1))))
+        assert ("Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Profanity and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
+        assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
+        # 1.2.33: the Adjust rules intro no longer says "always win".
+        assert "always win" not in at_f
+        assert "If a post matches both a keep rule and a delete rule, it stays." in at_f
+        for _li in ("Unlike posts and clear bookmarks", "Turn on an optional rolling auto-delete", "Check that deletes really stuck",
+                    "Get help asking Google and the Wayback Machine to remove leftover copies", "See posts that may be worth a second look",
+                    "Read a short guide to your Grok and X privacy settings"):
+            assert "<li style={{ marginBottom: 6 }}>" + _li + "</li>" in at_f or ">" + _li + "</li>" in at_f, _li
         assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
         assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
         # 1.2.31: the "I'll do it myself" panel keeps that path and the scopes sentence, and names the four setup traps.

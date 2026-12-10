@@ -463,7 +463,7 @@ function hasActiveRules(r: Rules, qa: QAId | "", keptCount: number): boolean {
   if (qa !== "") return true;
   if (keptCount > 0) return true;
   if (hasDeleteScope(r)) return true;
-  if (r.keepMedia || r.keepThreads || r.keepWords.length > 0) return true;
+  if (r.keepMedia || r.keepThreads || r.skipMentions || r.keepWords.length > 0) return true;
   if (r.protectDays !== BASE.protectDays || r.protectDate !== "") return true;
   return false;
 }
@@ -1275,6 +1275,7 @@ export default function App() {
   const [openGroups, setOpenGroups] = useState<GroupId[]>([]);
   const [pins, setPins] = useState<string[]>(LOADED_KEPT);
   const [search, setSearch] = useState("");
+  const [listShown, setListShown] = useState(20);
   const [listView, setListView] = useState<ListView>("all");
   const [order, setOrder] = useState<Order>("oldest");
   const [speed, setSpeed] = useState<Speed>(LOADED_PACE || "steady");
@@ -1712,10 +1713,6 @@ export default function App() {
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const jumpToAlwaysKeep = () => {
-    setOpenGroups((g) => (g.includes("keep") ? g : [...g, "keep"]));
-    window.setTimeout(() => scrollToId("rules-keep"), 0);
-  };
 
   const goStep = (id: Step) => {
     // Tab 2 unlocks after sign-in. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
@@ -2019,7 +2016,7 @@ export default function App() {
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${pl(rules.postsLikesMax, "like", "likes")}`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${pl(rules.repliesLikesMax, "like", "likes")}`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
       [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ") || "None set",
-    keep: `${pins.length} kept by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads (${threadExtraKept} extra)` : " · whole threads") : ""}${rules.keepMedia ? " · photos/art" : ""}`,
+    keep: `${pins.length} picked by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads on (${threadExtraKept} extra)` : " · whole threads on") : ""}${rules.keepMedia ? " · photos/art on" : ""}`,
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
 
@@ -2164,9 +2161,9 @@ export default function App() {
     step === "run"
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
       : !countsExact
-        ? "Finish date updates after Done picking"
+        ? "Counts and finish date update after you tap Done picking"
         : matched === 0
-        ? "Pick a cleanup to see a finish date"
+        ? "Continue to Review to check your list"
         : `Done by ${finishDate(days)} · ${lane === "fast" ? "about 4,500" : daily.toLocaleString("en-US")} a day${coolOn ? " · includes the 1-day cooling-off" : ""}`;
   // 1.2.27: only a number is a profile post count (an older Page could carry a handle here).
   const profileCount = /^\d{1,3}(,\d{3})*$|^\d+$/.test(PROFILE_POST_COUNT_LABEL.trim()) ? Number(PROFILE_POST_COUNT_LABEL.replace(/,/g, "")).toLocaleString("en-US") : "";
@@ -2378,7 +2375,17 @@ export default function App() {
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
-                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>After your archive loads, this Page also covers likes and bookmarks, an optional rolling auto-delete, a proof pass after deletes, an after-cleanup kit for Google and Wayback, a worth a second look summary, and a short Grok and X privacy panel.</div>
+                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
+                    Once your archive is in, you can also:
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                      <li style={{ marginBottom: 6 }}>Unlike posts and clear bookmarks</li>
+                      <li style={{ marginBottom: 6 }}>Turn on an optional rolling auto-delete</li>
+                      <li style={{ marginBottom: 6 }}>Check that deletes really stuck</li>
+                      <li style={{ marginBottom: 6 }}>Get help asking Google and the Wayback Machine to remove leftover copies</li>
+                      <li style={{ marginBottom: 6 }}>See posts that may be worth a second look</li>
+                      <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
+                    </ul>
+                  </div>
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2576,15 +2583,15 @@ export default function App() {
                     })}
                   </div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 12, lineHeight: 1.5 }}>
-                    Want to save specific posts? Find them under{" "}
+                    Want to save specific posts? Find them in{" "}
                     <button
                       type="button"
-                      onClick={jumpToAlwaysKeep}
+                      onClick={() => scrollToId("pick-posts")}
                       style={{ background: "none", border: 0, padding: 0, color: theme.text.accent, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", textDecoration: "underline" }}
                     >
-                      Always keep
+                      Your posts
                     </button>
-                    {" "}at the bottom of the rules and tap the green Keep button.
+                    {" "}below and tap the green Keep button. The Always keep rule box has a "Find posts to keep" search with Keep buttons too.
                   </div>
                 </div>
 
@@ -2610,7 +2617,7 @@ export default function App() {
                     )}
                   </div>
                   {archiveReady && <div style={subhint}>Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller.</div>}
-                  <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. Keep rules always win over delete rules.</div>
+                  <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. If a post matches both a keep rule and a delete rule, it stays.</div>
                   <div className="xpc-groups">
                     {groupBox(
                       "when",
@@ -2703,7 +2710,7 @@ export default function App() {
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
                         <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Community posts means posts made inside X Communities (groups), not Community Notes.</div>
                         <div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Replies to or mentions of these accounts</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Your replies to, or posts that mention, these accounts</div>
                           <Input label="Search handles" value={replyQuery} onChange={setReplyQuery} placeholder="Type an @handle" />
                           {replyQuery.trim() !== "" && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
@@ -2715,7 +2722,7 @@ export default function App() {
                                 ))}
                             </div>
                           )}
-                          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Most replied-to in your archive</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Accounts you reply to most</div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                             {!archiveReady && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Appears once your archive loads.</div>}
                             {[...topReplied, ...rules.replyHandles.filter((h) => !topReplied.some((t) => handleOf(t.handle) === handleOf(h))).map((h) => ({ handle: handleOf(h), count: 0 }))].map((row) => {
@@ -2725,11 +2732,11 @@ export default function App() {
                               );
                             })}
                           </div>
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Matches replies to these accounts and posts that @mention them.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.</div>
                         </div>
                         <div>
                           <Input
-                            label="Undo my reposts of a specific account's posts (type their @handle)"
+                            label="Undo your reposts of one account's posts (type their @handle)"
                             value={rules.repostOf}
                             onChange={(v: string) => {
                               const handle = v.replace(/^@/, "").trim();
@@ -2775,8 +2782,8 @@ export default function App() {
                           <div style={{ display: "inline-block", borderRadius: 999, padding: "6px 14px", background: theme.fill.accentSubtle, border: `1.5px solid ${theme.border.focus}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
                             {archiveReady ? `Found in your posts: ${swearFound.length}` : "Found in your posts: after your archive loads"}
                           </div>
-                          <Toggle label={`Profanity and ${SLUR_WORDS.length} slurs, as one group`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
-                          <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Matching also catches endings and disguised spellings.</div>
+                          <Toggle label={`Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
                           {archiveReady && foundWordRows.length > 0 && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                               {foundWordRows.map((row) =>
@@ -2829,7 +2836,7 @@ export default function App() {
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Find posts to keep</div>
                           <Input value={keepFind} onChange={setKeepFind} placeholder="Search words, or a post id" />
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Search your posts and tap Keep. You don't need the link.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Searches the sample of posts loaded on this Page, not your whole archive. To keep a post that isn't shown, use "Keep a post by its link" below.</div>
                           {keepFind.trim() !== "" && (
                             <div style={{ marginTop: 10 }}>
                               {keepFindHits.length === 0 && <div style={{ fontSize: 13, color: theme.text.tertiary }}>No matches.</div>}
@@ -2897,14 +2904,15 @@ export default function App() {
                     <div>
                       <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
                     </div>
-                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>— means this rule can't be counted on the Page: counts update after Done picking, when the bot recounts your whole archive.</div>}
+                    {!rulesActive && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Pick a cleanup or turn on a rule to use Done picking.</div>}
+                    {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking.</div>}
                     {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
                 {archiveReady && (
                   <div id="pick-posts">
                     <div style={subhead}>Your posts</div>
-                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${pool.length.toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
+                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${Math.min(listShown, visiblePosts.length).toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
                         <Input label="Search posts" value={search} onChange={setSearch} placeholder="e.g. giveaway, old job, truck" />
@@ -2926,7 +2934,12 @@ export default function App() {
                       />
                     </div>
                     <div className="xpc-list" style={{ border: `1px solid ${theme.border.default}`, background: theme.bg.elevated }}>
-                      {visiblePosts.map((p, i) => renderRow(p, i))}
+                      {visiblePosts.slice(0, listShown).map((p, i) => renderRow(p, i))}
+                      {visiblePosts.length > listShown && (
+                        <div style={{ padding: 12, textAlign: "center" }}>
+                          <Button label="Show more" variant="quiet" onClick={() => setListShown(listShown + 20)} />
+                        </div>
+                      )}
                       {visiblePosts.length === 0 && <div style={{ padding: 20, fontSize: 14, color: theme.text.tertiary }}>Nothing here for this search or view.</div>}
                     </div>
                   </div>
@@ -2951,7 +2964,7 @@ export default function App() {
                 )}
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
-                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after Done picking: tap Done picking in Pick and the bot recounts your whole archive." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Pick." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
