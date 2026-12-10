@@ -6112,16 +6112,18 @@ def _cli(argv=None):
         assert 'label="Show more"' in at_f and ("visiblePosts.slice(0, listShown)" in at_f or "visiblePosts.slice(0,listShown)" in at_f)
         assert "Pick a cleanup to see a finish date" not in at_f and "Continue to Review to check your list" in at_f
         assert "Searches the sample of posts loaded on this Page, not your whole archive." in at_f
-        # 1.2.33: the swear/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
+        # 1.2.33: no user-facing "swear words" on the Page (internal identifiers such as SWEAR_PRESET stay).
+        assert "swear words" not in at_f.lower()
+        # 1.2.33: the profanity/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
         assert "as one group" not in at_f and "Matching also catches endings" not in at_f
-        _grp = at_f.find("Swear words and slurs (")
+        _grp = at_f.find("Profanity and slurs (")
         assert _grp > 0
         _sz = []
         for _nm in ("SWEAR_STRONG", "SWEAR_MILD", "SLUR_WORDS"):
             _mm = re.search(r"const " + _nm + r"(?::string\[\])?=\[(.*?)\];", at_f, re.S)
             assert _mm, _nm
             _sz.append(len(re.findall(r'"[^"]*"', _mm.group(1))))
-        assert ("Swear words and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Swear words and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
+        assert ("Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Profanity and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
         assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f

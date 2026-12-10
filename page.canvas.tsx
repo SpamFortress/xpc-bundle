@@ -2782,7 +2782,7 @@ export default function App() {
                           <div style={{ display: "inline-block", borderRadius: 999, padding: "6px 14px", background: theme.fill.accentSubtle, border: `1.5px solid ${theme.border.focus}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
                             {archiveReady ? `Found in your posts: ${swearFound.length}` : "Found in your posts: after your archive loads"}
                           </div>
-                          <Toggle label={`Swear words and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
+                          <Toggle label={`Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
                           {archiveReady && foundWordRows.length > 0 && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
