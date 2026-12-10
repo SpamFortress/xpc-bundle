@@ -1,6 +1,6 @@
 {
   "version": "1.2.33",
   "tag": "xpc-v1.2.33",
-  "manifest_sha256": "ccc3622f41cd8d2559d2ae0f9764684249908c6564546303d49dfa90c9a3d01b",
-  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Pick: the \"save specific posts\" hint links to Your posts, and the Adjust rules intro says a post that matches both a keep rule and a delete rule stays."
+  "manifest_sha256": "a20de85a0756032312d8c51154d6bb27ed2a2015ca8bbe442e8551c1eb272b6c",
+  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Pick: the \"save specific posts\" hint links to Your posts, the Adjust rules intro says a post that matches both a keep rule and a delete rule stays, and the account rule says it picks your own replies and mentions."
 }

@@ -2709,7 +2709,7 @@ export default function App() {
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
                         <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Community posts means posts made inside X Communities (groups), not Community Notes.</div>
                         <div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Replies to or mentions of these accounts</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Your replies to, or posts that mention, these accounts</div>
                           <Input label="Search handles" value={replyQuery} onChange={setReplyQuery} placeholder="Type an @handle" />
                           {replyQuery.trim() !== "" && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
@@ -2721,7 +2721,7 @@ export default function App() {
                                 ))}
                             </div>
                           )}
-                          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Most replied-to in your archive</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Accounts you reply to most</div>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
                             {!archiveReady && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Appears once your archive loads.</div>}
                             {[...topReplied, ...rules.replyHandles.filter((h) => !topReplied.some((t) => handleOf(t.handle) === handleOf(h))).map((h) => ({ handle: handleOf(h), count: 0 }))].map((row) => {
@@ -2731,11 +2731,11 @@ export default function App() {
                               );
                             })}
                           </div>
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Matches replies to these accounts and posts that @mention them.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.</div>
                         </div>
                         <div>
                           <Input
-                            label="Undo my reposts of a specific account's posts (type their @handle)"
+                            label="Undo your reposts of one account's posts (type their @handle)"
                             value={rules.repostOf}
                             onChange={(v: string) => {
                               const handle = v.replace(/^@/, "").trim();

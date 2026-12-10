@@ -6091,6 +6091,14 @@ def _cli(argv=None):
         assert "Want to save specific posts? Find them in{\" \"}" in at_f
         assert "{\" \"}below and tap the green Keep button." in at_f
         assert 'onClick={()=>scrollToId("pick-posts")}' in at_f or 'onClick={() => scrollToId("pick-posts")}' in at_f
+        # 1.2.33: the "What kind of post" account box names the owner's own replies and mentions, not the accounts.
+        assert "Replies to or mentions of these accounts" not in at_f and "Most replied-to in your archive" not in at_f
+        assert "Matches replies to these accounts" not in at_f and "Undo my reposts of a specific account" not in at_f
+        for _need in ("Your replies to, or posts that mention, these accounts", "Accounts you reply to most",
+                      "Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.",
+                      "Undo your reposts of one account's posts (type their @handle)",
+                      "Undoing a repost only removes your repost. The original author's post stays public."):
+            assert _need in at_f, _need
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f
         assert "If a post matches both a keep rule and a delete rule, it stays." in at_f
