@@ -495,6 +495,9 @@ const LOADED_LANE: Lane | "" = "";
 const LOADED_PACE: Speed | "" = "";
 const LOADED_COOLING: boolean | null = null;
 const LOADED_SPEND_LIMIT: number | null = null;
+// 1.2.35: the delete list the bot froze and checked after Done picking (batch id, count, short id / file / rules fingerprints).
+// The Approve code carries it back; the bot accepts it once, only when every value still matches. null = no checked list yet.
+const LOADED_BATCH: { id: string; n: number; ids: string; sha: string; rh: string } | null = null;
 const LOADED_FAILED: Array<{ id: string; reason: string }> = [];
 const LOADED_DELETED = 0;
 const LOADED_VERIFIED = 0;
@@ -1348,6 +1351,7 @@ export default function App() {
   const [unfollowOn, setUnfollowOn] = useState(false);
   const [handoff, setHandoff] = useState<"" | "picks" | "approve" | "export">("");
   const [approveAsk, setApproveAsk] = useState(false);
+  const sentPicks = useRef<{ rules: Rules; qa: QAId | ""; pins: string[] } | null>(null);
   const [atEnd, setAtEnd] = useState(false);
   const [copyState, setCopyState] = useState<Record<string, "ok" | "manual">>({});
 
@@ -1389,8 +1393,11 @@ export default function App() {
       if (PAGE_ID === "000000000000") return;
       const raw = memoGet(storeKey);
       if (raw === "") return;
-      const saved = JSON.parse(raw) as { stamp: string; rules: Rules; qa: QAId | ""; pins: string[] };
-      if (saved.stamp !== storeStamp) return;
+      const saved = JSON.parse(raw) as { stamp: string; rules: Rules; qa: QAId | ""; pins: string[]; sent?: { rules: Rules; qa: QAId | ""; pins: string[] } };
+      // 1.2.35: a bot write-back of exactly the picks this Page sent keeps changes made since; anything else loads the bot's picks.
+      const sentLoaded = !!saved.sent && rulesEqual({ ...BASE, ...saved.sent.rules }, LOADED_RULES || BASE) && saved.sent.qa === LOADED_QA && sameIds(saved.sent.pins, LOADED_KEPT);
+      if (saved.stamp !== storeStamp && !sentLoaded) return;
+      sentPicks.current = saved.sent || null;
       setRules({ ...BASE, ...saved.rules });
       setActiveQA(saved.qa);
       setPins(saved.pins);
@@ -1399,7 +1406,7 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
-    if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins }));
+    if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins, sent: sentPicks.current }));
   }, [rules, activeQA, pins]);
   useEffect(() => {
     if (PAGE_ID === "000000000000") return;
@@ -1601,9 +1608,18 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0 };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0, b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
+  // 1.2.35: remember what Done picking sent, so a bot write-back of those same picks keeps later changes (see the memo restore).
+  const markSent = () => {
+    sentPicks.current = { rules, qa: qaUnchanged ? activeQA : "", pins };
+    if (PAGE_ID !== "000000000000") memoSet(storeKey, JSON.stringify({ stamp: storeStamp, rules, qa: activeQA, pins, sent: sentPicks.current }));
+  };
+  // 1.2.35: picks differ from the ones the bot loaded (and froze). Approve stays off until Done picking is tapped again.
+  const picksLoaded = LOADED_RULES !== null || LOADED_QA !== "" || LOADED_KEPT.length > 0;
+  const picksChanged = picksLoaded && !(rulesEqual(rules, LOADED_RULES || BASE) && (activeQA === LOADED_QA || (qaUnchanged ? activeQA : "") === LOADED_QA) && sameIds(pins, LOADED_KEPT));
+  const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
   const doCopy = (id: string, text: string) =>
     copyText(text, (ok: boolean) => {
@@ -2923,10 +2939,11 @@ export default function App() {
                 {archiveReady && (
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                     <div>
-                      <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); }} />
+                      <Button label="Done picking" variant="primary" disabled={!rulesActive} onClick={() => { setCopied(false); setHandoff("picks"); markSent(); }} />
                     </div>
                     {!rulesActive && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Pick a cleanup or turn on a rule to use Done picking.</div>}
                     {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking.</div>}
+                    {picksChanged && handoff !== "picks" && <div style={{ fontSize: 13, color: theme.text.warning, lineHeight: 1.45 }}>You changed picks since Done picking. Tap Done picking again.</div>}
                     {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
                   </div>
                 )}
@@ -3171,9 +3188,13 @@ export default function App() {
                         .join(" · ")}
                     </div>
                   )}
+                  {archiveReady && LOADED_BATCH && !picksChanged && (
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>{`Delete list saved and checked: ${pl(LOADED_BATCH.n, "post", "posts")}. The file is in the chat (check code ${LOADED_BATCH.sha.slice(0, 8)}).`}</div>
+                  )}
+                  {archiveReady && picksChanged && <div style={{ fontSize: 14, color: theme.text.warning, lineHeight: 1.5, marginTop: 6 }}>You changed picks since Done picking. Tap Done picking again.</div>}
                   <div style={{ marginTop: 12 }}>
                     <Button
-                      label="Keep or change anything in Pick"
+                      label="← Back to Pick to change your list"
                       variant="quiet"
                       onClick={() => {
                         setListView("delete");
@@ -3229,10 +3250,11 @@ export default function App() {
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
                   {!approveAsk && handoff !== "approve" && (
                     <div>
-                      <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks} onClick={() => setApproveAsk(true)} />
+                      <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks || !batchReady} onClick={() => setApproveAsk(true)} />
                     </div>
                   )}
                   {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Pick first, so the bot can recount your whole archive.</div>}
+                  {countsExact && matched > 0 && !batchReady && <div style={{ fontSize: 13, color: theme.text.secondary }}>{picksChanged ? "You changed picks since Done picking. Tap Done picking again." : "Approve turns on once the bot has saved and checked your delete list."}</div>}
                   {stopBlocks && <div style={{ fontSize: 13, color: theme.text.warning }}>Fix the Stop at $ amount in the Fast lane first.</div>}
                   {approveAsk && (
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -3243,7 +3265,7 @@ export default function App() {
                       </div>
                     </div>
                   )}
-                  {handoff === "approve" && codePanel("This is your Approve.", handoffCode("approve"))}
+                  {handoff === "approve" && batchReady && codePanel("This is your Approve. It works once, for this list only.", handoffCode("approve"))}
                 </div>
               </div>
             )}

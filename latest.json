@@ -1,6 +1,6 @@
 {
-  "version": "1.2.34",
-  "tag": "xpc-v1.2.34",
-  "manifest_sha256": "e0dd862a969e506a862d9e392ab804c2478578cfd26c48a451298a4b6058e847",
-  "notes": "One small fix on Pick. Under \"Undo your reposts of one account's posts\", a line now says how many reposts the rule picks, for example \"4 reposts of @elonmusk picked to undo.\", or that there are none. The Search posts box now says \"Type a word or @name\". On Run, the \"Grok and X privacy (optional)\" guide now sits after the After-cleanup kit and opens by saying what it is for. The prices-checked date is Dec 9, 2026. The Fast lane pace line says \"47 every 15 minutes, just under X's limit of 50\". The Fast lane cost line now says to check your usage in the X developer console after the first day of deletes."
+  "version": "1.2.35",
+  "tag": "xpc-v1.2.35",
+  "manifest_sha256": "8d1600f00a41c3f2f6850ee7c93cca7c7f8f46aa06f792f784e480e31ea15a22",
+  "notes": "Your picks now stay when you leave the Page and come back. Approve works right on the Review step: it is tied to the delete list the bot saved and checked, and it works once. If you change picks after Done picking, the Page says to tap Done picking again. On Review, the button under the summary now reads \"← Back to Pick to change your list\"."
 }
