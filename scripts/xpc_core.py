@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.34"
+__version__ = "1.2.35"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1620,7 +1620,7 @@ def _set_const_initializer(src, name, expr):
 PAGE_DATA_CONSTS = (
     "POOL", "ARCHIVE_CAPS", "ARCHIVE_POST_COUNT", "PROFILE_POST_COUNT_LABEL",
     "LOADED_RULES", "LOADED_QA", "LOADED_KEPT", "LOADED_LANE", "LOADED_PACE",
-    "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
+    "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
@@ -1753,7 +1753,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
                      today=None, src=None, bundle_dir=BUNDLE_DIR, progress=None, bookmarks=None,
                      accounts=None, size_label=None, profile_label=None, build_started_ms=None,
                      load_started_ms=None, load_eta_sec=None, open_step=None, last_checked_ms=None,
-                     prices_checked=None, stranger=None, following=None, spend_limit=None):
+                     prices_checked=None, stranger=None, following=None, spend_limit=None, batch=None):
     """Exact one-line edits for boot lines and the loadable data constants.
     src is the current canvas (so a second edit matches the line the first edit wrote).
     --qa also sets LOADED_RULES to that card."""
@@ -1826,6 +1826,9 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
             if v is None:
                 raise ValueError("spend_limit must be 0 to 100000 dollars with at most 2 decimals (e.g. 25 or 1.50), or clear")
             edits.append(_const_edit(src, "LOADED_SPEND_LIMIT", str(v)))
+    if batch is not None:
+        # 1.2.35: the frozen, checked delete list the Page's Approve code carries back ("clear" = none, Approve off)
+        edits.append(_const_edit(src, "LOADED_BATCH", "null" if batch == "clear" else _ts_value(batch_page_value(batch))))
     if failed is not None:
         edits.append(_const_edit(src, "LOADED_FAILED", _ts_value(failed)))
     if deleted is not None:
@@ -2931,10 +2934,36 @@ def id_index(page_posts, cindex, handle="", first_ids=()):
     return [s[i * ID_INDEX_CHUNK:(i + 1) * ID_INDEX_CHUNK] for i in range(len(ID_INDEX_CONSTS))]
 
 
+KEPT_SAMPLE_FLOOR = 15  # 1.2.35: kept posts always loaded in the staying part, up to this many
+SPLIT_FILL = "0/*xpc-fill*/"  # 1.2.35: placeholder between the clear and fill edits; never compiled (one recompile after all edits)
+
+
+def _split_big_edits(edits, limit=PAGE_POOL_MAX):
+    """1.2.35: an edit's size counts old_string + new_string, so a refresh of a big constant can pass 20,000 bytes even
+    when the new value alone fits. Such an edit becomes two in a row: old -> `const NAME...=0/*xpc-fill*/;`, then that
+    placeholder -> new. EditCanvas applies a call's edits in order and recompiles once, and writes nothing if one fails."""
+    out = []
+    for e in edits:
+        if len(json.dumps(e, ensure_ascii=False).encode()) <= limit:
+            out.append(e)
+            continue
+        span = _const_decl(e["new_string"], e.get("name") or "")
+        if span is None:
+            out.append(e)
+            continue
+        hold = e["new_string"][:span[1] + 1] + SPLIT_FILL + ";"
+        name = e.get("name") or ""
+        out.append({"name": name, "old_string": e["old_string"], "new_string": hold, "step": "clear"})
+        out.append({"name": name, "old_string": hold, "new_string": e["new_string"], "step": "fill"})
+    return out
+
+
 def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, src=None, bundle_dir=BUNDLE_DIR, counts_only=False):
     """Edits that load a capped sample plus full-archive totals. Each edit is <= PAGE_POOL_MAX bytes.
     counts_only: totals, cards and groups but no POOL (safe right after step P, before Review and Run exist).
-    Kept ids are excluded from the sample and from the delete totals. src is the current canvas."""
+    Kept ids are never in the delete part or the delete totals; 1.2.35: they always lead the staying part (up to
+    KEPT_SAMPLE_FLOOR), so a second write-back still shows them. An edit whose old + new text passes PAGE_POOL_MAX is
+    sent as clear-then-fill (`_split_big_edits`). src is the current canvas."""
     today = today or datetime.now(TZ)
     result = compute_verdicts(posts, rules if not qa else None, pins=pins, qa=qa, today=today, handle=handle)
     caps = {
@@ -2963,6 +2992,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
     repost_text = repost_counts(result["posts"])
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
+    keep_floor = min(KEPT_SAMPLE_FLOOR, sum(1 for p in staying if p["id"] in pinset))
     edits = []
     while True:
         sample = [_compact_post(p, text_cap) for p in doomed[:sample_n]]
@@ -2977,12 +3007,12 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
         ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + (
             [_const_edit(src, n, _ts_string(v)) for n, v in zip(ID_INDEX_CONSTS, idx_parts)] if _const_decl(src, ID_INDEX_CONSTS[0]) else []
         ) + ([_const_edit(src, "REPOST_COUNTS", _ts_string(repost_text))] if _const_decl(src, "REPOST_COUNTS") else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
-        edits = [e for e in edits if e["old_string"] != e["new_string"]]
+        edits = _split_big_edits([e for e in edits if e["old_string"] != e["new_string"]])
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
-        if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n == 0):
+        if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n <= keep_floor):
             break
-        if keep_n > 0:
-            keep_n = keep_n // 2
+        if keep_n > keep_floor:
+            keep_n = max(keep_floor, keep_n // 2)
         elif text_cap > 20:
             text_cap = 20 if text_cap > 40 else text_cap - 20
         else:
@@ -3030,7 +3060,7 @@ def error_reports_choice(body):
     return None
 
 
-def decode_picks(code, posts=None, handle="", today=None):
+def decode_picks(code, posts=None, handle="", today=None, frozen=None):
     """Read a Done picking / Approve / Download code from the Page (XPC1.<base64url JSON>).
     Returns rules, qa, kept and lane choices; with posts, recounts the whole archive and checks an Approve count.
     `error_reports` is the Sign-in toggle: true, false, or null when the code has no toggle field."""
@@ -3072,12 +3102,138 @@ def decode_picks(code, posts=None, handle="", today=None):
             out["approve_matches"] = False
             out["approve_refused"] = "Fast lane Approve code has no valid Stop at $ (0 to 100,000 dollars, up to 2 decimals); ask the owner to set it in Review and tap Approve again"
         out["page_matches"] = out["page_count"] >= 0 and out["page_count"] == res["matched"] and not out.get("topic_ignored")
+        if out["kind"] == "approve" and frozen is not None:
+            # 1.2.35: an Approve code counts only for the frozen, checked list it names, once (batch_check)
+            bad = batch_check(body.get("b"), out, res, frozen, posts, handle=handle, today=today)
+            out["batch_checked"] = True
+            out["batch_id"] = (frozen or {}).get("id") or ""
+            if bad:
+                out["approve_matches"] = False
+                out["batch_refused"] = bad
+                out.setdefault("approve_refused", "This Approve doesn't match the delete list the bot checked (" + ", ".join(bad) + "). Nothing was approved; refresh the Page counts and ask for a new Approve.")
         have = {p["id"] for p in posts}
         unknown = [k for k in out["kept"] if k not in have]
         if unknown:
             out["unknown_kept"] = unknown
             out["warning"] = (out["warning"] + "; " if out.get("warning") else "") + f"{len(unknown)} kept id(s) are not in the archive"
     return out
+
+
+def rules_hash(qa, rules, kept):
+    """1.2.35: sha256 of the picks that decide the list: the quick card (or the full rules when no card), and the sorted kept ids."""
+    body = {"q": qa or "", "r": {} if qa else {k: rules[k] for k in sorted(rules or {})}, "k": sorted(set(str(x) for x in kept or []))}
+    return hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def _ids_sha(ids):
+    return hashlib.sha256("\n".join(sorted(ids)).encode()).hexdigest()  # same digest as export_check
+
+
+def _file_sha(path):
+    return hashlib.sha256(open(path, "rb").read()).hexdigest()
+
+
+def batch_page_value(batch):
+    """LOADED_BATCH on the Page: id, count and 16-hex fingerprints only (no post text, no ids)."""
+    b = batch.get("page") if isinstance(batch, dict) and "page" in batch else batch
+    return {"id": str(b["id"]), "n": int(b["n"]), "ids": str(b["ids"])[:16], "sha": str(b["sha"])[:16], "rh": str(b["rh"])[:16]}
+
+
+def picks_on_canvas(src, picks):
+    """1.2.35 order rule: True when the canvas already holds these picks (LOADED_QA, LOADED_KEPT, and LOADED_RULES set),
+    i.e. the write-back ran before the export, the freeze and any card."""
+    def expr(name):
+        span = _const_decl(src or "", name)
+        return None if span is None else src[span[1] + 1:span[2]].strip()
+    qa, kept, rules = expr("LOADED_QA"), expr("LOADED_KEPT"), expr("LOADED_RULES")
+    if qa is None or kept is None or rules is None:
+        return False
+    try:
+        have_kept = sorted(set(str(x) for x in json.loads(kept)))
+        have_qa = json.loads(qa)
+    except ValueError:
+        return False
+    return have_qa == (picks.get("qa") or "") and have_kept == sorted(set(str(x) for x in picks.get("kept") or [])) and rules != "null"
+
+
+def batch_freeze(posts, picks, export_path, handle="", today=None, now=None, canvas_src=None):
+    """1.2.35: freeze the checked delete list after Done picking. Recounts with the saved picks, checks the export file
+    (rows = matched, same sorted-id sha256, no kept id listed) and returns the frozen record plus its Page value.
+    A failed check freezes nothing (ok false); the caller then clears LOADED_BATCH so Approve stays off."""
+    today = today or datetime.now(TZ)
+    if canvas_src is not None and not picks_on_canvas(canvas_src, picks):
+        return {"ok": False, "error": "write the picks back to the Page first (page-pool and page-state), then export, then freeze", "reason": "order"}
+    qa = picks.get("qa") or ""
+    rules = {**base_rules(), **(picks.get("rules") or {})}
+    kept = [str(x) for x in picks.get("kept") or []]
+    rows, result = doomed_rows(posts, None if qa else rules, qa=qa, handle=handle, pins=kept, today=today)
+    ids = [r["id"] for r in rows]
+    chk = export_check(export_path, include_ids=True) if export_path and os.path.exists(export_path) else {"ok": False, "error": "export file missing"}
+    if not chk.get("ok"):
+        return {"ok": False, "error": chk.get("error") or "export check failed"}
+    if chk["rows"] != len(ids):
+        return {"ok": False, "error": f"export has {chk['rows']} rows but the recount has {len(ids)}"}
+    if chk["ids_sha256"] != _ids_sha(ids):
+        return {"ok": False, "error": "export ids differ from the recount"}
+    if set(chk.get("ids") or []) & set(kept):
+        return {"ok": False, "error": "a kept id is in the export"}
+    ids_sha, file_sha, rh = _ids_sha(ids), _file_sha(export_path), rules_hash(qa, rules, kept)
+    created = (now or datetime.now(TZ)).isoformat(timespec="seconds")
+    bid = "b" + hashlib.sha256(f"{ids_sha}|{file_sha}|{rh}|{created}".encode()).hexdigest()[:12]
+    frozen = {"v": 1, "id": bid, "n": len(ids), "ids_sha256": ids_sha, "export_sha256": file_sha, "export_file": os.path.abspath(export_path),
+              "rules_hash": rh, "handle": _handle(handle), "qa": qa, "kept": sorted(set(kept)), "created_at": created, "used_at": None,
+              "needs_typed_confirm": result["needs_typed_confirm"], "confirm_phrase": result["confirm_phrase"]}
+    frozen["page"] = {"id": bid, "n": len(ids), "ids": ids_sha[:16], "sha": file_sha[:16], "rh": rh[:16]}
+    return {"ok": True, "frozen": frozen, "batch": frozen["page"]}
+
+
+def batch_check(b, out, res, frozen, posts, handle="", today=None):
+    """1.2.35: every reason an Approve code does not match the frozen batch (empty list = it matches). Checks the code's
+    batch block against the frozen record, the code's picks recounted (count, sorted-id sha256, rules hash) against it,
+    the export file still byte-identical, the handle, and single use."""
+    bad = []
+    if not frozen or not frozen.get("id"):
+        return ["no checked delete list"]
+    if frozen.get("used_at"):
+        bad.append("already used")
+    if not isinstance(b, dict):
+        return bad + ["no batch in the code (older Page)"]
+    fp = frozen.get("page") or {}
+    for key, want in (("id", frozen["id"]), ("n", frozen.get("n")), ("ids", fp.get("ids")), ("sha", fp.get("sha")), ("rh", fp.get("rh"))):
+        if b.get(key) != want:
+            bad.append(f"batch {key} differs")
+    if out.get("approve_count") != frozen.get("n") or res["matched"] != frozen.get("n"):
+        bad.append("count differs")
+    if rules_hash(out["qa"], out["rules"], out["kept"]) != frozen.get("rules_hash"):
+        bad.append("rules differ")
+    rows, _r = doomed_rows(posts, None if out["qa"] else out["rules"], qa=out["qa"], handle=handle, pins=out["kept"], today=today)
+    if _ids_sha([r["id"] for r in rows]) != frozen.get("ids_sha256"):
+        bad.append("delete ids differ")
+    path = frozen.get("export_file") or ""
+    if not path or not os.path.exists(path) or _file_sha(path) != frozen.get("export_sha256"):
+        bad.append("export file changed")
+    if handle and frozen.get("handle") and _handle(handle) != frozen.get("handle"):
+        bad.append("account differs")
+    return bad
+
+
+def batch_consume(state_file, source, now=None):
+    """1.2.35: mark the frozen batch used, once (the Page's Approve code or the chat Approve card). A second use is refused."""
+    try:
+        frozen = json.load(open(state_file, encoding="utf-8"))
+    except Exception:
+        return {"ok": False, "error": "no checked delete list"}
+    if not frozen.get("id"):
+        return {"ok": False, "error": "no checked delete list"}
+    if frozen.get("used_at"):
+        return {"ok": False, "error": "already used", "batch_id": frozen["id"]}
+    path = frozen.get("export_file") or ""
+    if not path or not os.path.exists(path) or _file_sha(path) != frozen.get("export_sha256"):
+        return {"ok": False, "error": "export file changed", "batch_id": frozen["id"]}
+    frozen["used_at"] = (now or datetime.now(TZ)).isoformat(timespec="seconds")
+    frozen["used_by"] = source
+    _atomic_write(state_file, json.dumps(frozen, indent=1, ensure_ascii=False) + "\n")
+    return {"ok": True, "batch_id": frozen["id"], "n": frozen["n"], "export_sha256": frozen["export_sha256"], "used_by": source}
 
 
 def doomed_rows(posts, rules, qa="", handle="", pins=None, today=None):
@@ -4971,6 +5127,7 @@ def _cli(argv=None):
     pstate.add_argument("--lane", choices=["free", "fast"])
     pstate.add_argument("--pace", choices=["steady", "faster", "fastest"])
     pstate.add_argument("--cooling", choices=["on", "off"])
+    pstate.add_argument("--batch", help="1.2.35: LOADED_BATCH as JSON (batch-freeze's batch) or clear")
     pstate.add_argument("--spend-limit", help="Fast-lane Stop at $ (dollars, up to 2 decimals, 0 to 100000) or clear")
     pstate.add_argument("--failed", help='JSON array of {"id","reason"}')
     pstate.add_argument("--deleted", type=int)
@@ -5017,6 +5174,23 @@ def _cli(argv=None):
     pk.add_argument("code")
     pk.add_argument("--posts", help="posts.jsonl: recount the whole archive and check an Approve count")
     pk.add_argument("--handle", default="")
+    pk.add_argument("--batch", help="1.2.35: <home>/state/frozen_batch.json; an Approve code must match it (batch_check)")
+    pk.add_argument("--consume", action="store_true", help="1.2.35: with --batch, mark the batch used when the Approve code matches (single use)")
+    bf = sub.add_parser("batch-freeze", help="1.2.35: freeze the checked delete list after Done picking; prints the LOADED_BATCH edit")
+    bf.add_argument("posts")
+    bf.add_argument("--picks", required=True, help="the saved picks JSON (picks output: qa, rules, kept)")
+    bf.add_argument("--export", required=True, help="the doomed export file just written and checked")
+    bf.add_argument("--handle", default="")
+    bf.add_argument("--out", required=True, help="<home>/state/frozen_batch.json")
+    bf.add_argument("--canvas", required=True, help="the current canvas file (kept by --apply); must already hold these picks (order rule)")
+    bf.add_argument("--apply", action="store_true", help="write the edit into --canvas")
+    bc = sub.add_parser("batch-consume", help="1.2.35: use the frozen batch once (chat Approve card); a second use is refused")
+    bc.add_argument("file")
+    bc.add_argument("--source", default="chat_card", choices=["chat_card", "page_code"])
+    bx = sub.add_parser("batch-clear", help="1.2.35: drop the frozen batch (a new Done picking code arrived); prints the LOADED_BATCH clear edit")
+    bx.add_argument("file")
+    bx.add_argument("--canvas")
+    bx.add_argument("--apply", action="store_true")
     chk = sub.add_parser("export-check", help="row count and sha256 of sorted ids")
     chk.add_argument("file")
     chk.add_argument("--ids", action="store_true", help="also print every unwrapped id")
@@ -5110,7 +5284,7 @@ def _cli(argv=None):
         progress = None if a.progress is None else ("clear" if a.progress == "clear" else json.loads(a.progress))
         accounts = json.loads(a.accounts) if a.accounts else None
         stranger = json.loads(a.stranger) if getattr(a, 'stranger', None) else None
-        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, a.spend_limit is not None, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None, a.following is not None]):
+        if not any([a.handle, a.phase, a.run, rules, a.qa is not None, kept, a.lane, a.pace, a.cooling, a.spend_limit is not None, a.batch is not None, failed, a.deleted is not None, a.verified is not None, a.left is not None, a.unchecked is not None, a.likes is not None, totals, proof, progress, a.bookmarks is not None, accounts is not None, a.size_label is not None, a.profile_label is not None, a.build_started_ms is not None, a.load_started_ms is not None, a.load_eta_sec is not None, a.open_step, a.last_checked_ms is not None, a.prices_checked, getattr(a, 'stranger', None) is not None, a.following is not None]):
             print("page-state needs a flag"); return 1
         canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
         try:
@@ -5125,6 +5299,7 @@ def _cli(argv=None):
             load_started_ms=a.load_started_ms, load_eta_sec=a.load_eta_sec, open_step=a.open_step,
             last_checked_ms=a.last_checked_ms, prices_checked=a.prices_checked,
             stranger=stranger, following=a.following, spend_limit=a.spend_limit,
+            batch=None if a.batch is None else ("clear" if a.batch == "clear" else json.loads(a.batch)),
         )
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
@@ -5181,11 +5356,59 @@ def _cli(argv=None):
         print(json.dumps({"rows": len(rows), "out": a.out, "needs_typed_confirm": result["needs_typed_confirm"]}))
         return 0
     if a.cmd == "picks":
+        frozen = None
+        if a.batch:
+            try:
+                frozen = json.load(open(a.batch, encoding="utf-8"))
+            except Exception:
+                frozen = {}
+        if a.consume and not (a.batch and a.posts):
+            print(json.dumps({"ok": False, "error": "picks --consume needs --batch and --posts"})); return 1
         try:
-            out = decode_picks(a.code, _read_posts(a.posts) if a.posts else None, handle=a.handle, today=datetime.now(TZ))
+            out = decode_picks(a.code, _read_posts(a.posts) if a.posts else None, handle=a.handle, today=datetime.now(TZ), frozen=frozen)
         except Exception as exc:
             print(json.dumps({"ok": False, "error": str(exc)})); return 1
+        if a.consume and out.get("kind") == "approve":
+            if out.get("approve_matches") and not out.get("topic_ignored") and not out.get("handle_mismatch"):
+                used = batch_consume(a.batch, "page_code")
+                out["consumed"] = used["ok"]
+                if not used["ok"]:
+                    out["approve_matches"] = False
+                    out["batch_refused"] = list(out.get("batch_refused") or []) + [used["error"]]
+                    out["approve_refused"] = "This Approve was not used (" + used["error"] + "). Nothing was approved."
+            else:
+                out["consumed"] = False
         print(json.dumps({"ok": True, **out}, ensure_ascii=False)); return 0
+    if a.cmd == "batch-freeze":
+        posts = _read_posts(a.posts)
+        try:
+            picks = json.load(open(a.picks, encoding="utf-8"))
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": f"picks file: {exc}"})); return 1
+        canvas_src = open(a.canvas, encoding="utf-8").read()
+        res = batch_freeze(posts, picks, a.export, handle=a.handle, canvas_src=_canvas_source(canvas_src) or canvas_src)
+        if not res["ok"]:
+            if os.path.exists(a.out):
+                os.remove(a.out)
+            edits = page_state_edits(batch="clear", src=canvas_src)
+        else:
+            _atomic_write(a.out, json.dumps(res["frozen"], indent=1, ensure_ascii=False) + "\n")
+            edits = page_state_edits(batch=res["batch"], src=canvas_src)
+        if a.apply and edits:
+            _atomic_write(a.canvas, apply_const_edits(canvas_src, edits))
+        print(json.dumps({"ok": res["ok"], "error": res.get("error"), "reason": res.get("reason"), "batch": res.get("batch"), "edits": edits}, ensure_ascii=False))
+        return 0 if res["ok"] else 1
+    if a.cmd == "batch-consume":
+        used = batch_consume(a.file, a.source)
+        print(json.dumps(used, ensure_ascii=False)); return 0 if used["ok"] else 1
+    if a.cmd == "batch-clear":
+        if os.path.exists(a.file):
+            os.remove(a.file)
+        canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
+        edits = page_state_edits(batch="clear", src=canvas_src)
+        if a.apply and a.canvas and edits:
+            _atomic_write(a.canvas, apply_const_edits(canvas_src, edits))
+        print(json.dumps({"ok": True, "edits": edits}, ensure_ascii=False)); return 0
     if a.cmd == "export-check":
         report = export_check(a.file, include_ids=a.ids)
         print(json.dumps(report, ensure_ascii=False))
@@ -6887,6 +7110,96 @@ console.log("ok");
         for _gone in ("lastGoodRef", "Worst 50", "Updating: these numbers are from your last count", "Updating: showing your last count", "Math.max(0, Number(spendLimit) || 0)",
                       "rules.timeMode === \"years\" ? rules.yearFrom : oldestYear", "} posts from X?", "} likes`", "${PROFILE_POST_COUNT_LABEL} on your profile"):
             assert _gone not in _p6, _gone
+        # 1.2.35: picks survive leaving the Page. A refresh whose old + new text passes 20,000 bytes is sent as clear-then-fill,
+        # and kept posts always lead the staying part, so a second write-back still shows them.
+        _min = open(_page_paths()[0], encoding="utf-8").read()
+        _bp = [{"id": str(2090000000000000000 + i), "daysAgo": 10 + i, "type": "reply" if i % 2 else "post", "likes": i % 4,
+                "text": ("long reply text about something %d " % i) * 6, "summary": "", "replyTo": "acct%d" % (i % 7),
+                "inReplyToId": str(1990000000000000000 + i)} for i in range(160)]
+        _bk = [_bp[3]["id"], _bp[150]["id"]]
+        _brules = {"timeMode": "all", "replies": True, "repliesLikesMax": 1}
+        _c1 = _min
+        _seen_split = False
+        for _round, _rr in enumerate(({"timeMode": "all", "replies": True}, {"timeMode": "all", "replies": True, "posts": True}, {"timeMode": "all", "replies": True})):
+            _pp1 = page_pool_payloads(_bp, _rr, handle="owner", pins=_bk, src=_c1)
+            assert max(_pp1["bytes"] or [0]) <= PAGE_POOL_MAX, _pp1["bytes"]
+            _seen_split = _seen_split or any(e.get("step") == "clear" for e in _pp1["edits"])
+            _c1 = apply_const_edits(_c1, _pp1["edits"])
+            _pool_expr = _c1[_const_decl(_c1, "POOL")[1] + 1:_const_decl(_c1, "POOL")[2]]
+            assert all('id:"%s"' % k in _pool_expr for k in _bk if compute_verdicts(_bp, _rr, pins=_bk, handle="owner")["verdicts"][k]["kind"] != "delete"), _round
+            assert _pp1["kept_sample"] >= 2 and SPLIT_FILL not in _c1, _round
+        assert _seen_split, "a refresh over 20,000 bytes is split"
+        _big = {"name": "POOL", "old_string": "const POOL:Post[]=[" + "1," * 9000 + "1];", "new_string": "const POOL:Post[]=[" + "2," * 9000 + "2];"}
+        _sp2 = _split_big_edits([_big])
+        assert [e["step"] for e in _sp2] == ["clear", "fill"] and all(len(json.dumps(e)) <= PAGE_POOL_MAX for e in _sp2)
+        assert apply_const_edits("x;" + _big["old_string"] + "y", _sp2) == "x;" + _big["new_string"] + "y"
+        # 1.2.35: Approve on the Page through LOADED_BATCH. Order rule: the freeze refuses until the write-back is on the canvas.
+        import base64 as _b64m, tempfile as _tfm
+        _td = _tfm.mkdtemp()
+        _picks = {"qa": "", "rules": {**base_rules(), **_brules}, "kept": _bk}
+        _rows, _ = doomed_rows(_bp, _picks["rules"], handle="owner", pins=_bk)
+        _exp = os.path.join(_td, "doomed_export.csv")
+        write_export(_exp, _rows)
+        _fr0 = batch_freeze(_bp, _picks, _exp, handle="owner", canvas_src=_min)
+        assert not _fr0["ok"] and _fr0["reason"] == "order", _fr0
+        _c2 = apply_const_edits(_c1, page_state_edits(rules=_picks["rules"], qa="", kept=_bk, src=_c1))
+        assert picks_on_canvas(_c2, _picks) and not picks_on_canvas(_min, _picks)
+        _fr = batch_freeze(_bp, _picks, _exp, handle="owner", canvas_src=_c2)
+        assert _fr["ok"] and _fr["batch"]["n"] == len(_rows) and len(_fr["batch"]["sha"]) == 16, _fr
+        _bfile = os.path.join(_td, "frozen_batch.json")
+        open(_bfile, "w").write(json.dumps(_fr["frozen"]))
+        _be = page_state_edits(batch=_fr["batch"], src=_c2)
+        assert len(_be) == 1 and _be[0]["new_string"].startswith("const LOADED_BATCH") and len(json.dumps(_be[0])) < 1000
+        assert "LOADED_BATCH" in PAGE_DATA_CONSTS and page_state_edits(batch="clear", src=apply_const_edits(_c2, _be))[0]["new_string"].endswith("=null;")
+        def _code(b, n=None, kept=None, rules=None):
+            diff = {k: v for k, v in (rules or _brules).items() if base_rules().get(k) != v}
+            body = {"v": 1, "h": "owner", "q": "", "r": diff, "k": kept if kept is not None else _bk, "l": "free", "p": "steady", "c": False,
+                    "a": n if n is not None else len(_rows), "n": n if n is not None else len(_rows), "x": 0}
+            if b is not None:
+                body["b"] = b
+            return "XPC1." + _b64m.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+        _frz = json.load(open(_bfile))
+        _ok = decode_picks(_code(_fr["batch"]), _bp, handle="owner", frozen=_frz)
+        assert _ok["approve_matches"] and _ok["batch_checked"] and "batch_refused" not in _ok, _ok
+        # mismatched codes are refused: another batch id, another count, other kept ids, other rules, an older Page with no batch
+        for _bad, _why in ((_code({**_fr["batch"], "id": "b000000000000"}), "batch id differs"),
+                           (_code({**_fr["batch"], "sha": "0" * 16}), "batch sha differs"),
+                           (_code(_fr["batch"], kept=_bk[:1]), "rules differ"),
+                           (_code(_fr["batch"], rules={"timeMode": "all", "replies": True, "repliesLikesMax": 2}), "rules differ"),
+                           (_code(_fr["batch"], n=len(_rows) + 1), "count differs"),
+                           (_code(None), "no batch in the code (older Page)")):
+            _r = decode_picks(_bad, _bp, handle="owner", frozen=_frz)
+            assert not _r["approve_matches"] and _why in _r["batch_refused"] and "approve_refused" in _r, (_why, _r.get("batch_refused"))
+        assert decode_picks(_code(_fr["batch"]), _bp, handle="owner", frozen={})["batch_refused"] == ["no checked delete list"]
+        # single use: the first use marks the batch; the same code again, or the chat card after it, is refused
+        _u1 = batch_consume(_bfile, "page_code")
+        assert _u1["ok"] and _u1["batch_id"] == _fr["batch"]["id"]
+        _again = decode_picks(_code(_fr["batch"]), _bp, handle="owner", frozen=json.load(open(_bfile)))
+        assert not _again["approve_matches"] and "already used" in _again["batch_refused"], _again
+        assert batch_consume(_bfile, "chat_card") == {"ok": False, "error": "already used", "batch_id": _fr["batch"]["id"]}
+        # the export file must stay byte-identical until Approve
+        _fr2 = batch_freeze(_bp, _picks, _exp, handle="owner", canvas_src=_c2)
+        open(_bfile, "w").write(json.dumps(_fr2["frozen"]))
+        open(_exp, "a").write("\n")
+        _chg = decode_picks(_code(_fr2["batch"]), _bp, handle="owner", frozen=_fr2["frozen"])
+        assert not _chg["approve_matches"] and "export file changed" in _chg["batch_refused"]
+        assert batch_consume(_bfile, "chat_card")["error"] == "export file changed"
+        # Fast lane still needs its Stop at $ even when the batch matches
+        _fast = json.loads(_b64m.urlsafe_b64decode(_code(_fr2["batch"])[5:] + "==").decode())
+        _fast["l"] = "fast"
+        open(_exp, "w").close(); write_export(_exp, _rows)
+        _fr3 = batch_freeze(_bp, _picks, _exp, handle="owner", canvas_src=_c2)
+        _fast["b"] = _fr3["batch"]
+        _fr_ = decode_picks("XPC1." + _b64m.urlsafe_b64encode(json.dumps(_fast).encode()).decode(), _bp, handle="owner", frozen=_fr3["frozen"])
+        assert not _fr_["approve_matches"] and "Stop at $" in _fr_["approve_refused"]
+        # the Page carries the batch back only on Approve, keeps Approve off without a matching batch, and says when picks changed
+        for _need in ('b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined', "|| !batchReady}", "const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;",
+                      "You changed picks since Done picking. Tap Done picking again.", "Approve turns on once the bot has saved and checked your delete list.",
+                      "Delete list saved and checked: ", "markSent();", "sentLoaded", "This is your Approve. It works once, for this list only."):
+            assert _need in _p6, _need
+        assert _min[_const_decl(_min, "LOADED_BATCH")[1] + 1:_const_decl(_min, "LOADED_BATCH")[2]].strip() == "null"
+        # 1.2.35: the Review button under the delete summary goes back to Pick and says so ("Keep" read as an action there)
+        assert "← Back to Pick to change your list" in _p6 and "Keep or change anything in Pick" not in _p6 and "Keep or change anything in Pick" not in _min
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
