@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.33
+
+One copy fix on the Page. Everything shipped in 1.2.32 is kept. Reports say `bundle` 1.2.33 (key `k124`): the Worker must list 1.2.33 before tagging.
+
+- Sign in, "What this does": the long sentence "After your archive loads, this Page also covers likes and bookmarks, ..." (owner: it sounds weird, 2026-12-09 9:59 PM PT) is now the lead-in "Once your archive is in, you can also:" and a six-line list in the Page's existing list style: unlike posts and clear bookmarks; turn on an optional rolling auto-delete; check that deletes really stuck; get help asking Google and the Wayback Machine to remove leftover copies; see posts that may be worth a second look; read a short guide to your Grok and X privacy settings. The features themselves, their toggles and their wording elsewhere on the Page are unchanged.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (version and a self-test check of the new copy), README, CHANGELOG, manifest, latest.json.
+
 ## 1.2.32
 
 Updates install themselves. Everything shipped in 1.2.31 is kept. Reports say `bundle` 1.2.32 (key `k124`): the Worker must list 1.2.32 before tagging.

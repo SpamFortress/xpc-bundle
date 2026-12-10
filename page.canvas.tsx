@@ -2378,7 +2378,17 @@ export default function App() {
                 <div id="sig-about">
                   <div style={subhead}>What this does</div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
-                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>After your archive loads, this Page also covers likes and bookmarks, an optional rolling auto-delete, a proof pass after deletes, an after-cleanup kit for Google and Wayback, a worth a second look summary, and a short Grok and X privacy panel.</div>
+                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
+                    Once your archive is in, you can also:
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                      <li style={{ marginBottom: 6 }}>Unlike posts and clear bookmarks</li>
+                      <li style={{ marginBottom: 6 }}>Turn on an optional rolling auto-delete</li>
+                      <li style={{ marginBottom: 6 }}>Check that deletes really stuck</li>
+                      <li style={{ marginBottom: 6 }}>Get help asking Google and the Wayback Machine to remove leftover copies</li>
+                      <li style={{ marginBottom: 6 }}>See posts that may be worth a second look</li>
+                      <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
+                    </ul>
+                  </div>
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>

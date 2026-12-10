@@ -1,6 +1,6 @@
 {
-  "version": "1.2.32",
-  "tag": "xpc-v1.2.32",
-  "manifest_sha256": "ac78a0a9595ec8382f7c8846676eb96dfffed32936edde2c03c09f6c8cd5ef7e",
-  "notes": "Updates install on their own when the bot is idle. A failed check keeps the current version."
+  "version": "1.2.33",
+  "tag": "xpc-v1.2.33",
+  "manifest_sha256": "6ccef3dbba3305983f048f814022bee7f02420f920da687aaa40612155f5b535",
+  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Nothing else changed."
 }

@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.32"
+__version__ = "1.2.33"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -6083,6 +6083,12 @@ def _cli(argv=None):
         # Page show-off copy (Sign-in + Archive) and Fast-lane OAuth 2.0 wording
         assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
         assert "likes and bookmarks" in at_f.lower()
+        # 1.2.33: the Sign-in feature note is a plain lead-in plus a short list, not one long sentence.
+        assert "Once your archive is in, you can also:" in at_f and "After your archive loads, this Page also covers" not in at_f
+        for _li in ("Unlike posts and clear bookmarks", "Turn on an optional rolling auto-delete", "Check that deletes really stuck",
+                    "Get help asking Google and the Wayback Machine to remove leftover copies", "See posts that may be worth a second look",
+                    "Read a short guide to your Grok and X privacy settings"):
+            assert "<li style={{ marginBottom: 6 }}>" + _li + "</li>" in at_f or ">" + _li + "</li>" in at_f, _li
         assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
         assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
         # 1.2.31: the "I'll do it myself" panel keeps that path and the scopes sentence, and names the four setup traps.
