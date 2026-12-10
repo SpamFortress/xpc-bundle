@@ -37,7 +37,7 @@ type QAId = "everything" | "oldest" | "era" | "replies" | "reposts" | "best";
 type ListView = "all" | "delete" | "keep";
 type GroupId = "when" | "kind" | "engage" | "words" | "keep" | "more";
 type PageTone = "info" | "warn" | "error" | "ok";
-type PageStatus = { tone: PageTone; lead: string; text: string };
+type PageStatus = { tone: PageTone; lead: string; text: string; link?: string };
 
 const START_PHASE: HomePhase = "choose";
 const START_RUN: RunPhase = "idle";
@@ -2390,6 +2390,7 @@ export default function App() {
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
                 {PAGE_STATUS.text}
+                {PAGE_STATUS.link === "https://console.x.com" && <div><TextLink href="https://console.x.com">Open the X developer console</TextLink></div>}
               </div>
             )}
             <div style={{ marginBottom: heading === "" ? 0 : 22 }}>
@@ -3238,7 +3239,7 @@ export default function App() {
                       </>
                     )}
                     <Toggle label="Remove my bookmarks" value={bookmarksOn} onChange={setBookmarksOn} />
-                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X, shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
+                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X (History → Bookmarks), shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
                     {bookmarksOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{bookmarksTotal >= 0 ? `${bookmarksTotal.toLocaleString("en-US")} bookmarks · with bookmarks, done by ${finishDate(bookmarkDays)}` : "The bot reads your bookmark count after you Approve, and shows it before anything is removed."}</div>}
                     <Toggle label="Unfollow accounts" value={unfollowOn} onChange={setUnfollowOn} />
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at the same slower, safe pace, with its own preview and its own Approve. You choose who to keep: handles, mutuals, verified accounts, or your most recent N follows. X gives no follow dates, so "recent" means list order and is approximate. Unfollowing can't be bulk-undone.</div>
@@ -3347,6 +3348,7 @@ export default function App() {
                           {lane === "fast"
                             ? "Open X Settings → Security and account access → Apps and sessions, and revoke the developer app you created (you can also remove it in console.x.com)."
                             : "No third-party app was added for the Free lane. Sign out of X in the bot's browser if you want to disconnect."}
+                          {" "}Also look over X Settings → Security and account access → Apps and sessions → Connected apps, and revoke any old ones you don't use. You tap Revoke yourself; the bot never does.
                         </div>
                       )}
                     </div>

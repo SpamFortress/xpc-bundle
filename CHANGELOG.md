@@ -2,6 +2,19 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.36
+
+Reads X's new error fields, adds a connected-apps step to the disconnect walkthrough, and follows X's move of Likes and Bookmarks into History. Builds on 1.2.35. Everything shipped in 1.2.35 is kept. Reports say `bundle` 1.2.36 (key `k124`): the Worker must list 1.2.36, and the three new stop codes, before tagging.
+
+- X's structured errors (X API changelog Dec 2, 2026; docs.x.com Response Codes & Errors and Rate limits): `lane-backoff` reads `type`, `missing_scopes`, `used`, `cap`, `limit`, `remaining`, `reset`, `retry_after` and `limit_window` from the error body. 402 `credits-depleted`: stop, no retry (`402_credits_depleted`), plain line plus the console link. 429 `usage-capped`: stop, no retry (`429_usage_capped`; waiting does not clear a usage cap; before this, it waited 15 minutes and retried once), with X's used and cap. 403 `missing-scopes`: stop (`403_missing_scopes`) naming the scope in plain words, e.g. "Your X key is missing permission to delete posts (tweet.write)."; other 403s stop as before (`403_back_to_free`). 429 rate limit: the wait and the one retry are unchanged; the line says "X's limit reached: 50 of 50 in this 15 minutes. Resuming at 10:15 AM." (counts from the body or the `x-rate-limit-*` headers; no counts are invented when X sends none).
+- Safety: values are checked before use (type = lowercase words and dashes, scopes = `name.name`, counts = whole numbers); X's own text is never shown or run; the console link is the fixed https://console.x.com and `billing_url` is never copied; `page-status --link` refuses any other link; a response body that is not JSON is read as no fields instead of failing. No new X calls, no new retries, the slowdown policy and every Approve and spending-limit gate are unchanged.
+- Page: the status banner can carry the console link ("Open the X developer console"). The Disconnect panel now also tells the owner to look over Connected apps and revoke old ones they don't use (both lanes; the owner taps Revoke, the bot never does). The Bookmarks switch says the bot reads them from History → Bookmarks.
+- New stop codes in `STOPPAGE_CODES`: `402_credits_depleted`, `403_missing_scopes`, `429_usage_capped` (the report Worker lists them).
+- Playbooks: `after-cleanup-kit.md` has the connected-apps step; `fast-lane-extras.md` has the error-fields section, `--body-file` in the headers step, and the History paths.
+- History (read-only check by John's bot, 2026-12-10 9:52 AM PT): the sidebar now has History (https://x.com/i/history). Bookmarks is the first tab there, Likes is https://x.com/i/history/likes; https://x.com/i/bookmarks and https://x.com/<handle>/likes redirect; profile tabs are Posts, Replies, Reposts, Media. Only wording and paths changed (skills xpc-paced-delete and xpc-filter-rules, the Page, the playbook); the old URLs stay accepted in browser steps; no delete or unlike behavior changed.
+- Skills: `xpc-paced-delete` (the Fast lane error line, the Bookmarks path), `xpc-filter-rules` (Likes path), `xpc-maintenance` (connected apps), release line 1.2.36 in all 12.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.36, `x_error_fields`, `scope_line`, the `lane-backoff` and `page-status` changes, `_run_xerror_selftests`), `playbooks/after-cleanup-kit.md`, `playbooks/fast-lane-extras.md`, `README.md`, `latest.json`, `manifest.json`. Nothing is removed.
+
 ## 1.2.35
 
 Picks survive leaving the Page, and the Page's Approve is tied to the checked list. Builds on 1.2.34 (merge #50 first). Everything shipped in 1.2.34 is kept. Reports say `bundle` 1.2.35 (key `k124`): the Worker must list 1.2.35 before tagging.

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.35",
-  "tag": "xpc-v1.2.35",
-  "manifest_sha256": "8d1600f00a41c3f2f6850ee7c93cca7c7f8f46aa06f792f784e480e31ea15a22",
-  "notes": "Your picks now stay when you leave the Page and come back. Approve works right on the Review step: it is tied to the delete list the bot saved and checked, and it works once. If you change picks after Done picking, the Page says to tap Done picking again. On Review, the button under the summary now reads \"← Back to Pick to change your list\"."
+  "version": "1.2.36",
+  "tag": "xpc-v1.2.36",
+  "manifest_sha256": "0e9dcf40c5b475e45db8e9e7adc369da3a9f96fe35b7dcb317af0e32ad0e6f26",
+  "notes": "If X says your credits ran out, your key is missing a permission, or a usage cap is reached, the Page now says so in plain words (with a link to the X developer console where it helps) and the Fast lane stops. When X slows things down, it says how much was used and when it resumes. The disconnect step now also suggests revoking old connected apps you no longer use in X Settings. X moved Likes and Bookmarks into a History menu, so those steps now point there."
 }
