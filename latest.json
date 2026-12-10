@@ -1,6 +1,6 @@
 {
   "version": "1.2.33",
   "tag": "xpc-v1.2.33",
-  "manifest_sha256": "a20de85a0756032312d8c51154d6bb27ed2a2015ca8bbe442e8551c1eb272b6c",
-  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Pick: the \"save specific posts\" hint links to Your posts, the Adjust rules intro says a post that matches both a keep rule and a delete rule stays, and the account rule says it picks your own replies and mentions."
+  "manifest_sha256": "9d33875d539b9008a23da2bb80b695a425be708ced5266e9aecfd416a546ba3e",
+  "notes": "Sign in: the note about what the Page also does is now a plain lead-in and a short list. Pick: the \"save specific posts\" hint links to Your posts, the Adjust rules intro says a post that matches both a keep rule and a delete rule stays, the account rule says it picks your own replies and mentions, and the swear words and slurs toggle shows the whole group's word count and says only words found in your posts are shown."
 }

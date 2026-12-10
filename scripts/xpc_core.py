@@ -6099,6 +6099,17 @@ def _cli(argv=None):
                       "Undo your reposts of one account's posts (type their @handle)",
                       "Undoing a repost only removes your repost. The original author's post stays public."):
             assert _need in at_f, _need
+        # 1.2.33: the swear/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
+        assert "as one group" not in at_f and "Matching also catches endings" not in at_f
+        _grp = at_f.find("Swear words and slurs (")
+        assert _grp > 0
+        _sz = []
+        for _nm in ("SWEAR_STRONG", "SWEAR_MILD", "SLUR_WORDS"):
+            _mm = re.search(r"const " + _nm + r"(?::string\[\])?=\[(.*?)\];", at_f, re.S)
+            assert _mm, _nm
+            _sz.append(len(re.findall(r'"[^"]*"', _mm.group(1))))
+        assert ("Swear words and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Swear words and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
+        assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f
         assert "If a post matches both a keep rule and a delete rule, it stays." in at_f
