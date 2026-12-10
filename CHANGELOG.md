@@ -4,10 +4,12 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 
 ## 1.2.33
 
-One copy fix on the Page. Everything shipped in 1.2.32 is kept. Reports say `bundle` 1.2.33 (key `k124`): the Worker must list 1.2.33 before tagging.
+Copy fixes on the Page. Everything shipped in 1.2.32 is kept. Reports say `bundle` 1.2.33 (key `k124`): the Worker must list 1.2.33 before tagging.
 
 - Sign in, "What this does": the long sentence "After your archive loads, this Page also covers likes and bookmarks, ..." (owner: it sounds weird, 2026-12-09 9:59 PM PT) is now the lead-in "Once your archive is in, you can also:" and a six-line list in the Page's existing list style: unlike posts and clear bookmarks; turn on an optional rolling auto-delete; check that deletes really stuck; get help asking Google and the Wayback Machine to remove leftover copies; see posts that may be worth a second look; read a short guide to your Grok and X privacy settings. The features themselves, their toggles and their wording elsewhere on the Page are unchanged.
-- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (version and a self-test check of the new copy), README, CHANGELOG, manifest, latest.json.
+- Pick, under the Quick cleanup cards: the hint "Want to save specific posts? Find them under Always keep at the bottom of the rules and tap the green Keep button." (owner: the Always keep link took him to the Always keep rule box, not to the posts with the Keep buttons, 2026-12-09 10:30 PM PT) is now "Want to save specific posts? Find them in Your posts below and tap the green Keep button." The link now scrolls to the Your posts list (`pick-posts`, the same smooth `scrollToId` scroll, and no longer opens the Always keep rule box), where each post row has a green Keep button. The Always keep rule box also has a "Find posts to keep" search whose results have Keep buttons, so the hint adds one sentence saying so. The unused `jumpToAlwaysKeep` helper is removed.
+- Pick, Adjust rules intro: "Optional. Fine-tune a quick cleanup or build your own. Keep rules always win over delete rules." (owner: "win" is confusing, 2026-12-09 10:33 PM PT) is now "Optional. Fine-tune a quick cleanup or build your own. If a post matches both a keep rule and a delete rule, it stays." Bot-facing playbook text (`unfollow-lane.md` "Keep always wins.") is unchanged.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (version and self-test checks of the new copy), README, CHANGELOG, manifest, latest.json.
 
 ## 1.2.32
 

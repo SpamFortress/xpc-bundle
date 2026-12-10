@@ -1712,10 +1712,6 @@ export default function App() {
     if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const jumpToAlwaysKeep = () => {
-    setOpenGroups((g) => (g.includes("keep") ? g : [...g, "keep"]));
-    window.setTimeout(() => scrollToId("rules-keep"), 0);
-  };
 
   const goStep = (id: Step) => {
     // Tab 2 unlocks after sign-in. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
@@ -2586,15 +2582,15 @@ export default function App() {
                     })}
                   </div>
                   <div style={{ fontSize: 14, color: theme.text.secondary, marginTop: 12, lineHeight: 1.5 }}>
-                    Want to save specific posts? Find them under{" "}
+                    Want to save specific posts? Find them in{" "}
                     <button
                       type="button"
-                      onClick={jumpToAlwaysKeep}
+                      onClick={() => scrollToId("pick-posts")}
                       style={{ background: "none", border: 0, padding: 0, color: theme.text.accent, fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", textDecoration: "underline" }}
                     >
-                      Always keep
+                      Your posts
                     </button>
-                    {" "}at the bottom of the rules and tap the green Keep button.
+                    {" "}below and tap the green Keep button. The Always keep rule box has a "Find posts to keep" search with Keep buttons too.
                   </div>
                 </div>
 
@@ -2620,7 +2616,7 @@ export default function App() {
                     )}
                   </div>
                   {archiveReady && <div style={subhint}>Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller.</div>}
-                  <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. Keep rules always win over delete rules.</div>
+                  <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. If a post matches both a keep rule and a delete rule, it stays.</div>
                   <div className="xpc-groups">
                     {groupBox(
                       "when",

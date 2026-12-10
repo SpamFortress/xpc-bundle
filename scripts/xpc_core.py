@@ -6085,6 +6085,15 @@ def _cli(argv=None):
         assert "likes and bookmarks" in at_f.lower()
         # 1.2.33: the Sign-in feature note is a plain lead-in plus a short list, not one long sentence.
         assert "Once your archive is in, you can also:" in at_f and "After your archive loads, this Page also covers" not in at_f
+        # 1.2.33: the Pick hint points at the Your posts list (id pick-posts), not the Always keep rule box.
+        assert "bottom of the rules and tap the green Keep button" not in at_f and "Find them under{\" \"}" not in at_f
+        assert "jumpToAlwaysKeep" not in at_f
+        assert "Want to save specific posts? Find them in{\" \"}" in at_f
+        assert "{\" \"}below and tap the green Keep button." in at_f
+        assert 'onClick={()=>scrollToId("pick-posts")}' in at_f or 'onClick={() => scrollToId("pick-posts")}' in at_f
+        # 1.2.33: the Adjust rules intro no longer says "always win".
+        assert "always win" not in at_f
+        assert "If a post matches both a keep rule and a delete rule, it stays." in at_f
         for _li in ("Unlike posts and clear bookmarks", "Turn on an optional rolling auto-delete", "Check that deletes really stuck",
                     "Get help asking Google and the Wayback Machine to remove leftover copies", "See posts that may be worth a second look",
                     "Read a short guide to your Grok and X privacy settings"):
