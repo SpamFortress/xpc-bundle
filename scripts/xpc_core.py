@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.33"
+__version__ = "1.2.34"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1624,7 +1624,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "PRICES_CHECKED",
+    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
@@ -2848,6 +2848,44 @@ def _count_key(p, g, handle=""):
             (1 if p.get("community") else 0) | (2 if selfr else 0) | mbit | (32 if p.get("likesUnknown") else 0) | (64 if p.get("profilePin") else 0))
 
 
+REPOST_COUNTS_MAX = 9400  # characters, so old_string + new_string stays under PAGE_POOL_MAX on a refresh
+
+
+def repost_counts(page_posts):
+    """1.2.34: REPOST_COUNTS for the Page: how many reposts the owner made of each account (the same match the repost rule
+    uses), as "!" or "?" then groups "count handle handle ...;" most reposts first. "!" = every account is listed, "?" =
+    only the most-reposted ones fit. Handles only, lowercase, no post text."""
+    cnt = {}
+    for p in page_posts:
+        if p.get("type") != "repost":
+            continue
+        h = _handle(p.get("repostOf") or "")
+        if h:
+            cnt[h] = cnt.get(h, 0) + 1
+    by_n = {}
+    for h, n in cnt.items():
+        by_n.setdefault(n, []).append(h)
+    groups = []
+    used = 1
+    complete = True
+    for n in sorted(by_n, reverse=True):
+        hs = sorted(by_n[n])
+        head = str(n)
+        piece = head
+        for h in hs:
+            add = 1 + len(h)
+            if used + len(piece) + add + (1 if groups else 0) > REPOST_COUNTS_MAX:
+                complete = False
+                break
+            piece += " " + h
+        if piece != head:
+            groups.append(piece)
+            used += len(piece) + (1 if len(groups) > 1 else 0)
+        if not complete:
+            break
+    return ("!" if complete else "?") + ";".join(groups)
+
+
 ID_INDEX_CONSTS = ("ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4")
 ID_INDEX_CHUNK = 9400  # characters per const, so old_string + new_string stays under PAGE_POOL_MAX on a refresh
 _B64 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_"
@@ -2923,6 +2961,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     groups = group_counts(result, result.get("rules") or rules, handle, today)
     cindex = count_index(result["posts"], handle)
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
+    repost_text = repost_counts(result["posts"])
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
     edits = []
     while True:
@@ -2937,7 +2976,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
         ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + (
             [_const_edit(src, n, _ts_string(v)) for n, v in zip(ID_INDEX_CONSTS, idx_parts)] if _const_decl(src, ID_INDEX_CONSTS[0]) else []
-        ) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
+        ) + ([_const_edit(src, "REPOST_COUNTS", _ts_string(repost_text))] if _const_decl(src, "REPOST_COUNTS") else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
         edits = [e for e in edits if e["old_string"] != e["new_string"]]
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
         if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n == 0):
@@ -6132,6 +6171,35 @@ def _cli(argv=None):
                     "Get help asking Google and the Wayback Machine to remove leftover copies", "See posts that may be worth a second look",
                     "Read a short guide to your Grok and X privacy settings"):
             assert "<li style={{ marginBottom: 6 }}>" + _li + "</li>" in at_f or ">" + _li + "</li>" in at_f, _li
+        # 1.2.34: the "Grok and X privacy" panel moved from Review to step 5 (Run), after the After-cleanup kit and before the Failure tray,
+        # is said once, is titled "(optional)", opens by saying what it is for, and says the owner flips the switches.
+        assert 'id="rev-grok"' not in at_f and at_f.count('id="run-grok"') == 1 and at_f.count("Grok and X privacy (optional)") == 1
+        assert at_f.find('id="run-kit"') < at_f.find('id="run-grok"') < at_f.find('id="run-tray"')
+        assert at_f.find('id="run-grok"') > at_f.find('{step === "run" && (')
+        assert "This is guidance only. Turning a setting off does not undo past training." not in at_f and "The bot never flips a setting." not in at_f
+        for _g in ("Want X to stop using your posts and info to train Grok? Here's how to turn that off. It only stops future use. Anything already used for training stays used.",
+                   "On X, go to Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators. Training and personalization are separate switches.",
+                   'Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there.',
+                   "The personalize option under Grok Personalization is a separate switch.",
+                   "Protected posts are excluded from training.",
+                   "Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X.",
+                   "You can also delete conversation history (X says this can take up to 30 days, with legal exceptions).",
+                   "Thumbs-up and thumbs-down can still feed training after an opt-out.",
+                   "You flip these switches yourself. X Post Cleaner never changes your settings. Official help: help.x.com/en/using-x/about-grok."):
+            assert at_f.count(_g) == 1, _g
+        # 1.2.34: the repost field says how many reposts the rule picks (REPOST_COUNTS), or that there are none, and says nothing while empty or before the archive loads.
+        assert 'const REPOST_COUNTS:string="";' in at_f and "REPOST_COUNTS" in PAGE_DATA_CONSTS
+        assert "picked to undo." in at_f and "No reposts of @${typed} in your archive." in at_f and 'pl(n,"repost","reposts")' in at_f
+        assert 'if(h===""||REPOST_COUNTS==="")return"";' in at_f
+        assert at_f.find("{repostLine}") < at_f.find("Undoing a repost only removes your repost. The original author's post stays public.")
+        _rc = repost_counts([{"type": "repost", "repostOf": "ElonMusk"}] * 4 + [{"type": "repost", "repostOf": "@NASA"}, {"type": "post", "repostOf": ""}, {"type": "reply", "repostOf": "x"}])
+        assert _rc == "!4 elonmusk;1 nasa", _rc
+        assert repost_counts([]) == "!" and repost_counts([{"type": "post"}]) == "!"
+        _rbig = [{"type": "repost", "repostOf": "acct%05d" % i} for i in range(3000)] + [{"type": "repost", "repostOf": "top"}] * 3
+        _rct = repost_counts(_rbig)
+        assert _rct[0] == "?" and _rct.startswith("?3 top;") and len(_rct) <= REPOST_COUNTS_MAX, (_rct[:20], len(_rct))
+        _red = _const_edit(at_f, "REPOST_COUNTS", _ts_string(_rc))
+        assert _red["new_string"].endswith('="!4 elonmusk;1 nasa";') and len(json.dumps(_red)) < PAGE_POOL_MAX
         assert "Authentication settings" in at_f and "Settings button at the top right" in at_f
         assert "User authentication settings" not in at_f and "Keys and tokens → " not in at_f  # 1.2.29: old console path removed
         # 1.2.31: the "I'll do it myself" panel keeps that path and the scopes sentence, and names the four setup traps.
@@ -6211,7 +6279,7 @@ def _cli(argv=None):
         assert on["flagged"] == rep["flagged"] + 1
         assert rep["suggested"] in ("Giveaway replies", "Old media", "Job-hunt")
         assert "worth a second look" in at_f
-        assert "does not undo past training" in at_f
+        assert "Anything already used for training stays used." in at_f  # 1.2.34: replaces "does not undo past training"
         assert "Political posts are only flagged if you turn this on" in at_f
         assert "Off by default" in at_f or "off by default" in at_f
         # 1.2.20 lane playbooks: own Approve per lane, Free pace by default, keep wins, no auto-run
@@ -6260,7 +6328,7 @@ def _cli(argv=None):
             assert open(cv, encoding="utf-8").read() == at_f
             _pe = page_state_edits(prices_checked="2026-12-07", src=at_f)
             assert len(_pe) == 1 and _pe[0]["new_string"] == 'const PRICES_CHECKED:string="2026-12-07";', _pe
-        assert 'const PRICES_CHECKED: string = "2026-12-05";' in open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+        assert 'const PRICES_CHECKED: string = "2026-12-09";' in open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         _n = 1_700_000_000
         assert lane_backoff(401, {}, now=_n)["action"] == "refresh" and lane_backoff(401, {}, now=_n, retried=True)["action"] == "stop"
         assert lane_backoff(403, {}, now=_n)["action"] == "stop" and lane_backoff(403, {}, now=_n)["why"] == "403_back_to_free"
@@ -6302,7 +6370,7 @@ def _cli(argv=None):
         assert FREE_LANE_PER_15MIN == 45 and FAST_LANE_PER_15MIN == 47
         assert FAST_LANE_PER_DAY == 47 * 96 == 4512 and POST_DELETE_PRICE["confirmed"] is False
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
-        assert "about 4,500" in _pg and "47 per 15 minutes (95% of X's 50)" in _pg
+        assert "about 4,500" in _pg and "47 every 15 minutes, just under X's limit of 50" in _pg and "47 per 15 minutes (95% of X's 50)" not in _pg
         assert "4,000" not in _pg and "4,320" not in _pg
         # stoppage report: allow-listed fields only; leak cases must not appear, even as a truncated prefix
         clean = stoppage_report(
@@ -6414,7 +6482,10 @@ def _cli(argv=None):
         assert not _missing, _missing
         _pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         # 1.2.26: the Fast lane says the price is unconfirmed exactly once (Page fix 8).
-        assert _pg.count("unconfirmed") == 1 and "not yet confirmed" not in _pg
+        # 1.2.34: that parenthetical now says X doesn't list an exact price and points at the X developer console; "unconfirmed" is gone from the Page.
+        assert _pg.count("unconfirmed") == 0 and "not yet confirmed" not in _pg
+        assert _pg.count("(about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes)") == 1
+        assert "check your X bill after the first" not in _pg
         # 1.2.24: opt-in error reports (scripts/xpc_report.py): allow-list, buckets, signing, caps, retry-once, consent-off,
         # log; local stub server only, the report host is never contacted.
         import importlib.util as _ilu

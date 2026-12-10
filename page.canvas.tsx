@@ -65,7 +65,7 @@ const LOAD_ETA_SEC: number = 0;
 const LAST_CHECKED_MS: number = 0;
 // Archive load progress, kept for compatibility; the Page no longer reads mid-load updates from it.
 const LOAD_PROGRESS: { download: number; extract: number; read: number; note: string } | null = null;
-const PRICES_CHECKED: string = "2026-12-05";
+const PRICES_CHECKED: string = "2026-12-09";
 // Every X account this owner cleans. Each has its own archive, rules and run.
 const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
 type XpcAccount = { handle: string; status: string; active: boolean };
@@ -516,6 +516,10 @@ const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 // 1.2.27: every post id (11 base-64 chars) and its COUNT_INDEX row (2 chars), written with the counts and split over four
 // consts so each edit stays small. "!" first = every post is listed; "?" = only some (the kept ones first).
+// 1.2.34: how many reposts the owner made of each account, written with the counts so the repost field can say how many posts the rule picks.
+// "!" first = every account is listed; "?" = only the most-reposted ones. Then groups "count handle handle ...", separated by ";", most reposts first.
+// Handles only (lowercase), no post text. Empty = not loaded yet.
+const REPOST_COUNTS: string = "";
 const ID_INDEX_1: string = "";
 const ID_INDEX_2: string = "";
 const ID_INDEX_3: string = "";
@@ -1566,6 +1570,22 @@ export default function App() {
     for (const p of pool) if (p.type === "repost" && p.repostOf && !m.has(handleOf(p.repostOf))) m.set(handleOf(p.repostOf), p.repostOf);
     return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
   }, [pool]);
+
+  const repostLine = useMemo(() => {
+    const typed = rules.repostOf.replace(/^@/, "").trim();
+    const h = typed.toLowerCase();
+    if (h === "" || REPOST_COUNTS === "") return "";
+    const byHandle = new Map<string, number>();
+    for (const grp of REPOST_COUNTS.slice(1).split(";")) {
+      const parts = grp.split(" ");
+      const n = Number(parts[0]);
+      if (n > 0) for (let i = 1; i < parts.length; i++) if (parts[i] !== "") byHandle.set(parts[i], n);
+    }
+    const n = byHandle.get(h);
+    if (n !== undefined) return `${pl(n, "repost", "reposts")} of @${typed} picked to undo.`;
+    if (REPOST_COUNTS.charAt(0) === "!" && !Array.from(byHandle.keys()).some((k) => k.includes(h))) return `No reposts of @${typed} in your archive.`;
+    return "";
+  }, [rules.repostOf]);
 
   const topReplied = useMemo(() => {
     const m = new Map<string, number>();
@@ -2754,6 +2774,7 @@ export default function App() {
                                 ))}
                             </div>
                           )}
+                          {repostLine !== "" && <div role="status" style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>{repostLine}</div>}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Undoing a repost only removes your repost. The original author's post stays public.</div>
                         </div>
                       </>
@@ -2915,7 +2936,7 @@ export default function App() {
                     <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${Math.min(listShown, visiblePosts.length).toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
-                        <Input label="Search posts" value={search} onChange={setSearch} placeholder="e.g. giveaway, old job, truck" />
+                        <Input label="Search posts" value={search} onChange={setSearch} placeholder="Type a word or @name" />
                       </div>
                       <Segmented
                         value={listView}
@@ -3060,14 +3081,6 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>{archiveReady ? "No second-look summary has been added for this archive yet." : "After your archive loads, a short summary of posts that may be worth a second look appears here."}</div>
                   )}
                 </div>
-
-                <div id="rev-grok">
-                  <div style={subhead}>Grok and X privacy</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
-                    This is guidance only. Turning a setting off does not undo past training. On X, go to Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators. Training and personalization are separate switches. Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there. The personalize option under Grok Personalization is a separate switch. Protected posts are excluded from training. Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X. You can also delete conversation history (X says this can take up to 30 days, with legal exceptions). Thumbs-up and thumbs-down can still feed training after an opt-out. The bot never flips a setting. Official help: help.x.com/en/using-x/about-grok.
-                  </div>
-                </div>
-
                 <div id="rev-pace">
                   <div style={subhead}>How it runs</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete, billed by X to you. We never charge you or take a cut.</div>
@@ -3106,10 +3119,10 @@ export default function App() {
                       <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Your key, your account, your bill</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                         {matched === 0
-                          ? "About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Pick a cleanup to see the cost."
+                          ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Pick a cleanup to see the cost."
                           : !countsExact
-                          ? "About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. The cost shows after Done picking recounts your archive."
-                          : `About 4,500 a day, 47 per 15 minutes (95% of X's 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each, unconfirmed; check your X bill after the first).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. The cost shows after Done picking recounts your archive."
+                          : `About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>
@@ -3317,6 +3330,23 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                <div id="run-grok">
+                  <div style={subhead}>Grok and X privacy (optional)</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
+                    <div>Want X to stop using your posts and info to train Grok? Here's how to turn that off. It only stops future use. Anything already used for training stays used.</div>
+                    <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
+                      <li style={{ marginBottom: 6 }}>On X, go to Settings and privacy → Privacy and safety → Data sharing and personalization → Grok & Third-party Collaborators. Training and personalization are separate switches.</li>
+                      <li style={{ marginBottom: 6 }}>Under Data Sharing, untick "Allow your public data… to be used for training and fine-tuning", if the toggle is there.</li>
+                      <li style={{ marginBottom: 6 }}>The personalize option under Grok Personalization is a separate switch.</li>
+                      <li style={{ marginBottom: 6 }}>Protected posts are excluded from training.</li>
+                      <li style={{ marginBottom: 6 }}>Standalone Grok.com and the Grok app have their own Data Controls setting, separate from X.</li>
+                      <li style={{ marginBottom: 6 }}>You can also delete conversation history (X says this can take up to 30 days, with legal exceptions).</li>
+                      <li style={{ marginBottom: 6 }}>Thumbs-up and thumbs-down can still feed training after an opt-out.</li>
+                    </ol>
+                    <div style={{ marginTop: 8 }}>You flip these switches yourself. X Post Cleaner never changes your settings. Official help: help.x.com/en/using-x/about-grok.</div>
+                  </div>
+                </div>
 
                 <div id="run-tray" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                   <div style={subhead}>{failedCount > 0 ? `Failure tray · ${failedCount} need a manual tap` : "Failure tray is clear"}</div>

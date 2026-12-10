@@ -1,6 +1,6 @@
 {
-  "version": "1.2.33",
-  "tag": "xpc-v1.2.33",
-  "manifest_sha256": "a3c67387c5aa426afa4a6ac3fcb3d172565ea5189f14a8f1ea1f368ab7d0f591",
-  "notes": "Copy fixes on Sign in and Pick. The Always keep header says \"picked by you\" and marks rules that are on. When counts wait for the recount, the Page says to tap Done picking. Done picking works when only the @mention keep rule is on. Your posts shows 20 rows at a time with Show more, and the loaded sample is a bit bigger."
+  "version": "1.2.34",
+  "tag": "xpc-v1.2.34",
+  "manifest_sha256": "e0dd862a969e506a862d9e392ab804c2478578cfd26c48a451298a4b6058e847",
+  "notes": "One small fix on Pick. Under \"Undo your reposts of one account's posts\", a line now says how many reposts the rule picks, for example \"4 reposts of @elonmusk picked to undo.\", or that there are none. The Search posts box now says \"Type a word or @name\". On Run, the \"Grok and X privacy (optional)\" guide now sits after the After-cleanup kit and opens by saying what it is for. The prices-checked date is Dec 9, 2026. The Fast lane pace line says \"47 every 15 minutes, just under X's limit of 50\". The Fast lane cost line now says to check your usage in the X developer console after the first day of deletes."
 }
