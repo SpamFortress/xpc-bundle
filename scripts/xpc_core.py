@@ -6984,10 +6984,17 @@ def _cli(argv=None):
         assert "er: errorReports" in _pg_er
         _go = _pg_er[_pg_er.index("const goStep"):_pg_er.index("useEffect", _pg_er.index("const goStep"))]
         assert "errorReports" not in _go, "changing steps must not reset the toggle"
+        # 1.2.36: the toggle and its hint sit inside the Reports value, so they share the paragraph's indented column.
+        _rep = _pg_er[_pg_er.index('const dataGoesItems'):_pg_er.index('{step === "archive"')]
+        assert _rep.count('label="Yes, send error reports"') == 1
+        _rv = _rep.index('{ label: "Reports", value: (')
+        assert _rv < _rep.index('label="Yes, send error reports"') < _rep.index('{ label: "Deletes"')
+        assert _rep.index('{ label: "Reports", value: (') < _rep.index("The toggle under this note starts off.") < _rep.index('label="Yes, send error reports"')
+        assert _rep.index('label="Yes, send error reports"') < _rep.index("Off by default. Turn it on to send anonymous error reports.") < _rep.index('{ label: "Deletes"')
+        assert "The switch under this note" not in _pg_er and "Off unless you turn this on" not in _pg_er
         _sig = _pg_er[_pg_er.index('id="sig-data"'):_pg_er.index('{step === "archive"')]
-        assert 'label="Yes, send error reports"' in _sig
-        assert _sig.index("Yes, send error reports") > _sig.index("Reports") and _sig.index("Yes, send error reports") < _sig.index('"Deletes"')
-        assert "Off unless you turn this on. On means yes, send anonymous error reports." in _sig
+        assert '<Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />' in _sig and _sig.count("<Properties") == 1
+        assert "<Toggle" not in _sig
         assert _pg_er.index("const reportsKey") < _pg_er.index('id="sig-data"')
         for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
             assert _call in _pg_er, _call
@@ -6995,6 +7002,10 @@ def _cli(argv=None):
         assert 'constreportsKey=`xpc-reports-${PAGE_ID}`' in _tight_er
         assert 'memoGet(reportsKey)==="1"' in _tight_er and 'memoSet(reportsKey,errorReports?"1":"0")' in _tight_er
         assert "er:errorReports" in _tight_er and 'label="Yes, send error reports"' in _min_er
+        _rm = _min_er[_min_er.index("const dataGoesItems"):_min_er.index('{step==="archive"')]
+        assert _rm.count('label="Yes, send error reports"') == 1
+        assert _rm.index('{label:"Reports",value:(') < _rm.index("The toggle under this note starts off.") < _rm.index('label="Yes, send error reports"') < _rm.index("Off by default. Turn it on to send anonymous error reports.") < _rm.index('{label:"Deletes"')
+        assert "The switch under this note" not in _min_er and "Off unless you turn this on" not in _min_er
         assert "setErrorReports(false)" not in _min_er and "setErrorReports(true)" not in _min_er
         # The window memo is what survives an EditCanvas remount. Run the Page's own memo functions:
         # only a saved "1" comes back on, a new Page id starts off, and the blank id does not record a choice.
