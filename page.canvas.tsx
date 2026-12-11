@@ -512,6 +512,47 @@ function pl(n: number, one: string, many: string): string {
   return `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 }
 
+// 1.2.38: "Keep a post by its link" reads one or many links or post ids at once, split by new lines, spaces or commas.
+// x.com, twitter.com (and mobile.), i/web/status and bare ids all read; repeats count once; who is the link's @handle
+// ("" for a bare id or an i/web link); bad lists the parts that aren't a post link or id.
+function parseKeepLinks(text: string): { ids: string[]; who: string[]; bad: string[] } {
+  const ids: string[] = [];
+  const who: string[] = [];
+  const bad: string[] = [];
+  for (const raw of text.split(/[\s,]+/)) {
+    const t = raw.trim().replace(/^[<("']+|[>)"'.;]+$/g, "");
+    if (t === "") continue;
+    const m = t.match(/\/status(?:es)?\/(\d{6,20})(?!\d)/) || t.match(/^(\d{6,20})$/);
+    if (!m) {
+      bad.push(t);
+      continue;
+    }
+    if (ids.includes(m[1])) continue;
+    ids.push(m[1]);
+    const h = t.match(/(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status/i);
+    who.push(h && h[1].toLowerCase() !== "i" ? h[1] : "");
+  }
+  return { ids, who, bad };
+}
+
+// 1.2.38: the line under "Keep a post by its link" after a paste of several links ("Kept 4 posts." or
+// "Kept 3 posts (1 already kept, 1 not recognized).").
+function keepLinksNote(added: number, already: number, bad: number, foreign: number, unknown: number): string {
+  const parts: string[] = [];
+  if (already > 0) parts.push(`${already} already kept`);
+  if (bad > 0) parts.push(`${bad} not recognized`);
+  if (foreign > 0) parts.push(`${foreign} ${foreign === 1 ? "is someone else's post" : "are other people's posts"}`);
+  if (unknown > 0) parts.push(`${unknown} not in your archive yet, checked when you tap Done picking`);
+  const tail = parts.length > 0 ? ` (${parts.join(", ")})` : "";
+  return added > 0 ? `Kept ${pl(added, "post", "posts")}${tail}.` : `Nothing new kept${tail}.`;
+}
+
+// 1.2.38: 'Archive search for "cats" — showing 18 of 18 matches' or 'No posts in your archive matched "cats".'
+function archiveFindHeading(f: ArchiveSearch): string {
+  if (f.total === 0) return `No posts in your archive matched "${f.query}".`;
+  return `Archive search for "${f.query}" — showing ${f.shown.toLocaleString("en-US")} of ${pl(f.total, "match", "matches")}`;
+}
+
 function usd(n: number): string {
   return `$${n.toFixed(2)}`;
 }
@@ -556,6 +597,11 @@ const REPOST_COUNTS: string = "";
 // 1.2.37: the same for the replies/mentions box: how many of the owner's posts reply to or @mention each account (what that
 // rule picks), so Search handles finds any account in the archive, not only the ones in the loaded sample. Same format.
 const REPLY_COUNTS: string = "";
+// 1.2.38: the bot's whole-archive search, asked for in chat (page-search). null shows nothing. items are trimmed and
+// SSN-masked; total counts every match in the archive, shown how many came onto the Page; at is when the bot searched.
+type ArchiveHit = { id: string; date: string; type: string; text: string; likes: number };
+type ArchiveSearch = { query: string; total: number; shown: number; at: number; items: ArchiveHit[] };
+const LOADED_SEARCH: ArchiveSearch | null = null;
 const ID_INDEX_1: string = "";
 const ID_INDEX_2: string = "";
 const ID_INDEX_3: string = "";
@@ -1415,11 +1461,12 @@ export default function App() {
     if (id === "archive") return SIGNED_IN_HANDLE !== "";
     if (id === "pick") return PICK_BUILT && START_PHASE === "ready";
     if (id === "review") return ALL_BUILT && START_PHASE === "ready";
-    if (id === "run") return START_RUN !== "idle";
+    // 1.2.38: Run opens as a read-only preview once the archive is in (with Pick and Review); landing on it still needs a run.
+    if (id === "run") return START_RUN !== "idle" || (ALL_BUILT && START_PHASE === "ready");
     return false;
   };
   const landingStep = (): Step => {
-    if (stepAllowed("run")) return "run";
+    if (START_RUN !== "idle") return "run";
     if (stepAllowed("review") && (LOADED_QA !== "" || LOADED_RULES !== null || LOADED_KEPT.length > 0)) return "review";
     return "signin";
   };
@@ -1441,6 +1488,7 @@ export default function App() {
   const [deleteDraft, setDeleteDraft] = useState("");
   const [pinDraft, setPinDraft] = useState("");
   const [pinNote, setPinNote] = useState("");
+  const [archiveFindHidden, setArchiveFindHidden] = useState("");
   const preCardRules = useRef<Rules | null>(null);
   const [keepFind, setKeepFind] = useState("");
   const [ignoredWords, setIgnoredWords] = useState<string[]>([]);
@@ -1858,21 +1906,27 @@ export default function App() {
   };
   const addPinByLink = () => {
     // 1.2.27: a link the Page can't read says so; an id that isn't in the archive is kept but flagged (it may be newer).
+    // 1.2.38: one paste can hold many links or ids; one Keep adds every new one. A single link reads exactly as before.
     const t = pinDraft.trim();
-    const m = t.match(/\/status(?:es)?\/(\d{6,20})(?!\d)/) || t.match(/^(\d{6,20})$/);
-    if (!m) {
-      setPinNote(t === "" ? "Paste a post link first, like https://x.com/you/status/1234567890123456789." : "Couldn't read a post link there. Paste the full link, like https://x.com/you/status/1234567890123456789.");
+    const got = parseKeepLinks(t);
+    if (got.ids.length === 0) {
+      setPinNote(t === "" ? "Paste a post link first, like https://x.com/you/status/1234567890123456789." : got.bad.length > 1 ? "Couldn't read any post links there. Paste full links, like https://x.com/you/status/1234567890123456789, one per line." : "Couldn't read a post link there. Paste the full link, like https://x.com/you/status/1234567890123456789.");
       return;
     }
-    const id = m[1];
-    const who = (t.match(/x\.com\/([A-Za-z0-9_]{1,15})\/status/i) || t.match(/twitter\.com\/([A-Za-z0-9_]{1,15})\/status/i) || ["", ""])[1];
-    const mine = SIGNED_IN_HANDLE === "" || who === "" || who.toLowerCase() === "i" || handleOf(who) === handleOf(SIGNED_IN_HANDLE);
-    const known = pool.some((p) => p.id === id) || idIndex().rows.has(id);
-    if (pins.includes(id)) setPinNote("That post is already kept.");
-    else {
-      setPins([...pins, id]);
-      setPinNote(!mine ? `Kept, but that link is to @${who}'s post, not yours, so it was never going to be deleted.` : idIndex().all && !known ? "Kept, but that post isn't in your archive (it may be newer than your archive). The bot checks it when you tap Done picking." : "Kept.");
+    const mineOf = (who: string) => SIGNED_IN_HANDLE === "" || who === "" || handleOf(who) === handleOf(SIGNED_IN_HANDLE);
+    const knownOf = (id: string) => pool.some((p) => p.id === id) || idIndex().rows.has(id);
+    const fresh = got.ids.filter((id) => !pins.includes(id));
+    if (got.ids.length === 1 && got.bad.length === 0) {
+      const id = got.ids[0];
+      const who = got.who[0];
+      if (pins.includes(id)) setPinNote("That post is already kept.");
+      else setPinNote(!mineOf(who) ? `Kept, but that link is to @${who}'s post, not yours, so it was never going to be deleted.` : idIndex().all && !knownOf(id) ? "Kept, but that post isn't in your archive (it may be newer than your archive). The bot checks it when you tap Done picking." : "Kept.");
+    } else {
+      const foreign = got.ids.filter((id, i) => !pins.includes(id) && !mineOf(got.who[i])).length;
+      const unknown = idIndex().all ? got.ids.filter((id, i) => !pins.includes(id) && mineOf(got.who[i]) && !knownOf(id)).length : 0;
+      setPinNote(keepLinksNote(fresh.length, got.ids.length - fresh.length, got.bad.length, foreign, unknown));
     }
+    if (fresh.length > 0) setPins([...pins, ...fresh]);
     setPinDraft("");
   };
 
@@ -1906,8 +1960,21 @@ export default function App() {
     else if (id === "archive" && SIGNED_IN_HANDLE !== "") setStep(id);
     else if (id === "pick" && PICK_BUILT && archiveReady) setStep(id);
     else if (id === "review" && ALL_BUILT && archiveReady) setStep(id);
-    else if (id === "run" && runPhase !== "idle") setStep(id);
+    else if (id === "run" && (runPhase !== "idle" || (ALL_BUILT && archiveReady))) setStep(id);
   };
+
+  // 1.2.38: a new whole-archive search from chat opens Pick at its results (once per search; a run in progress is never left).
+  useEffect(() => {
+    if (!LOADED_SEARCH || START_RUN !== "idle" || !(PICK_BUILT && archiveReady) || PAGE_ID === "000000000000") return;
+    const seenKey = `xpc-search-seen-${PAGE_ID}`;
+    const stamp = `${LOADED_SEARCH.at}|${LOADED_SEARCH.query}|${LOADED_SEARCH.total}`;
+    if (memoGet(seenKey) === stamp) return;
+    memoSet(seenKey, stamp);
+    setStep("pick");
+    setOpenGroups((g: GroupId[]) => (g.includes("keep") ? g : [...g, "keep"]));
+    const t = window.setTimeout(() => scrollToId("pick-archive-search"), 260);
+    return () => window.clearTimeout(t);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1969,8 +2036,9 @@ export default function App() {
   })();
 
   const signedIn = SIGNED_IN_HANDLE !== "";
-  const heading = step === "run" && runPhase === "done" ? "Done" : step === "signin" ? "" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
+  const runPreview = step === "run" && runPhase === "idle";
+  const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : step === "signin" ? "" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
     step === "signin" || step === "archive"
@@ -1981,6 +2049,8 @@ export default function App() {
           ? [["rev-totals", "Totals"], ["rev-pace", "How it runs"], ["rev-sample", "Summary"], ["rev-export", "Export and cooling-off"], ["rev-more", "More options"]]
           : runPhase === "done"
             ? [["run-progress", "Result"], ["run-proof", "Proof pass"], ["run-kit", "After-cleanup kit"], ["run-tray", "Failure tray"], ["run-more", "Maintenance"]]
+            : runPhase === "idle"
+            ? [["run-progress", "Preview"], ["run-proof", "Proof pass"], ["run-kit", "After-cleanup kit"], ["run-tray", "Failure tray"], ["run-more", "Maintenance"]]
             : [["run-progress", "Progress"], ["run-tray", "Failure tray"], ["run-more", "Maintenance"]];
 
   useEffect(() => {
@@ -2342,6 +2412,10 @@ export default function App() {
     if (!q) return [] as Post[];
     return pool.filter((p) => `${p.text} ${p.summary} ${p.id}`.toLowerCase().includes(q)).slice(0, 8);
   }, [keepFind, pool]);
+  // 1.2.38: the chat's whole-archive search (LOADED_SEARCH) shows on Pick until Clear; Keep all adds the shown matches.
+  const archiveFindStamp = LOADED_SEARCH ? `${LOADED_SEARCH.at}|${LOADED_SEARCH.query}|${LOADED_SEARCH.total}` : "";
+  const archiveFind = LOADED_SEARCH && archiveFindHidden !== archiveFindStamp ? LOADED_SEARCH : null;
+  const archiveFindNew = archiveFind ? archiveFind.items.map((h) => h.id).filter((id, i, all) => !pins.includes(id) && all.indexOf(id) === i) : [];
 
   const numBox = (value: string, label: string, color: string) => (
     <div key={label} style={{ minWidth: 0 }}>
@@ -2352,7 +2426,7 @@ export default function App() {
 
   const countsReady = archiveReady && step !== "archive" && step !== "signin";
   const finishLine =
-    step === "run"
+    step === "run" && runPhase !== "idle"
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
       : !countsExact
         ? "Counts and finish date update after you tap Done picking"
@@ -2370,7 +2444,7 @@ export default function App() {
     : "";
   const shortCounts = !archiveReady
     ? "Counts appear once your archive loads"
-    : step === "run"
+    : step === "run" && runPhase !== "idle"
       ? runPhase === "done"
         ? `Verified gone: ${verifiedGone} · Still live: ${failedCount} · Left: ${leftCount} · Couldn't check: ${uncheckedCount}`
         : `${deletedSoFar} deleted · ${leftCount} left · ${failedCount} failed`
@@ -2491,7 +2565,7 @@ export default function App() {
           {(["signin", "archive", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
             const active = step === id;
-            const locked = (id === "archive" && SIGNED_IN_HANDLE === "") || (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle");
+            const locked = (id === "archive" && SIGNED_IN_HANDLE === "") || (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle" && !(ALL_BUILT && archiveReady));
             const signedOk = id === "signin" && SIGNED_IN_HANDLE !== "";
             const label = id === "run" && runPhase === "done" ? "Done" : id === "archive" && loadActive && !archiveReady ? "Archive · loading" : meta.label;
             return (
@@ -3007,6 +3081,7 @@ export default function App() {
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Find posts to keep</div>
                           <Input value={keepFind} onChange={setKeepFind} placeholder="Search words, or a post id" />
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Searches the sample of posts loaded on this Page, not your whole archive. To keep a post that isn't shown, use "Keep a post by its link" below.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 4, lineHeight: 1.45 }}>{'Want to search your whole archive? Ask in chat (like "find my posts about …") and the matches pop up right here.'}</div>
                           {keepFind.trim() !== "" && (
                             <div style={{ marginTop: 10 }}>
                               {keepFindHits.length === 0 && <div style={{ fontSize: 13, color: theme.text.tertiary }}>No matches.</div>}
@@ -3033,12 +3108,53 @@ export default function App() {
                             </div>
                           )}
                         </div>
+                        {archiveFind !== null && (
+                          <div id="pick-archive-search" style={{ borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 8 }}>
+                            <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, lineHeight: 1.4 }}>{archiveFindHeading(archiveFind)}</div>
+                            {archiveFind.total > archiveFind.shown && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Ask in chat with more words to narrow it down.</div>}
+                            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                              {archiveFind.items.length > 0 && <Button label={archiveFindNew.length === 0 ? "All kept" : `Keep all ${archiveFind.items.length}`} variant="primary" disabled={archiveFindNew.length === 0} onClick={() => setPins([...pins, ...archiveFindNew])} />}
+                              <Button label="Clear" onClick={() => setArchiveFindHidden(archiveFindStamp)} />
+                            </div>
+                            {archiveFind.items.map((h, i) => {
+                              const pinned = pins.includes(h.id);
+                              return (
+                                <div key={h.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 0", borderTop: i === 0 ? "none" : `1px solid ${theme.border.subtle}` }}>
+                                  <button
+                                    type="button"
+                                    className="xpc-keep"
+                                    aria-pressed={pinned}
+                                    onClick={() => togglePin(h.id)}
+                                    style={pinned ? { background: theme.text.success, color: theme.text.onColor, border: `1.5px solid ${theme.text.success}` } : { background: theme.fill.successSubtle, color: theme.text.successDeep, border: `1.5px solid ${theme.text.success}` }}
+                                  >
+                                    <span>{pinned ? "Kept" : "Keep"}</span>
+                                  </button>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{maskSsn(h.text)}</div>
+                                    <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${h.date} · ${h.type} · ${pl(h.likes, "like", "likes")}`}</div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Keep a post by its link</div>
                           <div style={{ display: "flex", gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
-                            <Input value={pinDraft} onChange={setPinDraft} placeholder="https://x.com/you/status/…" />
+                            <textarea
+                              aria-label="Post links or ids"
+                              value={pinDraft}
+                              rows={pinDraft.includes("\n") ? 4 : 2}
+                              placeholder={"https://x.com/you/status/…\nPaste one link or many, one per line"}
+                              autoComplete="off"
+                              autoCapitalize="none"
+                              spellCheck={false}
+                              onChange={(e: { target: { value: string } }) => setPinDraft(e.target.value)}
+                              style={{ boxSizing: "border-box", flex: "1 1 260px", minWidth: 0, padding: "9px 12px", borderRadius: 10, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family, lineHeight: 1.4, resize: "vertical" }}
+                            />
                             <Button label="Keep" onClick={addPinByLink} />
                           </div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Paste one link or many at once (one per line, or split by spaces or commas). Post ids work too.</div>
                           {pinNote !== "" && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>{pinNote}</div>}
                         </div>
                       </>
@@ -3406,6 +3522,21 @@ export default function App() {
             {step === "run" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                 <div id="run-progress" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                  {runPhase === "idle" && (
+                    <>
+                      <Callout tone="info" lead="Preview">
+                        Nothing is running yet. Finish Review and approve a cleanup list to start.
+                      </Callout>
+                      <Properties
+                        items={[
+                          { label: "Today", value: "Once a run starts: how many were deleted, how many are left, and the finish date." },
+                          { label: "Daily note", value: "A short note each day: deleted, failed, left, and couldn't check." },
+                          ...(lane === "fast" ? [{ label: "Spend so far", value: "What X has billed so far. The run stops at your spending limit." }] : []),
+                          { label: "Lock or verification check", value: "The run stops and we tell you. It continues after you clear it." },
+                        ]}
+                      />
+                    </>
+                  )}
                   {runPhase === "running" && (
                     <>
                       <Callout tone="info" lead="Running, you can leave">
@@ -3432,6 +3563,21 @@ export default function App() {
                   )}
                 </div>
 
+                {runPhase === "idle" && (
+                  <div id="run-proof">
+                    <div style={subhead}>Proof pass</div>
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginBottom: 8 }}>After a run, the bot checks that each deleted post is really gone: right away, again 2 days later, and once more 7 days later.</div>
+                    <Table
+                      columns={["Check", "When", "Result"]}
+                      rows={[
+                        ["Right after the run", "Same day", "After a run"],
+                        ["Re-check", "2 days later", "After a run"],
+                        ["Final re-check", "7 days later", "After a run"],
+                      ]}
+                    />
+                  </div>
+                )}
+
                 {runPhase === "done" && (
                   <div id="run-proof">
                     <div style={subhead}>Proof pass</div>
@@ -3446,9 +3592,10 @@ export default function App() {
                   </div>
                 )}
 
-                {runPhase === "done" && (
+                {runPhase !== "running" && (
                   <div id="run-kit" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
                     <div style={subhead}>After-cleanup kit</div>
+                    {runPhase === "idle" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>Opens after your run finishes. Shown here so you can look it over.</div>}
                     <div style={{ fontSize: 16, color: theme.text.primary, lineHeight: 1.55 }}>Deleting on X doesn't remove copies on Google or the Wayback Machine.</div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 12 }}>
                       <div style={{ borderRadius: 14, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: "16px 18px", display: "flex", flexDirection: "column", gap: 10 }}>
@@ -3505,8 +3652,9 @@ export default function App() {
                 </div>
 
                 <div id="run-tray" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  <div style={subhead}>{failedCount > 0 ? `Failure tray · ${failedCount} need a manual tap` : "Failure tray is clear"}</div>
-                  {failedCount > 0 && (
+                  <div style={subhead}>{runPhase === "idle" ? "Failure tray" : failedCount > 0 ? `Failure tray · ${failedCount} need a manual tap` : "Failure tray is clear"}</div>
+                  {runPhase === "idle" && <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>If any post doesn't delete during a run, it shows here with a link so you can delete it yourself.</div>}
+                  {failedCount > 0 && runPhase !== "idle" && (
                     <>
                       <div style={{ fontSize: 14, color: theme.text.secondary }}>These didn't delete automatically. Open each link on X and delete it yourself if you still want it gone.</div>
                       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
@@ -3544,7 +3692,7 @@ export default function App() {
             {countsReady ? (
               <>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
-                  {step === "run"
+                  {step === "run" && runPhase !== "idle"
                     ? runPhase === "done"
                       ? [numBox(String(verifiedGone), "Verified gone", theme.text.primary), numBox(String(failedCount), "Still live", failedCount ? theme.text.warning : theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary)]
                       : [numBox(String(deletedSoFar), "Deleted", theme.text.primary), numBox(String(leftCount), "Left", theme.text.primary), numBox(String(failedCount), "Failed", failedCount ? theme.text.warning : theme.text.primary)]
