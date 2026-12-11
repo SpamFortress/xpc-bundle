@@ -37,7 +37,7 @@ type QAId = "everything" | "oldest" | "era" | "replies" | "reposts" | "best";
 type ListView = "all" | "delete" | "keep";
 type GroupId = "when" | "kind" | "engage" | "words" | "keep" | "more";
 type PageTone = "info" | "warn" | "error" | "ok";
-type PageStatus = { tone: PageTone; lead: string; text: string };
+type PageStatus = { tone: PageTone; lead: string; text: string; link?: string };
 
 const START_PHASE: HomePhase = "choose";
 const START_RUN: RunPhase = "idle";
@@ -1926,7 +1926,15 @@ export default function App() {
           { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
           { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
           { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else. The only thing the bot sends to its publisher is the optional anonymous error report below." },
-          { label: "Reports", value: "Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The switch under this note starts off. Turn it on to say yes, send error reports. Leaving it off does not turn off a yes you already gave. Say \"show my error reports\" to see exactly what was sent, \"start error reports\" to turn them on in chat, or \"stop error reports\" to turn them off." },
+          { label: "Reports", value: (
+            <>
+              <div>Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The toggle under this note starts off. Turn it on to say yes, send error reports. Leaving it off does not turn off a yes you already gave. Say "show my error reports" to see exactly what was sent, "start error reports" to turn them on in chat, or "stop error reports" to turn them off.</div>
+              <div style={{ marginTop: 8 }}>
+                <Toggle label="Yes, send error reports" value={errorReports} onChange={setErrorReports} />
+                <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Off by default. Turn it on to send anonymous error reports.</div>
+              </div>
+            </>
+          ) },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
           { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
   ];
@@ -2390,6 +2398,7 @@ export default function App() {
               <div role="status" style={{ margin: "0 0 16px", padding: "10px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 {PAGE_STATUS.lead !== "" && <div style={{ fontWeight: 650, color: PAGE_STATUS.tone === "info" ? theme.text.accent : theme.text.warning }}>{PAGE_STATUS.lead}</div>}
                 {PAGE_STATUS.text}
+                {PAGE_STATUS.link === "https://console.x.com" && <div><TextLink href="https://console.x.com">Open the X developer console</TextLink></div>}
               </div>
             )}
             <div style={{ marginBottom: heading === "" ? 0 : 22 }}>
@@ -2425,12 +2434,7 @@ export default function App() {
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
-                  <Properties items={dataGoesItems.filter((x) => x.label === "Your archive" || x.label === "Sharing" || x.label === "Reports")} />
-                  <div style={{ marginTop: 8 }}>
-                    <Toggle label="Yes, send error reports" value={errorReports} onChange={setErrorReports} />
-                    <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Off unless you turn this on. On means yes, send anonymous error reports.</div>
-                  </div>
-                  <Properties items={dataGoesItems.filter((x) => x.label === "Deletes" || x.label === "After the run")} />
+                  <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
                 </div>
               </div>
             )}
@@ -3238,7 +3242,7 @@ export default function App() {
                       </>
                     )}
                     <Toggle label="Remove my bookmarks" value={bookmarksOn} onChange={setBookmarksOn} />
-                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X, shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
+                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. The archive has no bookmark list, so the bot reads them live from X (History → Bookmarks), shows you the count first, then runs at the same safe pace. Nobody is told when you remove a bookmark.</div>
                     {bookmarksOn && <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{bookmarksTotal >= 0 ? `${bookmarksTotal.toLocaleString("en-US")} bookmarks · with bookmarks, done by ${finishDate(bookmarkDays)}` : "The bot reads your bookmark count after you Approve, and shows it before anything is removed."}</div>}
                     <Toggle label="Unfollow accounts" value={unfollowOn} onChange={setUnfollowOn} />
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at the same slower, safe pace, with its own preview and its own Approve. You choose who to keep: handles, mutuals, verified accounts, or your most recent N follows. X gives no follow dates, so "recent" means list order and is approximate. Unfollowing can't be bulk-undone.</div>
@@ -3347,6 +3351,7 @@ export default function App() {
                           {lane === "fast"
                             ? "Open X Settings → Security and account access → Apps and sessions, and revoke the developer app you created (you can also remove it in console.x.com)."
                             : "No third-party app was added for the Free lane. Sign out of X in the bot's browser if you want to disconnect."}
+                          {" "}Also look over X Settings → Security and account access → Apps and sessions → Connected apps, and revoke any old ones you don't use. You tap Revoke yourself; the bot never does.
                         </div>
                       )}
                     </div>

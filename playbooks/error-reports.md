@@ -24,7 +24,7 @@ At the start of a cleanup, before the first delete of any kind, honor the Page t
 - **Never default on.** Never ask in the middle of deletes, never ask twice, never nag.
 
 ## Page toggle (1.2.31)
-Sign in, directly under the Reports note in Where your data goes, has one switch labeled **Yes, send error reports**. It starts off. Turning it on means yes, send anonymous error reports. The choice stays while the owner moves through Archive, Pick and Review. Done picking, Approve and Download the delete list carry it in the same XPC1 code (`er`: a real `true` or `false`, nothing extra to copy). `python3 <home>/scripts/xpc_core.py picks CODE` reports it as `error_reports`:
+Sign in, directly under the Reports note in Where your data goes, has one toggle labeled **Yes, send error reports**. It starts off. Turning it on means yes, send anonymous error reports. The choice stays while the owner moves through Archive, Pick and Review. Done picking, Approve and Download the delete list carry it in the same XPC1 code (`er`: a real `true` or `false`, nothing extra to copy). `python3 <home>/scripts/xpc_core.py picks CODE` reports it as `error_reports`:
 
 - `true` — the owner turned the toggle on.
 - `false` — the toggle was left off.

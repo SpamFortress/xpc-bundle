@@ -29,6 +29,9 @@ Others' quotes, replies, screenshots, mirrors and other search engines need sepa
 - Wayback: 7 days, then 14 days.
 - Then monthly while any row is open (re-crawls or Save Page Now can bring copies back); a returning copy gets a new row and the same flow, prepared automatically.
 
+## Disconnect when you're done: connected-apps sweep (guidance only)
+Added in 1.2.36. Part of the walkthrough the owner said yes to (XPC maintenance, Disconnect when you're done); never started on its own. Say: "Also look over X Settings → Security and account access → Apps and sessions → Connected apps. Revoke any old ones you don't use, especially post-deleter or automation apps you tried before: they keep write access on their own tokens until you revoke them. Keep any app you still use." The owner taps Revoke. The bot never opens the Revoke buttons, never revokes, signs out or changes anything there, and does not ask for the list or a screenshot.
+
 ## Older Wayback copies review (opt-in, off by default)
 Added in 1.2.22. Off by default: it runs only when the owner asks for it in chat after a cleanup ("check Wayback for older copies"). It is never part of the One-yes flow, never started by a routine, a Page tap or another bot.
 1. **Turn on:** `python3 <home>/scripts/xpc_kit.py kit-wayback-optin --file <home>/state/wayback_review_optin.json --on` right after the owner's ask (`--off` turns it off again). Without that file, `kit-wayback-review` exits 3 (`off_by_default`) and looks nothing up.
