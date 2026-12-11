@@ -404,6 +404,36 @@ function handleOf(s: string): string {
   return s.replace(/^@/, "").trim().toLowerCase();
 }
 
+// 1.2.37: the repost rule can name several accounts. repostOf stays one text, handles split by spaces or commas,
+// so an older rule with one handle ("bob" or "@bob") still reads the same.
+function repostList(s: string): string[] {
+  const out: string[] = [];
+  for (const part of (s || "").split(/[\s,]+/)) {
+    const h = part.replace(/^@+/, "").trim();
+    if (h !== "" && !out.some((x) => handleOf(x) === handleOf(h))) out.push(h);
+  }
+  return out;
+}
+
+// 1.2.37: what was typed in a handle box ("@Name" or "name") as a handle without the @, or "" if it can't be an X handle.
+function typedHandle(s: string): string {
+  const h = s.trim().replace(/^@+/, "");
+  return /^\w{1,15}$/.test(h) ? h : "";
+}
+
+// 1.2.37: REPOST_COUNTS / REPLY_COUNTS ("!" or "?", then "count handle handle;...") as rows, most first.
+type HandleRow = { handle: string; count: number };
+function countRows(s: string): HandleRow[] {
+  const out: HandleRow[] = [];
+  if (s.length < 2) return out;
+  for (const grp of s.slice(1).split(";")) {
+    const parts = grp.split(" ");
+    const n = Number(parts[0]);
+    if (n > 0) for (let i = 1; i < parts.length; i++) if (parts[i] !== "") out.push({ handle: parts[i], count: n });
+  }
+  return out;
+}
+
 function hasTypeFilter(r: Rules): boolean {
   return r.posts || r.replies || r.reposts || (ARCHIVE_CAPS.hasQuoteFields && r.quotes) || r.community;
 }
@@ -449,7 +479,7 @@ function hasDeleteScope(r: Rules): boolean {
   return (
     r.timeMode !== "none" ||
     r.deleteWords.length > 0 ||
-    handleOf(r.repostOf) !== "" ||
+    repostList(r.repostOf).length > 0 ||
     r.postsLikesMax >= 0 ||
     r.repliesLikesMax >= 0 ||
     (ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) ||
@@ -523,6 +553,9 @@ const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean;
 // "!" first = every account is listed; "?" = only the most-reposted ones. Then groups "count handle handle ...", separated by ";", most reposts first.
 // Handles only (lowercase), no post text. Empty = not loaded yet.
 const REPOST_COUNTS: string = "";
+// 1.2.37: the same for the replies/mentions box: how many of the owner's posts reply to or @mention each account (what that
+// rule picks), so Search handles finds any account in the archive, not only the ones in the loaded sample. Same format.
+const REPLY_COUNTS: string = "";
 const ID_INDEX_1: string = "";
 const ID_INDEX_2: string = "";
 const ID_INDEX_3: string = "";
@@ -600,7 +633,7 @@ function statusUrl(id: string): string {
 }
 
 function scopeParts(p: Post, r: Rules): string[] | null {
-  const repostOf = handleOf(r.repostOf);
+  const repostOf = repostList(r.repostOf).map(handleOf);
   if (p.daysAgo < 0) return null;
   if (!hasDeleteScope(r)) return null;
   const parts: string[] = [];
@@ -631,9 +664,9 @@ function scopeParts(p: Post, r: Rules): string[] | null {
   }
   if (!contentMatches(p, r)) return null;
   if (hasMediaFilter(r)) parts.push(contentOnLabels(r).join(" + ") || "no content types");
-  if (repostOf) {
-    if (p.type !== "repost" || handleOf(p.repostOf || "") !== repostOf) return null;
-    parts.push(`reposts of @${p.repostOf || repostOf}`);
+  if (repostOf.length > 0) {
+    if (p.type !== "repost" || !repostOf.includes(handleOf(p.repostOf || ""))) return null;
+    parts.push(`reposts of @${p.repostOf || repostOf[0]}`);
   }
   if (r.replyHandles.length > 0) {
     const hit = r.replyHandles.some((h) => {
@@ -756,7 +789,7 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.replyHandles.length === 0 &&
-    handleOf(r.repostOf) === "" && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !COUNT_INDEX.pin)
+    repostList(r.repostOf).length === 0 && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !COUNT_INDEX.pin)
   );
 }
 
@@ -917,7 +950,7 @@ function indexGroupCounts(r: Rules): Partial<Record<GroupId, number[]>> | null {
     out.when = [sum((p) => scopeParts(p, all) !== null)];
   }
   const kinds = { ...BASE, timeMode: "all" as TimeMode, posts: r.posts, replies: r.replies, selfReplies: r.selfReplies, reposts: r.reposts, quotes: r.quotes, community: r.community };
-  if (hasDeleteScope(kinds) && (COUNT_INDEX.media || !hasMediaFilter(r)) && handleOf(r.repostOf) === "" && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, { ...kinds, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText }) !== null)];
+  if (hasDeleteScope(kinds) && (COUNT_INDEX.media || !hasMediaFilter(r)) && repostList(r.repostOf).length === 0 && r.replyHandles.length === 0) out.kind = [sum((p) => scopeParts(p, { ...kinds, mediaPhotos: r.mediaPhotos, mediaVideos: r.mediaVideos, mediaGifs: r.mediaGifs, mediaText: r.mediaText }) !== null)];
   if (r.postsLikesMax >= 0 || r.repliesLikesMax >= 0) {
     out.engage = [
       r.postsLikesMax >= 0 ? sum((p) => scopeParts(p, { ...BASE, postsLikesMax: r.postsLikesMax }) !== null) : -1,
@@ -1013,6 +1046,122 @@ function KindToggle(props: { label: string; value: boolean; onChange: (v: boolea
       </span>
       <span style={{ flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap" }}>{props.label}</span>
     </button>
+  );
+}
+
+// 1.2.37: one line for every picked account: "17 reposts of @name picked to undo." or "24 reposts of 2 accounts picked to undo."
+// Says nothing before the archive loads; names accounts with no reposts only when every account is listed ("!").
+function repostPickLine(repostOf: string, counts: string): string {
+  const picked = repostList(repostOf);
+  if (picked.length === 0 || counts === "") return "";
+  const byHandle = new Map<string, number>();
+  for (const row of countRows(counts)) byHandle.set(row.handle, row.count);
+  const complete = counts.charAt(0) === "!";
+  let n = 0;
+  let unknown = false;
+  const found: string[] = [];
+  const none: string[] = [];
+  for (const typed of picked) {
+    const c = byHandle.get(handleOf(typed));
+    if (c !== undefined) {
+      n += c;
+      found.push(typed);
+    } else if (complete) none.push(typed);
+    else unknown = true;
+  }
+  const noneLine = none.length === 0 ? "" : `No reposts of ${none.map((h) => `@${h}`).join(", ")} in your archive.`;
+  if (unknown || found.length === 0) return noneLine;
+  const who = found.length === 1 ? `@${found[0]}` : `${found.length} accounts`;
+  return `${pl(n, "repost", "reposts")} of ${who} picked to undo.${noneLine ? ` ${noneLine}` : ""}`;
+}
+
+// 1.2.37: Search handles matches over every account given (the whole archive), "@ki" or "ki" alike; names that start with
+// the text come first, then the most-used. At most 8.
+function handleMatches(choices: HandleRow[], query: string): HandleRow[] {
+  const q = handleOf(query);
+  if (q === "") return [];
+  return choices
+    .filter((c) => handleOf(c.handle).includes(q))
+    .sort((a, b) => Number(handleOf(b.handle).startsWith(q)) - Number(handleOf(a.handle).startsWith(q)) || b.count - a.count || a.handle.localeCompare(b.handle))
+    .slice(0, 8);
+}
+
+// 1.2.37: what Enter adds: the exact match, else the typed handle (any valid handle, also one not in the archive), else the top match.
+function enterHandle(choices: HandleRow[], query: string): string {
+  const matches = handleMatches(choices, query);
+  const exact = matches.find((c) => handleOf(c.handle) === handleOf(query));
+  const typed = typedHandle(query);
+  return exact ? exact.handle : typed !== "" ? typed : matches.length > 0 ? matches[0].handle : "";
+}
+
+// 1.2.37: one handle search for both Pick account boxes. Type @name or name; tap a match, or press Enter or tap Add to add
+// any handle (also one not in the suggestions). Picked accounts show as removable chips right under the box, so you can
+// add one, then another, then another. Quick-pick chips below add or remove the accounts you use most.
+function HandleSearch(props: { heading: string; label: string; picked: string[]; choices: HandleRow[]; top: HandleRow[]; topLabel: string; ready: boolean; onChange: (next: string[]) => void }) {
+  const theme = useXpcTheme();
+  const [query, setQuery] = useState("");
+  const q = handleOf(query);
+  const typed = typedHandle(query);
+  const isPicked = (h: string) => props.picked.some((x) => handleOf(x) === handleOf(h));
+  const matches = handleMatches(props.choices, query);
+  const exact = matches.find((c) => handleOf(c.handle) === q);
+  const add = (h: string) => {
+    if (h !== "" && !isPicked(h)) props.onChange([...props.picked, h]);
+    setQuery("");
+  };
+  const remove = (h: string) => props.onChange(props.picked.filter((x) => handleOf(x) !== handleOf(h)));
+  const chip = (on: boolean): CSSProperties => ({ borderRadius: 999, padding: "5px 12px", background: on ? theme.fill.accentSubtle : theme.bg.base, border: `${on ? 1.5 : 1}px solid ${on ? theme.border.focus : theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" });
+  const label = (row: HandleRow) => (row.count > 0 ? `@${row.handle} · ${row.count}` : `@${row.handle}`);
+  return (
+    <div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>{props.heading}</div>
+      <label style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{props.label}</span>
+        <input
+          type="text"
+          value={query}
+          placeholder="Type an @handle"
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          onChange={(e: { target: { value: string } }) => setQuery(e.target.value)}
+          onKeyDown={(e: { key: string; preventDefault: () => void }) => {
+            if (e.key !== "Enter") return;
+            e.preventDefault();
+            add(enterHandle(props.choices, query));
+          }}
+          style={{ boxSizing: "border-box", width: "100%", padding: "9px 12px", borderRadius: 10, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family }}
+        />
+      </label>
+      {q !== "" && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          {matches.map((row) => (
+            <button key={`m-${row.handle}`} type="button" aria-pressed={isPicked(row.handle)} onClick={() => add(row.handle)} style={chip(isPicked(row.handle))}>{label(row)}</button>
+          ))}
+          {typed !== "" && !exact && !isPicked(typed) && (
+            <button type="button" onClick={() => add(typed)} style={chip(false)}>{`Add @${typed}`}</button>
+          )}
+          {typed === "" && matches.length === 0 && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>A handle is letters, numbers, or _ (up to 15).</div>}
+        </div>
+      )}
+      {props.picked.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+          {props.picked.map((h) => (
+            <button key={`p-${handleOf(h)}`} type="button" aria-label={`Remove @${h}`} onClick={() => remove(h)} style={chip(true)}>{`@${h} ✕`}</button>
+          ))}
+        </div>
+      )}
+      {(props.top.length > 0 || !props.ready) && <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>{props.topLabel}</div>}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {!props.ready && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Appears once your archive loads.</div>}
+        {props.top.map((row) => {
+          const on = isPicked(row.handle);
+          return (
+            <button key={`t-${row.handle}`} type="button" aria-pressed={on} onClick={() => (on ? remove(row.handle) : add(row.handle))} style={chip(on)}>{label(row)}</button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -1297,7 +1446,6 @@ export default function App() {
   const [ignoredWords, setIgnoredWords] = useState<string[]>([]);
   const [wipeConfirm, setWipeConfirm] = useState("");
   const [showFoundSwears, setShowFoundSwears] = useState(false);
-  const [replyQuery, setReplyQuery] = useState("");
   const [exportFmt, setExportFmt] = useState("csv");
   const [exportNote, setExportNote] = useState("");
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
@@ -1566,42 +1714,44 @@ export default function App() {
       .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word));
   }, [pool, rules.deleteWords, ignoredWords]);
 
-  const replyHandles = useMemo(() => {
-    const s = new Set<string>();
-    for (const p of pool) if (p.type === "reply" && p.replyTo) s.add(p.replyTo);
-    return Array.from(s).sort();
-  }, [pool]);
-
-  const repostHandles = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const p of pool) if (p.type === "repost" && p.repostOf && !m.has(handleOf(p.repostOf))) m.set(handleOf(p.repostOf), p.repostOf);
-    return Array.from(m.values()).sort((a, b) => a.localeCompare(b));
-  }, [pool]);
-
-  const repostLine = useMemo(() => {
-    const typed = rules.repostOf.replace(/^@/, "").trim();
-    const h = typed.toLowerCase();
-    if (h === "" || REPOST_COUNTS === "") return "";
-    const byHandle = new Map<string, number>();
-    for (const grp of REPOST_COUNTS.slice(1).split(";")) {
-      const parts = grp.split(" ");
-      const n = Number(parts[0]);
-      if (n > 0) for (let i = 1; i < parts.length; i++) if (parts[i] !== "") byHandle.set(parts[i], n);
+  // 1.2.37: Search handles looks through every account in the archive (REPLY_COUNTS / REPOST_COUNTS, written with the
+  // counts), plus any in the loaded sample, so a match is never limited to the quick-pick chips.
+  const replyChoices = useMemo(() => {
+    const m = new Map<string, HandleRow>();
+    for (const row of countRows(REPLY_COUNTS)) m.set(handleOf(row.handle), row);
+    for (const p of pool) {
+      if (p.type !== "reply" || !p.replyTo) continue;
+      const have = m.get(handleOf(p.replyTo));
+      m.set(handleOf(p.replyTo), { handle: p.replyTo, count: have ? have.count : 0 });
     }
-    const n = byHandle.get(h);
-    if (n !== undefined) return `${pl(n, "repost", "reposts")} of @${typed} picked to undo.`;
-    if (REPOST_COUNTS.charAt(0) === "!" && !Array.from(byHandle.keys()).some((k) => k.includes(h))) return `No reposts of @${typed} in your archive.`;
-    return "";
-  }, [rules.repostOf]);
+    return Array.from(m.values());
+  }, [pool]);
+
+  const repostChoices = useMemo(() => {
+    const m = new Map<string, HandleRow>();
+    for (const row of countRows(REPOST_COUNTS)) m.set(handleOf(row.handle), row);
+    for (const p of pool) {
+      if (p.type !== "repost" || !p.repostOf) continue;
+      const have = m.get(handleOf(p.repostOf));
+      m.set(handleOf(p.repostOf), { handle: p.repostOf, count: have ? have.count : 0 });
+    }
+    return Array.from(m.values());
+  }, [pool]);
+
+  const repostLine = useMemo(() => repostPickLine(rules.repostOf, REPOST_COUNTS), [rules.repostOf]);
 
   const topReplied = useMemo(() => {
+    const rows = countRows(REPLY_COUNTS);
+    if (rows.length > 0) return rows.slice(0, 8);
     const m = new Map<string, number>();
     for (const p of pool) if (p.type === "reply" && p.replyTo) m.set(p.replyTo, (m.get(p.replyTo) || 0) + 1);
     return Array.from(m.entries())
       .map(([handle, count]) => ({ handle, count }))
       .sort((a, b) => b.count - a.count || a.handle.localeCompare(b.handle))
-      .slice(0, 20);
+      .slice(0, 8);
   }, [pool]);
+
+  const topReposted = useMemo(() => countRows(REPOST_COUNTS).slice(0, 6), []);
 
   const handoffCode = (kind: "picks" | "approve" | "export"): string => {
     const diff: Record<string, unknown> = {};
@@ -2055,7 +2205,7 @@ export default function App() {
   const allTypesCount = ARCHIVE_CAPS.hasQuoteFields ? 5 : 4;
   const groupSummary: Record<GroupId, string> = {
     when: `${timeSummary}${rules.protectDate ? ` · never touch on or after ${formatIsoDate(rules.protectDate)}` : rules.protectDays > 0 ? ` · never the last ${spanLabel(rules.protectDays)}` : ""}`,
-    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${hasMediaFilter(rules) ? ` · ${contentOnLabels(rules).join(", ") || "no content types"}` : ""}${rules.repostOf.trim() ? ` · undo my reposts of @${handleOf(rules.repostOf)}` : ""}`,
+    kind: `${typeList.length === allTypesCount ? "All types" : typeList.join(", ") || "No types"}${hasMediaFilter(rules) ? ` · ${contentOnLabels(rules).join(", ") || "no content types"}` : ""}${repostList(rules.repostOf).length === 1 ? ` · undo my reposts of @${repostList(rules.repostOf)[0]}` : repostList(rules.repostOf).length > 1 ? ` · undo my reposts of ${repostList(rules.repostOf).length} accounts` : ""}`,
     engage:
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${pl(rules.postsLikesMax, "like", "likes")}`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${pl(rules.repliesLikesMax, "like", "likes")}`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
@@ -2668,7 +2818,7 @@ export default function App() {
                           value={rules.timeMode as string}
                           onChange={(v: string) => {
                             const mode = v as TimeMode;
-                            const noScope = !hasTypeFilter(rules) && !rules.selfReplies && rules.postsLikesMax < 0 && rules.repliesLikesMax < 0 && handleOf(rules.repostOf) === "" && rules.replyHandles.length === 0;
+                            const noScope = !hasTypeFilter(rules) && !rules.selfReplies && rules.postsLikesMax < 0 && rules.repliesLikesMax < 0 && repostList(rules.repostOf).length === 0 && rules.replyHandles.length === 0;
                             const kindsAuto = mode !== "none" && noScope ? allTypesOn() : {};
                             const kindsBack = mode === "none" && timeKindsAuto && rulesEqual({ ...rules, ...allTypesOn() }, rules) ? { posts: false, replies: false, selfReplies: false, reposts: false, quotes: false, community: false } : {};
                             setTimeKindsAuto(mode !== "none" && (noScope || timeKindsAuto));
@@ -2750,50 +2900,29 @@ export default function App() {
                         {!ARCHIVE_CAPS.hasQuoteFields && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Your archive doesn't mark which posts are quotes, so any quotes are handled by your other rules like regular posts.</div>}
                         <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>Community posts means posts made inside X Communities (groups), not Community Notes.</div>
                         <div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Your replies to, or posts that mention, these accounts</div>
-                          <Input label="Search handles" value={replyQuery} onChange={setReplyQuery} placeholder="Type an @handle" />
-                          {replyQuery.trim() !== "" && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-                              {replyHandles
-                                .filter((h) => h.toLowerCase().includes(replyQuery.replace(/^@/, "").trim().toLowerCase()))
-                                .slice(0, 8)
-                                .map((h) => (
-                                  <button key={`sug-${h}`} type="button" onClick={() => { const next = rules.replyHandles.some((x) => handleOf(x) === handleOf(h)) ? rules.replyHandles : [...rules.replyHandles, h]; upd({ replyHandles: next, replies: true, posts: true }); setReplyQuery(""); }} style={{ borderRadius: 999, padding: "5px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{`@${h}`}</button>
-                                ))}
-                            </div>
-                          )}
-                          <div style={{ fontSize: 13, color: theme.text.secondary, margin: "10px 0 8px" }}>Accounts you reply to most</div>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                            {!archiveReady && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Appears once your archive loads.</div>}
-                            {[...topReplied, ...rules.replyHandles.filter((h) => !topReplied.some((t) => handleOf(t.handle) === handleOf(h))).map((h) => ({ handle: handleOf(h), count: 0 }))].map((row) => {
-                              const onChip = rules.replyHandles.some((h) => handleOf(h) === handleOf(row.handle));
-                              return (
-                                <button key={row.handle} type="button" aria-pressed={onChip} onClick={() => { const next = onChip ? rules.replyHandles.filter((h) => handleOf(h) !== handleOf(row.handle)) : [...rules.replyHandles, row.handle]; upd({ replyHandles: next, ...(next.length > 0 ? { replies: true, posts: true } : {}) }); }} style={{ borderRadius: 999, padding: "5px 12px", background: onChip ? theme.fill.accentSubtle : theme.bg.base, border: `${onChip ? 1.5 : 1}px solid ${onChip ? theme.border.focus : theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{row.count > 0 ? `@${row.handle} · ${row.count}` : `@${row.handle}`}</button>
-                              );
-                            })}
-                          </div>
+                          <HandleSearch
+                            heading="Your replies to, or posts that mention, these accounts"
+                            label="Search handles"
+                            picked={rules.replyHandles}
+                            choices={replyChoices}
+                            top={topReplied}
+                            topLabel="Accounts you reply to or mention most"
+                            ready={archiveReady}
+                            onChange={(next: string[]) => upd({ replyHandles: next, ...(next.length > 0 ? { replies: true, posts: true } : {}) })}
+                          />
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.</div>
                         </div>
                         <div>
-                          <Input
-                            label="Undo your reposts of one account's posts (type their @handle)"
-                            value={rules.repostOf}
-                            onChange={(v: string) => {
-                              const handle = v.replace(/^@/, "").trim();
-                              upd({ repostOf: handle, ...(handle ? { reposts: true } : {}) });
-                            }}
-                            placeholder="@handle"
+                          <HandleSearch
+                            heading="Undo your reposts of these accounts"
+                            label="Search handles"
+                            picked={repostList(rules.repostOf)}
+                            choices={repostChoices}
+                            top={topReposted}
+                            topLabel="Accounts you repost most"
+                            ready={archiveReady}
+                            onChange={(next: string[]) => upd({ repostOf: next.join(" "), ...(next.length > 0 ? { reposts: true } : {}) })}
                           />
-                          {rules.repostOf.trim() !== "" && !repostHandles.some((h) => handleOf(h) === handleOf(rules.repostOf)) && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-                              {repostHandles
-                                .filter((h) => handleOf(h).includes(handleOf(rules.repostOf)))
-                                .slice(0, 8)
-                                .map((h) => (
-                                  <button key={`rp-${h}`} type="button" onClick={() => upd({ repostOf: h, reposts: true })} style={{ borderRadius: 999, padding: "5px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{`@${h}`}</button>
-                                ))}
-                            </div>
-                          )}
                           {repostLine !== "" && <div role="status" style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 8, lineHeight: 1.45 }}>{repostLine}</div>}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>Undoing a repost only removes your repost. The original author's post stays public.</div>
                         </div>

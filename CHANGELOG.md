@@ -2,6 +2,21 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.37
+
+Both account search boxes on Pick work the same way now (John's 1.2.36 test, 2026-12-10 11:10 PM PT). Builds on 1.2.36. Everything shipped in 1.2.36 is kept. Reports say `bundle` 1.2.37 (key `k124`): the Worker must list 1.2.37 before tagging.
+
+- `@` in both boxes: "Your replies to, or posts that mention, these accounts" and the repost box both take `@name` or `name`. The box keeps exactly what was typed (the repost field used to strip the `@` as you typed, so `@` could not be entered); the `@` and letter case are ignored only when matching and saving, and chips show `@handle`.
+- Search handles finds any account in the archive: before, the replies/mentions search only looked at the loaded sample of posts (about 80), so typing `@k` found only accounts already in "Accounts you reply to most". `page-pool` now writes a `REPLY_COUNTS` data line (how many of the owner's own posts reply to or @mention each account, the same match the rule uses; handles and counts only, no post text; the owner's own handle and reposts are left out; capped at 9,400 characters, most-used first, "?" when not every account fits). Matches that start with the typed text come first, then the most-used, up to 8, each with its count.
+- Add any handle: press Enter, or tap the "Add @handle" chip that appears when the typed handle is not in the suggestions (letters, numbers or _, up to 15). Picked accounts show as removable chips ("@handle ✕") right under the box, so you can add one, then another, then another.
+- The repost box is now the same picker: heading "Undo your reposts of these accounts", "Search handles", suggestions from every account you reposted (`REPOST_COUNTS`), quick-pick chips "Accounts you repost most", removable chips, and one live line for all picked accounts: "17 reposts of @BGatesIsaPyscho picked to undo." or "24 reposts of 2 accounts picked to undo." (an account with no reposts adds "No reposts of @name in your archive."). "Undoing a repost only removes your repost. The original author's post stays public." stays.
+- The replies box's quick-pick row is now "Accounts you reply to or mention most" (was "Accounts you reply to most") because its counts now come from the whole archive (`REPLY_COUNTS`, replies and mentions), not the sample.
+- Rule format (backward compatible): `repostOf` stays one text; several accounts are separated by spaces (commas also read), e.g. `"BGatesIsaPyscho NASA"`. An older single-handle rule (`"bob"` or `"@bob"`) and an older Done picking code read exactly as before. `repost_handles()` in `scripts/xpc_core.py` reads it for `verdict`, `group_counts` and the cards; a hand-built list is joined into the text by `coerce_rules`. Matching is still case-insensitive and still only your reposts of those accounts.
+- Self-test: runs the Page's own `repostList`, `typedHandle`, `handleMatches`, `enterHandle` and `repostPickLine` in node (`page_fn_eval`): `@` kept and dropped only for matching, search beyond the top chips, Enter adds any valid typed handle, multi-account counts and lines; backend verdicts for one, two, comma, list and old single-handle rules; `group_counts`; a Done picking code with two accounts round-trips; `reply_counts`.
+- No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
+- Skills: release line 1.2.37 in all 12.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.37, `repost_handles`, `reply_counts`, `REPLY_COUNTS` in `PAGE_DATA_CONSTS` and `page-pool`, `page_fn_eval`, self-tests), `README.md`, `latest.json`, `manifest.json`. Nothing is removed.
+
 ## 1.2.36
 
 Reads X's new error fields, adds a connected-apps step to the disconnect walkthrough, and follows X's move of Likes and Bookmarks into History. Builds on 1.2.35. Everything shipped in 1.2.35 is kept. Reports say `bundle` 1.2.36 (key `k124`): the Worker must list 1.2.36, and the three new stop codes, before tagging.

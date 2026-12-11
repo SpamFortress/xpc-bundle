@@ -45,7 +45,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.36"
+__version__ = "1.2.37"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1477,6 +1477,39 @@ def page_word_hits(cases, bundle_dir=BUNDLE_DIR):
     return json.loads(proc.stdout)
 
 
+_PAGE_FN_JS = r"""
+const fs = require("fs"), path = require("path");
+const ts = require(path.join(process.env.XPC_NODE_TOOLS, "node_modules", "typescript"));
+const [file, names] = [process.argv[1], process.argv[2].split(",")];
+const src = fs.readFileSync(file, "utf8");
+const sf = ts.createSourceFile("p.tsx", src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const parts = [];
+for (const st of sf.statements) {
+  const n = ts.isFunctionDeclaration(st) && st.name ? st.name.text : ts.isVariableStatement(st) ? st.declarationList.declarations[0].name.getText(sf) : "";
+  if (names.includes(n)) parts.push(st.getText(sf));
+}
+let body = ""; process.stdin.on("data", (d) => (body += d)).on("end", () => {
+  const js = ts.transpileModule(parts.join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  console.log(JSON.stringify(new Function(js + "\n" + body)()));
+});
+"""
+
+
+def page_fn_eval(names, body, bundle_dir=BUNDLE_DIR):
+    """1.2.37 (self-test): slice the named top-level functions from page.min.tsx, run `body` (JS that returns a value) in node,
+    and return its JSON. None if the node tools are missing."""
+    import subprocess
+    tools, ready = ensure_node_tools()
+    if not ready:
+        return None
+    env = os.environ.copy()
+    env["XPC_NODE_TOOLS"] = tools
+    proc = subprocess.run(["node", "-e", _PAGE_FN_JS, _page_paths(bundle_dir)[0], ",".join(names)], input=body, capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-800:])
+    return json.loads(proc.stdout)
+
+
 def page_steps(bundle_dir=BUNDLE_DIR):
     return json.load(open(os.path.join(_page_paths(bundle_dir)[1], "plan.json"), encoding="utf-8"))
 
@@ -1625,7 +1658,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "PRICES_CHECKED",
+    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
@@ -2214,6 +2247,19 @@ def _handle(s):
     return re.sub(r"^@", "", (s or "").strip()).lower()
 
 
+def repost_handles(r):
+    """1.2.37: the accounts the repost rule names, lowercase, no @, in order, no repeats. repostOf is one text with handles
+    split by spaces or commas (an older single-handle rule such as "bob" or "@bob" reads the same); a list is read too."""
+    v = (r or {}).get("repostOf") or ""
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[\s,]+", str(v))
+    out = []
+    for x in parts:
+        h = re.sub(r"^@+", "", str(x or "").strip()).lower()
+        if h and h not in out:
+            out.append(h)
+    return out
+
+
 def _local_date(dt):
     """Calendar date in the owner's zone (TZ: $XPC_TZ or the saved setting), as X shows it: 11:30 PM Dec 31 stays Dec 31."""
     if not isinstance(dt, datetime):
@@ -2352,7 +2398,7 @@ def _cap(r, key):
 def _scope_parts(p, r, handle, today):
     if p["daysAgo"] < 0:
         return None
-    repost_of = _handle(r.get("repostOf") or "")
+    repost_of = repost_handles(r)
     has_scope = (
         r.get("timeMode") not in (None, "none") or r.get("deleteWords") or r.get("deleteSlurs")
         or repost_of or _cap(r, "postsLikesMax") >= 0 or _cap(r, "repliesLikesMax") >= 0
@@ -2417,7 +2463,7 @@ def _scope_parts(p, r, handle, today):
             return None
         parts.append("slur" if slur else "word")
     if repost_of:
-        if p["type"] != "repost" or _handle(p.get("repostOf") or "") != repost_of:
+        if p["type"] != "repost" or _handle(p.get("repostOf") or "") not in repost_of:
             return None
     handles = list(r.get("replyHandles") or [])
     if handles:
@@ -2564,6 +2610,9 @@ def coerce_rules(r):
             if len(v) > 0 and len(kept) < len(v):
                 raise ValueError(f"{k} must be a list of words, or one word as text, not a list with unusable items")
             r[k] = kept
+    if isinstance(r.get("repostOf"), (list, tuple)):
+        r["repostOf"] = " ".join(re.sub(r"^@+", "", str(x).strip()) for x in r["repostOf"] if isinstance(x, str) and x.strip())
+        notes.append("repostOf was a list, read as handles split by spaces")
     if r.get("timeMode") == "years":
         try:
             a, b = int(r.get("yearFrom") or 0), int(r.get("yearTo") or 0)
@@ -2869,6 +2918,33 @@ def repost_counts(page_posts):
         h = _handle(p.get("repostOf") or "")
         if h:
             cnt[h] = cnt.get(h, 0) + 1
+    return _handle_count_text(cnt)
+
+
+_MENTION_RE = re.compile(r"(?<![\w@])@(\w{1,15})\b")
+
+
+def reply_counts(page_posts, handle=""):
+    """1.2.37: REPLY_COUNTS for the Page: for each account, how many of the owner's own posts (not reposts) reply to it or
+    @mention it (what the replies/mentions rule picks), same format as REPOST_COUNTS, so Search handles can find any
+    account in the archive, not only ones in the loaded sample. The owner's own handle is left out. Handles only."""
+    me = _handle(handle)
+    cnt = {}
+    for p in page_posts:
+        if p.get("type") == "repost":
+            continue
+        hs = set(h.lower() for h in _MENTION_RE.findall(p.get("text") or ""))
+        rt = _handle(p.get("replyTo") or "")
+        if rt and p.get("type") == "reply":
+            hs.add(rt)
+        hs.discard(me)
+        hs.discard("")
+        for h in hs:
+            cnt[h] = cnt.get(h, 0) + 1
+    return _handle_count_text(cnt)
+
+
+def _handle_count_text(cnt):
     by_n = {}
     for h, n in cnt.items():
         by_n.setdefault(n, []).append(h)
@@ -2995,6 +3071,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     cindex = count_index(result["posts"], handle)
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
     repost_text = repost_counts(result["posts"])
+    reply_text = reply_counts(result["posts"], handle)
     sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
     keep_floor = min(KEPT_SAMPLE_FLOOR, sum(1 for p in staying if p["id"] in pinset))
     edits = []
@@ -3010,7 +3087,8 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             _const_edit(src, "LOADED_GROUPS", _ts_value(groups)),
         ] + ([_const_edit(src, "COUNT_INDEX", _ts_value(cindex))] if cindex else []) + (
             [_const_edit(src, n, _ts_string(v)) for n, v in zip(ID_INDEX_CONSTS, idx_parts)] if _const_decl(src, ID_INDEX_CONSTS[0]) else []
-        ) + ([_const_edit(src, "REPOST_COUNTS", _ts_string(repost_text))] if _const_decl(src, "REPOST_COUNTS") else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
+        ) + ([_const_edit(src, "REPOST_COUNTS", _ts_string(repost_text))] if _const_decl(src, "REPOST_COUNTS") else []) + (
+            [_const_edit(src, "REPLY_COUNTS", _ts_string(reply_text))] if _const_decl(src, "REPLY_COUNTS") else []) + ([] if counts_only else [_const_edit(src, "POOL", _ts_value(sample))])
         edits = _split_big_edits([e for e in edits if e["old_string"] != e["new_string"]])
         sizes = [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits] or [0]
         if max(sizes) <= PAGE_POOL_MAX or (text_cap <= 20 and sample_n <= 5 and keep_n <= keep_floor):
@@ -6435,7 +6513,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 4
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 5  # 1.2.37: + HandleSearch
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -6568,11 +6646,14 @@ def _cli(argv=None):
         # 1.2.33: the "What kind of post" account box names the owner's own replies and mentions, not the accounts.
         assert "Replies to or mentions of these accounts" not in at_f and "Most replied-to in your archive" not in at_f
         assert "Matches replies to these accounts" not in at_f and "Undo my reposts of a specific account" not in at_f
-        for _need in ("Your replies to, or posts that mention, these accounts", "Accounts you reply to most",
+        for _need in ("Your replies to, or posts that mention, these accounts", "Accounts you reply to or mention most",
                       "Picks your own replies to these accounts and your posts that @mention them. Their posts and accounts aren't affected.",
-                      "Undo your reposts of one account's posts (type their @handle)",
+                      "Undo your reposts of these accounts", "Accounts you repost most",
                       "Undoing a repost only removes your repost. The original author's post stays public."):
             assert _need in at_f, _need
+        # 1.2.37: the one-account repost field is gone; both account boxes are the same HandleSearch (Search handles + chips).
+        assert "Undo your reposts of one account's posts (type their @handle)" not in at_f
+        assert at_f.count("<HandleSearch") == 2 and at_f.count('label="Search handles"') == 2, at_f.count("<HandleSearch")
         # 1.2.33: the Always keep header says "picked by you" (hand-picked Keeps only) and marks rule keeps as "on";
         # pending counts say to tap Done picking; a mention-keep rule alone enables Done picking.
         assert "kept by you" not in at_f
@@ -6624,8 +6705,62 @@ def _cli(argv=None):
             assert at_f.count(_g) == 1, _g
         # 1.2.34: the repost field says how many reposts the rule picks (REPOST_COUNTS), or that there are none, and says nothing while empty or before the archive loads.
         assert 'const REPOST_COUNTS:string="";' in at_f and "REPOST_COUNTS" in PAGE_DATA_CONSTS
-        assert "picked to undo." in at_f and "No reposts of @${typed} in your archive." in at_f and 'pl(n,"repost","reposts")' in at_f
-        assert 'if(h===""||REPOST_COUNTS==="")return"";' in at_f
+        assert "picked to undo." in at_f and 'pl(n,"repost","reposts")' in at_f
+        assert 'if(picked.length===0||counts==="")return"";' in at_f
+        assert 'const REPLY_COUNTS:string="";' in at_f and "REPLY_COUNTS" in PAGE_DATA_CONSTS
+        # 1.2.37: run the Page's own handle helpers in node: @ is kept while typing and dropped only when matching;
+        # Search handles finds any archive account (not only the top chips) and Enter adds any valid typed handle;
+        # the repost rule takes several accounts (one text, so an older single-handle rule still reads the same).
+        _hs = page_fn_eval(("handleOf", "repostList", "typedHandle", "countRows", "handleMatches", "enterHandle", "pl", "repostPickLine"), """
+const rc = "!17 bgatesisapyscho;7 nasa;3 elonmusk";
+const replies = countRows("!9 libsoftiktok;8 yhbryankimiq;5 aaa;4 bbb;2 kimdotcom;1 kingjames;1 kat");
+return {
+  rl: [repostList(""), repostList("bob"), repostList("@Bob"), repostList("@Bob nasa,@NASA  x"), repostList(" a , b ")],
+  th: [typedHandle("@Kim_1"), typedHandle("kim"), typedHandle("@"), typedHandle("two words"), typedHandle("@@x"), typedHandle("abcdefghijklmnop")],
+  m: handleMatches(replies, "@k").map((r) => r.handle), m2: handleMatches(replies, "KING").map((r) => r.handle), m0: handleMatches(replies, "@"),
+  e: [enterHandle(replies, "@KimDotCom"), enterHandle(replies, "@newperson"), enterHandle(replies, "kin"), enterHandle(replies, "@ki ng"), enterHandle(replies, "@bad name!"), enterHandle([], "@Brand_New")],
+  l: [repostPickLine("BGatesIsaPyscho", rc), repostPickLine("@BGatesIsaPyscho nasa", rc), repostPickLine("BGatesIsaPyscho NASA nobody", rc),
+      repostPickLine("nobody", rc), repostPickLine("nobody", "?17 bgatesisapyscho"), repostPickLine("bgatesisapyscho nobody", "?17 bgatesisapyscho"),
+      repostPickLine("", rc), repostPickLine("nasa", ""), repostPickLine("nasa nasa @NASA", rc)],
+};""")
+        assert _hs is None or _hs["rl"] == [[], ["bob"], ["Bob"], ["Bob", "nasa", "x"], ["a", "b"]], _hs and _hs["rl"]
+        assert _hs is None or _hs["th"] == ["Kim_1", "kim", "", "", "x", ""], _hs["th"]
+        assert _hs is None or (_hs["m"][:3] == ["kimdotcom", "kat", "kingjames"] and "libsoftiktok" in _hs["m"] and _hs["m2"] == ["kingjames"] and _hs["m0"] == []), _hs
+        assert _hs is None or _hs["e"] == ["kimdotcom", "newperson", "kin", "", "", "Brand_New"], _hs["e"]
+        assert _hs is None or _hs["l"] == ["17 reposts of @BGatesIsaPyscho picked to undo.", "24 reposts of 2 accounts picked to undo.",
+                                           "24 reposts of 2 accounts picked to undo. No reposts of @nobody in your archive.",
+                                           "No reposts of @nobody in your archive.", "", "", "", "", "7 reposts of @nasa picked to undo."], _hs["l"]
+        # 1.2.37: the handle box is a plain input that keeps what was typed (no @ stripping in onChange); Enter and an Add chip add any handle;
+        # picked accounts are removable chips under the box; the repost box writes every picked handle into repostOf.
+        assert "onChange={(e:{target:{value:string}})=>setQuery(e.target.value)}" in at_f or "onChange={(e: { target: { value: string } }) => setQuery(e.target.value)}" in at_f
+        assert 'if(e.key!=="Enter")return;' in at_f and "add(enterHandle(props.choices,query));" in at_f
+        assert "`Add @${typed}`" in at_f and "aria-label={`Remove @${h}`}" in at_f and "`@${h} ✕`" in at_f
+        assert 'upd({repostOf:next.join(" "),...(next.length>0?{reposts:true}:{})})' in at_f
+        assert "replace(/^@/,\"\").trim();upd({repostOf:handle" not in at_f
+        # 1.2.37: the backend matches every named repost author, reads an older single-handle string the same, and keeps repostOf one text.
+        _rp = [{"id": "a1", "type": "repost", "daysAgo": 5, "likes": 0, "text": "RT @BGatesIsaPyscho: x", "repostOf": "BGatesIsaPyscho"},
+               {"id": "a2", "type": "repost", "daysAgo": 5, "likes": 0, "text": "RT @NASA: y", "repostOf": "NASA"},
+               {"id": "a3", "type": "repost", "daysAgo": 5, "likes": 0, "text": "RT @other: z", "repostOf": "other"},
+               {"id": "a4", "type": "post", "daysAgo": 5, "likes": 0, "text": "hi @nasa"}]
+        _fx = datetime(2026, 12, 10, tzinfo=TZ)
+        for _ro, _want in (("BGatesIsaPyscho", {"a1"}), ("@bgatesisapyscho", {"a1"}), ("@BGatesIsaPyscho NASA", {"a1", "a2"}),
+                           ("bgatesisapyscho, @nasa", {"a1", "a2"}), (["@BGatesIsaPyscho", "nasa"], {"a1", "a2"}), ("nobody", set())):
+            _vr = compute_verdicts(_rp, rules={**base_rules(), "repostOf": _ro, "reposts": True}, today=_fx)
+            assert {k for k, v in _vr["verdicts"].items() if v["kind"] == "delete"} == _want, (_ro, _vr["verdicts"])
+        assert repost_handles({"repostOf": "@A b,a  C"}) == ["a", "b", "c"] and repost_handles({}) == [] and repost_handles({"repostOf": ["@X", "y"]}) == ["x", "y"]
+        assert coerce_rules({"repostOf": ["@Bob", "nasa"]})[0]["repostOf"] == "Bob nasa" and coerce_rules({"repostOf": "@Bob"})[0]["repostOf"] == "@Bob"
+        _gc = group_counts(compute_verdicts(_rp, rules={**base_rules(), "repostOf": "BGatesIsaPyscho nasa", "reposts": True}, today=_fx), {**base_rules(), "repostOf": "BGatesIsaPyscho nasa", "reposts": True}, today=_fx)
+        assert _gc["kind"] == [2], _gc
+        # 1.2.37: a Done picking code with several repost accounts round-trips into the same rule (and an old one-handle code still works).
+        for _ro, _n in (("BGatesIsaPyscho NASA", 2), ("BGatesIsaPyscho", 1)):
+            _pc = decode_picks("XPC1." + _b64.urlsafe_b64encode(json.dumps({"v": 1, "h": "owner", "r": {"repostOf": _ro, "reposts": True}}).encode()).decode().rstrip("="), _rp, handle="owner", today=_fx)
+            assert _pc["rules"]["repostOf"] == _ro and _pc["matched"] == _n, (_ro, {k: _pc.get(k) for k in ("matched", "rules")})
+        # 1.2.37: REPLY_COUNTS lists every account the owner replied to or @mentioned (what the replies rule picks), not the owner, not reposts.
+        _rpc = reply_counts([{"type": "reply", "replyTo": "Kim", "text": "@Kim hi @kat"}, {"type": "reply", "replyTo": "kim", "text": "@kim again"},
+                             {"type": "post", "text": "thanks @Kat and @owner, mail a@b.com"}, {"type": "repost", "text": "RT @kim: x", "repostOf": "kim"},
+                             {"type": "reply", "replyTo": "owner", "text": "@owner self"}], handle="@Owner")
+        assert _rpc == "!2 kat kim", _rpc
+        assert reply_counts([]) == "!"
         assert at_f.find("{repostLine}") < at_f.find("Undoing a repost only removes your repost. The original author's post stays public.")
         _rc = repost_counts([{"type": "repost", "repostOf": "ElonMusk"}] * 4 + [{"type": "repost", "repostOf": "@NASA"}, {"type": "post", "repostOf": ""}, {"type": "reply", "repostOf": "x"}])
         assert _rc == "!4 elonmusk;1 nasa", _rc
