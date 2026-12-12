@@ -2,6 +2,18 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.40
+
+Clearer Spam Fortress card, directory links, and cleaner post rows (John, 2026-12-11 11:37 PM PT and after). Builds on 1.2.39. Everything shipped in 1.2.39 is kept. Reports say `bundle` 1.2.40 (key `k124`): the Worker must list 1.2.40 before tagging.
+
+- Run, After-cleanup kit: the "More from Spam Fortress" card is now "Stop spam and protect your phone and email". It opens with what Spam Fortress is (a free pair of privacy and anti-scam bots from the same creator as X Post Cleaner, Phone Fortress and Email Fortress, that work alone or pair in one tap, coach in plain English, and never send, file or submit anything without your OK). "Phone Fortress" and "Email Fortress" each open a one-line overview and a "Get …" link, plus a "More info" / "Less info" toggle with the full list of what the bot does (18 items for Phone Fortress, 12 for Email Fortress, each with a bold label) and the link again at the bottom. The lists are the shipped Fortress v1.2.19 features (`PHONE_FORTRESS_ITEMS`, `EMAIL_FORTRESS_ITEMS`).
+- Links: `PHONE_FORTRESS_URL` and `EMAIL_FORTRESS_URL` now point to the directory pages https://grok-bot.directory/bots/phone-fortress and https://grok-bot.directory/bots/email-fortress (were x.ai/bot links). Both open in a new tab.
+- Sign in, "What this does": the Fortress line now reads "Want to stop spam and protect your phone and email? Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: Phone Fortress (…) and Email Fortress (…)." with both links.
+- Post rows (Pick sample list and Review list, "Find posts to keep" results, and the chat archive-search results): `t.co` short links are removed from the shown text (a post that was only a link shows "(Photo/video post)" or "(Link post)"); a post longer than 140 characters starts as a short preview (about 130 characters, cut at a word) with a **More** button that shows the stored snippet (up to 280 characters) in place and **Less** to fold it back; shorter posts have no button. Each row's detail line ends with **Open on X ↗** (`https://x.com/i/web/status/<id>`, opens in a new tab) when the id is a valid post id, so the owner can read the full post, media and replies on X before deciding. Display only: the stored text, the matching, counts and rules are unchanged. "Worst 50" is a chat list, not on the Page.
+- Self-tests: the URL constants check uses the directory links; new checks for the card title, intro and overview lines, the 18 and 12 list items, both links, three `SnippetText` and three `OpenOnX` rows, and the Page's own `snippetParts` and `openOnXUrl` run in node (t.co stripped, link-only posts, cut-off links, 140-character limit, preview cut, valid ids only).
+- No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.40, self-test strings), `latest.json`, `manifest.json`, `README.md`. Nothing is removed.
+
 ## 1.2.39
 
 Clearer Adjust rules helper line on Pick (John asked, 2026-12-11 10:43 PM PT, "yes" to rewording it), plus two Pick fixes in "Profanity, slurs and people" (John, 2026-12-11 10:44 PM PT). Builds on 1.2.38. Everything shipped in 1.2.38 is kept. Reports say `bundle` 1.2.39 (key `k124`): the Worker must list 1.2.39 before tagging.

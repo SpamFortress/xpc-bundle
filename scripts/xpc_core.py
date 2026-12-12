@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.39"
+__version__ = "1.2.40"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -6338,8 +6338,8 @@ def _cli(argv=None):
         i, _eq, end = _const_decl(base, "SIGNED_IN_HANDLE")
         assert base[i:end + 1] == 'const SIGNED_IN_HANDLE:string="";'
         for name, literal in (
-            ("PHONE_FORTRESS_URL", "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW"),
-            ("EMAIL_FORTRESS_URL", "https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym"),
+            ("PHONE_FORTRESS_URL", "https://grok-bot.directory/bots/phone-fortress"),
+            ("EMAIL_FORTRESS_URL", "https://grok-bot.directory/bots/email-fortress"),
         ):
             j, _eq, jend = _const_decl(base, name)
             assert base[j:jend + 1] == f'const {name}:string="{literal}";'
@@ -7028,6 +7028,37 @@ def _cli(argv=None):
         _chips = _m.find("{customDeleteWords.length>0&&(")
         _keep = _m.find("Neverdeletepostscontaining")
         assert 0 < _addrow < _chips < _keep, (_addrow, _chips, _keep)
+        # 1.2.40: the Spam Fortress card says what it is, links the directory pages, and lists everything each bot does.
+        assert "Stop spam and protect your phone and email" in at_f and "More from Spam Fortress" not in at_f and "Want to clear your info" not in at_f
+        assert "Made by the same creator as X Post Cleaner" in at_f and "never sends, files, or submits anything without your OK." in at_f
+        assert "Cuts down spam calls, texts, and phone scams while locking down your number and personal info." in at_f
+        assert "Stops phishing and junk email, hardens your inbox, and tracks down who's selling your address." in at_f
+        assert "Want to stop spam and protect your phone and email?" in at_f and "Want to lock down other parts" not in at_f
+        assert "https://grok-bot.directory/bots/phone-fortress" in at_f and "https://grok-bot.directory/bots/email-fortress" in at_f and "x.ai/bot/" not in at_f
+        for _nm, _want in (("PHONE_FORTRESS_ITEMS", 18), ("EMAIL_FORTRESS_ITEMS", 12)):
+            _mm = re.search(r"const " + _nm + r":Array<\[string,string\]>=\[(.*?)\];\s*(?:const|function|//)", at_f, re.S)
+            assert _mm, _nm
+            assert len(re.findall(r'\["', _mm.group(1))) == _want, (_nm, len(re.findall(r'\["', _mm.group(1))))
+        assert 'label+": "' in at_f and '{more?"Less info":"More info"}' in at_f and "<TextLink href={url}>{`Get ${name}`}</TextLink>" in at_f
+        # 1.2.40: post rows (Pick sample, Review list, Find posts to keep, chat search) show a clean snippet with More / Less and an Open on X link.
+        assert at_f.count("<SnippetText") == 3 and at_f.count("<OpenOnX id=") == 3, (at_f.count("<SnippetText"), at_f.count("<OpenOnX id="))
+        assert "https://x.com/i/web/status/" in at_f and "Open on X ↗" in at_f and '"Show more of this post"' in at_f
+        _sn = page_fn_eval(("snippetParts", "openOnXUrl"), """
+const long = "A".repeat(60) + " " + "b".repeat(60) + " " + "c".repeat(60) + " https://t.co/abc123";
+return {
+  only: [snippetParts("https://t.co/Ik2251MsFy", true), snippetParts("  https://t.co/Ik2251MsFy  https://t.co/x ", false)],
+  trail: snippetParts("@bob Everything about her is fake.\\n\\nhttps://t.co/xZ4pOFaM1F", false),
+  inline: snippetParts("see https://t.co/aaa and https://t.co/bbb now", false),
+  cut: snippetParts("hello there https://t.co/AbC…", false), cut2: snippetParts("hello there https://t…", false),
+  short: snippetParts("x".repeat(140), false), long: snippetParts(long, false),
+  url: [openOnXUrl("2128726750725324935"), openOnXUrl(""), openOnXUrl("abc"), openOnXUrl("12")],
+};""")
+        assert _sn is None or (_sn["only"][0] == {"full": "(Photo/video post)", "short": "(Photo/video post)"} and _sn["only"][1]["full"] == "(Link post)"), _sn["only"]
+        assert _sn is None or (_sn["trail"]["full"] == "@bob Everything about her is fake." and _sn["inline"]["full"] == "see and now"), (_sn["trail"], _sn["inline"])
+        assert _sn is None or (_sn["cut"]["full"] == "hello there" and _sn["cut2"]["full"] == "hello there"), (_sn["cut"], _sn["cut2"])
+        assert _sn is None or (_sn["short"]["short"] == _sn["short"]["full"] == "x" * 140), "a snippet of 140 characters or fewer shows no More"
+        assert _sn is None or (_sn["long"]["full"] == "A" * 60 + " " + "b" * 60 + " " + "c" * 60 and _sn["long"]["short"] == "A" * 60 + " " + "b" * 60 + "…"), _sn["long"]
+        assert _sn is None or _sn["url"] == ["https://x.com/i/web/status/2128726750725324935", "", "", ""], _sn["url"]
         _chipblock = _m[_chips:_keep]
         assert 'style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:8}}' in _chipblock
         assert 'customDeleteWords.map((w)=>chip(maskSsn(w),()=>upd({deleteWords:rules.deleteWords.filter((x)=>x!==w)}),w))' in _chipblock

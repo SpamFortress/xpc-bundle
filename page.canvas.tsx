@@ -21,7 +21,7 @@ import {
   useRef,
   useGrokTheme,
 } from "grok/canvas";
-import type { CSSProperties, SegmentedOption } from "grok/canvas";
+import type { CSSProperties, ReactNode, SegmentedOption } from "grok/canvas";
 
 type Step = "signin" | "archive" | "pick" | "review" | "run";
 type HomePhase = "choose" | "grabbing" | "waiting" | "ready" | "manual";
@@ -98,8 +98,44 @@ const accountsBoxRows = (accounts: XpcAccount[], signedIn: string): Array<XpcAcc
   }
   return rows;
 };
-const PHONE_FORTRESS_URL: string = "https://x.ai/bot/a_4tVB4gwbwFBLkUhkTCW";
-const EMAIL_FORTRESS_URL: string = "https://x.ai/bot/MyKDbPYVwJeJpCNtVTFym";
+const PHONE_FORTRESS_URL: string = "https://grok-bot.directory/bots/phone-fortress";
+const EMAIL_FORTRESS_URL: string = "https://grok-bot.directory/bots/email-fortress";
+
+// 1.2.40: the Run, After-cleanup kit "Stop spam and protect your phone and email" card. Each pair is [bold label, plain text].
+const PHONE_FORTRESS_ITEMS: Array<[string, string]> = [
+  ["Phone & carrier hardening", "Step-by-step setup for iPhone and Android call screening, carrier spam tools, and carrier port-out / SIM-swap locks."],
+  ["Do Not Call Registry", "Check National Do Not Call status, log proof, and handle state DNC rules."],
+  ["Scam & link checks", "Paste or upload any suspicious text, screenshot, link, attachment (PDF, HTML, SVG, .eml), QR code, or paper mail photo for a plain-English verdict without opening it, plus an optional on-demand X DM scam check (off by default, never replies)."],
+  ["Spam logging & reverse number lookup", "Log spam calls and texts (including political robocalls and texts), look up who's behind the number via public sources, and track STOP/opt-out revocations."],
+  ["7726 & regulator complaints", "Prepare spam-to-7726 forward text and prefill FCC, FTC, FBI IC3, and state AG complaints from logged evidence (stops before Submit)."],
+  ["TCPA demand letters & certified mail (US)", "Draft federal and state mini-TCPA demand letters with statutory-damage calculations and print-ready PDFs (drafts only, never auto-sent)."],
+  ["Multi-number household", "Protect and log spam across multiple numbers (cell, landline, VoIP, and family)."],
+  ["Optional outbound opt-out calls", "Where enabled, places US opt-out or account calls (excluding WA and IL) with an approval card, spoken-name confirmation, and AI disclosure."],
+  ["Data-broker & people-search opt-outs", "Free official removal paths and batch rechecks to pull your name and number off people-search sites (plus optional standing opt-outs, off by default)."],
+  ["Account & app data-sale scrubs", "Review companies holding your data or apps whose terms sell or share data, and draft Do Not Sell or deletion requests."],
+  ["Credit freeze & home-title fraud planning", "Step-by-step credit bureau freezes, temporary thaws/refreezes, and county property/deed recording alerts."],
+  ["Data-breach & privacy-update watch", "Free Have I Been Pwned breach watch setup and a quiet watcher for iOS, Android, Windows, and app privacy-policy changes."],
+  ["AI voice-clone & elder scam defense", "Family safe-word setup and calm defense against gift-card, crypto ATM, wire, cash-courier, remote-access, recovery, romance, and urgent family/government scams."],
+  ["After-click & scam-loss recovery", "Ordered emergency steps (bank/Reg E, chargeback, wire recall, IdentityTheft.gov, FTC/IC3 packets) if someone clicked a link, shared a code, or sent money."],
+  ["Paper junk mail opt-outs", "Snap a photo of catalogs, pre-approved offers, or scam letters to stop them."],
+  ["Settlement & breach claim matching", "Match open TCPA, spam, breach, and privacy settlements to your carrier or evidence and draft claim fields (never auto-files or promises payouts)."],
+  ["Quiet fraud watch, Elder Speak & Caregiver view", "Quiet weekday scam-wave alerts, custom check schedules, optional Elder Speak mode, and view-only digests/high-risk alerts for up to 5 caregivers."],
+  ["US + international coverage", "Country-specific registries, privacy rights (GDPR, PIPEDA, LGPD, APPs, and more), and regulator paths across the US, Canada, UK, EU/EEA, Australia, NZ, Japan, Singapore, Brazil, Mexico, and LATAM."],
+];
+const EMAIL_FORTRESS_ITEMS: Array<[string, string]> = [
+  ["Mailbox hardening (major & regional providers)", "Step-by-step spam and privacy setup for Gmail/Workspace (including AI and Connected Content Apps switches), Apple/iCloud Mail (Mail Privacy Protection, Hide My Email), Outlook/Hotmail/Microsoft 365, Yahoo, AOL, Proton Mail, Zoho, GMX/WEB.DE, and regional providers (Orange, Yahoo! Japan, Naver, Fastmail, Tuta, and more)."],
+  ["Scam, phishing, link & attachment verdicts", "Paste, upload, or forward any suspicious email, screenshot, link, PDF/HTML/SVG/.eml attachment, QR code, or paper mail photo for an evidence-backed verdict without clicking or opening anything, plus an optional on-demand X DM scam check (off by default)."],
+  ["Abused real-brand & callback-phishing detection", "Spots scams sent through real services (PayPal, DocuSign, QuickBooks, Square, Dropbox, Google Forms/Docs/Calendar, Microsoft, Apple, Zelle) and fake \"call 1-8xx to cancel\" renewal emails."],
+  ["Protected senders / VIP safelist", "Keep banks, 2FA codes, shipping, pharmacy, government, and family mail safely out of Junk."],
+  ["Calendar invite spam cleanup", "Inspect and remove scam calendar invites or subscribed spam calendars without replying, and turn off auto-add."],
+  ["New-sender screening & newsletter rollups", "Coach unknown-sender filtering and batch-clean newsletter/promo overload using your mail app's own tools (never auto-deletes)."],
+  ["Per-site signup aliases & \"who sold my address\"", "Create per-site aliases or plus-tags before signing up for sites or giveaways, track who leaked or sold your email, and draft Do Not Sell / removal letters."],
+  ["Unsubscribe receipts & enforced rechecks", "Log spam/phishing reports and unsubscribes with proof, and recheck after ~10 business days if the sender keeps emailing."],
+  ["Phishing takedown drafts", "Draft abuse reports to the impersonated brand, hosting network, and registrar using verified directories/RDAP without visiting the link (approval required)."],
+  ["Mailbox takeover check", "On-demand inspection and recovery coaching if an inbox looks compromised."],
+  ["Optional automatic checks (off by default)", "Forward suspicious emails to your bot's spam inbox without connecting your mailbox, or turn on label-only Gmail scam scanning (adds a Likely Scam label only — never deletes, moves, or replies)."],
+  ["Full privacy, fraud defense & recovery suite", "Also includes data-broker opt-outs, account & app data-sale scrubs, credit freeze & home-title fraud planning, Have I Been Pwned breach watch & privacy-update alerts, AI voice-clone & elder scam defense, after-click/scam-loss recovery + FTC/IC3 packets, paper junk mail opt-outs, settlement & breach claim matching, quiet fraud watch, Elder Speak, view-only caregiver digests, and US + international privacy packs."],
+];
 
 type Post = {
   id: string;
@@ -1378,6 +1414,58 @@ function HighlightedText(props: { text: string; words: string[]; markStyle: CSSP
   );
 }
 
+// 1.2.40: post rows show a clean snippet. t.co short links (mostly image and link cards) are dropped from the text; a post that
+// was only a link shows (Photo/video post) or (Link post). Longer snippets start as a short preview with a More / Less toggle.
+function snippetParts(raw: string, media: boolean): { full: string; short: string } {
+  const SNIPPET_PREVIEW = 130; // characters shown before More
+  const SNIPPET_MORE_AT = 140; // a snippet this long or shorter gets no More button
+  const text = (raw || "")
+    .replace(/\s*https?:\/\/t\.co\/?\S*/gi, " ")
+    .replace(/\s*https?:?\/{0,2}(?:t(?:\.(?:co?)?)?)?…$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const full = text === "" ? (media ? "(Photo/video post)" : "(Link post)") : text;
+  if (full.length <= SNIPPET_MORE_AT) return { full, short: full };
+  const cut = full.slice(0, SNIPPET_PREVIEW);
+  const space = cut.lastIndexOf(" ");
+  const base = (space >= 80 ? cut.slice(0, space) : cut).replace(/[\s.,;:!?-]+$/, "");
+  return { full, short: base + "…" };
+}
+function openOnXUrl(id: string): string {
+  return /^\d{5,25}$/.test(id) ? `https://x.com/i/web/status/${id}` : "";
+}
+function SnippetText(props: { text: string; media: boolean; linkColor: string; render: (shown: string) => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const { full, short } = snippetParts(maskSsn(props.text), props.media);
+  const long = short !== full;
+  return (
+    <>
+      {props.render(long && !open ? short : full)}
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={open ? "Show less of this post" : "Show more of this post"}
+          onClick={() => setOpen(!open)}
+          style={{ all: "unset", cursor: "pointer", marginLeft: 6, fontSize: 13, fontWeight: 600, color: props.linkColor }}
+        >
+          {open ? "Less" : "More"}
+        </button>
+      )}
+    </>
+  );
+}
+function OpenOnX(props: { id: string }) {
+  const url = openOnXUrl(props.id);
+  if (url === "") return null;
+  return (
+    <>
+      {"  ·  "}
+      <TextLink href={url}>Open on X ↗</TextLink>
+    </>
+  );
+}
+
 // The canvas frame's Permissions-Policy turns off clipboard-write, so navigator.clipboard rejects or never answers there.
 // The selection copy runs first, inside the tap; the async API is only a second try, with a time limit.
 // If neither works, the caller selects the visible text so the owner can copy it by hand.
@@ -2134,7 +2222,7 @@ export default function App() {
   };
   const subhead: CSSProperties = { fontSize: 17, fontWeight: 650, margin: "0 0 4px", color: theme.text.primary };
   const subhint: CSSProperties = { fontSize: 13, color: theme.text.tertiary, margin: "0 0 14px", lineHeight: 1.45 };
-  const fortressDrop = (key: "phone" | "email", name: string, brief: string, title: string, items: string[]) => {
+  const fortressDrop = (key: "phone" | "email", name: string, brief: string, items: Array<[string, string]>) => {
     const url = key === "phone" ? PHONE_FORTRESS_URL : EMAIL_FORTRESS_URL;
     const open = fortressOpen[key];
     const more = fortressMore[key];
@@ -2153,10 +2241,12 @@ export default function App() {
             </button>
             {more && (
               <div style={{ width: "100%" }}>
-                <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>{title}</div>
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
-                  {items.map((t) => (
-                    <li key={t} style={{ marginBottom: 4 }}>{t}</li>
+                  {items.map(([label, text]) => (
+                    <li key={label} style={{ marginBottom: 6 }}>
+                      <span style={{ fontWeight: 650, color: theme.text.primary }}>{label + ": "}</span>
+                      {text}
+                    </li>
                   ))}
                 </ul>
                 <div style={{ marginTop: 8 }}>{link}</div>
@@ -2407,7 +2497,7 @@ export default function App() {
         </button>
         <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
           <div className="xpc-text" style={{ color: theme.text.primary }}>
-            <HighlightedText text={p.text} words={foundHere} markStyle={markStyle} />
+            <SnippetText text={p.text} media={Boolean(p.media || p.gif)} linkColor={theme.text.accent} render={(shown) => <HighlightedText text={shown} words={foundHere} markStyle={markStyle} />} />
           </div>
           {foundHere.length > 0 && (
             <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 4, lineHeight: 1.4 }}>{`Found in this post: ${foundHere.map((w) => maskSsn(w)).join(", ")}`}</div>
@@ -2418,7 +2508,10 @@ export default function App() {
               {clampWords(maskSsn(p.summary), 18)}
             </div>
           )}
-          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>{meta}</div>
+          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>
+            {meta}
+            <OpenOnX id={p.id} />
+          </div>
         </div>
         <div className="xpc-verdict">
           {v.kind === "delete" && (
@@ -2697,7 +2790,7 @@ export default function App() {
                     </ul>
                   </div>
                   <div id="sig-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 10 }}>
-                    Want to lock down other parts of your digital life too? Check out <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and your phone listings) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (your inbox and who has your email address).
+                    Want to stop spam and protect your phone and email? Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and phone scams) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (phishing, junk email and your inbox).
                   </div>
                 </div>
                 <div id="sig-data">
@@ -3148,8 +3241,13 @@ export default function App() {
                                       <span>{pinned ? "Kept" : "Keep"}</span>
                                     </button>
                                     <div style={{ flex: "1 1 0", minWidth: 0 }}>
-                                      <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>{maskSsn(p.text)}</div>
-                                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${ageLabel(p.daysAgo)} · ${effectiveType(p)} · ${pl(p.likes, "like", "likes")}`}</div>
+                                      <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>
+                                        <SnippetText text={p.text} media={Boolean(p.media || p.gif)} linkColor={theme.text.accent} render={(shown) => <span>{shown}</span>} />
+                                      </div>
+                                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>
+                                        {`${ageLabel(p.daysAgo)} · ${effectiveType(p)} · ${pl(p.likes, "like", "likes")}`}
+                                        <OpenOnX id={p.id} />
+                                      </div>
                                     </div>
                                   </div>
                                 );
@@ -3179,8 +3277,13 @@ export default function App() {
                                     <span>{pinned ? "Kept" : "Keep"}</span>
                                   </button>
                                   <div style={{ flex: "1 1 0", minWidth: 0 }}>
-                                    <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>{maskSsn(h.text)}</div>
-                                    <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${h.date} · ${h.type} · ${pl(h.likes, "like", "likes")}`}</div>
+                                    <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>
+                                      <SnippetText text={h.text} media={false} linkColor={theme.text.accent} render={(shown) => <span>{shown}</span>} />
+                                    </div>
+                                    <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>
+                                      {`${h.date} · ${h.type} · ${pl(h.likes, "like", "likes")}`}
+                                      <OpenOnX id={h.id} />
+                                    </div>
                                   </div>
                                 </div>
                               );
@@ -3681,28 +3784,12 @@ export default function App() {
                       )}
                     </div>
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>More from Spam Fortress</div>
-                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Want to clear your info off your phone and email too? Tap one to see what it does.</div>
-                      {fortressDrop("phone", "Phone Fortress", "Phone Fortress helps with spam calls and texts, data-broker and people-search listings, Do Not Call, and phone scams.", "Phone Fortress can", [
-                        "Opt you out of data-broker and people-search sites, with re-checks",
-                        "Check and sign you up for Do Not Call, and coach carrier and on-device call screening",
-                        "Log spam calls and texts as evidence, track STOP replies, and find who is behind a number",
-                        "Draft TCPA demand letters, certified-mail packs, and FCC and 7726 reports (US)",
-                        "Handle political robocalls and texts",
-                        "Warn about gift-card, crypto, wire and voice-clone scams, and build a regulator packet after one",
-                        "Plan credit freezes and thaws, watch breaches, and flag settlements you may claim",
-                        "Cover every phone in the household, with an optional caregiver view",
-                      ])}
-                      {fortressDrop("email", "Email Fortress", "Email Fortress helps with spam and scam email, unsubscribing, inbox hardening, and who has your email address.", "Email Fortress can", [
-                        "Harden Gmail, Outlook, Yahoo, AOL, iCloud, Proton, Zoho, GMX and WEB.DE, and regional providers",
-                        "Tell you if an email, text, QR code or link is a scam before you click",
-                        "Unsubscribe with receipts, re-check senders that keep mailing, and roll up newsletters",
-                        "Send do-not-sell and delete-my-data requests, and find who sold your address",
-                        "Screen new senders and keep banks and 2FA mail always allowed",
-                        "Check for mailbox takeover and walk you through recovery after a bad click",
-                        "Watch breaches, flag settlements, and scan apps and privacy-policy changes for data selling",
-                        "Cut paper junk mail from a photo of the envelope",
-                      ])}
+                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Stop spam and protect your phone and email</div>
+                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
+                        Made by the same creator as X Post Cleaner, <strong>Spam Fortress</strong> is a free pair of privacy and anti-scam bots — <strong>Phone Fortress</strong> and <strong>Email Fortress</strong> — built to cut down spam calls, texts, junk mail, and scams while locking down your phone, inbox, and personal info. Each bot works on its own or pairs with the other in one tap, coaches you in plain English, and never sends, files, or submits anything without your OK.
+                      </div>
+                      {fortressDrop("phone", "Phone Fortress", "Cuts down spam calls, texts, and phone scams while locking down your number and personal info.", PHONE_FORTRESS_ITEMS)}
+                      {fortressDrop("email", "Email Fortress", "Stops phishing and junk email, hardens your inbox, and tracks down who's selling your address.", EMAIL_FORTRESS_ITEMS)}
                     </div>
                   </div>
                 )}
