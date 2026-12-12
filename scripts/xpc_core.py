@@ -3074,7 +3074,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
     repost_text = repost_counts(result["posts"])
     reply_text = reply_counts(result["posts"], handle)
-    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
+    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, PAGE_TEXT_CAP
     keep_floor = min(KEPT_SAMPLE_FLOOR, sum(1 for p in staying if p["id"] in pinset))
     edits = []
     while True:
@@ -3097,6 +3097,9 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             break
         if keep_n > keep_floor:
             keep_n = max(keep_floor, keep_n // 2)
+        elif text_cap > PAGE_SEARCH_TEXT_KEEP and sample_n > 30:
+            # 1.2.39: with many kept posts the longer text may not fit; show fewer sample posts before trimming text.
+            sample_n = max(30, sample_n - 5)
         elif text_cap > 20:
             text_cap = 20 if text_cap > 40 else text_cap - 20
         else:
@@ -3108,6 +3111,8 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
 
 PAGE_SEARCH_LIMIT = 40  # 1.2.38: matches shown on the Page per search (--limit up to PAGE_SEARCH_LIMIT_MAX)
 PAGE_SEARCH_LIMIT_MAX = 50
+PAGE_TEXT_CAP = 280  # 1.2.39: characters of each post shown on the Page (was 80 in the sample, 140 in search results)
+PAGE_SEARCH_TEXT_KEEP = 200  # 1.2.39: page-search shows fewer matches before trimming text below this
 PAGE_SEARCH_VALUE_MAX = 9000  # bytes of the new LOADED_SEARCH value (JSON-escaped), so old + new stays well under 20,000
 _SEARCH_STATUS_RE = re.compile(r"/status(?:es)?/(\d{6,20})(?!\d)")
 _SEARCH_ID_RE = re.compile(r"^\d{6,20}$")
@@ -3175,8 +3180,8 @@ def archive_search(posts, query, today=None):
 
 def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=None, bundle_dir=BUNDLE_DIR, now_ms=None):
     """1.2.38: the LOADED_SEARCH edit for the Page (Pick, "Find posts to keep"): {query,total,shown,at,items}, items
-    newest first with date, type, likes and trimmed SSN-masked text. Text is trimmed (140, then 80, then 40 characters)
-    and then fewer items are shown until the new value is <= PAGE_SEARCH_VALUE_MAX bytes, so old + new stays well under
+    newest first with date, type, likes and trimmed SSN-masked text. Text is 280 characters at most (1.2.39); over the cap, fewer items are shown while the text is
+    at least 200 characters, then text is trimmed (140, 80, 40) and fewer items are shown until the new value is <= PAGE_SEARCH_VALUE_MAX bytes, so old + new stays well under
     PAGE_POOL_MAX. src is the current canvas (old_string). total counts every match; shown is how many are on the Page."""
     limit = max(1, min(PAGE_SEARCH_LIMIT_MAX, int(limit or PAGE_SEARCH_LIMIT)))
     hits = archive_search(posts, query, today=today)
@@ -3185,7 +3190,7 @@ def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=N
     if _const_decl(src, "LOADED_SEARCH") is None:
         raise ValueError("LOADED_SEARCH is not on this canvas (a Page older than 1.2.38)")
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
-    shown, text_cap = min(limit, len(hits)), 140
+    shown, text_cap = min(limit, len(hits)), PAGE_TEXT_CAP
     while True:
         items = []
         for p in hits[:shown]:
@@ -3198,7 +3203,15 @@ def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=N
         size = len(json.dumps(expr, ensure_ascii=False).encode())
         if size <= PAGE_SEARCH_VALUE_MAX or shown <= 5:
             break
-        if text_cap > 80:
+        # 1.2.39: keep at least PAGE_SEARCH_TEXT_KEEP characters of each post while more than 10 matches are shown;
+        # below that, trim text (140, 80, 40) and then show fewer matches, as before.
+        if text_cap > PAGE_SEARCH_TEXT_KEEP and shown > 10:
+            shown = max(10, shown - 5)
+        elif text_cap > PAGE_SEARCH_TEXT_KEEP:
+            text_cap = PAGE_SEARCH_TEXT_KEEP
+        elif text_cap > 140:
+            text_cap = 140
+        elif text_cap > 80:
             text_cap = 80
         elif text_cap > 40:
             text_cap = 40
