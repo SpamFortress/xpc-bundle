@@ -1,6 +1,6 @@
 {
   "version": "1.2.39",
   "tag": "xpc-v1.2.39",
-  "manifest_sha256": "08db84fe19e7ed6e60a2370392b9bc934b6016428a966e181e5725e8e6586556",
-  "notes": "On Pick, the note under Adjust rules is clearer: each box shows how many posts match that one rule on its own, and your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller."
+  "manifest_sha256": "d0d36fca02132dbf0946c594825de08ca45b424ddd756957a8f0d88577ba1cb7",
+  "notes": "On Pick, the note under Adjust rules is clearer: each box shows how many posts match that one rule on its own, and your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller. The Profanity and slurs toggle no longer shows a word count. Words you add under Add your own words or hashtags now show right below as chips you can remove."
 }

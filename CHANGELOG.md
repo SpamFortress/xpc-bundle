@@ -4,12 +4,15 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 
 ## 1.2.39
 
-Clearer Adjust rules helper line on Pick (John asked, 2026-12-11 10:43 PM PT, "yes" to rewording it). Builds on 1.2.38. Everything shipped in 1.2.38 is kept. Reports say `bundle` 1.2.39 (key `k124`): the Worker must list 1.2.39 before tagging.
+Clearer Adjust rules helper line on Pick (John asked, 2026-12-11 10:43 PM PT, "yes" to rewording it), plus two Pick fixes in "Profanity, slurs and people" (John, 2026-12-11 10:44 PM PT). Builds on 1.2.38. Everything shipped in 1.2.38 is kept. Reports say `bundle` 1.2.39 (key `k124`): the Worker must list 1.2.39 before tagging.
 
 - Pick, "Adjust rules": the helper line under the rule boxes now reads "Each box shows how many posts match that one rule on its own. Your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller." (was "Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller."). Wording only; counts, rules and Review are unchanged.
 - Self-test: the Page-fixes check looks for the new line's opening words instead of the old ones.
+- Pick, "Profanity, slurs and people": the toggle label "Profanity and slurs (31 words)" is now just "Profanity and slurs". The toggle and the built-in lists (31 words) are unchanged.
+- Pick, "Add your own words or hashtags": each word or hashtag the owner adds there now shows right under the input and Add button as a removable chip (same look as the handle chips and the "Never delete posts containing" chips); tapping a chip removes that word. Before, an added word only changed the count at the top and never showed as a chip unless it was found in the Page's sample. `customDeleteWords` = words in `deleteWords` that are not built-in preset words (`SWEAR_PRESET`, `SLUR_WORDS`, case-insensitive) and are not already shown as a found-word chip above, so no word appears twice. Matching is unchanged.
+- Self-tests: the 1.2.33 toggle check now looks for `label="Profanity and slurs"` and that the count is gone (still asserts the lists hold 31); new check that the custom-word chips render under the Add row and remove the tapped word.
 - No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
-- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.39, self-test string), `latest.json`, `manifest.json`, `README.md`. Nothing is removed.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.39, self-test strings), `latest.json`, `manifest.json`, `README.md`. Nothing is removed.
 
 ## 1.2.38
 

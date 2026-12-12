@@ -6996,14 +6996,28 @@ def _cli(argv=None):
         assert "swear words" not in at_f.lower()
         # 1.2.33: the profanity/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
         assert "as one group" not in at_f and "Matching also catches endings" not in at_f
-        _grp = at_f.find("Profanity and slurs (")
+        _grp = at_f.find('label="Profanity and slurs"')
         assert _grp > 0
         _sz = []
         for _nm in ("SWEAR_STRONG", "SWEAR_MILD", "SLUR_WORDS"):
             _mm = re.search(r"const " + _nm + r"(?::string\[\])?=\[(.*?)\];", at_f, re.S)
             assert _mm, _nm
             _sz.append(len(re.findall(r'"[^"]*"', _mm.group(1))))
-        assert ("Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Profanity and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
+        # 1.2.39: the toggle no longer shows the word count; the built-in lists still hold 31 words.
+        assert 'label="Profanity and slurs"' in at_f and "Profanity and slurs (" not in at_f and "words)`}" not in at_f and sum(_sz) == 31, _sz
+        # 1.2.39: words typed under "Add your own words or hashtags" show as removable chips right under that row.
+        _sq = lambda t: re.sub(r"\s+", "", t)
+        _m = _sq(at_f)
+        assert "constcustomDeleteWords=rules.deleteWords.filter(" in _m
+        assert "![...SWEAR_PRESET,...SLUR_WORDS].some((b)=>b.toLowerCase()===w.toLowerCase())" in _m
+        assert "!foundWordRows.some((row)=>row.word===w)" in _m
+        _addrow = _m.find('<Buttonlabel="Add"onClick={()=>addWord("delete")}/>')
+        _chips = _m.find("{customDeleteWords.length>0&&(")
+        _keep = _m.find("Neverdeletepostscontaining")
+        assert 0 < _addrow < _chips < _keep, (_addrow, _chips, _keep)
+        _chipblock = _m[_chips:_keep]
+        assert 'style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:8}}' in _chipblock
+        assert 'customDeleteWords.map((w)=>chip(maskSsn(w),()=>upd({deleteWords:rules.deleteWords.filter((x)=>x!==w)}),w))' in _chipblock
         assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f

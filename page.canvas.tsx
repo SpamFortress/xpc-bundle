@@ -1761,6 +1761,12 @@ export default function App() {
       .filter((row) => row.count > 0)
       .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word));
   }, [pool, rules.deleteWords, ignoredWords]);
+  // 1.2.39: words the owner typed under "Add your own words or hashtags" show as removable chips under that row.
+  // Built-in preset words (added by the Profanity and slurs toggle) are left out, and so is any word already shown as a
+  // found-word chip above, so no word appears twice.
+  const customDeleteWords = rules.deleteWords.filter(
+    (w) => ![...SWEAR_PRESET, ...SLUR_WORDS].some((b) => b.toLowerCase() === w.toLowerCase()) && !foundWordRows.some((row) => row.word === w),
+  );
 
   // 1.2.37: Search handles looks through every account in the archive (REPLY_COUNTS / REPOST_COUNTS, written with the
   // counts), plus any in the loaded sample, so a match is never limited to the quick-pick chips.
@@ -3026,7 +3032,7 @@ export default function App() {
                           <div style={{ display: "inline-block", borderRadius: 999, padding: "6px 14px", background: theme.fill.accentSubtle, border: `1.5px solid ${theme.border.focus}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
                             {archiveReady ? `Found in your posts: ${swearFound.length}` : "Found in your posts: after your archive loads"}
                           </div>
-                          <Toggle label={`Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
+                          <Toggle label="Profanity and slurs" value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
                           {archiveReady && foundWordRows.length > 0 && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
@@ -3043,6 +3049,11 @@ export default function App() {
                             <Input label="Add your own words or hashtags" value={deleteDraft} onChange={setDeleteDraft} placeholder="e.g. giveaway, #oldhashtag" />
                             <Button label="Add" onClick={() => addWord("delete")} />
                           </div>
+                          {customDeleteWords.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                              {customDeleteWords.map((w) => chip(maskSsn(w), () => upd({ deleteWords: rules.deleteWords.filter((x) => x !== w) }), w))}
+                            </div>
+                          )}
                         </div>
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Never delete posts containing</div>
