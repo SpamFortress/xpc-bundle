@@ -2,6 +2,18 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.38
+
+Whole-archive search from chat, many links in one Keep, and Run (step 5) as a preview once the archive loads (John, 2026-12-10 11:13 PM–11:30 PM PT). Builds on 1.2.37. Everything shipped in 1.2.37 is kept. Reports say `bundle` 1.2.38 (key `k124`): the Worker must list 1.2.38 before tagging.
+
+- `page-search <posts.jsonl> --query "..." [--limit 40] [--canvas F --apply] [--clear]`: searches every post, reply, repost, quote and community post in the archive (not the Page's sample). Every word must appear (case-insensitive, part of a word counts, "quoted words" are one phrase) in the text, expanded links, replied-to or reposted account, or id; `@name` also matches replies to and reposts of that account; a query of only post links or ids finds those posts. Newest first. It prints one `LOADED_SEARCH` edit `{query,total,shown,at,items[{id,date,type,text,likes}]}`; text is SSN-masked and trimmed (140, 80, 40 characters, then fewer items) so the new value is at most 9,000 bytes and every edit stays under 20,000. `--clear` sets it back to null. `LOADED_SEARCH` is in `PAGE_DATA_CONSTS`, so page-verify ignores it.
+- Pick, "Find posts to keep": new hint "Want to search your whole archive? Ask in chat (like "find my posts about …") and the matches pop up right here." The chat search shows right there: 'Archive search for "…" — showing N of M matches' (or 'No posts in your archive matched "…".'), Keep all N, Clear, and a Keep / Kept toggle per post on the same kept list. A new search opens Pick at its results once (never during a run); the landing step is unchanged.
+- "Keep a post by its link" takes one or many links or post ids at once (new lines, spaces or commas; x.com, twitter.com, mobile.twitter.com, i/web/status, /statuses/, bare ids; repeats count once): "Kept 4 posts." or "Kept 3 posts (1 already kept, 1 not recognized)." A single link reads exactly as before.
+- Run (step 5) unlocks with Pick and Review once the archive is in, as a read-only preview: "Nothing is running yet. Finish Review and approve a cleanup list to start.", what Today and the daily note will show, the proof pass (same day, 2 days, 7 days), the after-cleanup kit and the failure tray explained, no run controls. The Page still lands on Run only once a run started. Running and Done are unchanged.
+- Self-test `_run_1238_selftests`: search beyond the sample, phrase, @handle, ids and links, zero matches, the cap and sizes, the `--apply` round trip and `--clear`; the link parser and lines in node; Tab 5 unlock and landing in 8 states.
+- No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.38, `archive_search`, `page_search_payload`, `page_search_clear`, `page-search`, self-tests), `latest.json`, `manifest.json`. Nothing is removed.
+
 ## 1.2.37
 
 Both account search boxes on Pick work the same way now (John's 1.2.36 test, 2026-12-10 11:10 PM PT). Builds on 1.2.36. Everything shipped in 1.2.36 is kept. Reports say `bundle` 1.2.37 (key `k124`): the Worker must list 1.2.37 before tagging.

@@ -38,14 +38,16 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
   python3 xpc_core.py page-status --tone info --lead "..." --text "..."
                                                  # exact PAGE_STATUS edit (SSNs masked); --apply <file> writes it
   python3 xpc_core.py page-typecheck             # tsc --strict on page.min.tsx and signed-in / ready boots
+  python3 xpc_core.py page-search posts.jsonl --query "..." [--limit 40] --canvas <home>/state/canvas.tsx --apply
+                                                 # 1.2.38: whole-archive search for chat; LOADED_SEARCH edit pops the matches up on Pick; --clear hides
 """
 from __future__ import annotations
-import base64, csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, secrets, struct, unicodedata, zipfile, zlib
+import base64, csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, secrets, struct, time, unicodedata, zipfile, zlib
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.37"
+__version__ = "1.2.38"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1658,7 +1660,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "PRICES_CHECKED",
+    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
@@ -3102,6 +3104,120 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     return {"edits": edits, "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits],
             "max_bytes": PAGE_POOL_MAX, "sample": min(sample_n, len(doomed)), "kept_sample": min(keep_n, len(staying)),
             "totals": totals, "needs_typed_confirm": result["needs_typed_confirm"], "confirm_phrase": result["confirm_phrase"]}
+
+
+PAGE_SEARCH_LIMIT = 40  # 1.2.38: matches shown on the Page per search (--limit up to PAGE_SEARCH_LIMIT_MAX)
+PAGE_SEARCH_LIMIT_MAX = 50
+PAGE_SEARCH_VALUE_MAX = 9000  # bytes of the new LOADED_SEARCH value (JSON-escaped), so old + new stays well under 20,000
+_SEARCH_STATUS_RE = re.compile(r"/status(?:es)?/(\d{6,20})(?!\d)")
+_SEARCH_ID_RE = re.compile(r"^\d{6,20}$")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _search_terms(query):
+    """1.2.38: words of a search; "quoted words" stay one phrase. Lowercase (casefold)."""
+    out = []
+    for phrase, word in re.findall(r'"([^"]+)"|(\S+)', query or ""):
+        t = (phrase or word).strip().casefold()
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def _search_type(p):
+    if p.get("community"):
+        return "community post"
+    if p.get("selfReply"):
+        return "self-reply"
+    return p.get("type") or "post"
+
+
+def _search_date(p):
+    d = p.get("date") or ""
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", d)
+    return f"{_MONTHS[int(m.group(2)) - 1]} {int(m.group(3))}, {m.group(1)}" if m else "no date"
+
+
+def archive_search(posts, query, today=None):
+    """1.2.38: search the WHOLE archive (posts.jsonl: posts, replies, self-replies, reposts, quotes, community posts),
+    not the Page's sample. A query made only of post links or ids finds those posts. Otherwise every word must appear
+    (case-insensitive, part of a word counts, "quoted words" are one phrase) in the post text, its expanded links, the
+    account it replies to or reposts, or its id; "@name" also matches a reply to or repost of that account. Newest first."""
+    q = (query or "").strip()
+    if q == "":
+        raise ValueError("query is empty")
+    if len(q) > 200:
+        raise ValueError("query is longer than 200 characters")
+    today = today or datetime.now(TZ)
+    norm = [normalize_post(p, today) for p in posts]
+    toks = q.replace(",", " ").split()
+    ids = []
+    for t in toks:
+        m = _SEARCH_STATUS_RE.search(t) or _SEARCH_ID_RE.match(t)
+        if not m:
+            ids = []
+            break
+        ids.append(m.group(1) if m.re is _SEARCH_STATUS_RE else m.group(0))
+    if ids:
+        want = set(ids)
+        hits = [p for p in norm if p["id"] in want]
+    else:
+        terms = _search_terms(q)
+        hits = []
+        for p in norm:
+            who = " ".join(h for h in (_handle(p.get("replyTo")), _handle(p.get("repostOf"))) if h)
+            hay = " ".join([_match_text(p), p.get("summary") or "", who, " ".join("@" + h for h in who.split()), p["id"]]).casefold()
+            if all(t in hay for t in terms):
+                hits.append(p)
+    hits.sort(key=lambda p: (len(p["id"]), p["id"]), reverse=True)
+    return hits
+
+
+def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=None, bundle_dir=BUNDLE_DIR, now_ms=None):
+    """1.2.38: the LOADED_SEARCH edit for the Page (Pick, "Find posts to keep"): {query,total,shown,at,items}, items
+    newest first with date, type, likes and trimmed SSN-masked text. Text is trimmed (140, then 80, then 40 characters)
+    and then fewer items are shown until the new value is <= PAGE_SEARCH_VALUE_MAX bytes, so old + new stays well under
+    PAGE_POOL_MAX. src is the current canvas (old_string). total counts every match; shown is how many are on the Page."""
+    limit = max(1, min(PAGE_SEARCH_LIMIT_MAX, int(limit or PAGE_SEARCH_LIMIT)))
+    hits = archive_search(posts, query, today=today)
+    if src is None:
+        src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    if _const_decl(src, "LOADED_SEARCH") is None:
+        raise ValueError("LOADED_SEARCH is not on this canvas (a Page older than 1.2.38)")
+    now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    shown, text_cap = min(limit, len(hits)), 140
+    while True:
+        items = []
+        for p in hits[:shown]:
+            t = re.sub(r"\s+", " ", mask_ssn(p.get("text") or "")).strip()
+            if len(t) > text_cap:
+                t = t[:text_cap].rstrip() + "…"
+            items.append({"id": p["id"], "date": _search_date(p), "type": _search_type(p), "text": t, "likes": int(p.get("likes") or 0)})
+        value = {"query": re.sub(r"\s+", " ", query.strip())[:100], "total": len(hits), "shown": shown, "at": now_ms, "items": items}
+        expr = _ts_value(value)
+        size = len(json.dumps(expr, ensure_ascii=False).encode())
+        if size <= PAGE_SEARCH_VALUE_MAX or shown <= 5:
+            break
+        if text_cap > 80:
+            text_cap = 80
+        elif text_cap > 40:
+            text_cap = 40
+        else:
+            shown = max(5, shown // 2)
+    edits = [e for e in [_const_edit(src, "LOADED_SEARCH", expr)] if e["old_string"] != e["new_string"]]
+    edits = _split_big_edits(edits)
+    return {"edits": edits, "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits], "max_bytes": PAGE_POOL_MAX,
+            "query": value["query"], "total": len(hits), "shown": shown, "ids": [h["id"] for h in items], "text_cap": text_cap}
+
+
+def page_search_clear(src=None, bundle_dir=BUNDLE_DIR):
+    """1.2.38: the edit that hides the Page's archive search (LOADED_SEARCH = null); [] when it is already null."""
+    if src is None:
+        src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    if _const_decl(src, "LOADED_SEARCH") is None:
+        raise ValueError("LOADED_SEARCH is not on this canvas (a Page older than 1.2.38)")
+    edits = [e for e in [_const_edit(src, "LOADED_SEARCH", "null")] if e["old_string"] != e["new_string"]]
+    return {"edits": edits, "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits], "max_bytes": PAGE_POOL_MAX}
 
 
 EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule"]
@@ -4959,6 +5075,184 @@ def _run_fastpace_selftests():
         assert badw not in src, badw
 
 
+def _run_1238_selftests():
+    """1.2.38: whole-archive search from chat (page-search -> LOADED_SEARCH on Pick), many links in one Keep, and Run
+    (tab 5) opening as a read-only preview once the archive is in."""
+    import shutil, subprocess, tempfile
+    page_path = _page_paths()[0]
+    pg = open(page_path, encoding="utf-8").read()
+    tight = pg.replace("\n", "").replace(" ", "")
+    fx = datetime(2026, 12, 10, 12, 0, tzinfo=TZ)
+    # A 300-post archive: "zebra" only in old posts the 80-post Page sample never carries.
+    arch = []
+    for i in range(300):
+        d = fx - timedelta(days=i)
+        txt = f"plain post number {i}"
+        if 200 <= i < 212:
+            txt = f"Old Zebra crossing {i}"
+        if i == 250:
+            txt = "my SSN 123-45-6789 \"quoted\" and the zebra"
+        arch.append({"id": str(1800000000000000000 + 1000 - i), "type": "reply" if i % 3 == 0 else ("repost" if i % 3 == 1 else "post"),
+                     "text": ("RT @NASA: " if i % 3 == 1 else "@Kim_1 " if i % 3 == 0 else "") + txt, "favorite_count": i % 7,
+                     "in_reply_to_screen_name": "Kim_1" if i % 3 == 0 else None, "repost_of": "NASA" if i % 3 == 1 else None,
+                     "community": i == 299, "created_at": d.isoformat()})
+    pool = page_pool_payloads(arch, {**base_rules(), "timeMode": "all", "posts": True, "replies": True, "reposts": True}, today=fx)
+    pool_ids = set(re.findall(r'id:"(\d+)"', next(e["new_string"] for e in pool["edits"] if e["name"] == "POOL")))
+    assert 0 < len(pool_ids) <= 80, len(pool_ids)
+    sr = page_search_payload(arch, "zebra", today=fx, now_ms=1)
+    assert sr["total"] == 13 and sr["shown"] == 13 and len(sr["edits"]) == 1, sr
+    assert set(sr["ids"]) - pool_ids, "search reaches posts beyond the Page sample"
+    assert sr["ids"] == sorted(sr["ids"], key=lambda x: (len(x), x), reverse=True), "newest first"
+    ns = sr["edits"][0]["new_string"]
+    assert ns.startswith("const LOADED_SEARCH:ArchiveSearch|null={query:\"zebra\",total:13,shown:13,at:1,items:[") or ns.startswith("const LOADED_SEARCH: ArchiveSearch | null = {query:"), ns[:120]
+    assert "123-45-6789" not in ns and '\\"quoted\\"' in ns, "SSN masked, quotes escaped"
+    assert 'type:"reply"' in ns and 'date:"' in ns and "likes:" in ns
+    # Case, phrase, @handle, id and link queries.
+    assert page_search_payload(arch, "ZEBRA crossing", today=fx)["total"] == 12
+    assert page_search_payload(arch, '"crossing zebra"', today=fx)["total"] == 0 and page_search_payload(arch, 'crossing zebra', today=fx)["total"] == 12
+    assert page_search_payload(arch, '"old zebra"', today=fx)["total"] == 12
+    assert page_search_payload(arch, "@nasa", today=fx)["total"] == 100
+    assert page_search_payload(arch, "@kim_1 zebra", today=fx)["total"] == 4
+    one = arch[42]["id"]
+    assert page_search_payload(arch, one, today=fx)["ids"] == [one]
+    assert page_search_payload(arch, f"https://x.com/owner/status/{one}?s=20, https://twitter.com/i/web/status/{arch[7]['id']}", today=fx)["ids"] == [arch[7]["id"], one]
+    cp = page_search_payload(arch, "community", today=fx)
+    assert cp["total"] == 0
+    cm = page_search_payload(arch, "number 299", today=fx)
+    assert cm["total"] == 1 and 'type:"community post"' in cm["edits"][0]["new_string"], cm
+    # 0 matches.
+    z = page_search_payload(arch, "nothingmatchesthis", today=fx, now_ms=2)
+    assert z["total"] == 0 and z["shown"] == 0 and z["ids"] == [] and "total:0,shown:0,at:2,items:[]" in z["edits"][0]["new_string"].replace(" ", ""), z
+    # Cap and size: 160 long, quote-heavy, emoji matches; shown <= 40 (limit clamps at 50), every edit < 20,000 bytes.
+    big = [{"id": str(1700000000000000000 + i), "type": "post", "text": ("\"cats\" 🐈 \\ " * 40) + f" n{i}", "favorite_count": i,
+            "created_at": (fx - timedelta(days=i)).isoformat()} for i in range(160)]
+    b1 = page_search_payload(big, "cats", today=fx)
+    assert b1["total"] == 160 and 5 <= b1["shown"] <= 40 and max(b1["bytes"]) < PAGE_POOL_MAX, (b1["shown"], b1["bytes"])
+    assert len(json.dumps(b1["edits"][0]["new_string"][b1["edits"][0]["new_string"].index("=") + 1:-1], ensure_ascii=False).encode()) <= PAGE_SEARCH_VALUE_MAX
+    assert page_search_payload(big, "cats", limit=999, today=fx)["shown"] <= PAGE_SEARCH_LIMIT_MAX
+    assert page_search_payload(arch, "plain", limit=3, today=fx)["shown"] == 3
+    for bad_q in ("", "   ", "x" * 201):
+        try:
+            page_search_payload(arch, bad_q, today=fx)
+            raise AssertionError("bad query accepted: " + repr(bad_q[:10]))
+        except ValueError:
+            pass
+    # --apply round trip through the CLI on a canvas copy: search, a second search over the first (old + new < 20,000),
+    # clear, clear again (no edit); the canvas ends back at the shipped page and page-verify's normalize ignores it.
+    td = tempfile.mkdtemp(prefix="xpc-1238-")
+    try:
+        pj = os.path.join(td, "posts.jsonl")
+        with open(pj, "w", encoding="utf-8") as f:
+            for p in big + arch:
+                f.write(json.dumps(p) + "\n")
+        cv = os.path.join(td, "canvas.tsx")
+        shutil.copy(page_path, cv)
+        import contextlib
+        def run(args):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = _cli(args)
+            return code, json.loads(buf.getvalue().strip().splitlines()[-1])
+        c1, o1 = run(["page-search", pj, "--query", "cats", "--canvas", cv, "--apply"])
+        assert c1 == 0 and o1["ok"] and o1["total"] == 160 and max(o1["bytes"]) < PAGE_POOL_MAX, o1.get("bytes")
+        after1 = open(cv, encoding="utf-8").read()
+        assert "query:\"cats\",total:160" in after1.replace(" ", "")
+        assert normalize_page_boot(after1, canonical=pg) == normalize_page_boot(pg, canonical=pg)
+        c2, o2 = run(["page-search", pj, "--query", "zebra", "--canvas", cv, "--apply"])
+        assert c2 == 0 and o2["total"] == 13 and max(o2["bytes"]) < PAGE_POOL_MAX and len(o2["edits"]) == 1, o2.get("bytes")
+        assert o2["edits"][0]["old_string"] in after1, "the second search's old_string is the first search's line"
+        c3, o3 = run(["page-search", "--clear", "--canvas", cv, "--apply"])
+        assert c3 == 0 and len(o3["edits"]) == 1 and o3["edits"][0]["new_string"].endswith("=null;")
+        assert open(cv, encoding="utf-8").read() == pg, "clear puts the shipped line back"
+        c4, o4 = run(["page-search", "--clear", "--canvas", cv, "--apply"])
+        assert c4 == 0 and o4["edits"] == []
+        c5, o5 = run(["page-search", pj, "--query", "cats", "--apply"])
+        assert c5 == 1 and not o5["ok"]
+        old = os.path.join(td, "old.tsx")
+        open(old, "w").write("const X=1;\n")
+        c6, o6 = run(["page-search", pj, "--query", "cats", "--canvas", old, "--apply"])
+        assert c6 == 1 and "LOADED_SEARCH" in o6["error"] and open(old).read() == "const X=1;\n"
+        c7, o7 = run(["page-search", "--query", "cats"])
+        assert c7 == 1 and not o7["ok"]
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    assert "LOADED_SEARCH" in PAGE_DATA_CONSTS and "constLOADED_SEARCH:ArchiveSearch|null=null;" in tight
+    # Page: hint under the sample search, results block with Keep all / Clear / Keep toggles on the same kept list.
+    for need in ('Want to search your whole archive? Ask in chat (like "find my posts about …") and the matches pop up right here.',
+                 "Ask in chat with more words to narrow it down.", "Paste one link or many at once (one per line, or split by spaces or commas). Post ids work too."):
+        assert need in pg, need
+    assert 'id="pick-archive-search"' in pg and "`Keep all ${archiveFind.items.length}`" in pg and 'label="Clear"' in pg
+    assert "onClick={()=>setPins([...pins,...archiveFindNew])}" in tight and "onClick={()=>togglePin(h.id)}" in tight
+    assert 'setStep("pick");' in pg and 'scrollToId("pick-archive-search")' in pg and "xpc-search-seen-${PAGE_ID}" in pg
+    hs = page_fn_eval(("pl", "parseKeepLinks", "keepLinksNote", "archiveFindHeading"), r"""
+const P = (t) => parseKeepLinks(t);
+return {
+  single: P("https://x.com/owner/status/1234567890123456789"),
+  multi: P("https://x.com/a/status/1111111111111111111\nhttps://twitter.com/B_b/status/2222222222222222222?s=20, 3333333333333333333  https://x.com/i/web/status/4444444444444444444 https://mobile.twitter.com/c/status/5555555555555555555/photo/1"),
+  dup: P("1111111111111111111 https://x.com/a/status/1111111111111111111,1111111111111111111"),
+  bad: P("hello https://x.com/a 12345 https://x.com/a/status/6666666666666666666."),
+  empty: P("  \n , "),
+  statuses: P("https://twitter.com/a/statuses/7777777777777777777"),
+  notes: [keepLinksNote(4, 0, 0, 0, 0), keepLinksNote(3, 1, 1, 0, 0), keepLinksNote(1, 0, 0, 0, 0), keepLinksNote(0, 2, 0, 0, 0), keepLinksNote(2, 0, 0, 1, 0), keepLinksNote(2, 0, 0, 2, 1)],
+  heads: [archiveFindHeading({query: "cats", total: 18, shown: 18, at: 0, items: []}), archiveFindHeading({query: "cats", total: 112, shown: 40, at: 0, items: []}),
+          archiveFindHeading({query: "dogs", total: 0, shown: 0, at: 0, items: []}), archiveFindHeading({query: "x", total: 1, shown: 1, at: 0, items: []})],
+};""")
+    if hs is not None:
+        assert hs["single"] == {"ids": ["1234567890123456789"], "who": ["owner"], "bad": []}, hs["single"]
+        assert hs["multi"] == {"ids": ["1111111111111111111", "2222222222222222222", "3333333333333333333", "4444444444444444444", "5555555555555555555"],
+                               "who": ["a", "B_b", "", "", "c"], "bad": []}, hs["multi"]
+        assert hs["dup"] == {"ids": ["1111111111111111111"], "who": [""], "bad": []}, hs["dup"]
+        assert hs["bad"] == {"ids": ["6666666666666666666"], "who": ["a"], "bad": ["hello", "https://x.com/a", "12345"]}, hs["bad"]
+        assert hs["empty"] == {"ids": [], "who": [], "bad": []} and hs["statuses"]["ids"] == ["7777777777777777777"]
+        assert hs["notes"] == ["Kept 4 posts.", "Kept 3 posts (1 already kept, 1 not recognized).", "Kept 1 post.", "Nothing new kept (2 already kept).",
+                               "Kept 2 posts (1 is someone else's post).",
+                               "Kept 2 posts (2 are other people's posts, 1 not in your archive yet, checked when you tap Done picking)."], hs["notes"]
+        assert hs["heads"] == ['Archive search for "cats" — showing 18 of 18 matches', 'Archive search for "cats" — showing 40 of 112 matches',
+                               'No posts in your archive matched "dogs".', 'Archive search for "x" — showing 1 of 1 match'], hs["heads"]
+    # A single link still reads exactly as before (same lines); many add in one Keep.
+    for need in ('"That post is already kept."', '"Kept."', "Kept, but that link is to @${who}'s post, not yours, so it was never going to be deleted.",
+                 "if(fresh.length>0)setPins([...pins,...fresh]);"):
+        assert need in pg or need in tight, need
+    assert "<textarea" in pg and 'aria-label="Post links or ids"' in pg
+    # Tab 5: open (read-only preview) once the archive is in, never landed on unless a run started; running and done unchanged.
+    a = pg.index("const stepAllowed=")
+    b = pg.index("const[step,setStep]=useState<Step>(landingStep)")
+    fn = pg[a:b].replace("(id:Step):boolean=>", "(id)=>").replace("():Step=>", "()=>")
+    if shutil.which("node"):
+        base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
+                "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
+        cases = [
+            ({}, False, "signin"), ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, False, "signin"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, True, "signin"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, True, "review"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, True, "review"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "ALL_BUILT": False}, False, "signin"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "running"}, True, "run"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, True, "run"),
+        ]
+        js = ["const out=[];"]
+        for over, _r, _l in cases:
+            st = dict(base, **over)
+            js.append("{" + "".join(f"const {k}={json.dumps(v)};" for k, v in st.items()) + fn + 'out.push([stepAllowed("run"),landingStep()]);}')
+        js.append("console.log(JSON.stringify(out));")
+        proc = subprocess.run(["node", "-e", "".join(js)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        got = json.loads(proc.stdout)
+        for (over, want_run, want_land), (g_run, g_land) in zip(cases, got):
+            assert g_run == want_run and g_land == want_land, (over, want_run, want_land, g_run, g_land)
+    assert 'if(START_RUN!=="idle")return"run";' in tight and 'if(id==="run")returnSTART_RUN!=="idle"||(ALL_BUILT&&START_PHASE==="ready");' in tight
+    assert '(id==="run"&&runPhase==="idle"&&!(ALL_BUILT&&archiveReady))' in tight and 'id==="run"&&(runPhase!=="idle"||(ALL_BUILT&&archiveReady)))setStep(id)' in tight
+    assert "Nothing is running yet. Finish Review and approve a cleanup list to start." in pg and 'lead="Preview"' in pg
+    assert '"Run (preview)"' in pg and "Opens after your run finishes. Shown here so you can look it over." in pg
+    run_block = pg[pg.index('id="run-progress"'):pg.index('id="run-grok"')]
+    idle_block = run_block[:run_block.index('runPhase==="running"')]
+    assert "<Button" not in idle_block and "Pause" not in run_block and "Stop" not in idle_block, "the preview has no run controls"
+    assert run_block.count('lead="Running, you can leave"') == 1 and run_block.count('lead="Run finished"') == 1
+    assert "LOADED_PROOF?LOADED_PROOF.recheck:" in run_block.replace(" ", "") and 'runPhase!=="running"&&(<divid="run-kit"' in run_block.replace(" ", "").replace("\n", "")
+    assert 'step==="run"&&runPhase!=="idle"?runPhase==="done"' in tight, "Run counts show only during and after a run"
+    assert 'failedCount>0&&runPhase!=="idle"&&(' in tight
+
+
 def _run_xerror_selftests():
     """1.2.36: X's structured error fields (402 credits-depleted, 403 missing-scopes, 429 usage-capped and rate limit).
     Canned bodies only; no X calls, no network."""
@@ -5498,6 +5792,18 @@ def _cli(argv=None):
     pfin.add_argument("--profile-label")
     pfin.add_argument("--kept", default="")
     pfin.add_argument("--size-label")
+    psr = sub.add_parser("page-search", help="1.2.38: search the whole archive and print the LOADED_SEARCH edit (results pop up on Pick)",
+                         description="Search every post in posts.jsonl (posts, replies, reposts, quotes, community posts), not the "
+                         "Page's sample. Every word must appear (part of a word counts, case-insensitive, \"quoted words\" are one phrase) "
+                         "in the text, links, replied-to or reposted account, or id; @name also matches replies to and reposts of that "
+                         "account; only post links or ids finds those posts. Send the printed edits with one EditCanvas call (each is "
+                         "under 20,000 bytes); with --canvas <home>/state/canvas.tsx --apply the local copy matches. --clear hides it.")
+    psr.add_argument("posts", nargs="?", help="<home>/state/posts.jsonl (not needed with --clear)")
+    psr.add_argument("--query", default="", help='what the owner asked for, e.g. "bitcoin" or "@NASA" or a pasted post link')
+    psr.add_argument("--limit", type=int, default=PAGE_SEARCH_LIMIT, help=f"matches shown on the Page (1 to {PAGE_SEARCH_LIMIT_MAX}; total still counts all)")
+    psr.add_argument("--clear", action="store_true", help="hide the search results (LOADED_SEARCH = null)")
+    psr.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
+    psr.add_argument("--apply", action="store_true", help="write the edits into --canvas")
     pst = sub.add_parser("page-status", help="exact PAGE_STATUS edit; SSN-shaped numbers are masked")
     pst.add_argument("--tone", choices=list(PAGE_STATUS_TONES))
     pst.add_argument("--lead", default="")
@@ -5513,10 +5819,28 @@ def _cli(argv=None):
         code, out = page_typecheck()
         sys.stdout.write(out)
         return code
-    if a.cmd in ("page-finish", "verdict", "page-pool", "export", "stranger-report", "picks", "rules", "page-state") and getattr(a, "posts", None):
+    if a.cmd in ("page-finish", "verdict", "page-pool", "export", "stranger-report", "picks", "rules", "page-state", "page-search") and getattr(a, "posts", None):
         _bad = posts_meta_check(a.posts)
         if _bad:
             print(json.dumps({"ok": False, "error": _bad, "reason": "partial_parse"})); return 1
+    if a.cmd == "page-search":
+        if a.apply and not a.canvas:
+            print(json.dumps({"ok": False, "error": "page-search --apply needs --canvas"})); return 1
+        try:
+            canvas_src = open(a.canvas, encoding="utf-8").read() if a.canvas else None
+            if a.clear:
+                payload = page_search_clear(src=canvas_src)
+            else:
+                if not a.posts:
+                    print(json.dumps({"ok": False, "error": "page-search needs posts.jsonl (or --clear)"})); return 1
+                payload = page_search_payload(_read_posts(a.posts), a.query, limit=a.limit, src=canvas_src)
+            if any(n >= PAGE_POOL_MAX for n in payload["bytes"]):
+                print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]})); return 1
+            if a.apply:
+                _atomic_write(a.canvas, apply_const_edits(canvas_src, payload["edits"]))
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
+        print(json.dumps({"ok": True, **payload}, ensure_ascii=False)); return 0
     if a.cmd == "page-finish":
         posts = _read_posts(a.posts)
         today = datetime.now(TZ)
@@ -6618,6 +6942,7 @@ def _cli(argv=None):
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
+        _run_1238_selftests()
         # deleted-tweets.js ids land in state/deleted_ids.jsonl (ids only)
         import tempfile
         _td = tempfile.mkdtemp(prefix="xpc-delids-")

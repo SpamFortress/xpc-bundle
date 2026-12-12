@@ -1,6 +1,6 @@
 {
-  "version": "1.2.37",
-  "tag": "xpc-v1.2.37",
-  "manifest_sha256": "298b61fa053c0549e196c550e6f3f7d8b4c4ac4b34483adc98fe745883f428c0",
-  "notes": "On Pick, both account search boxes now work the same way. You can type @name or name in either one. Search handles finds any account in your archive, and you can add a handle with Enter or the Add button. Each account you pick shows up as a chip under the box that you can remove. The repost box now takes more than one account and shows how many reposts are picked in total."
+  "version": "1.2.38",
+  "tag": "xpc-v1.2.38",
+  "manifest_sha256": "46614f7506b68d21402ec7b79ecb75397ddd789a0edfa0ecbca1e5ef223e5bc4",
+  "notes": "On Pick, ask in chat to search your whole archive and the matches pop up right on the Page with Keep and Keep all buttons. Keep a post by its link now takes many links or post ids at once. Step 5, Run, opens as a read-only preview as soon as your archive loads, so you can look it over before you approve anything."
 }
