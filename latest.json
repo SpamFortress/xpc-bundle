@@ -1,6 +1,6 @@
 {
-  "version": "1.2.39",
-  "tag": "xpc-v1.2.39",
-  "manifest_sha256": "160307e74f7c27433851e338487e2a528b8f69f9d0670f165521bc4baf8adb1a",
-  "notes": "On Pick, the note under Adjust rules is clearer: each box shows how many posts match that one rule on its own, and your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller. The Profanity and slurs toggle no longer shows a word count. Words you add under Add your own words or hashtags now show right below as chips you can remove. On Pick, the \"Keep a post by its link\" box is taller so its placeholder text isn't cut off. Post rows now use the full width and show more of each post (up to 280 characters instead of 80). On Run, the Proof pass note says it runs automatically, and Maintenance explains what Rolling cleanup does. On Run, the disconnect walkthrough button now hides it again, and a More from Spam Fortress card shows Phone Fortress and Email Fortress with details and links; Sign in mentions them too."
+  "version": "1.2.40",
+  "tag": "xpc-v1.2.40",
+  "manifest_sha256": "6166cf81e12c55169dad52b4e366d1dd67356d0ba977374660cce39a63ebaa87",
+  "notes": "On Run, the Spam Fortress card now says what it is (\"Stop spam and protect your phone and email\") and lists everything Phone Fortress and Email Fortress can do, with links to their grok-bot.directory pages; Sign in says the same. Post rows hide t.co short links, show a short preview with More / Less for longer posts, and add an Open on X link to the full post and its replies."
 }
