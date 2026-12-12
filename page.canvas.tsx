@@ -1514,6 +1514,8 @@ export default function App() {
   const [showFailed, setShowFailed] = useState(true);
   const [recentOnly, setRecentOnly] = useState(false);
   const [kitDisconnect, setKitDisconnect] = useState(false);
+  const [fortressOpen, setFortressOpen] = useState<{ phone: boolean; email: boolean }>({ phone: false, email: false });
+  const [fortressMore, setFortressMore] = useState<{ phone: boolean; email: boolean }>({ phone: false, email: false });
   const [narrow, setNarrow] = useState(false);
   const [buildNow, setBuildNow] = useState(() => Date.now());
   const initialLoad = (() => {
@@ -1761,6 +1763,12 @@ export default function App() {
       .filter((row) => row.count > 0)
       .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word));
   }, [pool, rules.deleteWords, ignoredWords]);
+  // 1.2.39: words the owner typed under "Add your own words or hashtags" show as removable chips under that row.
+  // Built-in preset words (added by the Profanity and slurs toggle) are left out, and so is any word already shown as a
+  // found-word chip above, so no word appears twice.
+  const customDeleteWords = rules.deleteWords.filter(
+    (w) => ![...SWEAR_PRESET, ...SLUR_WORDS].some((b) => b.toLowerCase() === w.toLowerCase()) && !foundWordRows.some((row) => row.word === w),
+  );
 
   // 1.2.37: Search handles looks through every account in the archive (REPLY_COUNTS / REPOST_COUNTS, written with the
   // counts), plus any in the loaded sample, so a match is never limited to the quick-pick chips.
@@ -2126,6 +2134,39 @@ export default function App() {
   };
   const subhead: CSSProperties = { fontSize: 17, fontWeight: 650, margin: "0 0 4px", color: theme.text.primary };
   const subhint: CSSProperties = { fontSize: 13, color: theme.text.tertiary, margin: "0 0 14px", lineHeight: 1.45 };
+  const fortressDrop = (key: "phone" | "email", name: string, brief: string, title: string, items: string[]) => {
+    const url = key === "phone" ? PHONE_FORTRESS_URL : EMAIL_FORTRESS_URL;
+    const open = fortressOpen[key];
+    const more = fortressMore[key];
+    const link = <TextLink href={url}>{`Get ${name}`}</TextLink>;
+    return (
+      <div style={{ borderTop: `1px solid ${theme.border.subtle}`, paddingTop: 10 }}>
+        <button type="button" aria-expanded={open} onClick={() => setFortressOpen((s) => ({ ...s, [key]: !s[key] }))} style={{ all: "unset", cursor: "pointer", fontSize: 15, fontWeight: 650, color: theme.text.accent, lineHeight: 1.45 }}>
+          {`${open ? "▾" : "▸"} ${name}`}
+        </button>
+        {open && (
+          <div style={{ marginTop: 8, display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" }}>
+            <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>{brief}</div>
+            <div>{link}</div>
+            <button type="button" aria-expanded={more} onClick={() => setFortressMore((s) => ({ ...s, [key]: !s[key] }))} style={{ all: "unset", cursor: "pointer", fontSize: 13, fontWeight: 600, color: theme.text.accent, lineHeight: 1.45 }}>
+              {more ? "Less info" : "More info"}
+            </button>
+            {more && (
+              <div style={{ width: "100%" }}>
+                <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>{title}</div>
+                <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
+                  {items.map((t) => (
+                    <li key={t} style={{ marginBottom: 4 }}>{t}</li>
+                  ))}
+                </ul>
+                <div style={{ marginTop: 8 }}>{link}</div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
   const tapLine = (sentence: string) => (
     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 10 }}>{sentence}</div>
   );
@@ -2364,7 +2405,7 @@ export default function App() {
           <span aria-hidden="true">{pinned ? "✓" : ""}</span>
           <span>{pinned ? "Kept" : "Keep"}</span>
         </button>
-        <div style={{ minWidth: 0 }}>
+        <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
           <div className="xpc-text" style={{ color: theme.text.primary }}>
             <HighlightedText text={p.text} words={foundHere} markStyle={markStyle} />
           </div>
@@ -2655,6 +2696,9 @@ export default function App() {
                       <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
                     </ul>
                   </div>
+                  <div id="sig-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 10 }}>
+                    Want to lock down other parts of your digital life too? Check out <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and your phone listings) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (your inbox and who has your email address).
+                  </div>
                 </div>
                 <div id="sig-data">
                   <div style={subhead}>Where your data goes</div>
@@ -2751,11 +2795,11 @@ export default function App() {
                   .xpc-likes-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
                   .xpc-likes-pick { min-width: 0; width: 100%; box-sizing: border-box; }
                   .xpc-list { border-radius: 16px; overflow: hidden; }
-                  .xpc-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 220px; gap: 16px; align-items: start; padding: 16px 20px; }
+                  .xpc-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 20px; }
                   .xpc-keep { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; font-family: inherit; }
-                  .xpc-text { font-size: 15px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+                  .xpc-text { font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; }
                   .xpc-about { font-size: 13.5px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-                  .xpc-verdict { text-align: right; }
+                  .xpc-verdict { text-align: right; max-width: 220px; }
                   .xpc-engage { display: flex; flex-direction: column; gap: 8px; }
                   .xpc-engage-row { display: flex; align-items: stretch; gap: 8px; }
                   .xpc-engage-step, .xpc-engage-chip { min-height: 36px; border-radius: 10px; cursor: pointer; font-size: 13px; font-weight: 600; }
@@ -2771,7 +2815,7 @@ export default function App() {
                   @media (max-width: 760px) {
                     .xpc-quick, .xpc-groups, .xpc-likes-pair { grid-template-columns: minmax(0, 1fr); }
                     .xpc-row { grid-template-columns: auto minmax(0, 1fr); }
-                    .xpc-verdict { grid-column: 2; text-align: left; }
+                    .xpc-verdict { grid-column: 2; text-align: left; max-width: none; }
                   }
                 `}</style>
                 {!archiveReady && (
@@ -2880,7 +2924,7 @@ export default function App() {
                       />
                     )}
                   </div>
-                  {archiveReady && <div style={subhint}>Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller.</div>}
+                  {archiveReady && <div style={subhint}>Each box shows how many posts match that one rule on its own. Your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller.</div>}
                   <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. If a post matches both a keep rule and a delete rule, it stays.</div>
                   <div className="xpc-groups">
                     {groupBox(
@@ -3026,7 +3070,7 @@ export default function App() {
                           <div style={{ display: "inline-block", borderRadius: 999, padding: "6px 14px", background: theme.fill.accentSubtle, border: `1.5px solid ${theme.border.focus}`, color: theme.text.primary, fontSize: 13, fontWeight: 600, marginBottom: 10 }}>
                             {archiveReady ? `Found in your posts: ${swearFound.length}` : "Found in your posts: after your archive loads"}
                           </div>
-                          <Toggle label={`Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)`} value={rules.deleteSlurs} onChange={toggleSlurPreset} />
+                          <Toggle label="Profanity and slurs" value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
                           {archiveReady && foundWordRows.length > 0 && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
@@ -3043,6 +3087,11 @@ export default function App() {
                             <Input label="Add your own words or hashtags" value={deleteDraft} onChange={setDeleteDraft} placeholder="e.g. giveaway, #oldhashtag" />
                             <Button label="Add" onClick={() => addWord("delete")} />
                           </div>
+                          {customDeleteWords.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
+                              {customDeleteWords.map((w) => chip(maskSsn(w), () => upd({ deleteWords: rules.deleteWords.filter((x) => x !== w) }), w))}
+                            </div>
+                          )}
                         </div>
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Never delete posts containing</div>
@@ -3098,8 +3147,8 @@ export default function App() {
                                     >
                                       <span>{pinned ? "Kept" : "Keep"}</span>
                                     </button>
-                                    <div style={{ minWidth: 0 }}>
-                                      <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{maskSsn(p.text)}</div>
+                                    <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                                      <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>{maskSsn(p.text)}</div>
                                       <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${ageLabel(p.daysAgo)} · ${effectiveType(p)} · ${pl(p.likes, "like", "likes")}`}</div>
                                     </div>
                                   </div>
@@ -3129,8 +3178,8 @@ export default function App() {
                                   >
                                     <span>{pinned ? "Kept" : "Keep"}</span>
                                   </button>
-                                  <div style={{ minWidth: 0 }}>
-                                    <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, display: "-webkit-box", WebkitLineClamp: 3, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{maskSsn(h.text)}</div>
+                                  <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                                    <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>{maskSsn(h.text)}</div>
                                     <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>{`${h.date} · ${h.type} · ${pl(h.likes, "like", "likes")}`}</div>
                                   </div>
                                 </div>
@@ -3144,13 +3193,13 @@ export default function App() {
                             <textarea
                               aria-label="Post links or ids"
                               value={pinDraft}
-                              rows={pinDraft.includes("\n") ? 4 : 2}
+                              rows={pinDraft.includes("\n") ? 6 : 4}
                               placeholder={"https://x.com/you/status/…\nPaste one link or many, one per line"}
                               autoComplete="off"
                               autoCapitalize="none"
                               spellCheck={false}
                               onChange={(e: { target: { value: string } }) => setPinDraft(e.target.value)}
-                              style={{ boxSizing: "border-box", flex: "1 1 260px", minWidth: 0, padding: "9px 12px", borderRadius: 10, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family, lineHeight: 1.4, resize: "vertical" }}
+                              style={{ boxSizing: "border-box", flex: "1 1 260px", minWidth: 0, padding: "9px 12px", borderRadius: 10, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family, lineHeight: 1.4, minHeight: 104, resize: "vertical" }}
                             />
                             <Button label="Keep" onClick={addPinByLink} />
                           </div>
@@ -3566,7 +3615,7 @@ export default function App() {
                 {runPhase === "idle" && (
                   <div id="run-proof">
                     <div style={subhead}>Proof pass</div>
-                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginBottom: 8 }}>After a run, the bot checks that each deleted post is really gone: right away, again 2 days later, and once more 7 days later.</div>
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginBottom: 8 }}>The proof pass runs automatically right after your cleanup finishes, then again 2 days later and 7 days later. You don't need to ask in chat. It checks that each deleted post is really gone.</div>
                     <Table
                       columns={["Check", "When", "Result"]}
                       rows={[
@@ -3621,7 +3670,7 @@ export default function App() {
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Disconnect when you're done</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>After a one-time cleanup, you can disconnect access. We never do this unless you ask.</div>
-                      <Button label={kitDisconnect ? "Walkthrough open" : "Walk me through disconnecting"} onClick={() => setKitDisconnect(true)} />
+                      <Button label={kitDisconnect ? "Hide walkthrough" : "Walk me through disconnecting"} onClick={() => setKitDisconnect((v) => !v)} />
                       {kitDisconnect && (
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
                           {lane === "fast"
@@ -3630,6 +3679,30 @@ export default function App() {
                           {" "}Also look over X Settings → Security and account access → Apps and sessions → Connected apps, and revoke any old ones you don't use. You tap Revoke yourself; the bot never does.
                         </div>
                       )}
+                    </div>
+                    <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>More from Spam Fortress</div>
+                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Want to clear your info off your phone and email too? Tap one to see what it does.</div>
+                      {fortressDrop("phone", "Phone Fortress", "Phone Fortress helps with spam calls and texts, data-broker and people-search listings, Do Not Call, and phone scams.", "Phone Fortress can", [
+                        "Opt you out of data-broker and people-search sites, with re-checks",
+                        "Check and sign you up for Do Not Call, and coach carrier and on-device call screening",
+                        "Log spam calls and texts as evidence, track STOP replies, and find who is behind a number",
+                        "Draft TCPA demand letters, certified-mail packs, and FCC and 7726 reports (US)",
+                        "Handle political robocalls and texts",
+                        "Warn about gift-card, crypto, wire and voice-clone scams, and build a regulator packet after one",
+                        "Plan credit freezes and thaws, watch breaches, and flag settlements you may claim",
+                        "Cover every phone in the household, with an optional caregiver view",
+                      ])}
+                      {fortressDrop("email", "Email Fortress", "Email Fortress helps with spam and scam email, unsubscribing, inbox hardening, and who has your email address.", "Email Fortress can", [
+                        "Harden Gmail, Outlook, Yahoo, AOL, iCloud, Proton, Zoho, GMX and WEB.DE, and regional providers",
+                        "Tell you if an email, text, QR code or link is a scam before you click",
+                        "Unsubscribe with receipts, re-check senders that keep mailing, and roll up newsletters",
+                        "Send do-not-sell and delete-my-data requests, and find who sold your address",
+                        "Screen new senders and keep banks and 2FA mail always allowed",
+                        "Check for mailbox takeover and walk you through recovery after a bad click",
+                        "Watch breaches, flag settlements, and scan apps and privacy-policy changes for data selling",
+                        "Cut paper junk mail from a photo of the envelope",
+                      ])}
                     </div>
                   </div>
                 )}
@@ -3676,6 +3749,7 @@ export default function App() {
                     {tapLine("Tap Weekly digest in chat.")}
                     {tapLine("Tap Auto-continue in chat.")}
                     {tapLine("Tap Rolling cleanup in chat.")}
+                    <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Rolling cleanup is optional ongoing cleanup: once a week it looks for newer posts that have aged past your rule. It stays off until you turn it on in chat, and by default it deletes those posts only after you say continue.</div>
                   </Section>
                 </div>
               </div>

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.38",
-  "tag": "xpc-v1.2.38",
-  "manifest_sha256": "46614f7506b68d21402ec7b79ecb75397ddd789a0edfa0ecbca1e5ef223e5bc4",
-  "notes": "On Pick, ask in chat to search your whole archive and the matches pop up right on the Page with Keep and Keep all buttons. Keep a post by its link now takes many links or post ids at once. Step 5, Run, opens as a read-only preview as soon as your archive loads, so you can look it over before you approve anything."
+  "version": "1.2.39",
+  "tag": "xpc-v1.2.39",
+  "manifest_sha256": "160307e74f7c27433851e338487e2a528b8f69f9d0670f165521bc4baf8adb1a",
+  "notes": "On Pick, the note under Adjust rules is clearer: each box shows how many posts match that one rule on its own, and your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller. The Profanity and slurs toggle no longer shows a word count. Words you add under Add your own words or hashtags now show right below as chips you can remove. On Pick, the \"Keep a post by its link\" box is taller so its placeholder text isn't cut off. Post rows now use the full width and show more of each post (up to 280 characters instead of 80). On Run, the Proof pass note says it runs automatically, and Maintenance explains what Rolling cleanup does. On Run, the disconnect walkthrough button now hides it again, and a More from Spam Fortress card shows Phone Fortress and Email Fortress with details and links; Sign in mentions them too."
 }

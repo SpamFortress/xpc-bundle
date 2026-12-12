@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.38"
+__version__ = "1.2.39"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -3074,7 +3074,7 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
     idx_parts = id_index(result["posts"], cindex, handle, first_ids=sorted(pinset))
     repost_text = repost_counts(result["posts"])
     reply_text = reply_counts(result["posts"], handle)
-    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, 80
+    sample_n, keep_n, text_cap = PAGE_SAMPLE_CAP, 30, PAGE_TEXT_CAP
     keep_floor = min(KEPT_SAMPLE_FLOOR, sum(1 for p in staying if p["id"] in pinset))
     edits = []
     while True:
@@ -3097,6 +3097,9 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
             break
         if keep_n > keep_floor:
             keep_n = max(keep_floor, keep_n // 2)
+        elif text_cap > PAGE_SEARCH_TEXT_KEEP and sample_n > 30:
+            # 1.2.39: with many kept posts the longer text may not fit; show fewer sample posts before trimming text.
+            sample_n = max(30, sample_n - 5)
         elif text_cap > 20:
             text_cap = 20 if text_cap > 40 else text_cap - 20
         else:
@@ -3108,6 +3111,8 @@ def page_pool_payloads(posts, rules, qa="", handle="", pins=None, today=None, sr
 
 PAGE_SEARCH_LIMIT = 40  # 1.2.38: matches shown on the Page per search (--limit up to PAGE_SEARCH_LIMIT_MAX)
 PAGE_SEARCH_LIMIT_MAX = 50
+PAGE_TEXT_CAP = 280  # 1.2.39: characters of each post shown on the Page (was 80 in the sample, 140 in search results)
+PAGE_SEARCH_TEXT_KEEP = 200  # 1.2.39: page-search shows fewer matches before trimming text below this
 PAGE_SEARCH_VALUE_MAX = 9000  # bytes of the new LOADED_SEARCH value (JSON-escaped), so old + new stays well under 20,000
 _SEARCH_STATUS_RE = re.compile(r"/status(?:es)?/(\d{6,20})(?!\d)")
 _SEARCH_ID_RE = re.compile(r"^\d{6,20}$")
@@ -3175,8 +3180,8 @@ def archive_search(posts, query, today=None):
 
 def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=None, bundle_dir=BUNDLE_DIR, now_ms=None):
     """1.2.38: the LOADED_SEARCH edit for the Page (Pick, "Find posts to keep"): {query,total,shown,at,items}, items
-    newest first with date, type, likes and trimmed SSN-masked text. Text is trimmed (140, then 80, then 40 characters)
-    and then fewer items are shown until the new value is <= PAGE_SEARCH_VALUE_MAX bytes, so old + new stays well under
+    newest first with date, type, likes and trimmed SSN-masked text. Text is 280 characters at most (1.2.39); over the cap, fewer items are shown while the text is
+    at least 200 characters, then text is trimmed (140, 80, 40) and fewer items are shown until the new value is <= PAGE_SEARCH_VALUE_MAX bytes, so old + new stays well under
     PAGE_POOL_MAX. src is the current canvas (old_string). total counts every match; shown is how many are on the Page."""
     limit = max(1, min(PAGE_SEARCH_LIMIT_MAX, int(limit or PAGE_SEARCH_LIMIT)))
     hits = archive_search(posts, query, today=today)
@@ -3185,7 +3190,7 @@ def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=N
     if _const_decl(src, "LOADED_SEARCH") is None:
         raise ValueError("LOADED_SEARCH is not on this canvas (a Page older than 1.2.38)")
     now_ms = int(now_ms if now_ms is not None else time.time() * 1000)
-    shown, text_cap = min(limit, len(hits)), 140
+    shown, text_cap = min(limit, len(hits)), PAGE_TEXT_CAP
     while True:
         items = []
         for p in hits[:shown]:
@@ -3198,7 +3203,15 @@ def page_search_payload(posts, query, limit=PAGE_SEARCH_LIMIT, src=None, today=N
         size = len(json.dumps(expr, ensure_ascii=False).encode())
         if size <= PAGE_SEARCH_VALUE_MAX or shown <= 5:
             break
-        if text_cap > 80:
+        # 1.2.39: keep at least PAGE_SEARCH_TEXT_KEEP characters of each post while more than 10 matches are shown;
+        # below that, trim text (140, 80, 40) and then show fewer matches, as before.
+        if text_cap > PAGE_SEARCH_TEXT_KEEP and shown > 10:
+            shown = max(10, shown - 5)
+        elif text_cap > PAGE_SEARCH_TEXT_KEEP:
+            text_cap = PAGE_SEARCH_TEXT_KEEP
+        elif text_cap > 140:
+            text_cap = 140
+        elif text_cap > 80:
             text_cap = 80
         elif text_cap > 40:
             text_cap = 40
@@ -6996,14 +7009,28 @@ def _cli(argv=None):
         assert "swear words" not in at_f.lower()
         # 1.2.33: the profanity/slur toggle names the whole group size (swear words + slurs), counted from the lists, not "12 slurs".
         assert "as one group" not in at_f and "Matching also catches endings" not in at_f
-        _grp = at_f.find("Profanity and slurs (")
+        _grp = at_f.find('label="Profanity and slurs"')
         assert _grp > 0
         _sz = []
         for _nm in ("SWEAR_STRONG", "SWEAR_MILD", "SLUR_WORDS"):
             _mm = re.search(r"const " + _nm + r"(?::string\[\])?=\[(.*?)\];", at_f, re.S)
             assert _mm, _nm
             _sz.append(len(re.findall(r'"[^"]*"', _mm.group(1))))
-        assert ("Profanity and slurs (${SWEAR_PRESET.length + SLUR_WORDS.length} words)" in at_f or "Profanity and slurs (${SWEAR_PRESET.length+SLUR_WORDS.length} words)" in at_f) and sum(_sz) == 31, _sz
+        # 1.2.39: the toggle no longer shows the word count; the built-in lists still hold 31 words.
+        assert 'label="Profanity and slurs"' in at_f and "Profanity and slurs (" not in at_f and "words)`}" not in at_f and sum(_sz) == 31, _sz
+        # 1.2.39: words typed under "Add your own words or hashtags" show as removable chips right under that row.
+        _sq = lambda t: re.sub(r"\s+", "", t)
+        _m = _sq(at_f)
+        assert "constcustomDeleteWords=rules.deleteWords.filter(" in _m
+        assert "![...SWEAR_PRESET,...SLUR_WORDS].some((b)=>b.toLowerCase()===w.toLowerCase())" in _m
+        assert "!foundWordRows.some((row)=>row.word===w)" in _m
+        _addrow = _m.find('<Buttonlabel="Add"onClick={()=>addWord("delete")}/>')
+        _chips = _m.find("{customDeleteWords.length>0&&(")
+        _keep = _m.find("Neverdeletepostscontaining")
+        assert 0 < _addrow < _chips < _keep, (_addrow, _chips, _keep)
+        _chipblock = _m[_chips:_keep]
+        assert 'style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:8}}' in _chipblock
+        assert 'customDeleteWords.map((w)=>chip(maskSsn(w),()=>upd({deleteWords:rules.deleteWords.filter((x)=>x!==w)}),w))' in _chipblock
         assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f
@@ -7726,7 +7753,7 @@ console.log("ok");
         assert decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "l": "fast", "s": 4}).encode()).decode().rstrip("="))["spend_limit"] == 4
         _p6 = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         for _need in ("function numCell(", "numCell(cell)", "Cooling-off is on:", "The wait adds one day", "repliesLeftOutNote", "this rule alone",
-                      "Each box counts its own rule", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
+                      "Each box shows how many posts match that one rule on its own", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
                       "useState(LOADED_SPEND_LIMIT", "s: lane === \"fast\" && limitUsd >= 0 ? limitUsd", "unreadable keep date", "\"C7\"", "\"B3\""):
             assert _need in _p6, _need
         # ---- 1.2.27 selftests ----
