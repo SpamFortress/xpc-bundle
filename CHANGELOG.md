@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.39
+
+Clearer Adjust rules helper line on Pick (John asked, 2026-12-11 10:43 PM PT, "yes" to rewording it). Builds on 1.2.38. Everything shipped in 1.2.38 is kept. Reports say `bundle` 1.2.39 (key `k124`): the Worker must list 1.2.39 before tagging.
+
+- Pick, "Adjust rules": the helper line under the rule boxes now reads "Each box shows how many posts match that one rule on its own. Your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller." (was "Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller."). Wording only; counts, rules and Review are unchanged.
+- Self-test: the Page-fixes check looks for the new line's opening words instead of the old ones.
+- No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.39, self-test string), `latest.json`, `manifest.json`, `README.md`. Nothing is removed.
+
 ## 1.2.38
 
 Whole-archive search from chat, many links in one Keep, and Run (step 5) as a preview once the archive loads (John, 2026-12-10 11:13 PM–11:30 PM PT). Builds on 1.2.37. Everything shipped in 1.2.37 is kept. Reports say `bundle` 1.2.38 (key `k124`): the Worker must list 1.2.38 before tagging.

@@ -2880,7 +2880,7 @@ export default function App() {
                       />
                     )}
                   </div>
-                  {archiveReady && <div style={subhint}>Each box counts its own rule across your whole archive. Review shows the combined result of all your rules together, minus anything kept, so its numbers are smaller.</div>}
+                  {archiveReady && <div style={subhint}>Each box shows how many posts match that one rule on its own. Your final count on Review combines all your rules and subtracts anything you kept, so it's usually smaller.</div>}
                   <div style={subhint}>Optional. Fine-tune a quick cleanup or build your own. If a post matches both a keep rule and a delete rule, it stays.</div>
                   <div className="xpc-groups">
                     {groupBox(

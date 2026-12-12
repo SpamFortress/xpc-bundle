@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.38"
+__version__ = "1.2.39"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -7726,7 +7726,7 @@ console.log("ok");
         assert decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "l": "fast", "s": 4}).encode()).decode().rstrip("="))["spend_limit"] == 4
         _p6 = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
         for _need in ("function numCell(", "numCell(cell)", "Cooling-off is on:", "The wait adds one day", "repliesLeftOutNote", "this rule alone",
-                      "Each box counts its own rule", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
+                      "Each box shows how many posts match that one rule on its own", "sameGist(p.text, p.summary)", ".xpc-list { border-radius: 16px; overflow: hidden; }",
                       "useState(LOADED_SPEND_LIMIT", "s: lane === \"fast\" && limitUsd >= 0 ? limitUsd", "unreadable keep date", "\"C7\"", "\"B3\""):
             assert _need in _p6, _need
         # ---- 1.2.27 selftests ----
