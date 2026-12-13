@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.40"
+__version__ = "1.2.41"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2876,19 +2876,35 @@ def group_counts(result, rules, handle="", today=None):
     return out
 
 
+def word_counts(page_posts):
+    """1.2.41: for COUNT_INDEX.wordCounts: how many posts in the whole archive hit each built-in profanity or slur word, lowercase
+    word -> count, only words with a count above 0. Uses the same full-text matcher the rules use (find_words): the profanity words
+    over the post text plus its expanded links (_match_text), the slurs over the post text, so long posts count in full. The Page
+    shows these in "Found in your posts" and the found-word chips instead of counting only its 280-character sample."""
+    swears = list(dict.fromkeys(w.lower() for w in STRONG + MILD))
+    slurs = list(dict.fromkeys(w.lower() for w in SLURS))
+    cnt = {}
+    for p in page_posts:
+        hits = set(w.lower() for w in find_words(_match_text(p), swears)) | set(w.lower() for w in find_words(p.get("text") or "", slurs))
+        for w in hits:
+            cnt[w] = cnt.get(w, 0) + 1
+    return {w: n for w, n in sorted(cnt.items()) if n > 0}
+
+
 def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
     """COUNT_INDEX for the Page: every post as [daysAgo bucket, type, likes, flags, n] (flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count), identical rows merged, so the
     Page counts any time/type/likes rule live over the whole archive. Days per bucket g grows (1, 7, 30) until the
     edit fits one payload; g > 1 makes the Page show counts as approximate. None if even monthly rows don't fit."""
     own_likes = [int(p.get("likes") or 0) for p in page_posts if p.get("type") != "repost"]
     max_likes = max(own_likes) if own_likes else 0
+    wcounts = word_counts(page_posts)
     for g in (1, 7, 30):
         rows = {}
         for p in page_posts:
             key = _count_key(p, g, handle)
             rows[key] = rows.get(key, 0) + 1
         # 1.2.27: flag 64 = the pinned profile post, so "Keep my pinned profile post" counts live too (pin: True)
-        value = {"g": g, "maxLikes": max_likes, "media": True, "pin": True, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
+        value = {"g": g, "maxLikes": max_likes, "media": True, "pin": True, "wordCounts": wcounts, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
         if len(_ts_value(value)) <= limit:
             return value
     return None
@@ -7021,15 +7037,20 @@ def _cli(argv=None):
         # 1.2.39: words typed under "Add your own words or hashtags" show as removable chips right under that row.
         _sq = lambda t: re.sub(r"\s+", "", t)
         _m = _sq(at_f)
-        assert "constcustomDeleteWords=rules.deleteWords.filter(" in _m
-        assert "![...SWEAR_PRESET,...SLUR_WORDS].some((b)=>b.toLowerCase()===w.toLowerCase())" in _m
-        assert "!foundWordRows.some((row)=>row.word===w)" in _m
+        # 1.2.41: every typed word shows as a chip (built-in or not), never twice; a built-in count uses COUNT_INDEX.wordCounts.
+        assert "constcustomDeleteWords=(()=>{" in _m and "typedDeleteWords.filter(live)" in _m and 'builtInWord(w)===""' in _m
+        assert "constseen=newSet(foundWordRows.map((row)=>row.word.toLowerCase()));" in _m
+        assert "constremoveDeleteWord=(w:string)=>{" in _m and "if(rules.deleteSlurs&&builtInWord(w)!==\"\")return;" in _m
+        assert "list.some((x)=>x.toLowerCase()===raw.toLowerCase())" in _m and "setTypedDeleteWords([...typedDeleteWords,raw])" in _m
+        assert "COUNT_INDEX.g>0&&COUNT_INDEX.wordCounts)returnCOUNT_INDEX.wordCounts[b]||0;" in _m and "BUILT_IN_WORDS.map((word)=>({word,count:wordCount(" in _m
+        assert "wordCounts?:Record<string,number>" in _m
+        assert "Words you add here are checked against your entire archive, including long posts, after you tap Done picking." in at_f
         _addrow = _m.find('<Buttonlabel="Add"onClick={()=>addWord("delete")}/>')
         _chips = _m.find("{customDeleteWords.length>0&&(")
         _keep = _m.find("Neverdeletepostscontaining")
         assert 0 < _addrow < _chips < _keep, (_addrow, _chips, _keep)
         # 1.2.40: the Spam Fortress card says what it is, links the directory pages, and lists everything each bot does.
-        assert "Stop spam and protect your phone and email" in at_f and "More from Spam Fortress" not in at_f and "Want to clear your info" not in at_f
+        assert "Protect your phone and email from spam, scammers, and unwanted calls" in at_f and ">Stop spam and protect your phone and email<" not in at_f and "More from Spam Fortress" not in at_f and "Want to clear your info" not in at_f
         assert "Made by the same creator as X Post Cleaner" in at_f and "never sends, files, or submits anything without your OK." in at_f
         assert "Cuts down spam calls, texts, and phone scams while locking down your number and personal info." in at_f
         assert "Stops phishing and junk email, hardens your inbox, and tracks down who's selling your address." in at_f
@@ -7061,7 +7082,7 @@ return {
         assert _sn is None or _sn["url"] == ["https://x.com/i/web/status/2128726750725324935", "", "", ""], _sn["url"]
         _chipblock = _m[_chips:_keep]
         assert 'style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:8}}' in _chipblock
-        assert 'customDeleteWords.map((w)=>chip(maskSsn(w),()=>upd({deleteWords:rules.deleteWords.filter((x)=>x!==w)}),w))' in _chipblock
+        assert 'customDeleteWords.map((w)=>chip(maskSsn(w),()=>removeDeleteWord(w),w))' in _chipblock
         assert "Also catches word endings and disguised spellings. Only the ones found in your posts are shown below." in at_f
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f
@@ -7949,7 +7970,21 @@ console.log("ok");
             assert _need in _p6, _need
         assert _min[_const_decl(_min, "LOADED_BATCH")[1] + 1:_const_decl(_min, "LOADED_BATCH")[2]].strip() == "null"
         # 1.2.35: the Review button under the delete summary goes back to Pick and says so ("Keep" read as an action there)
-        assert "← Back to Pick to change your list" in _p6 and "Keep or change anything in Pick" not in _p6 and "Keep or change anything in Pick" not in _min
+        assert "← Back to Pick to change your rules" in _p6 and "← Back to Pick to change your list" not in _p6 and "Keep or change anything in Pick" not in _p6 and "Keep or change anything in Pick" not in _min
+        # 1.2.41: the DELETE N POSTS box stays locked until the bot saved the list; the Done picking code box says why; the disconnect steps are always open.
+        assert "countsExact && batchReady ? (" in _p6 and "Tap Done picking in Pick and paste the code in chat first to unlock this box." in _p6
+        assert "This Page can't talk to the bot directly. Paste this code in the chat box below so the bot can save your picks, recount your whole archive, and unlock Review." in _p6
+        assert "kitDisconnect" not in _p6 and "Walk me through disconnecting" not in _p6 and "Hide walkthrough" not in _p6
+        assert "We keep access after a cleanup for your 2-day and 7-day proof passes, any retry pass, other cleanups, and optional maintenance." in _p6 and "disconnect me from X" in _p6
+        # 1.2.41: word_counts counts the built-in words over the full text (a long post's late words too), only words above 0, lowercase.
+        _long = " ".join(["word"] * 70) + " the damn thing and a Fuck. " + " ".join(["more"] * 10) + " kike"
+        assert len(_long) > 280
+        _wc = word_counts([{"text": _long}, {"text": "damn it"}, {"text": "Dick Van Dyke"}, {"text": "class assassin"}, {"text": "nothing here"}])
+        assert _wc == {"damn": 2, "fuck": 1, "kike": 1}, _wc
+        assert word_counts([]) == {}
+        _ci = count_index([{"id": "1", "text": _long, "daysAgo": 3, "type": "post", "likes": 0}], "")
+        assert _ci["wordCounts"] == {"damn": 1, "fuck": 1, "kike": 1} and "wordCounts:{damn:1,fuck:1,kike:1}" in _ts_value(_ci)
+        assert all(w == w.lower() and n > 0 for w, n in _wc.items())
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"

@@ -340,6 +340,12 @@ const SWEAR_STRONG = ["fuck", "shit", "bitch", "asshole", "bastard", "dick", "cu
 const SWEAR_MILD = ["wtf", "damn", "hell", "goddamn"];
 const SWEAR_PRESET = [...SWEAR_STRONG, ...SWEAR_MILD];
 const SLUR_WORDS = ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"];
+// 1.2.41: every built-in word (the 15 strong and 4 mild profanity words plus the 12 slurs) the Profanity and slurs toggle covers.
+const BUILT_IN_WORDS = [...SWEAR_PRESET, ...SLUR_WORDS];
+function builtInWord(w: string): string {
+  const l = w.trim().toLowerCase();
+  return BUILT_IN_WORDS.includes(l) ? l : "";
+}
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
 // Number buttons stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
 function capPresets(list: number[]): number[] {
@@ -623,7 +629,8 @@ const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
 // likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count, 64 pinned profile post), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
-const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
+// 1.2.41: wordCounts = how many posts in the whole archive (full text, long posts too) hit each built-in profanity or slur word, lowercase word -> count, only words with a count above 0. Absent = the bot has not written it yet (the Page counts its sample).
+const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; wordCounts?: Record<string, number>; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 // 1.2.27: every post id (11 base-64 chars) and its COUNT_INDEX row (2 chars), written with the counts and split over four
 // consts so each edit stays small. "!" first = every post is listed; "?" = only some (the kept ones first).
 // 1.2.34: how many reposts the owner made of each account, written with the counts so the repost field can say how many posts the rule picks.
@@ -1580,6 +1587,8 @@ export default function App() {
   const preCardRules = useRef<Rules | null>(null);
   const [keepFind, setKeepFind] = useState("");
   const [ignoredWords, setIgnoredWords] = useState<string[]>([]);
+  // 1.2.41: words the owner typed under "Add your own words or hashtags", so each one shows as a chip right below the box, built-in or not.
+  const [typedDeleteWords, setTypedDeleteWords] = useState<string[]>([]);
   const [wipeConfirm, setWipeConfirm] = useState("");
   const [showFoundSwears, setShowFoundSwears] = useState(false);
   const [exportFmt, setExportFmt] = useState("csv");
@@ -1601,7 +1610,6 @@ export default function App() {
   const [timeKindsAuto, setTimeKindsAuto] = useState(false);
   const [showFailed, setShowFailed] = useState(true);
   const [recentOnly, setRecentOnly] = useState(false);
-  const [kitDisconnect, setKitDisconnect] = useState(false);
   const [fortressOpen, setFortressOpen] = useState<{ phone: boolean; email: boolean }>({ phone: false, email: false });
   const [fortressMore, setFortressMore] = useState<{ phone: boolean; email: boolean }>({ phone: false, email: false });
   const [narrow, setNarrow] = useState(false);
@@ -1717,12 +1725,14 @@ export default function App() {
 
   const toggleSlurPreset = (on: boolean) => {
     const drop = new Set(SWEAR_PRESET);
+    // 1.2.41: a built-in word the owner typed themselves stays on when the toggle goes off, and none is added twice (any letter case).
+    const typedLower = new Set(typedDeleteWords.map((w) => w.toLowerCase()));
     if (!on) {
-      upd({ deleteSlurs: false, deleteWords: rules.deleteWords.filter((w) => !drop.has(w)) });
+      upd({ deleteSlurs: false, deleteWords: rules.deleteWords.filter((w) => !drop.has(w) || typedLower.has(w.toLowerCase())) });
       return;
     }
     const next = [...rules.deleteWords];
-    for (const w of SWEAR_PRESET) if (!next.includes(w)) next.push(w);
+    for (const w of SWEAR_PRESET) if (!next.some((x) => x.toLowerCase() === w)) next.push(w);
     upd({ deleteSlurs: true, deleteWords: next });
   };
 
@@ -1840,23 +1850,45 @@ export default function App() {
   const unfollowDays = (bookmarksOn ? bookmarkDays : likesOn ? likesDays : days) + Math.ceil(Math.max(0, followingTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
 
+  // 1.2.41: a built-in word's count is the whole-archive count the bot wrote (COUNT_INDEX.wordCounts, full text, long posts too);
+  // any other word, or a Page the bot has not written that count to yet, counts the loaded sample.
+  const wordCount = (word: string, textOf: (p: Post) => string): number => {
+    const b = builtInWord(word);
+    if (b && COUNT_INDEX.g > 0 && COUNT_INDEX.wordCounts) return COUNT_INDEX.wordCounts[b] || 0;
+    return pool.filter((p) => wordHit(textOf(p), word)).length;
+  };
   const foundWordRows = useMemo(() => {
     const lookFor = Array.from(new Set([...rules.deleteWords, ...ignoredWords]));
     return lookFor
       .map((word) => ({
         word,
-        count: pool.filter((p) => wordHit(matchText(p), word)).length,
+        count: wordCount(word, matchText),
         checked: rules.deleteWords.includes(word),
       }))
       .filter((row) => row.count > 0)
       .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word));
   }, [pool, rules.deleteWords, ignoredWords]);
-  // 1.2.39: words the owner typed under "Add your own words or hashtags" show as removable chips under that row.
-  // Built-in preset words (added by the Profanity and slurs toggle) are left out, and so is any word already shown as a
-  // found-word chip above, so no word appears twice.
-  const customDeleteWords = rules.deleteWords.filter(
-    (w) => ![...SWEAR_PRESET, ...SLUR_WORDS].some((b) => b.toLowerCase() === w.toLowerCase()) && !foundWordRows.some((row) => row.word === w),
-  );
+  // 1.2.41: every word the owner typed under "Add your own words or hashtags" shows as a removable chip right below the box, even a
+  // built-in word with no matches (so it never looks refused), plus any saved non-built-in word. A word already shown as a found-word
+  // chip above is left out, so no word appears twice (any letter case).
+  const customDeleteWords = (() => {
+    const seen = new Set(foundWordRows.map((row) => row.word.toLowerCase()));
+    const out: string[] = [];
+    const live = (w: string) => rules.deleteWords.some((x) => x.toLowerCase() === w.toLowerCase());
+    for (const w of [...typedDeleteWords.filter(live), ...rules.deleteWords.filter((w) => builtInWord(w) === "")]) {
+      if (seen.has(w.toLowerCase())) continue;
+      seen.add(w.toLowerCase());
+      out.push(w);
+    }
+    return out;
+  })();
+  const removeDeleteWord = (w: string) => {
+    const l = w.toLowerCase();
+    setTypedDeleteWords(typedDeleteWords.filter((x) => x.toLowerCase() !== l));
+    // A built-in word the Profanity and slurs toggle still covers stays on; the chip only goes away. Every other word comes out of the rules.
+    if (rules.deleteSlurs && builtInWord(w) !== "") return;
+    upd({ deleteWords: rules.deleteWords.filter((x) => x.toLowerCase() !== l) });
+  };
 
   // 1.2.37: Search handles looks through every account in the archive (REPLY_COUNTS / REPOST_COUNTS, written with the
   // counts), plus any in the loaded sample, so a match is never limited to the quick-pick chips.
@@ -1938,13 +1970,19 @@ export default function App() {
   };
   const copied = copyState["xpc-code"] === "ok";
 
+  // 1.2.41: "Found in your posts" counts every built-in word (profanity and slurs), over the whole archive once the bot has written
+  // the counts (COUNT_INDEX.wordCounts), else over the loaded sample.
   const swearFound = useMemo(
     () =>
-      SWEAR_PRESET.map((word) => ({ word, count: pool.filter((p) => wordHit(p.text, word)).length }))
+      BUILT_IN_WORDS.map((word) => ({ word, count: wordCount(word, SLUR_WORDS.includes(word) ? (p: Post) => p.text : matchText) }))
         .filter((row) => row.count > 0)
         .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word)),
     [pool]
   );
+  // Slurs found while Profanity and slurs is on show as plain pills (the toggle covers them, so they have no remove button).
+  const foundSlurRows = rules.deleteSlurs
+    ? swearFound.filter((row) => SLUR_WORDS.includes(row.word) && !foundWordRows.some((r2) => r2.word.toLowerCase() === row.word))
+    : [];
 
   const threadExtraKept = pool.filter((p) => verdicts.get(p.id)?.reason === "Keep rule: part of a kept thread").length;
 
@@ -1982,6 +2020,7 @@ export default function App() {
   const toggleFoundWord = (word: string) => {
     if (rules.deleteWords.includes(word)) {
       upd({ deleteWords: rules.deleteWords.filter((x) => x !== word) });
+      setTypedDeleteWords(typedDeleteWords.filter((x) => x.toLowerCase() !== word.toLowerCase()));
       if (!ignoredWords.includes(word)) setIgnoredWords([...ignoredWords, word]);
     } else {
       setIgnoredWords(ignoredWords.filter((x) => x !== word));
@@ -1993,9 +2032,12 @@ export default function App() {
     const raw = (kind === "keep" ? keepDraft : deleteDraft).trim();
     if (!raw) return;
     const list = kind === "keep" ? rules.keepWords : rules.deleteWords;
-    if (!list.includes(raw)) upd(kind === "keep" ? { keepWords: [...list, raw] } : { deleteWords: [...list, raw] });
+    // 1.2.41: a delete word already in the rules (any letter case) is never added twice.
+    const have = kind === "keep" ? list.includes(raw) : list.some((x) => x.toLowerCase() === raw.toLowerCase());
+    if (!have) upd(kind === "keep" ? { keepWords: [...list, raw] } : { deleteWords: [...list, raw] });
     if (kind === "keep") setKeepDraft("");
     else {
+      if (!typedDeleteWords.some((x) => x.toLowerCase() === raw.toLowerCase())) setTypedDeleteWords([...typedDeleteWords, raw]);
       setDeleteDraft("");
       setIgnoredWords(ignoredWords.filter((w) => w !== raw));
     }
@@ -2313,7 +2355,7 @@ export default function App() {
       </div>
     </div>
   );
-  const codePanel = (lead: string, code: string) => (
+  const codePanel = (lead: string, code: string, why: string = "You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks.") => (
     <div id="xpc-code-box" role="status" style={{ ...panel, padding: 18, display: "flex", flexDirection: "column", gap: 10, border: `1.5px solid ${theme.border.focus}`, background: theme.fill.accentSubtle }}>
       <style>{`
         @keyframes xpc-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
@@ -2324,7 +2366,7 @@ export default function App() {
         @media (prefers-reduced-motion: reduce) { .xpc-down { animation: none; } }
       `}</style>
       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Copy this and paste it in the chat box below</div>
-      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} You don't need to leave this Page. The bot reads the code, recounts your whole archive, and saves your picks.`}</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{`${lead} ${why}`}</div>
       <div style={{ fontFamily: "ui-monospace, monospace", fontSize: 12, wordBreak: "break-all", padding: 10, borderRadius: 8, background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.primary, userSelect: "all" }} id="xpc-code">{code}</div>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
         <Button label={copyLabel("xpc-code", "Copy")} variant="primary" onClick={() => doCopy("xpc-code", code)} />
@@ -3165,8 +3207,11 @@ export default function App() {
                           </div>
                           <Toggle label="Profanity and slurs" value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
-                          {archiveReady && foundWordRows.length > 0 && (
+                          {archiveReady && (foundWordRows.length > 0 || foundSlurRows.length > 0) && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
+                              {foundSlurRows.map((row) => (
+                                <span key={"slur-" + row.word} title="Covered by Profanity and slurs" style={{ borderRadius: 999, padding: "5px 12px", background: "#1F2A37", border: "1px solid #1F2A37", color: "#FFFFFF", fontSize: 13, fontFamily: theme.font.family }}>{`${row.word} · ${row.count}`}</span>
+                              ))}
                               {foundWordRows.map((row) =>
                                 row.checked ? (
                                   chip(`${maskSsn(row.word)} · ${row.count}`, () => toggleFoundWord(row.word), row.word)
@@ -3182,9 +3227,10 @@ export default function App() {
                           </div>
                           {customDeleteWords.length > 0 && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
-                              {customDeleteWords.map((w) => chip(maskSsn(w), () => upd({ deleteWords: rules.deleteWords.filter((x) => x !== w) }), w))}
+                              {customDeleteWords.map((w) => chip(maskSsn(w), () => removeDeleteWord(w), w))}
                             </div>
                           )}
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginTop: 8 }}>Words you add here are checked against your entire archive, including long posts, after you tap Done picking.</div>
                         </div>
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 8 }}>Never delete posts containing</div>
@@ -3345,7 +3391,7 @@ export default function App() {
                     {!rulesActive && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Pick a cleanup or turn on a rule to use Done picking.</div>}
                     {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Some rules (whole threads, @mentions, word lists) are counted after you tap Done picking.</div>}
                     {picksChanged && handoff !== "picks" && <div style={{ fontSize: 13, color: theme.text.warning, lineHeight: 1.45 }}>You changed picks since Done picking. Tap Done picking again.</div>}
-                    {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"))}
+                    {handoff === "picks" && codePanel("These are your picks.", handoffCode("picks"), "This Page can't talk to the bot directly. Paste this code in the chat box below so the bot can save your picks, recount your whole archive, and unlock Review. You don't need to leave this Page.")}
                   </div>
                 )}
                 {archiveReady && (
@@ -3408,7 +3454,15 @@ export default function App() {
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
                       <div style={{ fontSize: 15, lineHeight: 1.55, color: theme.text.secondary, marginBottom: 10 }}>{`Big cleanup: ${matched.toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} posts. Any cleanup over half your archive or 10,000+ posts needs this step. Type ${wipePhrase} to turn on Approve. Kept posts always stay.`}</div>
-                      <Input label="Confirmation" value={wipeConfirm} onChange={setWipeConfirm} placeholder={wipePhrase} />
+                      {countsExact && batchReady ? (
+                        <Input label="Confirmation" value={wipeConfirm} onChange={setWipeConfirm} placeholder={wipePhrase} />
+                      ) : (
+                        <div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 6 }}>Confirmation</div>
+                          <div aria-disabled="true" style={{ borderRadius: 8, padding: "10px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.tertiary, fontSize: 14, fontFamily: theme.font.family, opacity: 0.6, cursor: "not-allowed" }}>{wipePhrase}</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>Tap Done picking in Pick and paste the code in chat first to unlock this box.</div>
+                        </div>
+                      )}
                     </div>
                   )}
                   <table className="xpc-totals" style={{ color: theme.text.primary, fontFamily: theme.font.family }}>
@@ -3595,7 +3649,7 @@ export default function App() {
                   {archiveReady && picksChanged && <div style={{ fontSize: 14, color: theme.text.warning, lineHeight: 1.5, marginTop: 6 }}>You changed picks since Done picking. Tap Done picking again.</div>}
                   <div style={{ marginTop: 12 }}>
                     <Button
-                      label="← Back to Pick to change your list"
+                      label="← Back to Pick to change your rules"
                       variant="quiet"
                       onClick={() => {
                         setListView("delete");
@@ -3772,19 +3826,16 @@ export default function App() {
                     </div>
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Disconnect when you're done</div>
-                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>After a one-time cleanup, you can disconnect access. We never do this unless you ask.</div>
-                      <Button label={kitDisconnect ? "Hide walkthrough" : "Walk me through disconnecting"} onClick={() => setKitDisconnect((v) => !v)} />
-                      {kitDisconnect && (
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
-                          {lane === "fast"
-                            ? "Open X Settings → Security and account access → Apps and sessions, and revoke the developer app you created (you can also remove it in console.x.com)."
-                            : "No third-party app was added for the Free lane. Sign out of X in the bot's browser if you want to disconnect."}
-                          {" "}Also look over X Settings → Security and account access → Apps and sessions → Connected apps, and revoke any old ones you don't use. You tap Revoke yourself; the bot never does.
-                        </div>
-                      )}
+                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>After a one-time cleanup, you can disconnect access. We never do this unless you ask. We keep access after a cleanup for your 2-day and 7-day proof passes, any retry pass, other cleanups, and optional maintenance. Once you're truly done, follow these steps or tell the bot "disconnect me from X".</div>
+                      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
+                        {lane === "fast"
+                          ? "Open X Settings → Security and account access → Apps and sessions, and revoke the developer app you created (you can also remove it in console.x.com)."
+                          : "No third-party app was added for the Free lane. Sign out of X in the bot's browser if you want to disconnect."}
+                        {" "}Also look over X Settings → Security and account access → Apps and sessions → Connected apps, and revoke any old ones you don't use. You tap Revoke yourself; the bot never does.
+                      </div>
                     </div>
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Stop spam and protect your phone and email</div>
+                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Protect your phone and email from spam, scammers, and unwanted calls</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                         Made by the same creator as X Post Cleaner, <strong>Spam Fortress</strong> is a free pair of privacy and anti-scam bots — <strong>Phone Fortress</strong> and <strong>Email Fortress</strong> — built to cut down spam calls, texts, junk mail, and scams while locking down your phone, inbox, and personal info. Each bot works on its own or pairs with the other in one tap, coaches you in plain English, and never sends, files, or submits anything without your OK.
                       </div>

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.40",
-  "tag": "xpc-v1.2.40",
-  "manifest_sha256": "6166cf81e12c55169dad52b4e366d1dd67356d0ba977374660cce39a63ebaa87",
-  "notes": "On Run, the Spam Fortress card now says what it is (\"Stop spam and protect your phone and email\") and lists everything Phone Fortress and Email Fortress can do, with links to their grok-bot.directory pages; Sign in says the same. Post rows hide t.co short links, show a short preview with More / Less for longer posts, and add an Open on X link to the full post and its replies."
+  "version": "1.2.41",
+  "tag": "xpc-v1.2.41",
+  "manifest_sha256": "2a71124b927f6010a651db4820eb5d4ce51eb34ece03c704aa766e9212615b9d",
+  "notes": "On Pick, every word you type under Add your own words or hashtags now shows as a chip right below the box, even a built-in profanity or slur word, and Found in your posts counts your whole archive (long posts too), not just the sample. The Done picking code box says why you paste the code in chat, and on Review the DELETE N POSTS box stays locked until the bot has saved your list. Review's back button says change your rules, Disconnect when you're done is always open and says why access stays after a cleanup, and the Spam Fortress card is titled Protect your phone and email from spam, scammers, and unwanted calls."
 }
