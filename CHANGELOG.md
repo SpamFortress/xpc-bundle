@@ -2,6 +2,22 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.41
+
+Word box, Review lock and wording fixes (John, 2026-12-12 evening, from his own testing). Builds on 1.2.40. Everything shipped in 1.2.40 is kept. Reports say `bundle` 1.2.41 (key `k124`): the Worker must list 1.2.41 before tagging.
+
+- Pick, "Add your own words or hashtags": every word typed there now shows as a removable chip right below the box, even one of the 31 built-in profanity and slur words with no matches in the sample (before, those chips were hidden, so the word looked refused). A word is never added twice (any letter case) and never shows twice: a word already shown as a found-word chip above is not repeated below. Tapping x on a built-in word the Profanity and slurs toggle still covers removes only the chip; any other word also leaves the rules. Turning the toggle off keeps a built-in word the owner typed themselves.
+- Pick: a line under the box says words added there are checked against the entire archive, including long posts, after Done picking.
+- Full-archive counts: `count_index` now carries `wordCounts` (`word_counts` in `scripts/xpc_core.py`): for each built-in profanity or slur word, how many posts in the whole archive hit it, using the same full-text matcher as the rules (profanity over the post text plus its expanded links, slurs over the post text), so long posts count in full. Only words with a count above 0 are listed, so it adds almost no bytes. "Found in your posts" and the found-word chips use it (profanity and slurs together); without it (an older bot) they count the loaded sample as before. Slurs found while Profanity and slurs is on show as plain pills without a remove button.
+- Done picking code box: now says "This Page can't talk to the bot directly. Paste this code in the chat box below so the bot can save your picks, recount your whole archive, and unlock Review." The Approve and Download code boxes keep their text.
+- Review, "Type to confirm": the DELETE N POSTS box stays locked, with "Tap Done picking in Pick and paste the code in chat first to unlock this box.", until the bot has saved the delete list (same check that turns Approve on).
+- Review: "Back to Pick to change your list" is now "Back to Pick to change your rules".
+- Run, "Disconnect when you're done": the Walk me through disconnecting / Hide walkthrough button is gone and the steps are always shown, with the reason access stays (2-day and 7-day proof passes, any retry pass, other cleanups, optional maintenance) and "tell the bot disconnect me from X".
+- Run: the Spam Fortress card is titled "Protect your phone and email from spam, scammers, and unwanted calls".
+- Self-tests: updated for the strings above; new checks for `word_counts`, `wordCounts` in COUNT_INDEX, the typed-word chips and the locked confirm box.
+- No new X calls, no deletes, no change to Approve, the spending limit or any keep rule.
+- Files: `page.canvas.tsx`, `page.min.tsx`, `scripts/xpc_core.py` (`__version__` 1.2.41, `word_counts`, self-test strings), `playbooks/after-cleanup-kit.md`, `latest.json`, `manifest.json`, `README.md`, `CHANGELOG.md`. Nothing is removed.
+
 ## 1.2.40
 
 Clearer Spam Fortress card, directory links, and cleaner post rows (John, 2026-12-11 11:37 PM PT and after). Builds on 1.2.39. Everything shipped in 1.2.39 is kept. Reports say `bundle` 1.2.40 (key `k124`): the Worker must list 1.2.40 before tagging.
