@@ -8,6 +8,7 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 - Feed lean, a rough topic sort of likes and your own posts (data/topics.json keyword/hashtag lexicon, no X reads), with recent vs older likes only when like.js order tracks recency; preview a topic, then unlike only through the opt-in likes lane with its own Approve. Cites x-algorithm's user action sequence; no promise the feed changes.
 - Likes by year of the liked post (from like.js ids) and two small profile-mix pies on Review (now vs after the approved list).
 - Opt-in deep scan after the proof pass: daily routine, at most 800 X reads a run, merges into one report (mode deep, cumulative n), stops when settled 2 runs in a row or after 7 days, then pings once. New CLIs: likes-insights, likes-topic-preview, social-checkup, page-extras, health-deep-merge, health-deep-stop; page-health --posts.
+- Adversarial test fixes: deep-scan merge ignores a probe that is already merged (no double-counted reads or runs) and the span start uses PT; following checkup and spam-follower review show "can't tell" instead of 0 when activity or a full list is missing (Page shows it); "fed up" no longer sorts as Crypto and finance; `health-deep-stop` gains `--remaining-reads` (under 900 left = skip today) and `--paused` (owner said Pause health check: stop and delete the routine); the 1.2.44 Page rollout stops at R1 if re-run on an updated Page. Plus the 1.2.43 adversarial fixes.
 
 ## 1.2.43
 
@@ -26,6 +27,7 @@ Account health investigator (John, 2026-12-13: "implement all five of those idea
 - Validation (2026-12-13, @John_wintersIV and 6 control accounts): outside checks agreed with Under the Hood for November (no labels, nothing flagged), 3 runs without flips, 0 false positives on controls. X's old Account status page (x.com/settings/account_status) no longer exists, so it was removed. The API reply-relevancy rank and the signed-out collapse check failed and are not shipped as signals.
 - Self-tests: new `_run_1243_selftests` (fixtures only). No Page change.
 - Files: `scripts/xpc_core.py` (`__version__` 1.2.43), `data/algo_signals.json`, `playbooks/account-health.md`, `playbooks/algo-signals-refresh.md`, `latest.json`, `manifest.json`, `README.md`, `CHANGELOG.md`.
+- Adversarial test fixes: malformed probe fields (text counts, junk posts, text labels) now read "Not checked" instead of crashing or "20 of 0"; found above total is unreadable; protected accounts show the outsider checks as can't tell (no false "Worth a look"); the basis line counts own posts only and says "checked date unknown" for a bad date; card labels never show negative, NaN or impossible numbers; an unknown badge text is replaced by the checks' verdict; `page-health --checking` with bad input gives a clean error; `parse` marks an archive whose manifest names another account as not ready (`account_mismatch`).
 
 ## 1.2.42
 

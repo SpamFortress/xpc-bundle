@@ -645,7 +645,7 @@ const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
 // 1.2.44 Health tab extras (read-only), written by page-extras.
-const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number; suspended: number; notFound: number; inactive: number; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
+const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number | null; suspended: number | null; notFound: number | null; inactive: number | null; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
 const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null } | null = null;
 const LOADED_LIKE_YEARS: [string, number][] | null = null;
 const HEALTH_CHECKING: { done: number; total: number; step: string } | null = null;
@@ -3002,7 +3002,10 @@ export default function App() {
                       {LOADED_SOCIAL && LOADED_SOCIAL.following && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                           <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Following checkup</div>
-                          {hRows([["Suspended", LOADED_SOCIAL.following.suspended], ["Not found", LOADED_SOCIAL.following.notFound], ["No post in 12+ months", LOADED_SOCIAL.following.inactive]], theme.text.warning)}
+                          {hRows([["Suspended", LOADED_SOCIAL.following.suspended], ["Not found", LOADED_SOCIAL.following.notFound], ["No post in 12+ months", LOADED_SOCIAL.following.inactive]].filter((r) => r[1] !== null) as [string, number][], theme.text.warning)}
+                          {LOADED_SOCIAL.following.suspended === null && LOADED_SOCIAL.following.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Can't tell: no activity or archive comparison data for the accounts you follow.</div>}
+                          {LOADED_SOCIAL.following.suspended === null && LOADED_SOCIAL.following.inactive !== null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Suspended or not found: can't tell (no full following list to compare with your archive).</div>}
+                          {LOADED_SOCIAL.following.suspended !== null && LOADED_SOCIAL.following.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>No post in 12+ months: can't tell (no activity data).</div>}
                           {LOADED_SOCIAL.following.following !== null && LOADED_SOCIAL.following.followers !== null && hRows([["Following", LOADED_SOCIAL.following.following], ["Followers", LOADED_SOCIAL.following.followers]], theme.text.secondary)}
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>{"Read-only · n=" + LOADED_SOCIAL.following.checked + " accounts checked. Unfollowing stays in the opt-in unfollow lane with its own Approve."}</div>
                         </div>
