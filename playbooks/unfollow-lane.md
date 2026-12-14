@@ -21,6 +21,12 @@ Loaded by the Unfollow lane stub in XPC filter rules. Sha-pinned with the bundle
 - **Most recent N follows** (`keep_recent_n`): keeps the first N accounts in list order (newest first, observed, not documented). **Approximate: X gives no follow dates** (neither the archive nor the API), so say so wherever it is shown: the Page, the preview line (`recent_note`) and the Approve card. A "followed within N days" rule is not offered (`unfollow-preview` blocks it).
 - Optional total cap.
 
+## Inactive and bot-signal filters (optional, 1.2.42)
+Narrow the list to accounts that look dead or automated. Keep rules above are checked first and always win.
+- **Inactive 90 / 180 / 365 days** (`inactive_days`): the date comes from each account's latest post id (X ids carry their own date), zero extra reads. Fill it from the live read: Fast `GET /2/users/{id}/following` with `user.fields=most_recent_tweet_id,description,public_metrics,created_at,verified` (same owned read), Free the profile rows you already read (save `most_recent_tweet_id` or `latest_post_id` when shown). 0 posts = never posted (counts as inactive). No activity data = kept as unresolved, never guessed.
+- **Bot signals** (`min_bot_score`): points, shown per account: never posted 2 · fewer than 10 posts 1 · empty bio 1 · follows 20x more than follow it (500+ following) 2 · account under 30 days 1 · handle ends in a long number 1 · no posts in a year 2 (6 months 1). Missing fields add nothing. Say: "Signals, not proof."
+- With a filter on, the sample is worst first (score, then inactivity) and shows each account's score, reasons and "N days since last post" / "never posted". Accounts that don't meet the filter are counted as `not_matched`.
+
 ## Preview
 `python3 <home>/scripts/xpc_core.py unfollow-preview <home>/state/following.jsonl --rules <home>/state/unfollow_rules.json --pace <pace> --export <home>/state/unfollow_export.csv`: total, kept by reason (keep list, mutual, verified, recent, unresolved), the count to unfollow, a **sample of 50** (Worst-50 style, oldest-listed first, handles shown), the `recent_note` line when most-recent-N is on ("approximate: X gives no follow dates"), the finish date at the chosen pace, and (Fast lane) the cost estimate. Be blunt when it is big (3,000 at 100 a day is a month). Say up front: unfollowing is visible to nobody, but you can't bulk-undo it; re-following is manual.
 

@@ -1,166 +1,190 @@
 {
  "name": "xpc-bundle",
- "version": "1.2.41",
- "tag": "xpc-v1.2.41",
- "base_url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/",
+ "version": "1.2.42",
+ "tag": "xpc-v1.2.42",
+ "base_url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/",
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "21b1eb9becd452b4c2ae9d479270174e8ffc06b5b082b57d3ca07d9df6247ac3",
+  "result_sha256": "6f0469caaeb98021b1765dfefdd6a7909af225dcb3602ccce9155a2a1d86df32",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 178569,
-   "sha256": "21b1eb9becd452b4c2ae9d479270174e8ffc06b5b082b57d3ca07d9df6247ac3",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/page.min.tsx"
+   "bytes": 184423,
+   "sha256": "6f0469caaeb98021b1765dfefdd6a7909af225dcb3602ccce9155a2a1d86df32",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 252844,
-   "sha256": "a1ffbbb25c5e2f27b43bb1baa58cc859c8ffc4657d189bdbfaf39b7d14228bfa",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/page.canvas.tsx"
+   "bytes": 261530,
+   "sha256": "af4b161f2c13224d85e8dcb5d122ac8ac3d4ea4f3aa3ac2c2a0047be9c3a5049",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 504380,
-   "sha256": "793fe459b13dca5256a6c9f2b3bfe536a837678b7cec75ffae42382ac9305560",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/scripts/xpc_core.py"
+   "bytes": 545464,
+   "sha256": "859595d4035c5c000957c128ba17f54c30458912023836991c5971c4a9a2200f",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/scripts/xpc_core.py"
   },
   {
    "path": "tools/shrink_page.js",
    "bytes": 5961,
    "sha256": "5c923e625dc37bcc29900f83b4b383b4508d959c3e038380405f0740cf83b3f5",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/tools/shrink_page.js"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/tools/shrink_page.js"
   },
   {
    "path": ".gitattributes",
    "bytes": 8,
    "sha256": "705fd4d6451a31d36b3df7de96f83f30ac976c9b4a6d1e51671d8e2f33e2d0da",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/.gitattributes"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/.gitattributes"
   },
   {
    "path": "README.md",
-   "bytes": 29261,
-   "sha256": "45fe49ebd017c98047c63ccae2fdcdba354a9973fa78e1c683e4360aa0391b3c",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/README.md"
+   "bytes": 31151,
+   "sha256": "defd55c40d3e0113aa0d264e9f84046d3c857c95481deb6dbbf2fba6ef9e2304",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/README.md"
   },
   {
    "path": "data/quick-cleanups.json",
    "bytes": 2065,
    "sha256": "1d6c0562c0320ddab821fa8cb51e2ee278351ad6fb56428dddf6e313425a83d4",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/data/quick-cleanups.json"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/data/quick-cleanups.json"
   },
   {
    "path": "data/wordlists.json",
-   "bytes": 6814,
-   "sha256": "9f913dd80b97a96b90b82399c6763ad499f97a070eb9921be3ae98188aac2e9d",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/data/wordlists.json"
+   "bytes": 7193,
+   "sha256": "1d9d0e02ec6da83540e5f1fd20d161a0f1eab69ac140b09868c4c4f4c56340e9",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/data/wordlists.json"
   },
   {
    "path": "tools/typecheck_page.js",
    "bytes": 4524,
    "sha256": "e831baa4b75a57172bc9f26b213c5349b57f4a8519c0b55c36c8485d1c9d1e0b",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/tools/typecheck_page.js"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/tools/typecheck_page.js"
   },
   {
    "path": "tools/make_manifest.py",
    "bytes": 2394,
    "sha256": "c0d49e208e5761038792dd505c967b08813ee0e59579039cdaeac59bd764b50d",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/tools/make_manifest.py"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/tools/make_manifest.py"
   },
   {
    "path": "scripts/xpc_kit.py",
    "bytes": 41723,
    "sha256": "0b10100f9450f8a89c10275ab293282b57995d28fc74e772db87b72ce603a495",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/scripts/xpc_kit.py"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/scripts/xpc_kit.py"
   },
   {
    "path": "playbooks/after-cleanup-kit.md",
    "bytes": 8376,
    "sha256": "1780f17f596d5c39b49f4bdc523baf9e80e893488001b14d5b558c6f822db829",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/after-cleanup-kit.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/after-cleanup-kit.md"
   },
   {
    "path": "playbooks/grok-kit.md",
    "bytes": 1810,
    "sha256": "1ecfc591b09f511d5d39ecac0d495fb39ff09c8f5d78526dc518b633ec26284b",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/grok-kit.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/grok-kit.md"
   },
   {
    "path": "playbooks/fast-lane-extras.md",
-   "bytes": 13956,
-   "sha256": "c31ef10ed3ef05f98ab74dbb3fb9cfa644d82ab284cdc9b207653f6370032be9",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/fast-lane-extras.md"
+   "bytes": 15539,
+   "sha256": "c83e28676ee953500ef261657bb1a7a673b5dec295077cc0bfd37faa54b66e38",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/fast-lane-extras.md"
   },
   {
    "path": "playbooks/unfollow-lane.md",
-   "bytes": 5962,
-   "sha256": "f9da428d0badda75d635a38926bf3d5353332c693a0e5f898cf6f6b5cddde8a3",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/unfollow-lane.md"
+   "bytes": 7197,
+   "sha256": "86b4db10614e73304a42db98202f5d9cd10797b5314412d3e99260e6e749d6af",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/unfollow-lane.md"
   },
   {
    "path": "playbooks/fast-lane-setup.md",
-   "bytes": 9941,
-   "sha256": "cffbcd9dd87ae93a6d5be2c7ed4da3c5eaa057601958bf45af799d1b9ca5b569",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/fast-lane-setup.md"
+   "bytes": 11417,
+   "sha256": "bdfc8008ece97769d700ccd6906215295551486d51c0593eb7fd08c1dbbfe4b3",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/fast-lane-setup.md"
   },
   {
    "path": "playbooks/proof-pass.md",
    "bytes": 2893,
    "sha256": "f41a7ef79e633293bd44c07535de848e66f3b43525fdf5e5815f9be89455d0fe",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/proof-pass.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/proof-pass.md"
   },
   {
    "path": "playbooks/recent-only-pass.md",
    "bytes": 1031,
    "sha256": "be2c54afd9f4c995fcb7f4a703d45754f143bb683bfbfe07ddc094ba617bc68a",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/recent-only-pass.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/recent-only-pass.md"
   },
   {
    "path": "playbooks/word-matching.md",
    "bytes": 1605,
    "sha256": "086060f9795a39c3b16ff4a2a8a12c7565580f580260d3e46608878095afb6ba",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/word-matching.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/word-matching.md"
   },
   {
    "path": "playbooks/stoppage-report.md",
    "bytes": 2000,
    "sha256": "a52eeaf12da0d4b7c9f692a8ec2a703306abe0799b37324b2e1afff4277a96bf",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/stoppage-report.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/stoppage-report.md"
   },
   {
    "path": "scripts/xpc_report.py",
    "bytes": 65346,
    "sha256": "f62996051804620f3360555daec1b21cec3b588533a1058dd2497f96db3b7091",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/scripts/xpc_report.py"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/scripts/xpc_report.py"
   },
   {
    "path": "playbooks/error-reports.md",
    "bytes": 11403,
    "sha256": "21116aa7d15cfe911b095b96fb3d5ae762ff9504b8b0d4169af75c38413496a8",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/error-reports.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/error-reports.md"
   },
   {
    "path": "playbooks/update-check.md",
    "bytes": 4200,
    "sha256": "ccef507d328a80f18ba0c9540d55e946cc3f88d321fb21177d49dc0bce209758",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/update-check.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/update-check.md"
   },
   {
    "path": "playbooks/browser-delete-brief.md",
    "bytes": 2287,
    "sha256": "24fb57374513972261d5ee5d9b496630d200c09de5c7cb41db0ffbdae642cda0",
-   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.41/playbooks/browser-delete-brief.md"
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/browser-delete-brief.md"
+  },
+  {
+   "path": "playbooks/account-health.md",
+   "bytes": 1938,
+   "sha256": "c313258ef2c28e39a1c3e89483497cabce47495425624c35fadfdd69055024f8",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/account-health.md"
+  },
+  {
+   "path": "playbooks/follower-lane.md",
+   "bytes": 5731,
+   "sha256": "8d2a85d01ef0a04bc59ef9ea820e3df8cbd60a18a26ca37d7aff30246f6962e4",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/follower-lane.md"
+  },
+  {
+   "path": "playbooks/lists-guidance.md",
+   "bytes": 1601,
+   "sha256": "20ea753443b14900e118a7f664c833bb022c30071a4ac2f7e145ef2d6407cd56",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/lists-guidance.md"
+  },
+  {
+   "path": "playbooks/likes-lane.md",
+   "bytes": 1931,
+   "sha256": "a08b9bb6b563ecfc7977ea3f6f79159802b64296a06a4b5ef8a7f55a1775e37c",
+   "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.42/playbooks/likes-lane.md"
   }
  ],
  "payloads": {
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 178569,
+  "page_min_bytes": 184423,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",

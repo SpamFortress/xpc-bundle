@@ -14,6 +14,11 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
   python3 xpc_core.py stranger-report posts.jsonl   # pre-delete worth-a-second-look counts (no deletes)
   python3 xpc_core.py follow-load --archive ZIP [--live live.jsonl] --out <home>/state/following.jsonl
   python3 xpc_core.py unfollow-preview following.jsonl [--rules rules.json] [--export FILE]   # opt-in unfollow lane preview
+  python3 xpc_core.py follower-preview followers.jsonl [--following following.jsonl] [--rules R] [--export FILE]   # 1.2.42 opt-in follower lane (Free only)
+  python3 xpc_core.py follower-plan --items F --approval A [--log L]   # dry run; refuses without the follower lane's own Approve
+  python3 xpc_core.py bookmark-filter rows.jsonl [--older-days N] [--include W] [--keep W] [--dead-only] --out F   # 1.2.42
+  python3 xpc_core.py lists-on rows.jsonl      # 1.2.42 read-only Lists you're on summary + guidance
+  python3 xpc_core.py account-health posts.jsonl [--log run_log.jsonl ...] [--gone deleted_ids.jsonl]   # 1.2.42 read-only signals
   python3 xpc_core.py lane-plan --lane L --mode free|fast --items FILE --approval FILE   # dry run; refuses without that lane's own Approve
   python3 xpc_core.py unrepost-resolve --items F --lookup rows.jsonl --out F2 [--log unrepost_log.jsonl]   # original ids by read; not found = skipped and logged
   python3 xpc_core.py lane-info [--lane L]   # endpoints, scopes, prices and limits for the opt-in lanes
@@ -47,7 +52,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.41"
+__version__ = "1.2.42"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -600,7 +605,7 @@ _BUILTIN = {
     "mild": ["wtf", "damn", "hell", "goddamn"],
     "slurs": ["nigger", "nigga", "faggot", "fag", "retard", "tranny", "kike", "spic", "chink", "wetback", "dyke", "coon"],
     "name_like": ["cock", "coon", "dick", "dyke"],
-    "fighty": [], "giveaway": [], "job_hunt": [], "political": [],
+    "fighty": [], "giveaway": [], "job_hunt": [], "political": [], "risky": [],
 }
 
 
@@ -629,6 +634,7 @@ FIGHTY = list(_WL["fighty"])
 GIVEAWAY = list(_WL["giveaway"])
 JOB_HUNT = list(_WL.get("job_hunt") or [])
 POLITICAL = list(_WL.get("political") or [])
+RISKY = list(_WL.get("risky") or [])  # 1.2.42: Risky old posts preset (work, partying, heated wording); plain delete words on the Page
 SUFFIXES = list(_WL["suffixes"])
 LEET = {"0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t", "@": "a", "$": "s", "!": "i", "|": "i"}
 _MARK_CHARS = "".join(chr(c) for c in range(0x300, 0x2000) if unicodedata.category(chr(c))[0] == "M")  # Arabic harakat, Indic/Thai vowel signs
@@ -1749,6 +1755,9 @@ def page_status_edit(tone=None, lead="", text="", bundle_dir=BUNDLE_DIR, link=""
     return {"old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
+_TS_KEY_RE = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
+
+
 def _ts_value(v):
     if v is None:
         return "null"
@@ -1763,7 +1772,8 @@ def _ts_value(v):
     if isinstance(v, (list, tuple)):
         return "[" + ",".join(_ts_value(x) for x in v) + "]"
     if isinstance(v, dict):
-        return "{" + ",".join(f"{k}:{_ts_value(val)}" for k, val in v.items()) + "}"
+        # 1.2.42: a key that is not a plain name (a word count like "shut up") is quoted, so the line stays valid TypeScript
+        return "{" + ",".join(f"{k if _TS_KEY_RE.match(str(k)) else _ts_string(str(k))}:{_ts_value(val)}" for k, val in v.items()) + "}"
     raise TypeError(type(v).__name__)
 
 
@@ -2881,7 +2891,7 @@ def word_counts(page_posts):
     word -> count, only words with a count above 0. Uses the same full-text matcher the rules use (find_words): the profanity words
     over the post text plus its expanded links (_match_text), the slurs over the post text, so long posts count in full. The Page
     shows these in "Found in your posts" and the found-word chips instead of counting only its 280-character sample."""
-    swears = list(dict.fromkeys(w.lower() for w in STRONG + MILD))
+    swears = list(dict.fromkeys(w.lower() for w in STRONG + MILD + RISKY))  # 1.2.42: + the Risky old posts preset
     slurs = list(dict.fromkeys(w.lower() for w in SLURS))
     cnt = {}
     for p in page_posts:
@@ -2898,6 +2908,7 @@ def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
     own_likes = [int(p.get("likes") or 0) for p in page_posts if p.get("type") != "repost"]
     max_likes = max(own_likes) if own_likes else 0
     wcounts = word_counts(page_posts)
+    rk = risky_counts(page_posts)  # 1.2.42: Risky old posts (older than 1 year) by reason, whole archive
     for g in (1, 7, 30):
         rows = {}
         for p in page_posts:
@@ -2905,6 +2916,8 @@ def count_index(page_posts, handle="", limit=PAGE_POOL_MAX - 400):
             rows[key] = rows.get(key, 0) + 1
         # 1.2.27: flag 64 = the pinned profile post, so "Keep my pinned profile post" counts live too (pin: True)
         value = {"g": g, "maxLikes": max_likes, "media": True, "pin": True, "wordCounts": wcounts, "rows": [list(k) + [n] for k, n in sorted(rows.items())]}
+        if rk["total"]:
+            value = dict(value, risky=rk)
         if len(_ts_value(value)) <= limit:
             return value
     return None
@@ -4559,13 +4572,434 @@ def merge_live_following(rows, live) -> list:
             r["handle"] = str(lv["username"]).lstrip("@")
         if "verified" in lv or "verified_type" in lv:
             r["verified"] = bool(lv.get("verified")) or (lv.get("verified_type") not in (None, "", "none"))
+        _merge_activity(r, lv)  # 1.2.42: latest post id, bio, post/follower counts, created date (for inactivity and bot signals)
         if i not in by:
             order.append(i)
         by[i] = r
     return [by[i] for i in order]
 
 
-def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
+
+# ---------------------------------------------------------------- 1.2.42 inactivity, bot signals, follower lane, bookmarks filter, lists you're on, account health, risky old posts
+# Plans and read-only reports only: no network, no X calls, nothing performed. Every write still needs its own owner Approve.
+SNOWFLAKE_EPOCH_MS = 1288834974657  # X ids carry their creation time: (id >> 22) + this = ms since 1970 (ids from Nov 2010 on)
+INACTIVE_CUTOFFS = (90, 180, 365)
+BOT_SIGNAL_WEIGHTS = {"no_posts": 2, "few_posts": 1, "empty_bio": 1, "extreme_ratio": 2, "new_account": 1, "handle_digits": 1,
+                      "inactive_365": 2, "inactive_180": 1}
+BOT_SIGNAL_TEXT = {"no_posts": "never posted", "few_posts": "fewer than 10 posts", "empty_bio": "empty bio",
+                   "extreme_ratio": "follows 20x more accounts than follow it (500+ following)", "new_account": "account under 30 days old",
+                   "handle_digits": "handle ends in a long number", "inactive_365": "no posts in a year or more", "inactive_180": "no posts in 6 months or more"}
+BOT_SIGNAL_NOTE = ("Signals, not proof: each one adds points (shown per account) and real people can match some. "
+                   "Missing data adds nothing. Your keep rules come first.")
+FOLLOWER_LANE = "followers"
+FOLLOWER_DEFAULT_MIN_SCORE = 4
+FOLLOWER_BLOCK_MIN_SCORE = 6
+FOLLOWER_FREE_STEPS = {
+    "remove": "x.com/<owner>/followers -> that account's row (or its profile) shows 'Follows you' -> More (...) -> Remove this follower -> confirm Remove -> reload: 'Follows you' gone = removed; no 'Follows you' badge = already_clear (no click)",
+    "block": "only when the owner explicitly chose Block for this account: profile -> More (...) -> Block @handle -> confirm -> reload shows Blocked; already blocked = already_clear",
+}
+BOOKMARK_DEAD_HINTS = ("this post is unavailable", "this post was deleted", "this post is from a suspended account",
+                       "this post is from an account that no longer exists", "this post was deleted by the post author", "this tweet is unavailable")
+LIST_SPAM_HINTS = ("crypto", "nft", "forex", "airdrop", "follow back", "followback", "f4f", "giveaway", "onlyfans", "nsfw", "18+", "promo", "bots", "spam")
+LISTS_ON_GUIDANCE = ("X has no 'leave list' button. Being on a public list only means its owner reads your posts in a separate feed. "
+                     "The only way off someone else's list is to block the list's owner (you stay off even if you unblock them right after). "
+                     "Nothing here is blocked for you: you decide, and you tap Block yourself.")
+HEALTH_NOTE = ("These are signals to review, not a verdict. X has no public check for reduced reach, so this can't tell you "
+               "whether X limited your account. It only points at patterns worth a look.")
+RISKY_MIN_DAYS = 365
+RISKY_REASONS = {"work": "work or job venting", "insult": "profanity or insults", "caps": "heated ALL-CAPS rant", "personal": "personal info (phone number or email)"}
+
+
+def snowflake_ms(any_id):
+    """Creation time (ms) carried in an X post or account id; None when it is not a snowflake id (before Nov 2010) or unreadable."""
+    try:
+        v = int(str(any_id).strip())
+    except (TypeError, ValueError):
+        return None
+    if v < (1 << 32):
+        return None
+    ms = (v >> 22) + SNOWFLAKE_EPOCH_MS
+    return ms if ms > SNOWFLAKE_EPOCH_MS else None
+
+
+def _now_ms(today_ms=None):
+    return int(today_ms) if today_ms is not None else int(datetime.now(TZ).timestamp() * 1000)
+
+
+def _iso_ms(v):
+    try:
+        return int(datetime.fromisoformat(str(v).replace("Z", "+00:00")).timestamp() * 1000)
+    except (TypeError, ValueError):
+        return None
+
+
+def _int_or_none(v):
+    try:
+        return None if v is None or v == "" else max(0, int(v))
+    except (TypeError, ValueError):
+        return None
+
+
+def _merge_activity(r, lv):
+    """Copy activity and profile fields from a live row (API user object with most_recent_tweet_id, description, public_metrics,
+    created_at; or a browser read saved with the same keys). Only fields the read actually had are set."""
+    pm = lv.get("public_metrics") if isinstance(lv.get("public_metrics"), dict) else {}
+    lp = str(lv.get("most_recent_tweet_id") or lv.get("latest_post_id") or "")
+    if ID_RE.match(lp):
+        r["latest_post_id"] = lp
+    if "description" in lv or "bio" in lv:
+        r["bio"] = str(lv.get("description") if "description" in lv else lv.get("bio") or "")
+    for k, src in (("posts", ("tweet_count", "posts")), ("followers", ("followers_count", "followers")), ("following", ("following_count", "following"))):
+        for key in src:
+            v = _int_or_none(pm.get(key, lv.get(key)))
+            if v is not None:
+                r[k] = v
+                break
+    if lv.get("created_at"):
+        r["created_at"] = str(lv["created_at"])
+    return r
+
+
+def bot_signals(row, today_ms=None) -> dict:
+    """Transparent bot/spam/inactive score for one account. Inactivity comes from the latest post id (snowflake time, zero extra
+    reads); 0 known posts = never posted. Unknown fields add nothing (listed in unknown)."""
+    now = _now_ms(today_ms)
+    signals, unknown = [], []
+    posts = _int_or_none(row.get("posts"))
+    lp_ms = snowflake_ms(row.get("latest_post_id")) if row.get("latest_post_id") else None
+    if lp_ms is not None:
+        inactive = max(0, (now - lp_ms) // 86400000)
+        label = f"{inactive} days since last post"
+    elif posts == 0:
+        inactive, label = None, "never posted"
+    elif row.get("latest_post_id"):
+        inactive, label = 99999, "last post before Nov 2010"
+    else:
+        inactive, label = None, "unknown"
+        unknown.append("activity")
+    if posts is None:
+        unknown.append("posts")
+    elif posts == 0:
+        signals.append("no_posts")
+    elif posts < 10:
+        signals.append("few_posts")
+    if "bio" not in row:
+        unknown.append("bio")
+    elif not str(row.get("bio") or "").strip():
+        signals.append("empty_bio")
+    fo, fg = _int_or_none(row.get("followers")), _int_or_none(row.get("following"))
+    if fo is None or fg is None:
+        unknown.append("ratio")
+    elif fg >= 500 and fg >= 20 * max(fo, 1):
+        signals.append("extreme_ratio")
+    c_ms = _iso_ms(row.get("created_at")) if row.get("created_at") else snowflake_ms(row.get("id"))
+    if c_ms is not None and now - c_ms < 30 * 86400000:
+        signals.append("new_account")
+    if re.search(r"\d{6,}$", str(row.get("handle") or "")):
+        signals.append("handle_digits")
+    if inactive is not None and inactive >= 365:
+        signals.append("inactive_365")
+    elif inactive is not None and inactive >= 180:
+        signals.append("inactive_180")
+    score = sum(BOT_SIGNAL_WEIGHTS[s] for s in signals)
+    return {"score": score, "signals": [BOT_SIGNAL_TEXT[s] for s in signals], "codes": signals, "unknown": unknown,
+            "inactive_days": inactive, "inactive_label": label, "never_posted": posts == 0 and lp_ms is None}
+
+
+def _inact(sg):
+    """Sort weight: never posted counts as the longest inactive; unknown as 0."""
+    return 99999 if sg.get("never_posted") else (sg.get("inactive_days") or 0)
+
+
+def _filter_rule_problems(r):
+    out = []
+    if r.get("inactive_days") and int(r["inactive_days"]) not in INACTIVE_CUTOFFS:
+        out.append("inactive_days: pick 90, 180 or 365")
+    if r.get("min_bot_score") is not None and r.get("min_bot_score") != "" and not (1 <= int(r["min_bot_score"]) <= 12):
+        out.append("min_bot_score: 1 to 12")
+    return out
+
+
+def _filter_reason(sg, r):
+    """None = the account matches every filter that is on (it may go); else why it stays."""
+    if r.get("inactive_days"):
+        if sg["inactive_days"] is None and not sg["never_posted"]:
+            return "unresolved"  # no activity data: keep wins, never guessed
+        if not sg["never_posted"] and sg["inactive_days"] < int(r["inactive_days"]):
+            return "not_matched"
+    if r.get("min_bot_score") and sg["score"] < int(r["min_bot_score"]):
+        return "not_matched"
+    return None
+
+
+def follower_preview(rows, rules=None, pace="steady", following_ids=None, today_ms=None) -> dict:
+    """Opt-in Bot/Spam Follower Cleaner preview (Free lane only; X has no API for Remove this follower).
+    Keep always wins: keep list, accounts you follow back (default on), verified (default on), most recent N followers by list order.
+    Then an account goes only when it reaches min_bot_score (default 4) or the inactivity cutoff when set. Action is Remove this follower;
+    Block only when rules.block is true AND the score reaches block_min_score (default 6)."""
+    r = dict(rules or {})
+    r.setdefault("keep_mutuals", True)
+    r.setdefault("keep_verified", True)
+    if not r.get("inactive_days") and not r.get("min_bot_score"):
+        r["min_bot_score"] = FOLLOWER_DEFAULT_MIN_SCORE
+    blocked = _filter_rule_problems(r)
+    kh = {str(h).lstrip("@").lower() for h in r.get("keep_handles") or []}
+    ki = {str(i) for i in r.get("keep_ids") or []}
+    fol = {str(i) for i in following_ids} if following_ids is not None else None
+    kept = {"keep_list": 0, "mutual": 0, "verified": 0, "recent": 0, "unresolved": 0, "not_matched": 0}
+    out_rows = []
+    for x0 in rows:
+        x = _merge_activity(dict(x0, handle=x0.get("handle") or str(x0.get("username") or "").lstrip("@") or None), x0)  # raw API / browser rows
+        i = str(x.get("id") or "")
+        if not ID_RE.match(i):
+            continue
+        h = (x.get("handle") or "").lower()
+        reason = None
+        if i in ki or (h and h in kh):
+            reason = "keep_list"
+        elif r.get("keep_recent_n") and int(x.get("pos", 10**9)) < int(r["keep_recent_n"]):
+            reason = "recent"
+        if reason is None and r.get("keep_mutuals"):
+            m = (i in fol) if fol is not None else x.get("mutual")
+            reason = "mutual" if m else ("unresolved" if m is None else None)
+        if reason is None and r.get("keep_verified"):
+            v = x.get("verified")
+            reason = "verified" if v else ("unresolved" if v is None else None)
+        if reason is None and kh and not h:
+            reason = "unresolved"
+        sg = bot_signals(x, today_ms=today_ms)
+        if reason is None:
+            reason = _filter_reason(sg, r)
+        if reason:
+            kept[reason] += 1
+            continue
+        act = "block" if (r.get("block") is True and sg["score"] >= int(r.get("block_min_score") or FOLLOWER_BLOCK_MIN_SCORE)) else "remove"
+        out_rows.append({"id": i, "handle": x.get("handle"), "action": act, "score": sg["score"], "signals": sg["signals"],
+                         "inactive_days": sg["inactive_days"], "inactive_label": sg["inactive_label"], "_s": _inact(sg)})
+    out_rows.sort(key=lambda z: (-z["score"], -z["_s"], z["id"]))
+    for z in out_rows:
+        z.pop("_s", None)
+    if r.get("cap"):
+        out_rows = out_rows[: int(r["cap"])]
+    keys = [f"{z['id']}:{z['action']}" for z in out_rows]
+    per_day = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
+    n_block = sum(1 for z in out_rows if z["action"] == "block")
+    return {"ok": not blocked, "blocked": blocked, "lane": FOLLOWER_LANE, "mode": "free", "total": len(rows), "doomed": len(out_rows),
+            "remove": len(out_rows) - n_block, "block": n_block, "kept": kept, "sample": out_rows[:50], "items": out_rows,
+            "days": math.ceil(len(out_rows) / per_day) if out_rows else 0, "pace": pace, "per_day": per_day,
+            "rules": {k: r.get(k) for k in ("min_bot_score", "inactive_days", "block", "block_min_score", "keep_mutuals", "keep_verified", "keep_recent_n", "cap")},
+            "note": BOT_SIGNAL_NOTE, "re_follow_note": "A removed follower can follow you again (your account is public). Only Block stops that.",
+            "ids_sha256": lane_ids_sha256(keys)}
+
+
+def follower_plan(items, approval, done=(), pace="steady", actions_today=0, allow_fixture=False) -> dict:
+    """Dry run of the follower lane. Refuses without its own owner Approve (lane 'followers', mode 'free', kind 'run') for this exact
+    list INCLUDING each account's action (remove or block). Free lane only; never performs anything."""
+    keys = [f"{str(it.get('id') or '')}:{it.get('action') or 'remove'}" for it in items]
+    out = {"ok": False, "dry_run": True, "lane": FOLLOWER_LANE, "mode": "free", "planned": [], "skipped_done": 0, "stopped": None,
+           "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
+    a = approval if isinstance(approval, dict) else None
+    gate = "ok"
+    if any((it.get("action") or "remove") not in ("remove", "block") for it in items):
+        gate = "bad_action"
+    elif not a:
+        gate = "no_approval"
+    elif a.get("lane") != FOLLOWER_LANE:
+        gate = "wrong_lane"
+    elif a.get("mode") != "free":
+        gate = "free_lane_only"
+    elif a.get("fixture") and not allow_fixture:
+        gate = "fixture_only"
+    elif a.get("source") != "owner_chat":
+        gate = "not_owner_chat"
+    elif a.get("ids_sha256") != lane_ids_sha256(keys):
+        gate = "list_changed"
+    elif int(a.get("count") or -1) != len(keys):
+        gate = "count_mismatch"
+    elif int(a.get("block_count") or 0) != sum(1 for k in keys if k.endswith(":block")):
+        gate = "block_not_approved"
+    elif a.get("kind") != "run":
+        gate = "bad_kind"
+    out["gate"] = gate
+    if gate != "ok":
+        out["stopped"] = "refused"
+        return out
+    out["ok"] = True
+    budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+    out["daily_budget_left"] = budget
+    done = set(done or ())
+    for it, key in zip(items, keys):
+        if key in done or str(it.get("id")) in done:
+            out["skipped_done"] += 1
+            continue
+        if len(out["planned"]) >= budget:
+            out["stopped"] = "daily_budget"
+            break
+        act = it.get("action") or "remove"
+        out["planned"].append({"key": key, "id": str(it.get("id")), "handle": it.get("handle"), "action": act, "check_first": FOLLOWER_FREE_STEPS[act]})
+    out["planned_count"] = len(out["planned"])
+    return out
+
+
+def bookmark_filter(rows, older_days=None, include_words=(), keep_words=(), keep_ids=(), dead_only=False, today_ms=None) -> dict:
+    """Filter a live bookmarks read before removal (Fast-lane GET /2/users/{id}/bookmarks rows, or a browser read with the same keys).
+    Age is the bookmarked post's own date (created_at, else its id); X gives no date for when you saved a bookmark.
+    dead_only: only bookmarks whose post is gone (unavailable / deleted / suspended tombstone, an API error entry for that id, or
+    no text and no author). Keep words and keep ids always win; unknown age stays (unresolved)."""
+    now = _now_ms(today_ms)
+    kw = [w for w in keep_words or () if str(w).strip()]
+    iw = [w for w in include_words or () if str(w).strip()]
+    ki = {str(i) for i in keep_ids or ()}
+    kept = {"keep_id": 0, "keep_word": 0, "not_matched": 0, "unresolved": 0, "live_kept": 0}
+    doomed = []
+    for x in rows:
+        i = str(x.get("id") or "")
+        if not ID_RE.match(i):
+            continue
+        text = str(x.get("text") or "")
+        tomb = str(x.get("tombstone") or x.get("error") or "").lower()
+        dead = bool(x.get("unavailable")) or bool(tomb) or any(h in text.lower() for h in BOOKMARK_DEAD_HINTS) or (not text.strip() and not x.get("author_id") and not x.get("author"))
+        if i in ki:
+            kept["keep_id"] += 1; continue
+        if kw and text and find_words(text, kw):
+            kept["keep_word"] += 1; continue
+        if dead_only and not dead:
+            kept["live_kept"] += 1; continue
+        if iw and not (text and find_words(text, iw)):
+            kept["not_matched"] += 1; continue
+        if older_days:
+            ms = _iso_ms(x.get("created_at")) if x.get("created_at") else snowflake_ms(i)
+            if ms is None:
+                kept["unresolved"] += 1; continue
+            if (now - ms) // 86400000 < int(older_days):
+                kept["not_matched"] += 1; continue
+        doomed.append({"id": i, "dead": dead, "text": mask_ssn(text[:80])})
+    ids = [d["id"] for d in doomed]
+    return {"ok": True, "lane": "bookmarks", "total": len(rows), "doomed": len(ids), "kept": kept, "dead": sum(1 for d in doomed if d["dead"]),
+            "filters": {"older_days": older_days, "include_words": iw, "keep_words": kw, "dead_only": bool(dead_only)},
+            "age_note": "Age is the post's date. X doesn't say when you saved a bookmark.",
+            "sample": doomed[:50], "items": [{"id": i} for i in ids], "ids_sha256": lane_ids_sha256(ids)}
+
+
+def lists_on(rows) -> dict:
+    """Read-only summary of public lists the owner is on (x.com/<handle>/lists/memberships read, or the owned read
+    GET /2/users/{id}/list_memberships). Never blocks anyone; spam-looking names are only marked worth a look."""
+    out = []
+    for x in rows or []:
+        name = str(x.get("name") or "")
+        desc = str(x.get("description") or "")
+        hay = (name + " " + desc).lower()
+        hints = [h for h in LIST_SPAM_HINTS if h in hay]
+        out.append({"list_id": str(x.get("list_id") or x.get("id") or ""), "name": name, "owner": str(x.get("owner_handle") or x.get("owner") or "").lstrip("@"),
+                    "members": _int_or_none(x.get("member_count")), "followers": _int_or_none(x.get("follower_count")), "worth_a_look": bool(hints), "hints": hints})
+    out.sort(key=lambda z: (not z["worth_a_look"], -(z["members"] or 0)))
+    return {"ok": True, "read_only": True, "count": len(out), "worth_a_look": sum(1 for z in out if z["worth_a_look"]), "lists": out,
+            "guidance": LISTS_ON_GUIDANCE, "auto_block": False}
+
+
+def _norm_post_text(t):
+    t = re.sub(r"https?://\S+", "", str(t or "").lower())
+    t = re.sub(r"(^|\s)@\w+", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def account_health(posts, logs=(), gone_ids=(), today=None) -> dict:
+    """Read-only after-cleanup signals: repeated posts, action bursts (deletes / unfollows / removals per day and per 15 min),
+    high-risk terms still live, reply-heavy patterns. Signals to review, never a verdict."""
+    today = today or datetime.now(TZ)
+    gone = {str(i) for i in gone_ids or ()}
+    live = [p for p in posts or [] if str(p.get("id") or "") not in gone]
+    signals = []
+    groups = {}
+    for p in live:
+        d = _post_days(p, today)
+        t = _norm_post_text(p.get("text"))
+        if p.get("type") == "repost" or len(t) < 20 or d < 0 or d > 365:
+            continue
+        groups.setdefault(t, []).append(str(p.get("id") or ""))
+    rep = [g for g in groups.values() if len(g) >= 3]
+    if rep:
+        signals.append({"code": "repeated_posts", "level": "review", "count": sum(len(g) for g in rep),
+                        "text": f"{sum(len(g) for g in rep)} posts from the last year repeat the same text ({len(rep)} {'group' if len(rep) == 1 else 'groups'} of 3 or more). Repeated text is a common spam pattern."})
+    times = []
+    for row in logs or []:
+        ms = _iso_ms(row.get("at")) if row.get("at") else None
+        if ms is not None and row.get("result") not in (None, "skipped", "skipped_no_original"):
+            times.append(ms)
+    times.sort()
+    per_day = {}
+    for ms in times:
+        k = datetime.fromtimestamp(ms / 1000, TZ).strftime("%Y-%m-%d")
+        per_day[k] = per_day.get(k, 0) + 1
+    busiest = max(per_day.values()) if per_day else 0
+    win, j = 0, 0
+    for k in range(len(times)):
+        while times[k] - times[j] >= 900000:
+            j += 1
+        win = max(win, k - j + 1)
+    if busiest > DAILY_ACTIONS["fastest"] or win > 45:
+        signals.append({"code": "action_burst", "level": "review", "count": busiest,
+                        "text": f"Busiest day had {busiest} actions (most in 15 minutes: {win}). Bursts above about 350 a day or 45 per 15 minutes can trigger X's checks. Keep the pace steady for a while."})
+    hot = [p for p in live if p.get("type") != "repost" and (find_words(p.get("text") or "", SLURS) or find_words(p.get("text") or "", [w for w in FIGHTY if w in ("kill yourself", "kys", "go die")]))]
+    if hot:
+        signals.append({"code": "high_risk_terms", "level": "review", "count": len(hot),
+                        "text": f"{len(hot)} {'post' if len(hot) == 1 else 'posts'} still live {'contains' if len(hot) == 1 else 'contain'} slurs or self-harm insults. These are the posts most likely to be reported."})
+    recent = [p for p in live if 0 <= _post_days(p, today) <= 30 and p.get("type") != "repost"]
+    replies = [p for p in recent if p.get("type") == "reply"]
+    same = {}
+    for p in replies:
+        t = _norm_post_text(p.get("text"))
+        if len(t) >= 10:
+            same[t] = same.get(t, 0) + 1
+    dup_replies = sum(n for n in same.values() if n >= 3)
+    if (len(replies) >= 50 and len(replies) >= 0.8 * max(1, len(recent))) or dup_replies >= 10:
+        signals.append({"code": "reply_heavy", "level": "review", "count": len(replies),
+                        "text": f"In the last 30 days {len(replies)} of your {len(recent)} posts were replies ({dup_replies} repeat the same text). Lots of near-identical replies can look automated."})
+    return {"ok": True, "read_only": True, "checked_posts": len(live), "signals": signals,
+            "summary": ("Nothing stood out." if not signals else f"{len(signals)} {'signal' if len(signals) == 1 else 'signals'} to review."),
+            "note": HEALTH_NOTE}
+
+
+def risky_reasons(p) -> list:
+    """1.2.42 Risky old posts: why a post may be worth a second look (plain reasons, shown with the post). Keep always wins elsewhere."""
+    text = str(p.get("text") or "")
+    if p.get("type") == "repost":
+        return []
+    out = []
+    if RISKY and find_words(_match_text(p), [w for w in RISKY if w not in RISKY_HEATED]):
+        out.append("work")
+    if find_words(_match_text(p), STRONG + SLURS + [w for w in RISKY if w in RISKY_HEATED]):
+        out.append("insult")
+    letters = [c for c in text if c.isalpha()]
+    if len(letters) >= 20 and len(text.split()) >= 4 and sum(1 for c in letters if c.isupper()) >= 0.7 * len(letters):
+        out.append("caps")
+    if PHONE_RE.search(text) or EMAIL_RE.search(text) or SSN_RE.search(text):
+        out.append("personal")
+    return out
+
+
+RISKY_HEATED = ("idiot", "idiots", "moron", "stupid", "shut up", "loser", "screw you", "hate you", "dumbass")
+
+
+def risky_counts(page_posts, today=None, min_days=RISKY_MIN_DAYS) -> dict:
+    """COUNT_INDEX.risky: whole-archive counts of Risky old posts (older than min_days) by reason, plus the total."""
+    today = today or datetime.now(TZ)
+    cnt = {k: 0 for k in RISKY_REASONS}
+    total = 0
+    for p in page_posts:
+        d = _post_days(p, today)
+        if d < min_days:
+            continue
+        rs = risky_reasons(p)
+        if rs:
+            total += 1
+            for k in rs:
+                cnt[k] += 1
+    cnt["total"] = total
+    return cnt
+
+
+def unfollow_preview(rows, rules=None, pace="steady", followers=None, today_ms=None) -> dict:
     """Keep always wins. A keep rule whose data is missing keeps the row (listed as unresolved), never unfollows it.
     rules: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (most recent N follows by list order, approximate), cap.
     keep_followed_within_days is always blocked: X gives no follow dates."""
@@ -4576,7 +5010,10 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
     blocked = []
     if r.get("keep_followed_within_days"):
         blocked.append("keep_followed_within_days: X gives no follow dates; use keep_recent_n (most recent N follows, by list order, approximate) instead")
-    kept = {"keep_list": 0, "mutual": 0, "verified": 0, "recent": 0, "unresolved": 0}
+    blocked += _filter_rule_problems(r)
+    filt = bool(r.get("inactive_days") or r.get("min_bot_score"))
+    kept = {"keep_list": 0, "mutual": 0, "verified": 0, "recent": 0, "unresolved": 0, "not_matched": 0}
+    sig = {}
     doomed, unresolved = [], []
     for x in rows:
         i = str(x["id"]); h = (x.get("handle") or "").lower()
@@ -4593,6 +5030,10 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
             reason = "verified" if v else ("unresolved" if v is None else None)
         if reason is None and kh and not h:
             reason = "unresolved"  # keep-list by handle, but this row has no handle yet
+        if reason is None and filt:
+            sg = bot_signals(x, today_ms=today_ms)
+            sig[i] = sg
+            reason = _filter_reason(sg, r)
         if reason:
             kept[reason] += 1
             if reason == "unresolved":
@@ -4602,12 +5043,16 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None) -> dict:
     if r.get("cap"):
         doomed = sorted(doomed, key=lambda x: -int(x.get("pos", 0)))[: int(r["cap"])]
     doomed_sorted = sorted(doomed, key=lambda x: -int(x.get("pos", 0)))  # oldest-listed first
+    if filt:  # 1.2.42: worst first (highest bot score, then longest inactive)
+        doomed_sorted = sorted(doomed_sorted, key=lambda x: (-sig[str(x["id"])]["score"], -_inact(sig[str(x["id"])])))
     per_day = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
     ids = [str(x["id"]) for x in doomed_sorted]
     rules_hash = hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest()[:16]
     recent_note = ("Most recent %d follows kept, by list order. Approximate: X gives no follow dates." % int(r["keep_recent_n"])) if r.get("keep_recent_n") else None
     return {"ok": not blocked, "blocked": blocked, "recent_note": recent_note, "lane": "unfollow", "total": len(rows), "doomed": len(ids),
-            "kept": kept, "unresolved_ids": unresolved[:50], "sample": [{"id": x["id"], "handle": x.get("handle")} for x in doomed_sorted[:50]],
+            "kept": kept, "unresolved_ids": unresolved[:50],
+            "sample": [dict({"id": x["id"], "handle": x.get("handle")}, **({k: sig[str(x["id"])][k] for k in ("score", "signals", "inactive_days", "inactive_label")} if filt else {})) for x in doomed_sorted[:50]],
+            "filters": {"inactive_days": r.get("inactive_days"), "min_bot_score": r.get("min_bot_score"), "note": BOT_SIGNAL_NOTE} if filt else None,
             "days": math.ceil(len(ids) / per_day) if ids else 0, "pace": pace, "per_day": per_day,
             "fast_estimate_mills": len(ids) * LANE_SPEC["unfollow"]["write_mills"],
             "ids": ids, "ids_sha256": lane_ids_sha256(ids), "rules_hash": rules_hash}
@@ -4641,6 +5086,117 @@ def _read_jsonl(path):
                 except json.JSONDecodeError:
                     pass
     return out
+
+
+
+def _run_1242_selftests():
+    """1.2.42: fixtures only; no X calls, nothing performed."""
+    now = 1765600000000  # fixed clock (Dec 2025)
+    day = 86400000
+    def sid(ms):  # a snowflake id made at ms
+        return str((ms - SNOWFLAKE_EPOCH_MS) << 22)
+    assert abs(snowflake_ms(sid(now - 200 * day)) - (now - 200 * day)) < 2 and snowflake_ms("12345") is None and snowflake_ms("x") is None
+    rows = [
+        {"id": "21", "pos": 0, "handle": "fresh", "verified": False, "mutual": False, "latest_post_id": sid(now - 5 * day), "bio": "hi", "posts": 500, "followers": 300, "following": 200},
+        {"id": "22", "pos": 1, "handle": "quiet", "verified": False, "mutual": False, "latest_post_id": sid(now - 200 * day), "bio": "x", "posts": 40, "followers": 50, "following": 60},
+        {"id": "23", "pos": 2, "handle": "gone", "verified": False, "mutual": False, "latest_post_id": sid(now - 400 * day), "bio": "", "posts": 3, "followers": 1, "following": 900},
+        {"id": "24", "pos": 3, "handle": "never12345678", "verified": False, "mutual": False, "bio": "", "posts": 0, "followers": 0, "following": 2000},
+        {"id": "25", "pos": 4, "handle": "nodata", "verified": False, "mutual": False},
+        {"id": "26", "pos": 5, "handle": "pal", "verified": False, "mutual": True, "latest_post_id": sid(now - 900 * day), "posts": 1},
+    ]
+    sg = bot_signals(rows[3], today_ms=now)
+    assert sg["never_posted"] and sg["score"] == 2 + 1 + 2 + 1 and "never posted" in sg["signals"] and sg["inactive_label"] == "never posted"
+    g3 = bot_signals(rows[2], today_ms=now)
+    assert g3["inactive_days"] == 400 and "no posts in a year or more" in g3["signals"] and g3["score"] == 1 + 1 + 2 + 2
+    assert bot_signals(rows[4], today_ms=now)["score"] == 0 and "activity" in bot_signals(rows[4], today_ms=now)["unknown"]
+    u = unfollow_preview(rows, {"inactive_days": 180, "keep_mutuals": True}, today_ms=now)
+    assert u["ok"] and u["ids"] == ["24", "23", "22"] and u["kept"]["mutual"] == 1 and u["kept"]["unresolved"] == 1 and u["kept"]["not_matched"] == 1, u
+    assert u["sample"][0]["inactive_label"] == "never posted" and u["filters"]["note"] == BOT_SIGNAL_NOTE
+    assert unfollow_preview(rows, {"inactive_days": 365, "keep_mutuals": True}, today_ms=now)["ids"] == ["24", "23"]
+    assert unfollow_preview(rows, {"min_bot_score": 4}, today_ms=now)["ids"] == ["24", "23"] and unfollow_preview(rows, {"min_bot_score": 3}, today_ms=now)["ids"] == ["24", "23", "26"]
+    assert unfollow_preview(rows, {"inactive_days": 100}, today_ms=now)["ok"] is False
+    assert unfollow_preview(rows, {}, today_ms=now)["filters"] is None and "score" not in unfollow_preview(rows, {}, today_ms=now)["sample"][0]
+    # keep always wins over the filters
+    assert "23" not in unfollow_preview(rows, {"inactive_days": 90, "keep_handles": ["gone"]}, today_ms=now)["ids"]
+    # live rows carry the activity fields
+    mr = merge_live_following([{"id": "21", "pos": 0, "handle": None, "verified": None, "mutual": None, "src": "archive"}],
+                              [{"id": "21", "username": "a", "most_recent_tweet_id": sid(now - day), "description": "", "public_metrics": {"tweet_count": 7, "followers_count": 1, "following_count": 2}}])
+    assert mr[0]["latest_post_id"] and mr[0]["bio"] == "" and mr[0]["posts"] == 7 and mr[0]["following"] == 2
+    # follower lane: off by default, Free lane only, Remove by default, Block only when chosen
+    fp = follower_preview(rows, {}, following_ids=["26"], today_ms=now)
+    assert fp["ok"] and fp["mode"] == "free" and fp["rules"]["min_bot_score"] == 4 and fp["block"] == 0
+    assert [z["id"] for z in fp["items"]] == ["24", "23"] and all(z["action"] == "remove" for z in fp["items"]) and fp["kept"]["mutual"] == 1
+    fb = follower_preview(rows, {"block": True}, following_ids=["26"], today_ms=now)
+    assert {z["id"]: z["action"] for z in fb["items"]} == {"24": "block", "23": "block"} and fb["block"] == 2
+    fb2 = follower_preview(rows, {"block": True, "block_min_score": 7}, following_ids=["26"], today_ms=now)
+    assert {z["id"]: z["action"] for z in fb2["items"]} == {"24": "remove", "23": "remove"}
+    assert follower_preview(rows, {"keep_verified": True}, following_ids=[], today_ms=now)["kept"]["verified"] == 0
+    raw = follower_preview([{"id": "77", "username": "@spam123456789", "description": "", "verified": False, "public_metrics": {"tweet_count": 0, "followers_count": 1, "following_count": 3000}}], {}, following_ids=[], today_ms=now)
+    assert raw["doomed"] == 1 and raw["items"][0]["handle"] == "spam123456789" and raw["items"][0]["score"] == 6, raw
+    items = [{"id": z["id"], "handle": z["handle"], "action": z["action"]} for z in fp["items"]]
+    keys = [f"{z['id']}:{z['action']}" for z in items]
+    ap = {"lane": "followers", "mode": "free", "kind": "run", "count": 2, "ids_sha256": lane_ids_sha256(keys), "block_count": 0, "source": "owner_chat", "fixture": True}
+    assert follower_plan(items, None, allow_fixture=True)["gate"] == "no_approval"
+    assert follower_plan(items, ap)["gate"] == "fixture_only"
+    assert follower_plan(items, dict(ap, mode="fast"), allow_fixture=True)["gate"] == "free_lane_only"
+    assert follower_plan(items, dict(ap, lane="unfollow"), allow_fixture=True)["gate"] == "wrong_lane"
+    assert follower_plan(items, dict(ap, source="page_tap"), allow_fixture=True)["gate"] == "not_owner_chat"
+    bi = [dict(items[0], action="block"), items[1]]
+    assert follower_plan(bi, ap, allow_fixture=True)["gate"] == "list_changed"
+    bk = [f"{z['id']}:{z['action']}" for z in bi]
+    assert follower_plan(bi, dict(ap, ids_sha256=lane_ids_sha256(bk)), allow_fixture=True)["gate"] == "block_not_approved"
+    assert follower_plan(bi, dict(ap, ids_sha256=lane_ids_sha256(bk), block_count=1), allow_fixture=True)["ok"]
+    pl = follower_plan(items, ap, allow_fixture=True, actions_today=99)
+    assert pl["ok"] and pl["dry_run"] and pl["planned_count"] == 1 and pl["stopped"] == "daily_budget" and "Remove this follower" in pl["planned"][0]["check_first"]
+    assert follower_plan(items, ap, allow_fixture=True, done={keys[0]})["skipped_done"] == 1
+    # bookmarks: age, words, dead bookmarks; keep wins
+    bm = [{"id": sid(now - 400 * day), "text": "old recipe link", "author_id": "1"}, {"id": sid(now - 10 * day), "text": "new recipe", "author_id": "1"},
+          {"id": sid(now - 500 * day), "text": "This post is unavailable."}, {"id": sid(now - 600 * day), "text": "family photo", "author_id": "1"},
+          {"id": sid(now - 50 * day), "text": "", "tombstone": "deleted"}]
+    b1 = bookmark_filter(bm, older_days=365, keep_words=["family"], today_ms=now)
+    assert b1["doomed"] == 2 and b1["kept"]["keep_word"] == 1 and b1["dead"] == 1 and "doesn't say when you saved" in b1["age_note"]
+    b2 = bookmark_filter(bm, dead_only=True, today_ms=now)
+    assert b2["doomed"] == 2 and b2["kept"]["live_kept"] == 3 and all(x["dead"] for x in b2["sample"])
+    assert bookmark_filter(bm, include_words=["recipe"], today_ms=now)["doomed"] == 2
+    assert bookmark_filter(bm, keep_ids=[bm[2]["id"]], dead_only=True, today_ms=now)["doomed"] == 1
+    assert b2["ids_sha256"] == lane_ids_sha256([x["id"] for x in b2["items"]])
+    # lists you're on: read-only, never blocks
+    lo = lists_on([{"list_id": "1", "name": "News", "owner_handle": "@a", "member_count": 10}, {"list_id": "2", "name": "Crypto follow back", "member_count": 5}])
+    assert lo["read_only"] and lo["auto_block"] is False and lo["worth_a_look"] == 1 and lo["lists"][0]["list_id"] == "2" and "block the list's owner" in lo["guidance"]
+    # account health: signals, never a verdict
+    from datetime import timedelta
+    today = datetime(2026, 12, 12, 12, 0, tzinfo=TZ)
+    hp = [{"id": str(i), "type": "post", "text": "Win a free phone, click the link now!!", "daysAgo": 5} for i in range(3)]
+    hp += [{"id": "9", "type": "reply", "text": "you people are trash, kys", "daysAgo": 40}]
+    lg = [{"key": str(i), "result": "deleted", "at": (today - timedelta(seconds=10 * i)).isoformat()} for i in range(60)]
+    h = account_health(hp, logs=lg, today=today)
+    codes = [x["code"] for x in h["signals"]]
+    assert h["read_only"] and codes == ["repeated_posts", "action_burst", "high_risk_terms"], codes
+    assert account_health(hp, gone_ids=[str(i) for i in range(3)] + ["9"], today=today)["signals"] == []
+    allt = (h["note"] + " " + " ".join(x["text"] for x in h["signals"])).lower()
+    assert "not a verdict" in allt and "shadowban" not in allt and "you are limited" not in allt
+    # risky old posts: plain reasons, older than a year only
+    assert risky_reasons({"type": "post", "text": "calling in sick lol"}) == ["work"]
+    assert risky_reasons({"type": "post", "text": "you absolute idiot"}) == ["insult"]
+    assert risky_reasons({"type": "post", "text": "THIS IS THE WORST CALL EVER MADE BY ANYONE"}) == ["caps"]
+    assert risky_reasons({"type": "post", "text": "text me at me@example.com"}) == ["personal"]
+    assert risky_reasons({"type": "repost", "text": "RT idiot"}) == [] and risky_reasons({"type": "post", "text": "NASA FBI"}) == []
+    rc = risky_counts([{"text": "my boss is the worst", "type": "post", "daysAgo": 800}, {"text": "my boss again", "type": "post", "daysAgo": 20}], today=today)
+    assert rc == {"work": 1, "insult": 0, "caps": 0, "personal": 0, "total": 1}, rc
+    ci = count_index([{"id": "1", "text": "my boss is the worst", "daysAgo": 800, "type": "post", "likes": 0}], "")
+    assert ci["risky"]["total"] == 1 and "risky:{" in _ts_value(ci)
+    ci2 = count_index([{"id": "2", "text": "oh shut up and calling in sick", "daysAgo": 10, "type": "post", "likes": 0}], "")
+    assert '"shut up":1' in _ts_value(ci2) and '"calling in sick":1' in _ts_value(ci2) and "wordCounts:{" in _ts_value(ci2), _ts_value(ci2)
+    assert set(RISKY) >= set(RISKY_HEATED) and len(RISKY) == 24
+    # Page: Risky old posts toggle, plain criteria, and the profile-count card
+    pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+    m = re.search(r"const RISKY_WORDS = \[(.*?)\];", pg)
+    assert m and json.loads("[" + m.group(1) + "]") == RISKY
+    for t in ('label="Risky old posts"', "Work or job venting", "Heated ALL-CAPS rants", "Personal info like a phone number or email address",
+              "Why didn't my profile post count drop?", "lifetime counter", "If a post matches a keep rule or you tap Keep, it stays."):
+        assert t in pg, t
+    for t in ("shadowban",):
+        assert t not in pg.lower()
 
 
 def _run_lane_selftests():
@@ -5616,9 +6172,36 @@ def _cli(argv=None):
     fl.add_argument("--out", required=True)
     upv = sub.add_parser("unfollow-preview", help="opt-in unfollow lane preview: counts, kept reasons, sample 50, finish date (no unfollows)")
     upv.add_argument("following")
-    upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (approximate: list order), cap")
+    upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (approximate: list order), cap; 1.2.42: inactive_days (90|180|365), min_bot_score")
     upv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
     upv.add_argument("--export", help="write the doomed export (csv or json)")
+    fpv = sub.add_parser("follower-preview", help="1.2.42: opt-in Bot/Spam Follower Cleaner preview (Free lane only): kept reasons, scores, sample 50 (no removals)")
+    fpv.add_argument("followers", help="jsonl rows read live from your Followers list (id, username, verified, description, public_metrics, most_recent_tweet_id, created_at)")
+    fpv.add_argument("--following", help="following.jsonl (from follow-load) so accounts you follow back are kept")
+    fpv.add_argument("--rules", help="JSON: keep_handles, keep_ids, keep_mutuals (default on), keep_verified (default on), keep_recent_n, min_bot_score (default 4), inactive_days, block (default false), block_min_score (default 6), cap")
+    fpv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    fpv.add_argument("--export", help="write the doomed export (csv or json)")
+    fpv.add_argument("--items-out", help="write the frozen items (json) for follower-plan")
+    fpp = sub.add_parser("follower-plan", help="1.2.42: dry run of the follower lane; refuses without its own owner Approve (actions included); performs nothing")
+    fpp.add_argument("--items", required=True)
+    fpp.add_argument("--approval", help="<home>/state/approved_followers_free.json")
+    fpp.add_argument("--log", help="followers_log.jsonl; finished keys are skipped")
+    fpp.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    fpp.add_argument("--actions-today", type=int, default=0)
+    bmf = sub.add_parser("bookmark-filter", help="1.2.42: age / keyword / dead-bookmark filters before bookmark removal (no removals)")
+    bmf.add_argument("rows", help="jsonl rows from the bookmarks read (id, text, created_at, author_id; unavailable/tombstone for gone posts)")
+    bmf.add_argument("--older-days", type=int)
+    bmf.add_argument("--include", action="append", default=[], help="only bookmarks containing this word (repeat)")
+    bmf.add_argument("--keep", action="append", default=[], help="never remove bookmarks containing this word (repeat)")
+    bmf.add_argument("--keep-id", action="append", default=[])
+    bmf.add_argument("--dead-only", action="store_true", help="only bookmarks whose post is deleted, suspended or unavailable")
+    bmf.add_argument("--out", required=True, help="frozen items json for lane-plan --lane bookmarks")
+    lo = sub.add_parser("lists-on", help="1.2.42: read-only Lists you're on summary and guidance (never blocks)")
+    lo.add_argument("rows", help="jsonl rows: list_id, name, owner_handle, member_count, follower_count, description")
+    ah = sub.add_parser("account-health", help="1.2.42: read-only after-cleanup signals to review (never a verdict)")
+    ah.add_argument("posts")
+    ah.add_argument("--log", action="append", default=[], help="run_log.jsonl / unfollow_log.jsonl / followers_log.jsonl (repeat)")
+    ah.add_argument("--gone", help="jsonl with id per line (deleted or verified gone)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
     lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
     lp.add_argument("--mode", required=True, choices=list(LANE_MODES))
@@ -6211,6 +6794,38 @@ def _cli(argv=None):
         shown = {k: v for k, v in pv.items() if k != "ids"}
         print(json.dumps(shown, ensure_ascii=False))
         return 0 if pv["ok"] else 1
+    if a.cmd == "follower-preview":
+        rows = _read_jsonl(a.followers)
+        fol = [str(r.get("id")) for r in _read_jsonl(a.following)] if a.following else None
+        rules = json.load(open(a.rules, encoding="utf-8")) if a.rules else {}
+        pv = follower_preview(rows, rules, pace=a.pace, following_ids=fol)
+        if a.export and pv["ok"]:
+            pv["export"] = lane_export([{"id": z["id"], "handle": z["handle"], "action": z["action"], "score": z["score"]} for z in pv["items"]], a.export)
+        if a.items_out and pv["ok"]:
+            open(a.items_out, "w", encoding="utf-8").write(json.dumps([{"id": z["id"], "handle": z["handle"], "action": z["action"]} for z in pv["items"]], ensure_ascii=False) + "\n")
+        print(json.dumps({k: v for k, v in pv.items() if k != "items"}, ensure_ascii=False))
+        return 0 if pv["ok"] else 1
+    if a.cmd == "follower-plan":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        approval = json.load(open(a.approval, encoding="utf-8")) if a.approval and os.path.exists(a.approval) else None
+        done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LANE_DONE}
+        plan = follower_plan(items, approval, done=done, pace=a.pace, actions_today=a.actions_today)
+        print(json.dumps(plan, ensure_ascii=False))
+        return 0 if plan["ok"] else 3
+    if a.cmd == "bookmark-filter":
+        res = bookmark_filter(_read_jsonl(a.rows), older_days=a.older_days, include_words=a.include, keep_words=a.keep, keep_ids=a.keep_id, dead_only=a.dead_only)
+        open(a.out, "w", encoding="utf-8").write(json.dumps(res["items"]) + "\n")
+        print(json.dumps({k: v for k, v in res.items() if k != "items"}, ensure_ascii=False))
+        return 0
+    if a.cmd == "lists-on":
+        print(json.dumps(lists_on(_read_jsonl(a.rows)), ensure_ascii=False))
+        return 0
+    if a.cmd == "account-health":
+        logs = [r for f in a.log for r in _read_jsonl(f)]
+        gone = [str(r.get("id") or r.get("key") or "") for r in _read_jsonl(a.gone)] if a.gone else []
+        print(json.dumps(account_health(_read_jsonl(a.posts), logs=logs, gone_ids=gone), ensure_ascii=False))
+        return 0
     if a.cmd == "lane-plan":
         raw = open(a.items, encoding="utf-8").read().strip()
         items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
@@ -6968,6 +7583,7 @@ def _cli(argv=None):
             shutil.rmtree(root, ignore_errors=True)
         _run_oauth_selftests()
         _run_lane_selftests()
+        _run_1242_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
@@ -7062,7 +7678,7 @@ def _cli(argv=None):
             assert len(re.findall(r'\["', _mm.group(1))) == _want, (_nm, len(re.findall(r'\["', _mm.group(1))))
         assert 'label+": "' in at_f and '{more?"Less info":"More info"}' in at_f and "<TextLink href={url}>{`Get ${name}`}</TextLink>" in at_f
         # 1.2.40: post rows (Pick sample, Review list, Find posts to keep, chat search) show a clean snippet with More / Less and an Open on X link.
-        assert at_f.count("<SnippetText") == 3 and at_f.count("<OpenOnX id=") == 3, (at_f.count("<SnippetText"), at_f.count("<OpenOnX id="))
+        assert at_f.count("<SnippetText") == 4 and at_f.count("<OpenOnX id=") == 4, (at_f.count("<SnippetText"), at_f.count("<OpenOnX id="))
         assert "https://x.com/i/web/status/" in at_f and "Open on X ↗" in at_f and '"Show more of this post"' in at_f
         _sn = page_fn_eval(("snippetParts", "openOnXUrl"), """
 const long = "A".repeat(60) + " " + "b".repeat(60) + " " + "c".repeat(60) + " https://t.co/abc123";

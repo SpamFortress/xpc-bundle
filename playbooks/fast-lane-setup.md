@@ -64,3 +64,12 @@ curl -sS -X POST -H "Content-Type: application/x-www-form-urlencoded" --data @"$
 rm -f "$B" <home>/state/oauth_x.json <home>/state/oauth_code.txt
 ```
 Refresh is the same with `oauth refresh-body --refresh-file <0600 file> --out <home>/state/oauth_x.json`. Then `oauth merge-tokens`, save to the vault (a new refresh token replaces the old one), and delete `oauth_resp.json`. All these files are written 0600; never print them.
+
+## Key check steps (moved from XPC paced delete in 1.2.42)
+Before the first Fast-lane delete and on every Resume:
+1. One harmless read with the owner's own user token: `GET /2/users/me`. Never a delete, write, or test post (X may bill this read at its normal rate). Classify the response with `python3 <home>/scripts/xpc_core.py oauth key-check`.
+2. **401** → refresh the token once (`oauth refresh-body`), re-save the new refresh token to the vault (rotation: the old one is now invalid), and repeat the read (log it: `--first-status 401 --log`). If it still fails, the token is missing, expired or revoked: rerun the guided setup (XPC fast lane setup). A returned id that isn't the signed-in owner's → stop: wrong account (`key_wrong_account`).
+3. **Read-only key:** saved scopes without `tweet.write`.
+4. Any failure: stop before deleting; keep the list frozen, write `stopped_reason` (`key_read_only`, `key_invalid` or `key_wrong_account`) to the marker, and show the matching line on the Page plus one tap card (options in XPC fast lane setup). Log one `key_check` line to `run_log.jsonl` (time, HTTP status, scopes, result); never the key or token.
+5. Mid-run, a delete refused (403 or not permitted) is a **Hard** stop: run this check once to name the cause, then stop the same way.
+6. **Switch to the Free lane** → new preview. **I fixed it, check again** → steps 1–3, then resume from the marker. No other retry; never fall back to the browser on its own.

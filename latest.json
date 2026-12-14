@@ -1,6 +1,6 @@
 {
-  "version": "1.2.41",
-  "tag": "xpc-v1.2.41",
-  "manifest_sha256": "2a71124b927f6010a651db4820eb5d4ce51eb34ece03c704aa766e9212615b9d",
-  "notes": "On Pick, every word you type under Add your own words or hashtags now shows as a chip right below the box, even a built-in profanity or slur word, and Found in your posts counts your whole archive (long posts too), not just the sample. The Done picking code box says why you paste the code in chat, and on Review the DELETE N POSTS box stays locked until the bot has saved your list. Review's back button says change your rules, Disconnect when you're done is always open and says why access stays after a cleanup, and the Spam Fortress card is titled Protect your phone and email from spam, scammers, and unwanted calls."
+  "version": "1.2.42",
+  "tag": "xpc-v1.2.42",
+  "manifest_sha256": "c6ed357a376372370acb85e92d0050c0f50e436c2fc261693f6a0c51e5a40d4a",
+  "notes": "Seven additions, all opt-in or read-only. The Unfollow lane can narrow to accounts inactive 90, 180 or 365 days (from each account's latest post, no extra reads) and show transparent bot-signal points. A new opt-in Bot/Spam Follower Cleaner uses X's Remove this follower in the browser (Block only if you choose it). On Pick, a Risky old posts toggle explains what it looks for (work venting and partying, profanity or insults, ALL-CAPS rants, personal info) and flags old posts for review with Keep. After a cleanup the bot can check account health signals to review (never a verdict), bookmark removal can filter by age, words or dead bookmarks, Run explains why the profile post count may not drop, and the bot can show the lists you're on with plain guidance."
 }

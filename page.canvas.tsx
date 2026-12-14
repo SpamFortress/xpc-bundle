@@ -346,6 +346,25 @@ function builtInWord(w: string): string {
   const l = w.trim().toLowerCase();
   return BUILT_IN_WORDS.includes(l) ? l : "";
 }
+// 1.2.42: the Risky old posts preset (same list as data/wordlists.json "risky"): work venting, partying, heated or insulting words.
+const RISKY_WORDS = ["my boss", "hate my job", "hate my boss", "hate work", "calling in sick", "called in sick", "skipping work", "quit my job", "hungover", "so drunk", "blackout drunk", "got wasted", "getting high", "stoned", "smoking weed", "idiot", "idiots", "moron", "stupid", "shut up", "loser", "screw you", "hate you", "dumbass"];
+const RISKY_HEATED = ["idiot", "idiots", "moron", "stupid", "shut up", "loser", "screw you", "hate you", "dumbass"];
+function riskyWord(w: string): string {
+  const l = w.trim().toLowerCase();
+  return RISKY_WORDS.includes(l) ? l : "";
+}
+// Why a post older than a year may be worth a second look, in plain words (the same checks as risky_reasons in xpc_core.py).
+function riskyReasons(p: Post): string[] {
+  if (p.type === "repost" || p.daysAgo < 365) return [];
+  const out: string[] = [];
+  const t = matchText(p);
+  if (RISKY_WORDS.some((w) => !RISKY_HEATED.includes(w) && wordHit(t, w))) out.push("work venting or partying");
+  if ([...SWEAR_STRONG, ...SLUR_WORDS, ...RISKY_HEATED].some((w) => wordHit(t, w))) out.push("profanity or insults");
+  const letters = p.text.replace(/[^A-Za-z]/g, "");
+  if (letters.length >= 20 && p.text.trim().split(/\s+/).length >= 4 && letters.replace(/[^A-Z]/g, "").length >= 0.7 * letters.length) out.push("heated ALL-CAPS rant");
+  if (/\b[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}\b/i.test(p.text) || /(?<!\d)(?:\+1[\s\-.]?)?(?:\(?\d{3}\)?[\s\-.]?)\d{3}[\s\-.]?\d{4}(?!\d)/.test(p.text)) out.push("personal info");
+  return out;
+}
 const ENGAGE_PRESETS = [0, 10, 100, 1000, 10000, 20000];
 // Number buttons stop at the archive's highest like count on the owner's own posts (once the bot loads COUNT_INDEX).
 function capPresets(list: number[]): number[] {
@@ -630,7 +649,7 @@ const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
 // Whole-archive count index, written with the counts: rows of [daysAgo bucket (-1 = no date), type 0 post | 1 reply | 2 repost | 3 quote,
 // likes, flags (1 community, 2 self-reply, 4 photo, 8 video, 16 GIF, 32 no likes count, 64 pinned profile post), how many]. g = days per bucket (1 = exact). maxLikes = highest like count on the owner's own posts.
 // 1.2.41: wordCounts = how many posts in the whole archive (full text, long posts too) hit each built-in profanity or slur word, lowercase word -> count, only words with a count above 0. Absent = the bot has not written it yet (the Page counts its sample).
-const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; wordCounts?: Record<string, number>; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
+const COUNT_INDEX: { g: number; maxLikes: number; media: boolean; pin?: boolean; wordCounts?: Record<string, number>; risky?: Record<string, number>; rows: number[][] } = { g: 0, maxLikes: -1, media: false, rows: [] };
 // 1.2.27: every post id (11 base-64 chars) and its COUNT_INDEX row (2 chars), written with the counts and split over four
 // consts so each edit stays small. "!" first = every post is listed; "?" = only some (the kept ones first).
 // 1.2.34: how many reposts the owner made of each account, written with the counts so the repost field can say how many posts the rule picks.
@@ -1589,6 +1608,7 @@ export default function App() {
   const [ignoredWords, setIgnoredWords] = useState<string[]>([]);
   // 1.2.41: words the owner typed under "Add your own words or hashtags", so each one shows as a chip right below the box, built-in or not.
   const [typedDeleteWords, setTypedDeleteWords] = useState<string[]>([]);
+  const [riskyTime, setRiskyTime] = useState(false);
   const [wipeConfirm, setWipeConfirm] = useState("");
   const [showFoundSwears, setShowFoundSwears] = useState(false);
   const [exportFmt, setExportFmt] = useState("csv");
@@ -1736,6 +1756,24 @@ export default function App() {
     upd({ deleteSlurs: true, deleteWords: next });
   };
 
+  // 1.2.42: Risky old posts. On adds the preset words (never twice) and, only when no time is set, Older than 1 year; off takes out the
+  // preset words the owner did not type (and that time, if this toggle set it).
+  const riskyOn = RISKY_WORDS.every((w) => rules.deleteWords.some((x) => x.toLowerCase() === w));
+  const toggleRiskyPreset = (on: boolean) => {
+    const typedLower = new Set(typedDeleteWords.map((w) => w.toLowerCase()));
+    if (!on) {
+      const back = riskyTime && rules.timeMode === "older" && rules.olderDays === 365 && !rules.olderDate;
+      upd({ deleteWords: rules.deleteWords.filter((w) => riskyWord(w) === "" || typedLower.has(w.toLowerCase()) || (rules.deleteSlurs && builtInWord(w) !== "")), ...(back ? { timeMode: "none" as TimeMode } : {}) });
+      setRiskyTime(false);
+      return;
+    }
+    const next = [...rules.deleteWords];
+    for (const w of RISKY_WORDS) if (!next.some((x) => x.toLowerCase() === w)) next.push(w);
+    const setTime = rules.timeMode === "none";
+    upd({ deleteWords: next, ...(setTime ? { timeMode: "older" as TimeMode, olderDays: 365, olderDate: "" } : {}) });
+    setRiskyTime(setTime);
+  };
+
   const datedDays = pool.filter((p) => p.daysAgo >= 0).map((p) => p.daysAgo);
   const oldestYear = ARCHIVE_YEARS.length === 2 ? ARCHIVE_YEARS[0] : datedDays.length > 0 ? yearOf(Math.max(...datedDays)) : TODAY.getFullYear();
   // Era pickers span your first post's year to your most recent post's year (the current year until the archive loads).
@@ -1853,7 +1891,7 @@ export default function App() {
   // 1.2.41: a built-in word's count is the whole-archive count the bot wrote (COUNT_INDEX.wordCounts, full text, long posts too);
   // any other word, or a Page the bot has not written that count to yet, counts the loaded sample.
   const wordCount = (word: string, textOf: (p: Post) => string): number => {
-    const b = builtInWord(word);
+    const b = builtInWord(word) || riskyWord(word);
     if (b && COUNT_INDEX.g > 0 && COUNT_INDEX.wordCounts) return COUNT_INDEX.wordCounts[b] || 0;
     return pool.filter((p) => wordHit(textOf(p), word)).length;
   };
@@ -1875,7 +1913,7 @@ export default function App() {
     const seen = new Set(foundWordRows.map((row) => row.word.toLowerCase()));
     const out: string[] = [];
     const live = (w: string) => rules.deleteWords.some((x) => x.toLowerCase() === w.toLowerCase());
-    for (const w of [...typedDeleteWords.filter(live), ...rules.deleteWords.filter((w) => builtInWord(w) === "")]) {
+    for (const w of [...typedDeleteWords.filter(live), ...rules.deleteWords.filter((w) => builtInWord(w) === "" && !(riskyOn && riskyWord(w) !== ""))]) {
       if (seen.has(w.toLowerCase())) continue;
       seen.add(w.toLowerCase());
       out.push(w);
@@ -1979,6 +2017,9 @@ export default function App() {
         .sort((a, b) => b.count - a.count || a.word.localeCompare(b.word)),
     [pool]
   );
+  // 1.2.42: up to 8 flagged old posts from the loaded sample, each with its plain reasons, for review (Keep or Open on X).
+  const riskyRows = useMemo(() => pool.map((p) => ({ p, why: riskyReasons(p) })).filter((x) => x.why.length > 0).slice(0, 8), [pool]);
+  const riskyIdx = COUNT_INDEX.g > 0 ? COUNT_INDEX.risky : undefined;
   // Slurs found while Profanity and slurs is on show as plain pills (the toggle covers them, so they have no remove button).
   const foundSlurRows = rules.deleteSlurs
     ? swearFound.filter((row) => SLUR_WORDS.includes(row.word) && !foundWordRows.some((r2) => r2.word.toLowerCase() === row.word))
@@ -3207,6 +3248,43 @@ export default function App() {
                           </div>
                           <Toggle label="Profanity and slurs" value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
+                          <div id="pick-risky" style={{ borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: "10px 14px", marginBottom: 12 }}>
+                            <Toggle label="Risky old posts" value={riskyOn} onChange={toggleRiskyPreset} />
+                            <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Finds posts older than 1 year that could come back to bite you if someone likes or quotes them. It looks for:</div>
+                            <ul style={{ margin: "6px 0", paddingLeft: 20, fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.5 }}>
+                              <li>Work or job venting and partying, like "my boss", "hate my job", "called in sick", "hungover", "so drunk"</li>
+                              <li>Profanity or insults, like "idiot", "stupid", "shut up", plus the profanity list above</li>
+                              <li>Heated ALL-CAPS rants (most of a post in capital letters)</li>
+                              <li>Personal info like a phone number or email address you posted by accident</li>
+                            </ul>
+                            <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Turning it on adds the work, partying and insult words to your delete words and, if you haven't set a time, sets When it was posted to Older than 1 year. Pick Posts or Replies under What kind of post too. ALL-CAPS rants and personal info are flagged below for you to look at. They're only deleted if another rule you picked covers them. If a post matches a keep rule or you tap Keep, it stays.</div>
+                            {archiveReady && riskyIdx && (
+                              <div style={{ fontSize: 12.5, color: theme.text.primary, lineHeight: 1.45, marginTop: 6 }}>{`Whole archive: ${pl(riskyIdx.total || 0, "post", "posts")} older than 1 year flagged. ${riskyIdx.work || 0} work or partying · ${riskyIdx.insult || 0} profanity or insults · ${riskyIdx.caps || 0} ALL-CAPS · ${riskyIdx.personal || 0} personal info. A post can have more than one reason.`}</div>
+                            )}
+                            {archiveReady && riskyOn && riskyRows.length > 0 && (
+                              <div style={{ marginTop: 6 }}>
+                                {riskyRows.map(({ p, why }, i) => {
+                                  const pinned = pins.includes(p.id);
+                                  return (
+                                    <div key={"risky-" + p.id} style={{ display: "flex", gap: 10, alignItems: "flex-start", padding: "8px 0", borderTop: i === 0 ? "none" : `1px solid ${theme.border.subtle}` }}>
+                                      <button type="button" className="xpc-keep" aria-pressed={pinned} onClick={() => togglePin(p.id)} style={pinned ? { background: theme.text.success, color: theme.text.onColor, border: `1.5px solid ${theme.text.success}` } : { background: theme.fill.successSubtle, color: theme.text.successDeep, border: `1.5px solid ${theme.text.success}` }}>
+                                        <span>{pinned ? "Kept" : "Keep"}</span>
+                                      </button>
+                                      <div style={{ flex: "1 1 0", minWidth: 0 }}>
+                                        <div style={{ fontSize: 14, lineHeight: 1.4, color: theme.text.primary, overflowWrap: "anywhere" }}>
+                                          <SnippetText text={p.text} media={Boolean(p.media || p.gif)} linkColor={theme.text.accent} render={(shown) => <span>{shown}</span>} />
+                                        </div>
+                                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 4 }}>
+                                          {`Flagged: ${why.join(", ")} · ${ageLabel(p.daysAgo)}`}
+                                          <OpenOnX id={p.id} />
+                                        </div>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                           {archiveReady && (foundWordRows.length > 0 || foundSlurRows.length > 0) && (
                             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 10 }}>
                               {foundSlurRows.map((row) => (
@@ -3797,6 +3875,12 @@ export default function App() {
                     />
                   </div>
                 )}
+
+                <div id="run-count">
+                  <div style={subhead}>Why didn't my profile post count drop?</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>{`The post number on your X profile${profileCount !== "" ? ` (${profileCount} when your archive loaded)` : ""} is X's lifetime counter. X often updates it slowly, sometimes days later, and it may never drop all the way: it can still count posts deleted years ago and posts that aren't in your archive. It doesn't tell you whether this cleanup worked.`}</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>{runPhase === "done" ? `What counts is the proof pass, which checks each post directly: ${verifiedGone} verified gone, ${failedCount} still live${failedCount > 0 ? " (listed with links so you can retry or delete them by hand)" : ""}, ${uncheckedCount} couldn't be checked.` : "What counts is the proof pass: right after your cleanup it checks each deleted post directly and shows how many are verified gone and which are still live."}</div>
+                </div>
 
                 {runPhase !== "running" && (
                   <div id="run-kit" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
