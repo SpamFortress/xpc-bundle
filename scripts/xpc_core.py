@@ -501,7 +501,24 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     # An archive whose manifest names another account is never ready: replies would be misread as self-replies.
     report["archive_account_id"] = minfo.get("account_id")
     report["account_mismatch"] = bool(minfo.get("account_id") and str(own_id or "").strip() and minfo["account_id"] != str(own_id).strip())
+    # No account id in the archive (e.g. tweets.js only, no manifest.js): can't confirm whose archive it is.
+    if report["account_mismatch"]:
+        report["account_check"] = "mismatch"
+    elif minfo.get("account_id"):
+        report["account_check"] = "match" if str(own_id or "").strip() else "unverified"
+    else:
+        report["account_check"] = "unverified"
+    notes_owner = []
+    if report["account_check"] == "unverified" and not minfo.get("account_id"):
+        notes_owner.append("Can't confirm this archive belongs to @HANDLE (no account file). Check it's yours before deleting.")
+    elif report["account_check"] == "mismatch":
+        notes_owner.append("This archive belongs to a different X account. Download your own archive and try again.")
     report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
+    bad_files = list(dict.fromkeys(list(report["partial"]) + list(report["missing_files"])))
+    if bad_files:
+        names_txt = ", ".join(f"{n} was cut off" if n in report["partial"] else f"{n} is missing" for n in bad_files[:3])
+        notes_owner.append(f"Your archive looks incomplete ({names_txt}). Re-download it from X and try again.")
+    report["owner_notes"] = notes_owner
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
     report["parsed_tweets"] = n_tweets
@@ -5809,6 +5826,16 @@ def lane_export(rows, path) -> dict:
         assert parse_archive([td], "111")[1]["account_mismatch"] is False
         _pp, rr_ = parse_archive([td], "222")
         assert rr_["account_mismatch"] is True and rr_["ready_for_review"] is False
+        # tweets.js only (no manifest.js): account can't be confirmed
+        os.remove(os.path.join(td, "manifest.js"))
+        _ru = parse_archive([td], "111")[1]
+        assert _ru["account_check"] == "unverified" and _ru["owner_notes"][0].startswith("Can't confirm this archive belongs to @HANDLE (no account file)."), _ru["owner_notes"]
+        # truncated tweets.js: plain incomplete message
+        open(os.path.join(td, "manifest.js"), "w").write('window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}')
+        _t = open(os.path.join(td, "tweets.js")).read()
+        open(os.path.join(td, "tweets.js"), "w").write(_t[:len(_t) // 2])
+        _rc = parse_archive([td], "111")[1]
+        assert _rc["ready_for_review"] is False and any(n.startswith("Your archive looks incomplete (tweets.js was cut off") for n in _rc["owner_notes"]), _rc["owner_notes"]
 
 
 
@@ -9427,7 +9454,8 @@ console.log("ok");
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
                       "accounted": report.get("accounted"), "manifest_count": report.get("manifest_count"),
-                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", [])}))
+                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", []),
+                      "account_check": report.get("account_check"), "owner_notes": report.get("owner_notes", [])}))
     return 0
 
 

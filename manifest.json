@@ -6,27 +6,27 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "dbb4a4d150c51a9561704146ec26e5ec5c77d3fa03b3e9c883e67b1c94ef5e68",
+  "result_sha256": "1e41a4aadbbc7b652591ccc40a2e79a9d24de29aed3d9bed76902d82f92a8afa",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 187369,
-   "sha256": "dbb4a4d150c51a9561704146ec26e5ec5c77d3fa03b3e9c883e67b1c94ef5e68",
+   "bytes": 187335,
+   "sha256": "1e41a4aadbbc7b652591ccc40a2e79a9d24de29aed3d9bed76902d82f92a8afa",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.43/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 266056,
-   "sha256": "5a1ac8efa2efad80165cd99b37fc5876b66cf5ac0aaeff6cca08c8fc418625ea",
+   "bytes": 266022,
+   "sha256": "843ceb300f5bfce41e578c8de2b853cba27a21d5b2da4639fd765529ef0c5809",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.43/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 601262,
-   "sha256": "5dd90995874b74f3d62f4cbfb03032bdf66bab3da5ef37a11c499964b294f970",
+   "bytes": 603408,
+   "sha256": "e2fd1c10aa8441e043e394ea1c2754add72bfd259eda13f0ba543968826086b1",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.43/scripts/xpc_core.py"
   },
   {
@@ -163,8 +163,8 @@
   },
   {
    "path": "playbooks/account-health.md",
-   "bytes": 13847,
-   "sha256": "bcd47d3197a5a55a9619354b3654abea1ee8da9b09d366c61f94705c2f40a693",
+   "bytes": 13910,
+   "sha256": "e818a430c7781048dfee03bf1508150f4663ff6c871934e62603c5ce8768e01a",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.43/playbooks/account-health.md"
   },
   {
@@ -196,7 +196,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 187369,
+  "page_min_bytes": 187335,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",
