@@ -1,6 +1,6 @@
 {
   "version": "1.2.45",
   "tag": "xpc-v1.2.45",
-  "manifest_sha256": "c0baee764ad25185aa952c45373cb6aa4ae869d97e03baeeeaed7c0a1181a3a3",
+  "manifest_sha256": "455aee143748377759bf47504df7aae9b1d7105357568c910cb415d26157e58a",
   "notes": "Smarter Fast-lane pacing (fast-pace) and opt-in Remove me from unwanted lists (review, per-owner blocking effects, own Approve)."
 }
