@@ -5170,6 +5170,8 @@ def health_sanitize_probe(probe) -> dict:
     return p
 
 
+FRIEND_CHECK_TIP = ("Friend check: ask someone who doesn't follow you (or use a signed-out browser) to open the thread and see "
+                    "whether your reply is in the main list or under \"Show more replies\" / \"Show probable spam\".")
 PROTECTED_HEADSUP = ("Your account is protected, so the outside-view checks (search, reply threads, reply reach) "
                      "will show Can't tell. Everything else still works.")
 
@@ -5193,6 +5195,8 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         labels = uth.get("labels") or []
         per = f" for {uth['period']}" if uth.get("period") else ""
         per += f" ({uth['posts']} posts)" if uth.get("posts") is not None else ""
+        uth_age = (f" Report month: {uth['period']}." if uth.get("period") else " Report month not recorded; it covers the month before it was built.")
+        uth_age += (" Your account is protected now; last month's labels may not match what people see today." if protected else "")
         fixes, seen = [], set()
         for lb in labels:
             sid = UTH_LABEL_SIGNAL.get(re.sub(r"[^A-Z_]", "", str(lb.get("name") or "").upper()))
@@ -5202,10 +5206,10 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
             fixes += [_hfix(sigs, "sensitive_label_overreach_fixed")] if any("NSFW" in str(lb.get("name") or "").upper() or "SENSITIVE" in str(lb.get("name") or "").upper() for lb in labels) else []
             names = ", ".join(f"{lb.get('name')} ({lb.get('scope') or 'post'}{', ' + str(lb.get('count')) if lb.get('count') is not None else ''})" for lb in labels)
             checks.append(_hcheck("under_the_hood", "Under the Hood labels", "signal", "confirmed_by_x",
-                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS,
+                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels. " + UTH_MONTHLY + uth_age + " " + UTH_REPLY_LABELS,
                                   {"labels": len(labels), "posts_listed": len(uth.get("post_ids") or []), "period": uth.get("period"), "post_ids": [str(i) for i in (uth.get("post_ids") or [])][:500]}, fixes))
         else:
-            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS, {"labels": 0, "period": uth.get("period")}))
+            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. " + UTH_MONTHLY + uth_age + " " + UTH_REPLY_LABELS, {"labels": 0, "period": uth.get("period")}))
     else:
         checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). " + UTH_MONTHLY))
     # 2. Outsider search (public read tools, not the owner's login)
@@ -5228,22 +5232,22 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     runs, flip = _hratio_runs(p.get("reply_runs"), "found", "total", 10, 0.8)
     col = p.get("replies_collapsed") or []  # kept for old probes; never a signal
     if protected:
-        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", PROTECTED_TEXT))
+        checks.append(_hcheck("reply_threads", "Reply still attached to its thread", "not_checked", "cant_tell", PROTECTED_TEXT))
     elif p.get("reply_runs_unreadable"):
-        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked: the reply search results were unreadable."))
+        checks.append(_hcheck("reply_threads", "Reply still attached to its thread", "not_checked", "cant_tell", "Not checked: the reply search results were unreadable."))
     elif not runs:
-        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked."))
+        checks.append(_hcheck("reply_threads", "Reply still attached to its thread", "not_checked", "cant_tell", "Not checked."))
     elif flip:
-        checks.append(_hcheck("reply_threads", "Replies show in their threads", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
+        checks.append(_hcheck("reply_threads", "Reply still attached to its thread", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
     else:
         last = runs[-1]
-        checks.append(_hcheck("reply_threads", "Replies show in their threads", "signal" if last["flag"] else "ok", "weak",
+        checks.append(_hcheck("reply_threads", "Reply still attached to its thread", "signal" if last["flag"] else "ok", "weak",
                               f"{last['found']} of {last['total']} recent replies came back when their conversation was searched from outside. "
-                              "This shows the reply is attached to its thread; it can't show X's in-app reply order.",
+                              "Confirms your reply is still in the conversation. It doesn't measure where it ranks or whether it's collapsed.",
                               {"runs": runs}, [_hfix(sigs, "label_downrank_spam_reply")] if last["flag"] else []))
     # Signed-out collapse can't be seen: X shows only the top 2-3 replies, then a login wall (checked 2026-12-13).
     checks.append(_hcheck("reply_collapse", "Replies collapsed (Show more replies / probable spam)", "not_checked", "cant_tell",
-                          "Can't tell from outside: signed out, X shows only the top few replies, then asks you to log in.",
+                          "Can't tell from outside: signed out, X shows only the top few replies, then asks you to log in. " + FRIEND_CHECK_TIP,
                           {"readings": len(col)} if col else {}))
     pl = p.get("reply_permalinks") or []
     if pl:
@@ -5298,7 +5302,7 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         drop = bool(mo and mr is not None and mr < 0.5 * mo and _hmed(w1) is not None and _hmed(w2) is not None and _hmed(w1) < 0.5 * mo and _hmed(w2) < 0.5 * mo)
         checks.append(_hcheck("impressions", "Views trend", "signal" if drop else "ok", "weak",
                               f"Median views per post: {mr} (2-30 days old, {len(rec)} posts) vs {mo} (30-65 days old, {len(old)} posts). "
-                              + ("A sudden drop that lasted two weeks. It's a hint, not proof." if drop else "No lasting drop. Views vary a lot post to post."),
+                              + ("A sudden drop that lasted two weeks. It's a hint, not proof." if drop else "No lasting drop. Views vary a lot post to post.") + " Topic and timing can move this.",
                               {"recent_median": mr, "earlier_median": mo, "recent_n": len(rec), "earlier_n": len(old), "week1_median": _hmed(w1), "week2_median": _hmed(w2)}))
     else:
         checks.append(_hcheck("impressions", "Views trend", "not_checked", "cant_tell", "Not enough posts with views in both windows to compare.", {"recent_n": len(rec), "earlier_n": len(old)}))
@@ -5333,16 +5337,44 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         checks.append(_hcheck("reply_share", "Mostly replies", "context", "strong",
                               f"{len(reps30)} of your {len(r30)} posts in the last 30 days were replies. Context, not a problem.",
                               {"replies": len(reps30), "posts": len(r30)}, [_hfix(sigs, "oon_reply_repost_filter")]))
+    # C5: an account that mostly replies or reposts isn't judged on views trend or outsider search
+    allp30 = [x for x in (p.get("posts") or []) if isinstance(x, dict) and (age(x) or 999) <= 30]
+    rr_share = (sum(1 for x in allp30 if x.get("type") in ("reply", "self_reply", "repost")) / len(allp30)) if allp30 else 0.0
+    if len(allp30) >= 10 and rr_share >= 0.70:
+        for c in checks:
+            if c["code"] in ("impressions", "outsider_search") and c["status"] in ("ok", "signal"):
+                c["status"] = "context"
+                c["text"] += f" Context only: {round(100 * rr_share)}% of your posts in the last 30 days were replies or reposts."
+    # C6: young or thin accounts with only behaviour weak signals
+    created = (p.get("account") or {}).get("created_at")
+    young = False
+    try:
+        if created:
+            young = (today - datetime.fromisoformat(str(created).replace("Z", "+00:00")).astimezone(TZ)).days < 365
+    except (ValueError, TypeError):
+        young = False
+    core_ran = sum(1 for c in checks if c["code"] in HEALTH_CORE_CHECKS and c["status"] in ("ok", "signal", "context"))
+    thin_note = None
+    verdict = health_verdict(checks)
+    beh_weak = [c for c in checks if c["status"] == "signal" and c["confidence"] == "weak" and c["code"] not in HEALTH_CORE_CHECKS]
+    hard_sig = [c for c in checks if c["status"] == "signal" and c["confidence"] in ("strong", "confirmed_by_x")]
+    if verdict.startswith("Worth a look") and not hard_sig and beh_weak and (young or core_ran < 2) and \
+            not [c for c in checks if c["status"] == "signal" and c["confidence"] == "weak" and c["code"] in HEALTH_CORE_CHECKS]:
+        verdict = "Not enough data yet"
+        thin_note = "Not enough history for the main checks."
     problems = [c for c in checks if c["status"] == "signal"]
     rep_out = {"ok": True, "read_only": True, "handle": p.get("handle"), "checked_at": p.get("checked_at") or today.isoformat(),
                "signals_updated": sd.get("updated"), "checks": checks,
-               "verdict": health_verdict(checks),
+               "verdict": verdict,
                "signals_to_review": len(problems),
                "not_checked": [c["code"] for c in checks if c["status"] == "not_checked"], "note": HEALTH_REPORT_NOTE}
     rep_out["summary"] = rep_out["verdict"]
     rep_out["basis"] = health_basis(p, checks, rep_out["checked_at"])
     rep_out["protected"] = bool((p.get("account") or {}).get("protected"))
     rep_out["basis_line"] = health_basis_line(rep_out["basis"])
+    if thin_note:
+        rep_out["history_note"] = thin_note
+        rep_out["basis_line"] = (rep_out["basis_line"] + " " if rep_out["basis_line"] else "") + thin_note
     rep_out["baseline"] = {c["code"]: {k: v for k, v in c["numbers"].items() if k != "runs"} | ({"last_run": c["numbers"]["runs"][-1]} if c["numbers"].get("runs") else {}) for c in checks}
     if baseline:
         old_b = baseline.get("baseline") or {}
@@ -5739,6 +5771,211 @@ def social_card(fc=None, spam=None, lists=None) -> dict:
     return card
 
 
+
+READ_TOPICS = ["Politics", "Humor and memes", "Tech", "Sports", "Faith", "Family and life", "Local and community",
+               "News and current events", "Business and money", "Crypto", "Cars", "Giveaways and contests", "Art and creative",
+               "Outdoors and animals", "Entertainment",
+               "Health and fitness", "Food", "Music", "Gaming", "Science", "Education", "Parenting", "Military and veterans",
+               "Guns and hunting", "Pets", "Travel", "Fashion and beauty", "Relationships", "Self-improvement", "Spam and promo",
+               "Can't tell"]
+READ_TOPICS_OWN_CAP = 600
+READ_TOPICS_OTHER_CAP = 300
+READ_TOPICS_BATCH = 100
+KEYWORD_TO_READ = {"Humor": "Humor and memes", "News": "News and current events"}
+
+
+def _topic_key(name) -> str:
+    return re.sub(r"[^a-z]", "", str(name or "").lower().replace("\u2019", "'").replace("can't", "cant"))
+
+
+def topics_export(posts, own_cap=READ_TOPICS_OWN_CAP, other_cap=READ_TOPICS_OTHER_CAP, batch=READ_TOPICS_BATCH) -> dict:
+    """Rows for the bot to label by reading: the most recent own posts and replies (up to own_cap), plus up to other_cap
+    recent reposts. Local only; the text never leaves this computer."""
+    key = lambda p: int(str(p["id"])) if str(p["id"]).isdigit() else 0
+    own = sorted([p for p in posts if p.get("type") != "repost"], key=key, reverse=True)[:own_cap]
+    reps = sorted([p for p in posts if p.get("type") == "repost"], key=key, reverse=True)[:other_cap]
+    rows = [{"id": str(p["id"]), "kind": "own", "text": str(p.get("text") or "")} for p in own]
+    rows += [{"id": str(p["id"]), "kind": "repost", "text": str(p.get("text") or "")} for p in reps]
+    return {"ok": True, "topics": READ_TOPICS, "batch_size": batch, "batches": (len(rows) + batch - 1) // batch,
+            "own": len(own), "reposts": len(reps), "rows": rows}
+
+
+EMERGE_DAYS = 30
+EMERGE_MIN_POINTS = 10
+EMERGE_MIN_RECENT = 15
+EMERGE_MIN_EXTRA = 8
+REPLY_ACCOUNTS_DAYS = 90
+FEED_TIPS = ("To steer your feed: the likes lane (opt-in, its own Approve), X's 'Not interested', muted words, "
+             "and the Topics you follow on X.")
+
+
+def _id_day(pid):
+    ms = snowflake_ms(str(pid))
+    return datetime.fromtimestamp(ms / 1000, TZ).date() if ms is not None else None
+
+
+def emerging_lean(items, today=None, label="Your posts") -> dict:
+    """items: [(id, topic)]. Last EMERGE_DAYS days vs everything before. A topic is emerging when its share grew by at
+    least EMERGE_MIN_POINTS points AND it has at least EMERGE_MIN_RECENT posts in the recent window. Can't tell is ignored."""
+    today = today or datetime.now(TZ).date()
+    cut = today - timedelta(days=EMERGE_DAYS)
+    recent, older = [], []
+    for pid, tp in items:
+        d = _id_day(pid)
+        if d is None or tp == "Can't tell":
+            continue
+        (recent if d > cut else older).append(tp)
+    out = {"label": label, "recent_n": len(recent), "older_n": len(older), "rising": [], "lines": []}
+    if len(recent) < EMERGE_MIN_RECENT or not older:
+        out["lines"] = [f"{label}: No clear shift."]
+        return out
+    rc, oc = {}, {}
+    for t in recent:
+        rc[t] = rc.get(t, 0) + 1
+    for t in older:
+        oc[t] = oc.get(t, 0) + 1
+    for t, n in rc.items():
+        pts = round(100.0 * n / len(recent) - 100.0 * oc.get(t, 0) / len(older))
+        expected = len(recent) * oc.get(t, 0) / len(older)
+        if n >= EMERGE_MIN_RECENT and pts >= EMERGE_MIN_POINTS and n - expected >= EMERGE_MIN_EXTRA:
+            out["rising"].append([t, pts, n, int(round(expected))])
+    out["rising"].sort(key=lambda z: (-z[1], z[0]))
+    out["lines"] = ([f"{label}: Starting to lean toward: {t} +{p} points ({n} posts vs {e})" for t, p, n, e in out["rising"]]
+                     or [f"{label}: No clear shift."])
+    return out
+
+
+def reply_accounts_top(posts, today=None, days=REPLY_ACCOUNTS_DAYS, top=10) -> list:
+    """Top accounts the owner replied to (archive in_reply_to_screen_name) in the last `days`, self-replies left out.
+    Counts only; no reads, and no labels on those accounts."""
+    today = today or datetime.now(TZ).date()
+    cut = today - timedelta(days=days)
+    counts = {}
+    for p in posts:
+        if p.get("type") != "reply":
+            continue
+        h = str(p.get("in_reply_to_screen_name") or "").strip().lstrip("@")
+        d = _id_day(p.get("id"))
+        if not h or d is None or d <= cut:
+            continue
+        counts[h] = counts.get(h, 0) + 1
+    return [[h, n] for h, n in sorted(counts.items(), key=lambda z: (-z[1], z[0].lower()))[:top]]
+
+
+def _range_txt(ids) -> str:
+    ds = sorted(d for d in (_id_day(i) for i in ids) if d is not None)
+    if not ds:
+        return "date range unknown"
+    f = lambda d: d.strftime("%b %-d, %Y")
+    return f(ds[0]) + " – " + f(ds[-1])
+
+
+def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
+    """Validate the bot's topic labels and build the same likes-insights output the Page uses.
+    labels_doc: {"labels": [{"id": ..., "topic": ...}], "themes": [up to 5 short plain phrases]}.
+    Keeps only known topics and ids that exist; ignores duplicate ids (first wins) and bad rows.
+    Items without a valid label fall back to the keyword sort. Nothing labeled -> keyword sort only."""
+    lex = lex or load_topics()
+    known = {_topic_key(t): t for t in READ_TOPICS}
+    ids_own = {str(p["id"]) for p in posts if p.get("type") != "repost"}
+    ids_re = {str(p["id"]) for p in posts if p.get("type") == "repost"}
+    like_items = {str(x["id"]): x for x in _like_items(likes or [])} if likes else {}
+    raw = labels_doc.get("labels") if isinstance(labels_doc, dict) else labels_doc
+    labels, stats = {}, {"rows": 0, "bad_row": 0, "unknown_topic": 0, "unknown_id": 0, "duplicate": 0}
+    for row in raw if isinstance(raw, list) else []:
+        stats["rows"] += 1
+        if not isinstance(row, dict) or row.get("id") is None:
+            stats["bad_row"] += 1
+            continue
+        pid = str(row.get("id")).strip()
+        tp = known.get(_topic_key(row.get("topic")))
+        if tp is None:
+            stats["unknown_topic"] += 1
+            continue
+        if pid not in ids_own and pid not in ids_re and pid not in like_items:
+            stats["unknown_id"] += 1
+            continue
+        if pid in labels:
+            stats["duplicate"] += 1
+            continue
+        labels[pid] = tp
+    themes = []
+    for t in (labels_doc.get("themes") if isinstance(labels_doc, dict) else None) or []:
+        if isinstance(t, str) and t.strip():
+            themes.append(" ".join(t.split())[:60])
+    themes = themes[:5]
+
+    def sort_items(items):
+        counts, read_n = {}, 0
+        for pid, text in items:
+            if pid in labels:
+                tp = labels[pid]
+                read_n += 1
+            else:
+                tp = lex["names"].get(topic_of(text, lex), "Other")
+                tp = KEYWORD_TO_READ.get(tp, tp)
+            counts[tp] = counts.get(tp, 0) + 1
+        rows = [[t, counts[t]] for t in sorted(counts, key=lambda k: (-counts[k], k)) if counts[t]]
+        return {"label": "sorted by reading", "n": len(items), "rows": rows, "read_n": read_n,
+                "method": "reading" if items and read_n == len(items) else ("mixed" if read_n else "keyword")}
+
+    key = lambda z: int(z[0]) if z[0].isdigit() else 0
+    orig_items = sorted([(str(p["id"]), p["text"]) for p in posts
+                         if p.get("type") in ("post", "quote", "community") and p.get("text")], key=key, reverse=True)[:READ_TOPICS_OWN_CAP]
+    reply_posts = sorted([p for p in posts if p.get("type") == "reply" and p.get("text")], key=lambda p: key((str(p["id"]),)), reverse=True)
+    lk = sorted(like_items.values(), key=lambda x: int(x["id"]) if str(x["id"]).isdigit() else 0, reverse=True) if likes else []
+    lk = [x for x in lk if x["text"]]
+    # engagement = likes + replies to other people's posts, newest first, capped at 300 together
+    eng_all = sorted([(str(x["id"]), x["text"], "like") for x in lk] + [(str(p["id"]), p["text"], "reply") for p in reply_posts],
+                     key=key, reverse=True)[:READ_TOPICS_OTHER_CAP]
+    eng_items = [(a, b) for a, b, _k in eng_all]
+    n_likes = sum(1 for z in eng_all if z[2] == "like")
+    n_repl = len(eng_all) - n_likes
+    rep_items = sorted([(str(p["id"]), p["text"]) for p in posts if p.get("type") == "repost" and p.get("text")], key=key, reverse=True)
+    rep_items = rep_items[:max(0, READ_TOPICS_OTHER_CAP - len(eng_all))]
+    own = sort_items(orig_items) if orig_items else None
+    eng = sort_items(eng_items) if eng_items else None
+    lx = likes_insights(likes, lex) if likes else None
+    if lx and eng:
+        lx = dict(lx, topics=eng, split=None if eng["method"] != "keyword" else lx.get("split"))
+    parts = [z for z in (own, eng) if z] + ([sort_items(rep_items)] if rep_items and labels else [])
+    methods = [z["method"] for z in parts]
+    method = "reading" if methods and all(m == "reading" for m in methods) else ("keyword" if all(m == "keyword" for m in methods) else "mixed")
+    card = feed_card(lx, own)
+    if eng and not lx:
+        card["likes"] = {"n": eng["n"], "rows": eng["rows"], "total": eng["n"]}
+    read_total = sum(z.get("read_n", 0) for z in parts)
+    card["method"] = method
+    card["methodLine"] = (f"Sorted by reading {read_total} posts." if method == "reading" else
+                          f"Sorted by reading {read_total} posts; the rest by rough keyword sort." if method == "mixed" else "Rough keyword sort.")
+    card["themes"] = themes if read_total else []
+    how = lambda z: "sorted by reading" if z and z["method"] == "reading" else ("partly by reading, rest rough keyword sort" if z and z["method"] == "mixed" else "rough keyword sort")
+    card["postLabel"] = (f"What you post about · your original posts · n={own['n']} · {how(own)} · {_range_txt([a for a, _ in orig_items])}" if own else "")
+    src = (f"{n_likes} likes + {n_repl} replies to other people's posts" if n_likes else f"{n_repl} replies to other people's posts (no likes in the archive)")
+    card["engageLabel"] = (f"What you engage with · {src} · {how(eng)} · {_range_txt([a for a, _ in eng_items])} · closer to what shapes your feed" if eng else "")
+
+    def labelled(items):
+        res = []
+        for pid, text in items:
+            if pid in labels:
+                res.append((pid, labels[pid]))
+            else:
+                tp = lex["names"].get(topic_of(text, lex), "Other")
+                res.append((pid, KEYWORD_TO_READ.get(tp, tp)))
+        return res
+    if eng:
+        em = [emerging_lean(labelled(eng_items), label="What you engage with")]
+    else:
+        em = [emerging_lean(labelled(orig_items), label="What you post about (no likes or replies to compare)")]
+    card["emerging"] = [ln for e in em for ln in e["lines"]]
+    card["emergingDetail"] = em
+    ra = reply_accounts_top(posts)
+    card["replyAccounts"] = (["Accounts you reply to most (last 90 days): " + ", ".join(f"@{h} {n}" for h, n in ra)] if ra else [])
+    card["tips"] = FEED_TIPS
+    return {"ok": True, "read_only": True, "likes": lx, "own": own, "engagement": eng, "card": card,
+            "like_years": lx["by_year"] if lx else None, "labels_used": len(labels), "ignored": stats, "themes": themes,
+            "reply_accounts": ra}
+
 def feed_card(likes=None, own=None) -> dict:
     """LOADED_FEED for the Health tab's feed-lean section."""
     c = {"likes": None, "own": None, "recency": "can't tell recency from the archive", "split": None}
@@ -5840,6 +6077,24 @@ def _card_bars(card):
 DEEP_MIN_READS_LEFT = 900  # skip today's run if fewer than 900 of the 1,000 shared daily reads are left
 
 
+DEEP_MIN_POSTS = 40
+DEEP_MIN_THREADS = 15
+
+
+def _card_coverage(card) -> tuple:
+    """(usable posts, reply threads) from a card's basis dict or basis line; (0, 0) when unknown."""
+    b = card.get("basis") if isinstance(card, dict) else None
+    if isinstance(b, dict):
+        try:
+            return int(b.get("posts") or 0), int(b.get("reply_threads") or 0)
+        except (TypeError, ValueError):
+            return 0, 0
+    txt = b if isinstance(b, str) else ""
+    mp = re.search(r"based on (\d[\d,]*) posts?", txt)
+    mt = re.search(r"and (\d[\d,]*) reply threads?", txt)
+    return (int(mp.group(1).replace(",", "")) if mp else 0), (int(mt.group(1).replace(",", "")) if mt else 0)
+
+
 def deep_should_stop(cards, started, today, delta=DEEP_SETTLE_DELTA, max_days=DEEP_MAX_DAYS, remaining_reads=None, paused=False) -> dict:
     """Stop when the last 3 runs agree (same verdict, every shared bar moved less than delta, twice in a row) or after max_days."""
     if paused:
@@ -5859,6 +6114,12 @@ def deep_should_stop(cards, started, today, delta=DEEP_SETTLE_DELTA, max_days=DE
             shared = set(bx) & set(by_)
             return bool(shared) and all(abs(bx[k] - by_[k]) < delta for k in shared)
         if settled(a, b) and settled(b, c):
+            cov = [_card_coverage(x) for x in (a, b, c)]
+            posts_cov = max(n for n, _t in cov)
+            thr_cov = max(t for _n, t in cov)
+            if posts_cov < DEEP_MIN_POSTS or thr_cov < DEEP_MIN_THREADS:
+                return {"stop": False, "reason": f"keep going: settled, but the agreeing runs cover {posts_cov} posts and {thr_cov} reply threads "
+                        f"(needs {DEEP_MIN_POSTS} and {DEEP_MIN_THREADS}); continues to day {max_days}"}
             return {"stop": True, "reason": "results settled (same verdict, every bar moved less than %d points, 2 runs in a row)" % round(delta * 100)}
     return {"stop": False, "reason": "keep going"}
 
@@ -5921,9 +6182,9 @@ def _run_1244_selftests():
     b = {"posts": [{"id": "1"}, {"id": "2"}], "reply_peers": [{"cid": "c2"}], "x_reads": 700, "checked_at": "2026-12-14", "search_runs": [2]}
     m = health_merge_probes(health_merge_probes(None, a), b)
     assert m["mode"] == "deep" and len(m["posts"]) == 2 and len(m["reply_peers"]) == 2 and m["x_reads"] == 753 and m["date_from"] == "2026-12-13" and m["runs_merged"] == 2
-    c1 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.90}]}
-    c2 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.92}]}
-    c3 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.93}]}
+    c1 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.90}], "basis": {"posts": 60, "reply_threads": 20}}
+    c2 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.92}], "basis": {"posts": 60, "reply_threads": 20}}
+    c3 = {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.93}], "basis": {"posts": 60, "reply_threads": 20}}
     assert deep_should_stop([c1, c2, c3], "2026-12-14", "2026-12-17")["stop"]
     assert not deep_should_stop([c1, c2], "2026-12-14", "2026-12-16")["stop"]
     assert not deep_should_stop([c1, dict(c2, verdict="Worth a look: x"), c3], "2026-12-14", "2026-12-17")["stop"]
@@ -5958,6 +6219,128 @@ def _run_1244_selftests():
     assert deep_should_stop([], "2026-12-14", "2026-12-15", paused=True)["stop"] is True
     assert deep_should_stop([], "2026-12-14", "2026-12-21", remaining_reads=10)["stop"] is True
     assert "Can't tell" in src and "suspended:number|null" in src
+
+    # A: protected heads-up line
+    _jp = {"handle": "fixture", "account": {"protected": True}, "posts": [], "checked_at": "2026-12-13"}
+    assert PROTECTED_HEADSUP in health_card(health_report(_jp))["basis"]
+    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_jp, account={"protected": False})))["basis"]
+    # B: topics by reading, validation, fallback, two views, emerging lean, reply accounts
+    assert len([t for t in READ_TOPICS if t != "Can't tell"]) == 30 and "Spam and promo" in READ_TOPICS
+    _now = datetime(2026, 12, 13, tzinfo=TZ)
+    def _sid(days_ago, k):
+        return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+    _posts = [{"id": _sid(5, i), "type": "post", "text": "nba game tonight"} for i in range(20)]
+    _posts += [{"id": _sid(10, 100 + i), "type": "reply", "text": "lol funny", "in_reply_to_screen_name": ("WhiteHouse" if i % 2 else "elonmusk")} for i in range(40)]
+    _posts += [{"id": _sid(200, 200 + i), "type": "reply", "text": "old reply", "in_reply_to_screen_name": "OldAcct"} for i in range(5)]
+    _posts += [{"id": _sid(3, 300 + i), "type": "self_reply", "text": "me again", "in_reply_to_screen_name": "fixture"} for i in range(3)]
+    _lab = {"labels": [{"id": z["id"], "topic": ("Gaming" if z["type"] == "post" else "Humor and memes")} for z in _posts]
+            + [{"id": _posts[0]["id"], "topic": "Tech"}, {"id": "1", "topic": "Tech"}, {"id": _posts[1]["id"], "topic": "Not a topic"}, "junk"],
+            "themes": ["a", "b", "c", "d", "e", "f"]}
+    _ta = topics_apply(_lab, _posts)
+    assert _ta["labels_used"] == 68 and _ta["ignored"]["duplicate"] == 1 and _ta["ignored"]["unknown_id"] == 1 and _ta["ignored"]["unknown_topic"] == 1 and _ta["ignored"]["bad_row"] == 1
+    assert _ta["card"]["method"] == "reading" and len(_ta["themes"]) == 5
+    # 1: two views. Originals only in "What you post about"; replies to others in "What you engage with"
+    assert _ta["card"]["own"]["rows"] == [["Gaming", 20]] and _ta["card"]["own"]["n"] == 20
+    assert _ta["card"]["postLabel"].startswith("What you post about · your original posts · n=20 · sorted by reading · ")
+    assert _ta["card"]["likes"]["rows"] == [["Humor and memes", 45]] and _ta["card"]["likes"]["n"] == 45
+    assert _ta["card"]["engageLabel"].startswith("What you engage with · 45 replies to other people's posts (no likes in the archive)") and "closer to what shapes your feed" in _ta["card"]["engageLabel"]
+    assert _ta["card"]["emerging"][0].startswith("What you engage with:"), _ta["card"]["emerging"]
+    _only_posts = topics_apply(_lab, [z for z in _posts if z["type"] == "post"])
+    assert _only_posts["card"]["emerging"][0].startswith("What you post about (no likes or replies to compare)"), _only_posts["card"]["emerging"]
+    # 3: accounts replied to most, last 90 days, self-replies and older replies left out
+    assert _ta["reply_accounts"] == [["elonmusk", 20], ["WhiteHouse", 20]], _ta["reply_accounts"]
+    assert _ta["card"]["replyAccounts"] == ["Accounts you reply to most (last 90 days): @elonmusk 20, @WhiteHouse 20"]
+    assert "Topics you follow on X" in _ta["card"]["tips"] and "likes lane (opt-in" in _ta["card"]["tips"]
+    _kw = topics_apply({}, _posts)
+    assert _kw["card"]["method"] == "keyword" and _kw["card"]["methodLine"] == "Rough keyword sort." and _kw["card"]["themes"] == []
+    _half = topics_apply({"labels": _lab["labels"][:20]}, _posts)
+    assert _half["card"]["method"] == "mixed" and "rough keyword sort" in _half["card"]["methodLine"]
+    _td = _now.date()
+    def _items(recent, older):
+        return [(_sid(5, i), t) for i, t in enumerate(recent)] + [(_sid(80, 500 + i), t) for i, t in enumerate(older)]
+    # 15 recent posts of a topic that grew 10+ points and 8+ over the earlier rate: emerging, with raw counts
+    _e = emerging_lean(_items(["Food"] * 15 + ["Tech"] * 15, ["Tech"] * 60), _td)
+    assert _e["rising"][0][0] == "Food" and _e["lines"] == ["Your posts: Starting to lean toward: Food +50 points (15 posts vs 0)"], _e["lines"]
+    # 14 recent posts: below the 15 minimum
+    assert emerging_lean(_items(["Food"] * 14 + ["Tech"] * 30, ["Tech"] * 60), _td)["lines"] == ["Your posts: No clear shift."]
+    # grew under 10 points: 15/40 = 37.5% vs 30%
+    assert emerging_lean(_items(["Food"] * 15 + ["Tech"] * 25, ["Food"] * 18 + ["Tech"] * 42), _td)["lines"] == ["Your posts: No clear shift."]
+    # 2: +10 points or more and 15+ posts, but fewer than 8 above the earlier rate (15 vs 9 expected)
+    assert emerging_lean(_items(["Food"] * 15 + ["Tech"] * 25, ["Food"] * 90 + ["Tech"] * 310), _td)["lines"] == ["Your posts: No clear shift."]
+    assert emerging_lean([], _td)["lines"] == ["Your posts: No clear shift."]
+    # C1, C4, C8 copy; C2/C3 Under the Hood month and protected note
+    _hp = {"handle": "fixture", "account": {}, "posts": [], "checked_at": "2026-12-13",
+           "browser": {"under_the_hood": {"checked": True, "labels": [], "period": "Nov 1-30, 2026"}}}
+    _by = {c["code"]: c for c in health_report(_hp)["checks"]}
+    assert _by["reply_threads"]["title"] == "Reply still attached to its thread"
+    assert "Friend check:" in _by["reply_collapse"]["text"] and _by["reply_collapse"]["text"].startswith("Can't tell from outside")
+    assert "Report month: Nov 1-30, 2026." in _by["under_the_hood"]["text"] and "protected now" not in _by["under_the_hood"]["text"]
+    _byp = {c["code"]: c for c in health_report(dict(_hp, account={"protected": True}))["checks"]}
+    assert "Your account is protected now; last month's labels may not match what people see today." in _byp["under_the_hood"]["text"]
+    _np = dict(_hp, browser={"under_the_hood": {"checked": True, "labels": []}})
+    assert "Report month not recorded" in {c["code"]: c for c in health_report(_np)["checks"]}["under_the_hood"]["text"]
+    # C7: settle-stop needs coverage
+    def _dc(n, t):
+        return {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.9}], "basis": f"Deep scan: based on {n} posts and {t} reply threads (50 X reads), Dec 10-13."}
+    assert not deep_should_stop([_dc(20, 8), _dc(30, 12), _dc(39, 15)], "2026-12-14", "2026-12-17")["stop"]
+    assert not deep_should_stop([_dc(50, 8), _dc(50, 12), _dc(50, 14)], "2026-12-14", "2026-12-17")["stop"]
+    assert deep_should_stop([_dc(20, 8), _dc(45, 16), _dc(50, 16)], "2026-12-14", "2026-12-17")["stop"]
+    assert deep_should_stop([_dc(5, 1)] * 3, "2026-12-14", "2026-12-21")["stop"]
+    # C5: mostly replies/reposts -> views trend and outsider search are context only
+    import copy as _copy, json as _json
+    _t0 = datetime(2026, 12, 13, 20, 0, tzinfo=TZ)
+    def _iso(days, k=0):
+        return (_t0 - timedelta(days=days, minutes=k)).isoformat()
+    _pp = []
+    for _i in range(70):
+        _pp.append({"id": str(9000 + _i), "type": "reply" if _i % 10 else "post", "created_at": _iso(3 + (_i % 26), _i),
+                     "text": f"a normal reply about something number {_i} here", "impressions": 300 + _i, "withheld": False, "possibly_sensitive": False})
+    for _i in range(40):
+        _pp.append({"id": str(8000 + _i), "type": "reply" if _i % 10 else "post", "created_at": _iso(31 + (_i % 33), _i),
+                     "text": f"an older reply about something number {_i} here", "impressions": 250 + _i, "withheld": False, "possibly_sensitive": False})
+    _base = {"handle": "fixture", "checked_at": _t0.isoformat(), "mode": "quick", "account": {"protected": False},
+             "posts": _pp, "search_runs": [{"found": 25, "total": 25}], "reply_runs": [{"found": 10, "total": 10}],
+             "reply_peers": [], "browser": {"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026", "labels": []}}, "x_reads": 20}
+    if _base:
+        _b5 = {c["code"]: c for c in health_report(_base)["checks"]}
+        assert _b5["outsider_search"]["status"] == "context" and _b5["impressions"]["status"] == "context"
+        _orig = _copy.deepcopy(_base)
+        for _z in _orig["posts"]:
+            if _z.get("type") in ("reply", "self_reply"):
+                _z["type"] = "post"
+        _o5 = {c["code"]: c for c in health_report(_orig)["checks"]}
+        assert _o5["outsider_search"]["status"] != "context" and _o5["impressions"]["status"] != "context"
+        # C4: one viral post in either window doesn't flip the median result
+        _st0 = _o5["impressions"]["status"]
+        for _lo, _hi in ((2, 30), (30, 65)):
+            _v = _copy.deepcopy(_orig)
+            _t0 = datetime.fromisoformat(_v["checked_at"].replace("Z", "+00:00"))
+            for _z in _v["posts"]:
+                if _z.get("impressions") is None or not _z.get("created_at"):
+                    continue
+                _d = (_t0 - datetime.fromisoformat(_z["created_at"].replace("Z", "+00:00"))).total_seconds() / 86400
+                if _lo <= _d < _hi:
+                    _z["impressions"] = 10**7
+                    break
+            assert {c["code"]: c for c in health_report(_v)["checks"]}["impressions"]["status"] == _st0
+        assert "Topic and timing can move this." in _o5["impressions"]["text"]
+        # C6: two behaviour-only weak signals on a thin or young account
+        def _c6(thin, young):
+            q = _copy.deepcopy(_base)
+            reps = [z for z in q["posts"] if z.get("type") == "reply"]
+            for z in reps[:6]:
+                z["text"] = "@someone this is the same repeated message text here"
+            for z in reps[6:40]:
+                z["text"] = "@a ok"
+            if thin:
+                q["browser"], q["search_runs"], q["reply_runs"], q["reply_peers"] = {}, [], [], []
+            if young:
+                q["account"]["created_at"] = "2026-06-01T00:00:00Z"
+            return health_report(q)
+        for _t, _y in ((True, False), (False, True)):
+            _r6 = _c6(_t, _y)
+            assert _r6["verdict"] == "Not enough data yet" and _r6.get("history_note") == "Not enough history for the main checks.", _r6["verdict"]
+        assert _c6(False, False)["verdict"].startswith("Worth a look")
     return True
 
 
@@ -7377,6 +7760,14 @@ def _cli(argv=None):
     phl.add_argument("--step", default="", help="with --checking: what it's doing now, e.g. 'Reply views vs other replies'")
     phl.add_argument("--canvas", help="saved ReadCanvas result to edit against (default: page.min.tsx)")
     phl.add_argument("--posts", help="1.2.44: posts.jsonl so each suggestion shows how many posts, replies and reposts it would catch")
+    te_ = sub.add_parser("topics-export", help="1.2.44: rows (id, kind, text) for the bot to label by reading, most recent first; local only")
+    te_.add_argument("--posts", required=True, help="posts.jsonl")
+    te_.add_argument("--out", help="write json here (default stdout)")
+    ta_ = sub.add_parser("topics-apply", help="1.2.44: check the bot's topic labels and build the feed-lean data (keyword sort for unlabeled items)")
+    ta_.add_argument("--labels", required=True, help="labels json: {labels: [{id, topic}], themes: [..]}")
+    ta_.add_argument("--posts", help="posts.jsonl")
+    ta_.add_argument("--likes", nargs="*", default=[], help="like.js part files")
+    ta_.add_argument("--out", help="write json here (default stdout); feed it to page-extras --likes-insights")
     li_ = sub.add_parser("likes-insights", help="1.2.44: like.js -> likes by year, rough topic sort, recency check; with --posts also your own posts. No X reads")
     li_.add_argument("likes", nargs="*", help="like.js part files (none: own posts only)")
     li_.add_argument("--posts", help="posts.jsonl for the same breakdown of your own posts")
@@ -8029,6 +8420,28 @@ def _cli(argv=None):
                 os.makedirs(d_, exist_ok=True)
             open(a.save_baseline, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False) + "\n")
         print(json.dumps(out, ensure_ascii=False))
+        return 0
+    if a.cmd == "topics-export":
+        out = topics_export(_read_jsonl(a.posts))
+        txt = json.dumps(out, ensure_ascii=False)
+        if a.out:
+            open(a.out, "w", encoding="utf-8").write(txt + "\n")
+            print(json.dumps({"ok": True, "rows": len(out["rows"]), "batches": out["batches"], "out": a.out}))
+        else:
+            print(txt)
+        return 0
+    if a.cmd == "topics-apply":
+        try:
+            ld = json.load(open(a.labels, encoding="utf-8"))
+        except (OSError, ValueError):
+            ld = {}
+        out = topics_apply(ld, _read_jsonl(a.posts) if a.posts else [], [open(f, encoding="utf-8").read() for f in a.likes or []])
+        txt = json.dumps(out, ensure_ascii=False)
+        if a.out:
+            open(a.out, "w", encoding="utf-8").write(txt + "\n")
+            print(json.dumps({"ok": True, "labels_used": out["labels_used"], "ignored": out["ignored"], "method": out["card"]["method"], "out": a.out}))
+        else:
+            print(txt)
         return 0
     if a.cmd == "likes-insights":
         lx = likes_insights([open(f, encoding="utf-8").read() for f in a.likes]) if a.likes else None

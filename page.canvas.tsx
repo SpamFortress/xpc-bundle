@@ -646,7 +646,7 @@ const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
 // 1.2.44 Health tab extras (read-only), written by page-extras.
 const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number | null; suspended: number | null; notFound: number | null; inactive: number | null; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
-const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null } | null = null;
+const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null; method?: string; methodLine?: string; themes?: string[]; emerging?: string[]; postLabel?: string; engageLabel?: string; replyAccounts?: string[]; tips?: string } | null = null;
 const LOADED_LIKE_YEARS: [string, number][] | null = null;
 const HEALTH_CHECKING: { done: number; total: number; step: string } | null = null;
 const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string; n?: string }[]; note: string; links: string[] } | null = null;
@@ -3026,13 +3026,13 @@ export default function App() {
                       )}
                       {LOADED_FEED && (LOADED_FEED.likes || LOADED_FEED.own) && (
                         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Feed lean · rough topic sort</div>
-                          {LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Your likes · n=" + LOADED_FEED.likes.n.toLocaleString("en-US")}</div>}
+                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{LOADED_FEED.method === "reading" ? "Feed lean · topic sort" : "Feed lean · rough topic sort"}</div>
+                          {LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.secondary }}>{LOADED_FEED.engageLabel || "Your likes · n=" + LOADED_FEED.likes.n.toLocaleString("en-US")}</div>}
                           {LOADED_FEED.likes && hRows(LOADED_FEED.likes.rows, theme.text.success)}
                           {LOADED_FEED.split ? <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Newest " + LOADED_FEED.split.recentN + ": " + LOADED_FEED.split.recent.map((r) => r[0] + " " + r[1]).join(", ") + " · Older: " + LOADED_FEED.split.older.map((r) => r[0] + " " + r[1]).join(", ")}</div> : LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.tertiary }}>{LOADED_FEED.recency}</div>}
-                          {LOADED_FEED.own && <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Your own posts and replies · n=" + LOADED_FEED.own.n}</div>}
+                          {LOADED_FEED.own && <div style={{ fontSize: 13, color: theme.text.secondary }}>{LOADED_FEED.postLabel || "Your own posts and replies · n=" + LOADED_FEED.own.n}</div>}
                           {LOADED_FEED.own && hRows(LOADED_FEED.own.rows, theme.text.secondary)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>For You reads your recent engagement history (x-algorithm: Phoenix, user action sequence). Say "preview likes about" a topic to see them; unliking only runs in the likes lane with its own Approve. No promise your feed changes; X's "Not interested" and muted words act faster. Keyword sort, no X reads.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>For You reads your recent engagement history (x-algorithm: Phoenix, user action sequence). Say "preview likes about" a topic to see them; unliking only runs in the likes lane with its own Approve. No promise your feed changes; X's "Not interested" and muted words act faster. {(LOADED_FEED.methodLine || "Rough keyword sort.") + " No X reads." + (LOADED_FEED.themes && LOADED_FEED.themes.length ? " Top themes: " + LOADED_FEED.themes.join("; ") + "." : "") + (LOADED_FEED.emerging && LOADED_FEED.emerging.length ? " " + LOADED_FEED.emerging.join(" ") : "") + (LOADED_FEED.replyAccounts && LOADED_FEED.replyAccounts.length ? " " + LOADED_FEED.replyAccounts.join(" ") : "") + (LOADED_FEED.tips ? " " + LOADED_FEED.tips : "")}</div>
                         </div>
                       )}
                       <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
