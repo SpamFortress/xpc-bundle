@@ -406,7 +406,7 @@ def normalize_records(items, src, own_id, seen, report, today):
 def manifest_info(src):
     """Counts and file names from manifest.js. Real archives list every tweets part under
     dataTypes.tweets.files[] with a count each (the count is text); older ones had dataTypes.tweets.count."""
-    info = {"tweets_count": None, "tweet_files": [], "community_count": None, "community_files": [], "like_count": None, "bookmark_count": None}
+    info = {"tweets_count": None, "tweet_files": [], "community_count": None, "community_files": [], "like_count": None, "bookmark_count": None, "account_id": None}
     if "manifest.js" not in src:
         return info
     try:
@@ -416,6 +416,8 @@ def manifest_info(src):
         m = man[0] if man and isinstance(man[0], dict) else {}
     except Exception:
         return info
+    aid = str(((m.get("userInfo") or {}) if isinstance(m.get("userInfo"), dict) else {}).get("accountId") or "")
+    info["account_id"] = aid if aid.isdigit() else None
     dt = m.get("dataTypes") or {}
 
     def total(key):
@@ -496,6 +498,9 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["expected_tweet_files"] = minfo["tweet_files"]
     report["missing_files"] = [n for n in minfo["tweet_files"] + minfo["community_files"] if n not in src]
     report["missing_parts"] = tweet_part_gaps(names)
+    # An archive whose manifest names another account is never ready: replies would be misread as self-replies.
+    report["archive_account_id"] = minfo.get("account_id")
+    report["account_mismatch"] = bool(minfo.get("account_id") and str(own_id or "").strip() and minfo["account_id"] != str(own_id).strip())
     report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
@@ -512,7 +517,7 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["accounted_with_community"] = all_accounted
     # Tweets-only and tweets-plus-community are both a like-for-like match.
     report["count_mismatch"] = manifest_count is not None and manifest_count not in (tweet_accounted, all_accounted)
-    report["ready_for_review"] = (not report["partial"] and not report["count_mismatch"] and bool(names)
+    report["ready_for_review"] = (not report["partial"] and not report["count_mismatch"] and bool(names) and not report["account_mismatch"]
                                   and not report["missing_files"] and len(posts) > 0)
     if progress:
         progress({"stage": "done" if report["ready_for_review"] else "check", "files_done": len(names), "files_total": len(names), "posts_read": len(posts)})
@@ -5080,6 +5085,91 @@ def reply_reach(threads, now_ms=None) -> dict:
     return out
 
 
+def _hnum(v, lo=0.0, hi=None):
+    """A finite number within [lo, hi], else None (malformed probe fields never crash the report)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")) or f < lo or (hi is not None and f > hi):
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def health_sanitize_probe(probe) -> dict:
+    """Copy of a probe with malformed parts dropped or marked unreadable, so bad fields give 'can't tell', never a crash
+    or a made-up reading. Runs need whole found/total with 0 <= found <= total and total > 0."""
+    p = dict(probe) if isinstance(probe, dict) else {}
+    posts = p.get("posts")
+    clean = []
+    for x in posts if isinstance(posts, list) else []:
+        if not isinstance(x, dict):
+            continue
+        x = dict(x)
+        if x.get("impressions") is not None:
+            x["impressions"] = _hnum(x.get("impressions"))
+        if x.get("created_at") is not None and _iso_ms(x.get("created_at")) is None:
+            x["created_at"] = None
+        clean.append(x)
+    p["posts"] = clean
+    for key in ("search_runs", "reply_runs"):
+        runs = p.get(key)
+        out = []
+        for r in runs if isinstance(runs, list) else []:
+            if not isinstance(r, dict):
+                continue
+            f, t = _hnum(r.get("found")), _hnum(r.get("total"))
+            if f is None or t is None or t <= 0 or f > t:
+                continue
+            out.append(dict(r, found=int(f), total=int(t)))
+        p[key] = out
+        if isinstance(runs, list) and runs and not out:
+            p[key + "_unreadable"] = True
+    rp = p.get("reply_peers")
+    if rp is not None:
+        th = []
+        for t in rp if isinstance(rp, list) else []:
+            if not isinstance(t, dict) or not isinstance(t.get("reply") or {}, dict):
+                continue
+            t = dict(t)
+            r = dict(t.get("reply") or {})
+            for k in ("impressions", "likes"):
+                if r.get(k) is not None:
+                    r[k] = _hnum(r.get(k))
+            t["reply"] = r
+            peers = []
+            for q in t.get("peers") if isinstance(t.get("peers"), list) else []:
+                if isinstance(q, dict):
+                    q = dict(q)
+                    for k in ("impressions", "likes"):
+                        if q.get(k) is not None:
+                            q[k] = _hnum(q.get(k))
+                    peers.append(q)
+            t["peers"] = peers
+            th.append(t)
+        p["reply_peers"] = th
+    br = p.get("browser") if isinstance(p.get("browser"), dict) else {}
+    uth = br.get("under_the_hood")
+    if uth is not None and not isinstance(uth, dict):
+        uth = None
+    if isinstance(uth, dict):
+        uth = dict(uth)
+        lb = uth.get("labels")
+        if lb is not None and not isinstance(lb, list):
+            uth["checked"] = False  # unreadable labels: never read as "no labels"
+        elif isinstance(lb, list):
+            uth["labels"] = [x if isinstance(x, dict) else {"name": str(x)} for x in lb]
+        br = dict(br, under_the_hood=uth)
+    p["browser"] = br
+    p["account"] = p.get("account") if isinstance(p.get("account"), dict) else {}
+    if p.get("x_reads") is not None:
+        v = _hnum(p.get("x_reads"))
+        p["x_reads"] = int(v) if v is not None else None
+    return p
+
+
 def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     """1.2.43 read-only per-user investigator report from a probe gathered with public read tools (+ optional browser readings).
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
@@ -5087,9 +5177,11 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     today = today or datetime.now(TZ)
     sd = signals_doc if signals_doc is not None else load_algo_signals()
     sigs = {s["id"]: s for s in sd.get("signals", [])}
-    p = probe or {}
+    p = health_sanitize_probe(probe)
     checks = []
     br = p.get("browser") or {}
+    protected = bool((p.get("account") or {}).get("protected"))
+    PROTECTED_TEXT = "Can't tell from outside: this account is protected, so people who don't follow it can't see its posts or replies."
     # Account status: x.com/settings/account_status no longer exists (2026-12-13); Under the Hood is X's own answer.
     # 1/4a. Under the Hood labels (browser lane, owner signed in, read-only): previous month only
     uth = br.get("under_the_hood") or {}
@@ -5114,7 +5206,11 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). " + UTH_MONTHLY))
     # 2. Outsider search (public read tools, not the owner's login)
     runs, flip = _hratio_runs(p.get("search_runs"), "found", "total", 10, 0.8)
-    if not runs:
+    if protected:
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif p.get("search_runs_unreadable"):
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", "Not checked: the search results were unreadable."))
+    elif not runs:
         checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", "Not checked."))
     elif flip:
         checks.append(_hcheck("outsider_search", "Found in outsider search", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
@@ -5127,7 +5223,11 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     # 3. Reply visibility in each reply's own thread
     runs, flip = _hratio_runs(p.get("reply_runs"), "found", "total", 10, 0.8)
     col = p.get("replies_collapsed") or []  # kept for old probes; never a signal
-    if not runs:
+    if protected:
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif p.get("reply_runs_unreadable"):
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked: the reply search results were unreadable."))
+    elif not runs:
         checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked."))
     elif flip:
         checks.append(_hcheck("reply_threads", "Replies show in their threads", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
@@ -5148,7 +5248,9 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                               f"{ok_n} of {len(pl)} reply links open for someone who isn't logged in. This only shows a direct link works, not reach.",
                               {"loads": ok_n, "checked": len(pl)}))
     rr = reply_reach(p.get("reply_peers"), now_ms=int(today.timestamp() * 1000)) if p.get("reply_peers") is not None else None
-    if rr is None:
+    if protected:
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif rr is None:
         checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell", "Not checked."))
     elif rr["status"] == "not_enough_data":
         checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell",
@@ -5271,10 +5373,10 @@ def health_basis(probe, checks, checked_at) -> dict:
     try:
         day = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00")).astimezone(TZ).date().isoformat()
     except ValueError:
-        day = str(checked_at)[:10]
+        day = ""
     reads = probe.get("x_reads")
     return {"mode": probe.get("mode") if probe.get("mode") in HEALTH_MODES else "quick",
-            "posts": len(probe.get("posts") or []), "reply_threads": int(rr.get("usable") or 0),
+            "posts": sum(1 for x in (probe.get("posts") or []) if isinstance(x, dict) and x.get("type") != "repost"), "reply_threads": int(rr.get("usable") or 0),
             "x_reads": int(reads) if isinstance(reads, (int, float)) else None, "date": day}
 
 
@@ -5289,7 +5391,8 @@ def health_basis_line(b) -> str:
     if b.get("reply_threads"):
         parts += f" and {b['reply_threads']} reply thread{'' if b['reply_threads'] == 1 else 's'}"
     reads = f" ({b['x_reads']} X reads)" if b.get("x_reads") is not None else ""
-    return f"{HEALTH_MODES.get(b.get('mode'), 'Quick check')}: based on {parts}{reads}, checked {when}."
+    tail = f"checked {when}" if when else "checked date unknown"
+    return f"{HEALTH_MODES.get(b.get('mode'), 'Quick check')}: based on {parts}{reads}, {tail}."
 
 
 def health_verdict(checks) -> str:
@@ -5314,24 +5417,37 @@ def _hcard_value(c):
     if c["status"] == "not_checked":
         return None, "Not checked"
     if code == "under_the_hood":
-        k = int(n.get("labels") or 0)
+        k = int(_hnum(n.get("labels")) or 0)
         return None, f"{k} label{'' if k == 1 else 's'}"
     if code in ("outsider_search", "reply_threads") and n.get("runs"):
-        f, t, k = n["runs"][-1]["found"], n["runs"][-1]["total"], len(n["runs"])
+        f, t, k = _hnum(n["runs"][-1].get("found")) or 0, _hnum(n["runs"][-1].get("total")) or 0, len(n["runs"])
+        f = min(f, t)
         unit = "posts" if code == "outsider_search" else "threads"
         return (f / t if t else None), f"{f}/{t} {unit}" + (f" · {k} runs" if k > 1 else "")
     if code == "reply_reach" and n.get("median_pct") is not None:
-        return float(n["median_pct"]), f"{round(n['median_pct'] * 100)}th percentile · n={n.get('usable', 0)}"
+        mp = _hnum(n["median_pct"], 0.0, 1.0)
+        if mp is None:
+            return None, "Not checked"
+        return float(mp), f"{round(mp * 100)}th percentile · n={int(_hnum(n.get('usable')) or 0)}"
     if code == "reply_permalinks" and n.get("checked"):
-        return n["loads"] / n["checked"], f"{n['loads']}/{n['checked']} loaded"
-    if code == "api_labels" and n.get("checked"):
-        bad = int(n.get("withheld_posts") or 0) + int(n.get("possibly_sensitive") or 0)
+        ck = _hnum(n.get("checked"))
+        if not ck:
+            return None, "Not checked"
+        ld = min(ck, _hnum(n.get("loads")) or 0)
+        return ld / ck, f"{int(ld)}/{int(ck)} loaded"
+    if code == "api_labels" and _hnum(n.get("checked")):
+        n = dict(n, checked=int(_hnum(n.get("checked"))))
+        bad = min(n["checked"], int(_hnum(n.get("withheld_posts")) or 0) + int(_hnum(n.get("possibly_sensitive")) or 0))
         return (n["checked"] - bad) / n["checked"], f"{n['checked'] - bad}/{n['checked']} unflagged"
-    if code == "reply_share" and (n.get("replies") or 0) + (n.get("posts") or 0):
-        t = n["replies"] + n["posts"]
-        return n["replies"] / t, f"{round(100 * n['replies'] / t)}% replies · n={t}"
+    if code == "reply_share" and (_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0):
+        rp_, t = int(_hnum(n.get("replies")) or 0), int((_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0))
+        rp_ = min(rp_, t)
+        return rp_ / t, f"{round(100 * rp_ / t)}% replies · n={t}"
     if code == "impressions" and n.get("recent_median") is not None:
-        return None, f"{n['recent_median']} vs {n.get('earlier_median')} median views · n={n.get('recent_n', 0)}+{n.get('earlier_n', 0)}"
+        a_, b_ = _hnum(n.get("recent_median")), _hnum(n.get("earlier_median"))
+        if a_ is None or b_ is None:
+            return None, "Not checked"
+        return None, f"{a_} vs {b_} median views · n={int(_hnum(n.get('recent_n')) or 0)}+{int(_hnum(n.get('earlier_n')) or 0)}"
     return None, HEALTH_STATUS_LABEL.get(c["status"], c["status"])
 
 
@@ -5373,9 +5489,11 @@ def health_card(report) -> dict:
         fix = next((f for f in (c.get("fixes") or []) if f and f.get("url")), None)
         if c["status"] == "signal" and fix and c["code"] in HEALTH_TIP_TEXT:
             n = c["numbers"]
-            tips.append({"text": HEALTH_TIP_TEXT[c["code"]].format(n=int(n.get("withheld_posts") or 0) + int(n.get("possibly_sensitive") or 0)),
+            tips.append({"text": HEALTH_TIP_TEXT[c["code"]].format(n=int(_hnum(n.get("withheld_posts")) or 0) + int(_hnum(n.get("possibly_sensitive")) or 0)),
                          "src": fix["url"]})
     verdict = report.get("verdict") or ""
+    if checks and not (verdict in ("No problems found", "Not enough data yet") or verdict.startswith("Worth a look: ")):
+        verdict = health_verdict(checks)  # unknown badge text (tampered or garbled report): use the verdict the checks give
     sig = [c for c in checks if c["status"] == "signal"]
     tone = ("green" if verdict == "No problems found" else "gray" if verdict.startswith("Not enough") else
             "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
@@ -5386,7 +5504,10 @@ def health_card(report) -> dict:
 def page_health_checking_edits(done, total, step="", src=None, bundle_dir=BUNDLE_DIR) -> list:
     """Health tab shows 'Checking…' (text only; the Page keeps one progress bar) while the quick check runs."""
     src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
-    done, total = max(0, int(done)), max(1, int(total))
+    try:
+        done, total = max(0, int(done)), max(1, int(total))
+    except (TypeError, ValueError):
+        raise ValueError("--checking needs DONE/TOTAL as whole numbers, e.g. 20/53")
     return [_const_edit(src, "HEALTH_CHECKING", json.dumps({"done": min(done, total), "total": total, "step": str(step)[:80]}, ensure_ascii=False))]
 
 
@@ -5638,6 +5759,43 @@ def lane_export(rows, path) -> dict:
             for r in rows:
                 w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in cols})
     return {"rows": len(rows), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()}
+    # adversarial pass (2026-12-13): malformed probes, protected accounts, bad card numbers, wrong-account archive
+    jb = {"handle": "fixture", "account": {"withheld": False}, "posts": posts, "x_reads": 53,
+          "search_runs": [{"found": 25, "total": 25}], "reply_runs": [{"found": 12, "total": 12}]}
+    for bad_p in (dict(jb, search_runs=[{"found": "abc", "total": 46}]), dict(jb, posts="oops"), dict(jb, posts=[None, 5, {"id": "1"}]),
+                  dict(jb, reply_peers=[{"cid": "c", "reply": {"created_at": iso(3), "impressions": "x", "likes": 1}, "peers": []}]),
+                  dict(jb, browser={"under_the_hood": {"checked": True, "labels": "SPAM"}}), dict(jb, x_reads="53"), "not a dict"):
+        rb_ = health_report(bad_p, sd, today=today)
+        health_card(rb_)
+    byu = {c["code"]: c for c in health_report(dict(jb, search_runs=[{"found": 20}]), sd, today=today)["checks"]}
+    assert byu["outsider_search"]["status"] == "not_checked" and "20 of 0" not in byu["outsider_search"]["text"]
+    byu = {c["code"]: c for c in health_report(dict(jb, search_runs=[{"found": 60, "total": 46}]), sd, today=today)["checks"]}
+    assert byu["outsider_search"]["status"] == "not_checked"
+    prot = health_report(dict(jb, account={"protected": True}, search_runs=[{"found": 0, "total": 46}], reply_runs=[{"found": 0, "total": 12}]), sd, today=today)
+    byp = {c["code"]: c for c in prot["checks"]}
+    assert all(byp[k]["status"] == "not_checked" for k in ("outsider_search", "reply_threads", "reply_reach")) and prot["verdict"] != "Worth a look: Found in outsider search (and 1 more)"
+    assert health_report(dict(jb, checked_at="not a date"), sd, today=today)["basis_line"].endswith("checked date unknown.")
+    allrt = health_report(dict(jb, posts=[dict(x, type="repost") for x in posts]), sd, today=today)
+    assert allrt["basis"]["posts"] == 0
+    nanrep = json.loads(json.dumps(health_report(jb, sd, today=today)))
+    for c in nanrep["checks"]:
+        for k, v in list(c["numbers"].items()):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                c["numbers"][k] = float("nan")
+        for rr in c["numbers"].get("runs") or []:
+            rr["found"] = rr["total"] = -5
+    cardn = health_card(nanrep)
+    assert all(c["v"] is None or 0 <= c["v"] <= 1 for c in cardn["checks"]) and not any("-" in c["vl"] for c in cardn["checks"])
+    tampered = dict(health_report(jb, sd, today=today), verdict="<script>alert(1)</script>")
+    assert health_card(tampered)["verdict"] in ("No problems found", "Not enough data yet") or health_card(tampered)["verdict"].startswith("Worth a look")
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "tweets.js"), "w").write('window.YTD.tweets.part0 = [{"tweet": {"id_str": "2000000000000000001", "created_at": "Wed Dec 02 06:00:00 +0000 2026", "full_text": "hello world", "user_id_str": "111"}}]')
+        open(os.path.join(td, "manifest.js"), "w").write('window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}')
+        assert parse_archive([td], "111")[1]["account_mismatch"] is False
+        _pp, rr_ = parse_archive([td], "222")
+        assert rr_["account_mismatch"] is True and rr_["ready_for_review"] is False
+
 
 
 def _read_jsonl(path):
@@ -7421,7 +7579,11 @@ def _cli(argv=None):
             return 0
         if a.checking:
             d_, t_ = (a.checking.split("/") + ["1"])[:2]
-            print(json.dumps(page_health_checking_edits(d_, t_, a.step, src=src), ensure_ascii=False))
+            try:
+                print(json.dumps(page_health_checking_edits(d_, t_, a.step, src=src), ensure_ascii=False))
+            except ValueError as e:
+                print(json.dumps({"ok": False, "error": str(e)}))
+                return 1
             return 0
         rp = json.load(open(a.report, encoding="utf-8"))
         print(json.dumps(page_health_edits(rp, src=src), ensure_ascii=False))
