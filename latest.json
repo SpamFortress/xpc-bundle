@@ -1,6 +1,6 @@
 {
-  "version": "1.2.42",
-  "tag": "xpc-v1.2.42",
-  "manifest_sha256": "c6ed357a376372370acb85e92d0050c0f50e436c2fc261693f6a0c51e5a40d4a",
-  "notes": "Seven additions, all opt-in or read-only. The Unfollow lane can narrow to accounts inactive 90, 180 or 365 days (from each account's latest post, no extra reads) and show transparent bot-signal points. A new opt-in Bot/Spam Follower Cleaner uses X's Remove this follower in the browser (Block only if you choose it). On Pick, a Risky old posts toggle explains what it looks for (work venting and partying, profanity or insults, ALL-CAPS rants, personal info) and flags old posts for review with Keep. After a cleanup the bot can check account health signals to review (never a verdict), bookmark removal can filter by age, words or dead bookmarks, Run explains why the profile post count may not drop, and the bot can show the lists you're on with plain guidance."
+  "version": "1.2.43",
+  "tag": "xpc-v1.2.43",
+  "manifest_sha256": "f8f105dc020be378ba623cedc1b5136cb6381868df0e211fe888d765b6d08028",
+  "notes": "Account health investigator, read-only. Ask \"check my account health\" and the bot looks at your account from the outside with public read tools (not your login): whether your posts and replies come back in search and in their threads, withheld or sensitive flags, and your views trend, plus X's own Account status page and Under the Hood labels when your signed-in browser is available. Every check shows how sure it is, fixes link to X's published code or posts from X's own accounts, other tips are marked unconfirmed, and if nothing turns up it says No problem found."
 }

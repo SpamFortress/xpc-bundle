@@ -1,4 +1,4 @@
-# Account health signals (read-only, after a cleanup)
+# Account health signals and investigator report (read-only)
 
 Loaded by the Account health section of XPC maintenance. Sha-pinned with the bundle.
 
@@ -20,5 +20,36 @@ Local only: no X calls, nothing changes. Posts already deleted (`--gone`) are le
 ## Show it
 Page Daily note or one short Page status line (`page-status --tone info --lead "Account health" --text "<summary>"`), then the signal lines and the note: "These are signals to review, not a verdict." Nothing stood out → one line saying so. Offer next steps only as choices (Keep, a new cleanup preview, slowing the pace); never start a delete from this check.
 
-## Never
+## Never (both parts)
 Claim an official or verified verdict · call it a shadowban test · delete, unfollow or block from this check · send post text anywhere
+
+## Investigator report (1.2.43, on the owner's ask: "check my account health")
+An outside look at the account, read-only. Outside checks use Grok Bot's shared X read tools (`x` namespace), which read as Grok Bot, never the owner's login. **Signals to review, never a verdict.** Never say shadowbanned, limited or safe.
+
+### Gather (stay under 30 reads a minute; about 60 reads for one report)
+1. `get_users_by_username` (withheld, protected, followers).
+2. Posts and replies, last 65 days, reposts left out: `search_posts_all` `from:HANDLE -is:retweet` with `start_time` 65 days back, 25 per page (`get_users_posts` with `exclude` can stop early). Keep id, created_at, text (note_tweet.text when present), public_metrics.impression_count, withheld, possibly_sensitive.
+3. **Outsider search**: compare that list with the owner's own list (archive or `get_users_posts` pages) for the same window: found / total. Run it **3 times, at least 5 minutes apart**; record each run.
+4. **Reply threads**: 10 newest replies, each `search_posts_all` `conversation_id:<id> from:HANDLE` (1 read each): found / total, 3 runs. Relevancy order is not X's in-app reply order: never use it.
+5. Optional browser lane, signed-out/private window, read-only: open the same 10 threads and note each reply as shown / show_more / probable_spam / missing → `replies_collapsed`.
+6. Browser lane where the owner is signed in, read-only: Settings → Your account → Account status (list what it shows) and Under the Hood (x.com/i/jf/under_the_hood: label names, account or post, counts, listed posts) → `browser`.
+Write the probe json (`handle, checked_at, account, posts[type: post|reply|quote], search_runs[{found,total,at}], reply_runs[...], replies_collapsed?, browser?`) to `<home>/state/health_probe.json`.
+
+### Run
+`python3 <home>/scripts/xpc_core.py health-report <home>/state/health_probe.json [--baseline <home>/state/health_report_prev.json] > <home>/state/health_report.json`
+Signals come from `data/algo_signals.json` (refresh: `playbooks/algo-signals-refresh.md`).
+
+### Confidence (every check shows one)
+| Check | Confidence | Why |
+|---|---|---|
+| Account status page, Under the Hood | confirmed_by_x | X's own word |
+| Withheld flag (API) | confirmed_by_x | X's own field |
+| Collapsed replies (signed-out view) | strong | what an outsider actually sees |
+| Follow-for-follow posts | strong | confirmed by an X post |
+| Outsider search, reply threads | weak | API search index, not the app's ranking |
+| Views trend, repeated text, short replies | weak | a hint, triggers aren't public |
+| Not run | cant_tell | |
+A check whose result flips between runs shows as unreliable and is never a signal.
+
+### Show it
+Lead with the summary. Nothing fired → exactly "No problem found." and no advice. Each signal: its plain line, confidence, and fixes **with their source link** (an xai-org/x-algorithm file or a post from @XOpenSource, @kcoleman or @michaelo). Independent claims appear only as "Unconfirmed tip:", never as an instruction. Save the report as the baseline for the next run (`compare` shows before/now).

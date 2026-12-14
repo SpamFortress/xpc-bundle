@@ -1,0 +1,379 @@
+{
+ "version": 1,
+ "updated": "2026-12-13",
+ "refresh_playbook": "playbooks/algo-signals-refresh.md",
+ "code_repo": "https://github.com/xai-org/x-algorithm",
+ "sources": {
+  "confirmed": [
+   "XOpenSource",
+   "kcoleman",
+   "michaelo"
+  ],
+  "independent": [
+   "vincenzo_naked",
+   "miguelrodrov",
+   "venthewise",
+   "adil_kadival",
+   "denogrowth"
+  ],
+  "dropped": [
+   "starl3xx"
+  ]
+ },
+ "rules": "confirmed_code = a file in xai-org/x-algorithm says it. confirmed_official = a post from a confirmed X account. unconfirmed = an independent claim not yet matched to the code: shown only as an unconfirmed tip, never as an instruction. Never invent weights or numbers.",
+ "signals": [
+  {
+   "id": "oon_reply_repost_filter",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "replies and reposts",
+   "confidence": "confirmed_code",
+   "checks": [
+    "reply_share"
+   ],
+   "what": "For You leaves out replies and reposts from accounts the viewer does not follow (OONRetweetReplyFilter), and discounts replies and reposts from accounts they do follow (Out-of-Network Discount).",
+   "source": {
+    "type": "code",
+    "ref": "home-mixer/filters/ (OONRetweetReplyFilter); README Scoring and Ranking",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/README.md#filtering",
+    "date": "2026-12-13"
+   },
+   "fix": "If you want reach beyond your followers, original posts can be shown to non-followers; replies and reposts mostly reach people who already follow you."
+  },
+  {
+   "id": "author_diversity",
+   "effect": "diminishing_returns",
+   "applies_to": "several posts close together",
+   "confidence": "confirmed_code",
+   "checks": [
+    "bursts"
+   ],
+   "what": "Each post after an author's first in a feed request is multiplied by a decaying factor, down to a floor.",
+   "source": {
+    "type": "code",
+    "ref": "README Scoring and Ranking (Author Diversity)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/README.md#scoring-and-ranking",
+    "date": "2026-12-13"
+   },
+   "fix": "Spread posts out instead of posting many in a row."
+  },
+  {
+   "id": "age_filter_48h",
+   "effect": "time_window",
+   "applies_to": "all posts",
+   "confidence": "confirmed_code",
+   "checks": [],
+   "what": "For You drops posts older than 48 hours (AgeFilter).",
+   "source": {
+    "type": "code",
+    "ref": "home-mixer/filters/ (AgeFilter)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/README.md#filtering",
+    "date": "2026-12-13"
+   },
+   "fix": null
+  },
+  {
+   "id": "cold_start_window",
+   "effect": "helps_small_accounts",
+   "applies_to": "accounts with 50,000 followers or fewer",
+   "confidence": "confirmed_code",
+   "checks": [
+    "followers"
+   ],
+   "what": "A cold-start slot applies to authors at or under rust_home_mixer_cold_start_follower_cap (50000) for posts up to rust_home_mixer_cold_start_max_post_age_secs (7200 s, two hours) old.",
+   "source": {
+    "type": "code",
+    "ref": "home-mixer/params/param.rs (ColdStartFollowerCap, ColdStartMaxPostAgeSecs)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs",
+    "date": "2026-12-13"
+   },
+   "first_reported_by": {
+    "handle": "adil_kadival",
+    "url": "https://x.com/adil_kadival/status/2132076064213967030",
+    "date": "2026-12-13",
+    "checked": "matches param.rs values"
+   },
+   "fix": null
+  },
+  {
+   "id": "weights_scale_probabilities",
+   "effect": "explainer",
+   "applies_to": "all",
+   "confidence": "confirmed_code",
+   "checks": [],
+   "what": "Action weights scale each viewer's predicted probability of an action, not raw counts; 'one report cancels N likes' readings are wrong.",
+   "source": {
+    "type": "code",
+    "ref": "README Notable Updates, August 14th, 2026; xai-value-model/scoring.rs",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/README.md#august-14th-2026",
+    "date": "2026-08-14"
+   },
+   "fix": null
+  },
+  {
+   "id": "read_through_and_dwell",
+   "effect": "helps_reach",
+   "applies_to": "all posts",
+   "confidence": "confirmed_code",
+   "checks": [],
+   "what": "Retrieval is trained to surface posts people read all the way through (Oct 13, 2026); ranking predicts time spent (Oct 8, 2026).",
+   "source": {
+    "type": "code",
+    "ref": "phoenix/xrex/models/recsys_two_tower_model.py; phoenix/xrex/models/loss_recsys.py",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/README.md#october-13th-2026",
+    "date": "2026-10-13"
+   },
+   "fix": null
+  },
+  {
+   "id": "label_duplicate_content",
+   "effect": "hurts_reach",
+   "applies_to": "posts with the DUPLICATE_CONTENT label",
+   "confidence": "confirmed_code",
+   "checks": [
+    "repeated_text"
+   ],
+   "what": "Posts labeled DUPLICATE_CONTENT are dropped for everyone except the author. What applies the label is not fully published.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/tweet_rules.rs (DUPLICATE_CONTENT_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/tweet_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": "Avoid posting the same text again and again; reword or combine repeats. Under the Hood shows whether any post actually has this label."
+  },
+  {
+   "id": "label_duplicate_mention",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "repeated mention posts",
+   "confidence": "confirmed_code",
+   "checks": [
+    "repeated_mentions"
+   ],
+   "what": "DuplicateMentionUqf drops matching posts for non-followers.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/tweet_rules.rs (DUPLICATE_MENTION_UQF_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/tweet_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": "Don't send the same message to many accounts by @mention."
+  },
+  {
+   "id": "label_downrank_spam_reply",
+   "effect": "hurts_reply_reach",
+   "applies_to": "replies / accounts with DownrankSpamReply",
+   "confidence": "confirmed_code",
+   "checks": [
+    "reply_threads",
+    "short_replies"
+   ],
+   "what": "Replies (DownrankSpamReplyUqf) and accounts (DownrankSpamReplyUserLabel) with this label are dropped for non-followers.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/tweet_rules.rs (DOWNRANK_SPAM_REPLY_UQF_DROP_UNSPECIFIED); visibility-filtering/rules/author_rules.rs (DOWNRANK_SPAM_REPLY_USER_LABEL_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/author_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": "Check Under the Hood for this label. If present, write fewer, more specific replies instead of many quick ones."
+  },
+  {
+   "id": "label_engagement_spammer",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "accounts with EngagementSpammer",
+   "confidence": "confirmed_code",
+   "checks": [
+    "follow_back"
+   ],
+   "what": "Posts from accounts labeled EngagementSpammer are dropped for non-followers.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/author_rules.rs (ENGAGEMENT_SPAMMER_USER_LABEL_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/author_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": "Check Under the Hood for this label; stop follow-for-follow and engagement-trading posts."
+  },
+  {
+   "id": "follow_for_follow_spam",
+   "effect": "hurts_reach",
+   "applies_to": "follow-for-follow posts",
+   "confidence": "confirmed_official",
+   "checks": [
+    "follow_back"
+   ],
+   "what": "X's VP of Product said a label could plausibly be a false positive for follow-for-follow spam (so f4f patterns are treated as spam).",
+   "source": {
+    "type": "x_post",
+    "ref": "@kcoleman 2026-10-31",
+    "url": "https://x.com/kcoleman/status/2116325768909492262",
+    "date": "2026-10-31"
+   },
+   "fix": "Drop 'follow me back' / f4f posts."
+  },
+  {
+   "id": "label_spam_high_recall_oon",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "posts with SPAM_HIGH_RECALL",
+   "confidence": "confirmed_code",
+   "checks": [],
+   "what": "Posts labeled SPAM_HIGH_RECALL are dropped for non-followers only; followers still see them.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/tweet_rules.rs (SPAM_HIGH_RECALL_OON_DROP_UNDESIRABLE)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/tweet_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": null
+  },
+  {
+   "id": "label_untrusted_url",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "posts with untrusted links",
+   "confidence": "confirmed_code",
+   "checks": [],
+   "what": "An UntrustedUrlUqf rule exists in the visibility rules.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/rule_spec.rs (UntrustedUrlUqf)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/rule_spec.rs",
+    "date": "2026-12-13"
+   },
+   "fix": null
+  },
+  {
+   "id": "label_nsfw_avatar_banner",
+   "effect": "hurts_reach",
+   "applies_to": "accounts with NsfwAvatarImage / NsfwBannerImage",
+   "confidence": "confirmed_code",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "Accounts labeled NsfwAvatarImage or NsfwBannerImage have their posts dropped for everyone except the author.",
+   "source": {
+    "type": "code",
+    "ref": "visibility-filtering/rules/author_rules.rs (NSFW_AVATAR_IMAGE_USER_LABEL_DROP_UNSPECIFIED, NSFW_BANNER_IMAGE_USER_LABEL_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/author_rules.rs",
+    "date": "2026-12-13"
+   },
+   "fix": "Only if Under the Hood shows this label: change the profile photo or banner, then ask X to review it."
+  },
+  {
+   "id": "sensitive_label_overreach_fixed",
+   "effect": "explainer",
+   "applies_to": "sensitive-media labels",
+   "confidence": "confirmed_official",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "X's Head of Safety said automation applied the sensitive-media label too broadly; the automation was fixed and affected accounts are being reviewed.",
+   "source": {
+    "type": "x_post",
+    "ref": "@michaelo 2026-12-03",
+    "url": "https://x.com/michaelo/status/2128513561333002339",
+    "date": "2026-12-03"
+   },
+   "fix": "If a sensitive label looks wrong, ask X to review it (X Safety has been removing mistaken ones)."
+  },
+  {
+   "id": "small_label_share_false_positive",
+   "effect": "explainer",
+   "applies_to": "accounts with a few labeled posts",
+   "confidence": "confirmed_official",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "X's VP of Product: the labeling systems have some false positives; a tiny share of labeled posts is often just that, and there's no real need to delete.",
+   "source": {
+    "type": "x_post",
+    "ref": "@kcoleman 2026-09-24",
+    "url": "https://x.com/kcoleman/status/2103240210587017714",
+    "date": "2026-09-24"
+   },
+   "fix": null
+  },
+  {
+   "id": "under_the_hood_post_list",
+   "effect": "explainer",
+   "applies_to": "Under the Hood",
+   "confidence": "confirmed_official",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "Under the Hood lists the specific labeled posts only when fewer than 5% of your posts have that label.",
+   "source": {
+    "type": "x_post",
+    "ref": "@XOpenSource 2026-10-30; @kcoleman 2026-10-31",
+    "url": "https://x.com/XOpenSource/status/2116262141745565826",
+    "date": "2026-10-30"
+   },
+   "fix": null
+  },
+  {
+   "id": "label_appeals",
+   "effect": "explainer",
+   "applies_to": "labels",
+   "confidence": "confirmed_official",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "A new appeals process began rolling out for some labels.",
+   "source": {
+    "type": "x_post",
+    "ref": "@kcoleman 2026-10-31",
+    "url": "https://x.com/kcoleman/status/2116524707151577502",
+    "date": "2026-10-31"
+   },
+   "fix": null
+  },
+  {
+   "id": "promotes_replies_label",
+   "effect": "hurts_reach",
+   "applies_to": "posts that ask for replies",
+   "confidence": "unconfirmed",
+   "checks": [
+    "reply_bait"
+   ],
+   "what": "Creator claim: a promotes_replies post label removes the reply score; promotes_clicks is fine.",
+   "source": {
+    "type": "creator",
+    "ref": "@venthewise 2026-12-10, 2026-12-13",
+    "url": "https://x.com/venthewise/status/2132090936306090299",
+    "date": "2026-12-13"
+   },
+   "checked": "Not found by that name in visibility-filtering/rules/ (searched 2026-12-13). Keep as an unconfirmed tip.",
+   "tip": "Some code readers say posts that beg for replies get less reach. Unconfirmed."
+  },
+  {
+   "id": "soft_nsfw_label",
+   "effect": "hurts_reach_beyond_followers",
+   "applies_to": "suggestive posts",
+   "confidence": "unconfirmed",
+   "checks": [],
+   "what": "Creator claim: a SOFT_NSFW post label hides posts from non-followers who don't usually view suggestive content.",
+   "source": {
+    "type": "creator",
+    "ref": "@venthewise 2026-12-12, 2026-12-13",
+    "url": "https://x.com/venthewise/status/2132055051933991162",
+    "date": "2026-12-13"
+   },
+   "checked": "Not found by that name in visibility-filtering/rules/ (2026-12-13). Related official post: @michaelo 2026-12-03 on sensitive-label overreach.",
+   "tip": "Suggestive posts may reach fewer non-followers. Unconfirmed."
+  },
+  {
+   "id": "dec5_code_changes",
+   "effect": "explainer",
+   "applies_to": "all",
+   "confidence": "unconfirmed",
+   "checks": [],
+   "what": "Creator line-by-line comparison of the Dec 5 code release vs Nov 13 (7 changes that touch posts).",
+   "source": {
+    "type": "creator",
+    "ref": "@vincenzo_naked 2026-12-07",
+    "url": "https://x.com/vincenzo_naked/status/2129856061792198715",
+    "date": "2026-12-07"
+   },
+   "checked": "Not individually re-verified yet; re-check at the next refresh.",
+   "tip": null
+  }
+ ]
+}

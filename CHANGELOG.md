@@ -2,6 +2,17 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.43
+
+Account health investigator (John, 2026-12-13: "implement all five of those ideas"). Builds on 1.2.42; everything in 1.2.42 is kept. Read-only everywhere: no X writes, no deletes. Reports say `bundle` 1.2.43: the Worker must list 1.2.43 before tagging.
+
+- `health-report`: a per-user report built from a probe the bot gathers with Grok Bot's shared X read tools (reads as Grok Bot, not the owner's login) plus optional read-only browser readings. Checks: (1) X's Account status page and (1b) Under the Hood labels (browser lane where the owner is signed in; confirmed_by_x), (2) outsider search found/total, (3) replies returned in their own conversation found/total, plus optional signed-out collapse readings, (4) withheld and sensitive-media fields, (5) views trend (posts at least 2 days old, medians 2-30 vs 30-65 days, a drop must last two weeks; a hint, not proof), and behaviour checks (repeated text, same @mention message, follow-for-follow posts, very short replies, mostly replies as context). Every check carries a confidence: confirmed_by_x / strong / weak / cant_tell. A check whose result flips between runs shows as unreliable and is never a signal. Nothing fired → "No problem found." with no advice. `--baseline` compares with an earlier report.
+- New `data/algo_signals.json` (21 dated signals): confirmed_code entries cite a file in xai-org/x-algorithm (home-mixer filters and params, visibility-filtering rules), confirmed_official entries cite posts from @XOpenSource, @kcoleman or @michaelo; independent claims (@vincenzo_naked, @miguelrodrov, @venthewise, @adil_kadival, @denogrowth) are unconfirmed until matched to the code and appear only as "Unconfirmed tip:". Fixes always carry their source link. No invented weights.
+- Playbooks: `playbooks/account-health.md` (investigator gather, run, confidence table, show rules), new `playbooks/algo-signals-refresh.md`.
+- Validation (2026-12-13, @John_wintersIV and 6 control accounts): see the PR. Account status and Under the Hood ground-truth comparison still needs a signed-in browser run.
+- Self-tests: new `_run_1243_selftests` (fixtures only). No Page change.
+- Files: `scripts/xpc_core.py` (`__version__` 1.2.43), `data/algo_signals.json`, `playbooks/account-health.md`, `playbooks/algo-signals-refresh.md`, `latest.json`, `manifest.json`, `README.md`, `CHANGELOG.md`.
+
 ## 1.2.42
 
 Seven additions from the catch-up review (John, 2026-12-12 evening: "Let's go ahead and add all of them"). Builds on 1.2.41. Everything shipped in 1.2.41 is kept. Reports say `bundle` 1.2.42 (key `k124`): the Worker must list 1.2.42 before tagging.
