@@ -1,6 +1,6 @@
 {
   "version": "1.2.43",
   "tag": "xpc-v1.2.43",
-  "manifest_sha256": "7bdf5d46b9a2e8b97cac0225332712dcfb3199830683864de4094084498d4045",
+  "manifest_sha256": "04432bdac39e17d68f385ed2aa1abb056db043b92441daef40d66e67eb175643",
   "notes": "Account health investigator, read-only. Ask \"check my account health\" and the bot looks at your account from the outside with public read tools (not your login): whether your posts and replies come back in search and in their threads, withheld or sensitive flags, and your views trend, plus X's own Under the Hood labels for last month when your signed-in browser is available. Every check shows how sure it is, fixes link to X's published code or posts from X's own accounts, other tips are marked unconfirmed, and one line on top says No problems found, Worth a look, or Not enough data yet. The Page now starts at Archive (the Sign in tab is gone; you still sign in from the chat) with one progress bar, and tab 2 is your Account health, a cleanup saves a before-snapshot and compares a week later, and you can opt in to a monthly re-check."
 }

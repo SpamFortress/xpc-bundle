@@ -26,7 +26,7 @@ Claim an official or verified verdict · call it a shadowban test · delete, unf
 ## Investigator report (1.2.43, on the owner's ask: "check my account health")
 An outside look at the account, read-only. Outside checks use Grok Bot's shared X read tools (`x` namespace), which read as Grok Bot, never the owner's login. **Signals to review, never a verdict.** Never say shadowbanned, limited or safe.
 
-### Gather (stay under 30 reads a minute; about 60 reads for one report)
+### Gather (stay under 30 reads a minute; a quick check uses about 55 reads, see Quick check below)
 1. `get_users_by_username` (withheld, protected, followers).
 2. Posts and replies, last 65 days, reposts left out: `search_posts_all` `from:HANDLE -is:retweet` with `start_time` 65 days back, 25 per page (`get_users_posts` with `exclude` can stop early). Keep id, created_at, text (note_tweet.text when present), public_metrics.impression_count, withheld, possibly_sensitive.
 3. **Outsider search**: compare that list with the owner's own list (archive or `get_users_posts` pages) for the same window: found / total. Run it **3 times, at least 5 minutes apart**; record each run.
@@ -36,6 +36,21 @@ An outside look at the account, read-only. Outside checks use Grok Bot's shared 
 6. Browser lane where the owner is signed in, read-only: Under the Hood (x.com/i/jf/under_the_hood) is X's own answer. **X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report.** Reply-related labels it can show: SPAM_HIGH_RECALL / SpamHighRecall and PROMOTES_REPLIES; the reply-spam label RiskyHighVizReply is not in the report (underTheHoodLabels.strato). Record the period, post count, generated date, label names (account or post), counts and listed posts → `browser.under_the_hood{checked, period, posts, generated, labels[{name, scope, count}], post_ids}`. Limits: it needs 10+ posts in the prior month and an account at least 1 year old, and it covers **only the previous month**, so say "for <period>". X's old Account status page (x.com/settings/account_status) no longer exists; don't send the owner there or ask for a password.
 7. Optional friend check (never required): the report lists 5 recent reply links: "If you want certainty, ask a friend who doesn't follow you to open these and see if your reply is in the main list or under Show more."
 Write the probe json (`handle, checked_at, account, posts[type: post|reply|quote], search_runs[{found,total,at}], reply_runs[...], reply_peers?, reply_permalinks?, browser?`) to `<home>/state/health_probe.json`.
+
+### Quick check: timing and read plan (1.2.43, the default for onboarding, on ask and monthly)
+Measured on @John_wintersIV, Dec 13, 2026 at 11:22 PM PT: **53 X reads, about 1 min 50 s** of X reads at the 30-a-minute pace, plus 0.2 s each for `health-report` and `page-health`. That fits inside the ~5-minute Page build, so run it **alongside** the build, never before it. The Under the Hood read runs in the browser lane at the same time.
+| Stage | Reads | Time |
+|---|---|---|
+| Account, posts and replies for 65 days (`from:` search, 25 a page), own timeline for 14 days (outsider search) | 14 | 28 s |
+| Fill missing conversation ids, look up the posts they replied to (25 ids a call) | 5 | 12 s |
+| Reply views vs other replies: one `conversation_id:` search per thread, ±2 h (24 h only if fewer than 5 others); stop at 22 usable threads | 24 | 50 s |
+| Reply threads: 10 newest replies, `conversation_id:<id> from:HANDLE`, ±1 min | 10 | 19 s |
+| `health-report` + `page-health` (local) | 0 | 0.4 s |
+- Pace at one read every ~2 s with up to 2 in flight, so there are no idle gaps and you never pass 30 a minute. Stop the reply-views loop at 22 usable threads. Each check runs **once** in a quick check; the 3-run repeat (5 minutes apart) is only for validation and a future Deep scan.
+- Before 1.2.43's speed fix, the playbook asked for 3 runs at least 5 minutes apart: 9:33–9:47 PM PT on Dec 13 (14 min) and about 110 reads, plus a separate reply-views pass.
+- While it runs, show progress on the Health tab without blocking: `page-health --checking DONE/TOTAL --step "<stage>"` (text only, no second progress bar). Update it at most 3 times (start, halfway, before the report), then fill the card with `page-health <report.json>`.
+- Put the reads you spent in the probe (`x_reads`) and `mode: "quick"`. The report's `basis_line` (for example "Quick check: based on 171 posts and 22 reply threads (53 X reads), checked Dec 13.") sits under the badge, and every bar shows its n.
+- **Chat verdict message**: exactly two lines, the `verdict` and then the `basis_line`, for example "No problems found" / "Quick check: based on 171 posts and 22 reply threads (53 X reads), checked Dec 13." Nothing else unless something is Worth a look.
 
 ### Run
 `python3 <home>/scripts/xpc_core.py health-report <home>/state/health_probe.json [--baseline <home>/state/health_report_prev.json] > <home>/state/health_report.json`

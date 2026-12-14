@@ -1666,7 +1666,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -5234,6 +5234,8 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                "signals_to_review": len(problems),
                "not_checked": [c["code"] for c in checks if c["status"] == "not_checked"], "note": HEALTH_REPORT_NOTE}
     rep_out["summary"] = rep_out["verdict"]
+    rep_out["basis"] = health_basis(p, checks, rep_out["checked_at"])
+    rep_out["basis_line"] = health_basis_line(rep_out["basis"])
     rep_out["baseline"] = {c["code"]: {k: v for k, v in c["numbers"].items() if k != "runs"} | ({"last_run": c["numbers"]["runs"][-1]} if c["numbers"].get("runs") else {}) for c in checks}
     if baseline:
         old_b = baseline.get("baseline") or {}
@@ -5257,6 +5259,37 @@ HEALTH_STATUS_LABEL = {"ok": "No problem", "signal": "Worth a look", "context": 
 HEALTH_CORE_CHECKS = ("outsider_search", "reply_threads", "impressions", "reply_reach", "under_the_hood")
 HEALTH_COMPARE_NOTE = ("Correlation, not proof: reach also changes with what you post, the news, your followers and X's own changes. "
                        "Compare these numbers as a hint only.")
+
+
+HEALTH_MODES = {"quick": "Quick check", "deep": "Deep scan"}  # deep: reserved for a future bigger scan, not built
+
+
+def health_basis(probe, checks, checked_at) -> dict:
+    """The real data the report rests on: posts read, usable reply threads, X reads spent, date, mode."""
+    by = {c["code"]: c for c in checks}
+    rr = (by.get("reply_reach") or {}).get("numbers") or {}
+    try:
+        day = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00")).astimezone(TZ).date().isoformat()
+    except ValueError:
+        day = str(checked_at)[:10]
+    reads = probe.get("x_reads")
+    return {"mode": probe.get("mode") if probe.get("mode") in HEALTH_MODES else "quick",
+            "posts": len(probe.get("posts") or []), "reply_threads": int(rr.get("usable") or 0),
+            "x_reads": int(reads) if isinstance(reads, (int, float)) else None, "date": day}
+
+
+def health_basis_line(b) -> str:
+    """'Quick check: based on 58 posts and 25 reply threads (61 X reads), checked Dec 13.' Every number from the report."""
+    try:
+        d = datetime.fromisoformat(b["date"])
+        when = f"{d.strftime('%b')} {d.day}"
+    except (ValueError, TypeError):
+        when = str(b.get("date") or "")
+    parts = f"{b['posts']} post{'' if b['posts'] == 1 else 's'}"
+    if b.get("reply_threads"):
+        parts += f" and {b['reply_threads']} reply thread{'' if b['reply_threads'] == 1 else 's'}"
+    reads = f" ({b['x_reads']} X reads)" if b.get("x_reads") is not None else ""
+    return f"{HEALTH_MODES.get(b.get('mode'), 'Quick check')}: based on {parts}{reads}, checked {when}."
 
 
 def health_verdict(checks) -> str:
@@ -5285,9 +5318,10 @@ def _hcard_value(c):
         return None, f"{k} label{'' if k == 1 else 's'}"
     if code in ("outsider_search", "reply_threads") and n.get("runs"):
         f, t, k = n["runs"][-1]["found"], n["runs"][-1]["total"], len(n["runs"])
-        return (f / t if t else None), f"{f}/{t} found" + (f" · {k} runs" if k > 1 else "")
+        unit = "posts" if code == "outsider_search" else "threads"
+        return (f / t if t else None), f"{f}/{t} {unit}" + (f" · {k} runs" if k > 1 else "")
     if code == "reply_reach" and n.get("median_pct") is not None:
-        return float(n["median_pct"]), f"{round(n['median_pct'] * 100)}th percentile"
+        return float(n["median_pct"]), f"{round(n['median_pct'] * 100)}th percentile · n={n.get('usable', 0)}"
     if code == "reply_permalinks" and n.get("checked"):
         return n["loads"] / n["checked"], f"{n['loads']}/{n['checked']} loaded"
     if code == "api_labels" and n.get("checked"):
@@ -5295,9 +5329,9 @@ def _hcard_value(c):
         return (n["checked"] - bad) / n["checked"], f"{n['checked'] - bad}/{n['checked']} unflagged"
     if code == "reply_share" and (n.get("replies") or 0) + (n.get("posts") or 0):
         t = n["replies"] + n["posts"]
-        return n["replies"] / t, f"{round(100 * n['replies'] / t)}% replies"
+        return n["replies"] / t, f"{round(100 * n['replies'] / t)}% replies · n={t}"
     if code == "impressions" and n.get("recent_median") is not None:
-        return None, f"{n['recent_median']} vs {n.get('earlier_median')} median views"
+        return None, f"{n['recent_median']} vs {n.get('earlier_median')} median views · n={n.get('recent_n', 0)}+{n.get('earlier_n', 0)}"
     return None, HEALTH_STATUS_LABEL.get(c["status"], c["status"])
 
 
@@ -5345,8 +5379,15 @@ def health_card(report) -> dict:
     sig = [c for c in checks if c["status"] == "signal"]
     tone = ("green" if verdict == "No problems found" else "gray" if verdict.startswith("Not enough") else
             "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
-    return {"verdict": verdict, "tone": tone, "checks": rows, "tips": tips[:3],
+    return {"verdict": verdict, "tone": tone, "basis": report.get("basis_line") or "", "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
             "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
+
+
+def page_health_checking_edits(done, total, step="", src=None, bundle_dir=BUNDLE_DIR) -> list:
+    """Health tab shows 'Checking…' (text only; the Page keeps one progress bar) while the quick check runs."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    done, total = max(0, int(done)), max(1, int(total))
+    return [_const_edit(src, "HEALTH_CHECKING", json.dumps({"done": min(done, total), "total": total, "step": str(step)[:80]}, ensure_ascii=False))]
 
 
 def page_health_skipped_edits(src=None, bundle_dir=BUNDLE_DIR) -> list:
@@ -5446,6 +5487,19 @@ def _run_1243_selftests():
     page_src = open(_page_paths()[0], encoding="utf-8").read()
     filled = apply_const_edits(page_src, edits)
     assert normalize_page_boot(filled).rstrip() == normalize_page_boot(page_src).rstrip()
+    # basis line: every number comes from the report, never hardcoded
+    b1 = health_report(dict(healthy, x_reads=37, mode="quick"), sd, today=today)
+    assert b1["basis"]["posts"] == len(healthy["posts"]) and b1["basis"]["x_reads"] == 37
+    assert b1["basis_line"] == f"Quick check: based on {len(healthy['posts'])} posts (37 X reads), checked {today.strftime('%b')} {today.day}.", b1["basis_line"]
+    b2 = health_report(dict(healthy, posts=healthy["posts"][:7], x_reads=91, reply_peers=low), sd, today=today)
+    assert "7 posts" in b2["basis_line"] and "91 X reads" in b2["basis_line"] and f"{b2['basis']['reply_threads']} reply threads" in b2["basis_line"] and b2["basis"]["reply_threads"] > 0
+    assert health_basis_line(dict(b2["basis"], mode="deep")).startswith("Deep scan: ")
+    assert health_card(b2)["basis"] == b2["basis_line"] and health_card(b2)["mode"] == "quick"
+    _pg_min = open(_page_paths()[0], encoding="utf-8").read()
+    assert "based on" not in _pg_min and "X reads)" not in _pg_min, "basis line comes from LOADED_HEALTH, never hardcoded"
+    assert all(("n=" in r_["vl"]) or ("/" in r_["vl"]) or r_["vl"] in ("Not checked",) or r_["vl"].endswith("labels") or r_["vl"].endswith("label") or r_["v"] is None for r_ in health_card(b2)["checks"])
+    ck = page_health_checking_edits(24, 53, "Reply views vs other replies")
+    assert '"done": 24' in ck[0]["new_string"] and normalize_page_boot(apply_const_edits(page_src, ck)).rstrip() == normalize_page_boot(page_src).rstrip()
     sk = page_health_skipped_edits()
     assert sk[0]["new_string"].endswith("=true;") and normalize_page_boot(apply_const_edits(page_src, sk)).rstrip() == normalize_page_boot(page_src).rstrip()
     assert health_card(rl)["links"] and health_card(rl)["verdict"] == rl["verdict"]
@@ -6721,6 +6775,8 @@ def _cli(argv=None):
     phl = sub.add_parser("page-health", help="1.2.43: EditCanvas edit that fills the Page's Account health card from a health-report json")
     phl.add_argument("report", nargs="?", help="health-report json (omit with --skipped)")
     phl.add_argument("--skipped", action="store_true", help="the owner skipped or declined the offer: gray the Account health tab")
+    phl.add_argument("--checking", help="DONE/TOTAL X reads while the quick check runs: the tab shows Checking… (text, no second bar)")
+    phl.add_argument("--step", default="", help="with --checking: what it's doing now, e.g. 'Reply views vs other replies'")
     phl.add_argument("--canvas", help="saved ReadCanvas result to edit against (default: page.min.tsx)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
     lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
@@ -7362,6 +7418,10 @@ def _cli(argv=None):
         src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
         if a.skipped:
             print(json.dumps(page_health_skipped_edits(src=src), ensure_ascii=False))
+            return 0
+        if a.checking:
+            d_, t_ = (a.checking.split("/") + ["1"])[:2]
+            print(json.dumps(page_health_checking_edits(d_, t_, a.step, src=src), ensure_ascii=False))
             return 0
         rp = json.load(open(a.report, encoding="utf-8"))
         print(json.dumps(page_health_edits(rp, src=src), ensure_ascii=False))

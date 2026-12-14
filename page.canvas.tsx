@@ -644,7 +644,8 @@ type StrangerReport = { label: string; scanned: number; flagged: number; flagged
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
-const LOADED_HEALTH: { verdict: string; tone: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string }[]; note: string; links: string[] } | null = null;
+const HEALTH_CHECKING: { done: number; total: number; step: string } | null = null;
+const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string }[]; note: string; links: string[] } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
@@ -2960,6 +2961,7 @@ export default function App() {
                   {LOADED_HEALTH ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
+                      {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.basis}</div>}
                       {LOADED_HEALTH.checks.map((c) => (
                         <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
@@ -2983,6 +2985,11 @@ export default function App() {
                           {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1} ↗`}</TextLink></div>)}
                         </div>
                       )}
+                    </div>
+                  ) : HEALTH_CHECKING ? (
+                    <div role="status" aria-live="polite" style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Checking…</div>
+                      <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>{`${HEALTH_CHECKING.step !== "" ? HEALTH_CHECKING.step + ". " : ""}${HEALTH_CHECKING.done} of about ${HEALTH_CHECKING.total} X reads done. Read-only; you can keep using the Page.`}</div>
                     </div>
                   ) : HEALTH_SKIPPED ? (
                     <div style={{ ...panel, padding: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", color: theme.text.tertiary, fontSize: 15 }}>
