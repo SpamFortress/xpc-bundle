@@ -23,7 +23,7 @@ import {
 } from "grok/canvas";
 import type { CSSProperties, ReactNode, SegmentedOption } from "grok/canvas";
 
-type Step = "signin" | "archive" | "pick" | "review" | "run";
+type Step = "archive" | "health" | "pick" | "review" | "run";
 type HomePhase = "choose" | "grabbing" | "waiting" | "ready" | "manual";
 type RunPhase = "idle" | "running" | "done";
 type Speed = "steady" | "faster" | "fastest";
@@ -643,6 +643,7 @@ type StrangerCategory = { count: number; samples: StrangerSample[] };
 type StrangerReport = { label: string; scanned: number; flagged: number; flagged_with_political?: number; include_political?: boolean; suggested: string; old_media_days?: number; political?: StrangerCategory; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory; political?: StrangerCategory } };
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
+const HEALTH_SKIPPED: boolean = false;
 const LOADED_HEALTH: { verdict: string; tone: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string }[]; note: string; links: string[] } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
@@ -1113,8 +1114,8 @@ function toB64(text: string): string {
 }
 
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = {
-  signin: { n: 1, label: "Sign in", heading: "Sign in to X", hint: "" },
-  archive: { n: 2, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
+  archive: { n: 1, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
+  health: { n: 2, label: "Health", heading: "Account health", hint: "Read-only signals from outside your account, never a verdict." },
   pick: { n: 3, label: "Pick", heading: "Pick what goes", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
@@ -1568,12 +1569,11 @@ export default function App() {
   const pool = POOL;
 
   // 1.2.26: the Page opens at the owner's current step for a return: Run once a run started, else Review once picks are
-  // loaded. 1.2.30: everything else is a new start and opens on Sign in, even when the archive is ready (never on Pick
-  // or Archive), so the owner can read steps 1 and 2. OPEN_STEP and the window memo are not used for landing; after
+  // loaded. 1.2.43: everything else is a new start and opens on Archive (tab 1; the Sign in tab is gone, sign-in happens
+  // in the chat), even when the archive is ready (never on Pick). OPEN_STEP and the window memo are not used for landing; after
   // landing only a tap moves tabs.
   const stepAllowed = (id: Step): boolean => {
-    if (id === "signin") return true;
-    if (id === "archive") return SIGNED_IN_HANDLE !== "";
+    if (id === "archive" || id === "health") return true;
     if (id === "pick") return PICK_BUILT && START_PHASE === "ready";
     if (id === "review") return ALL_BUILT && START_PHASE === "ready";
     // 1.2.38: Run opens as a read-only preview once the archive is in (with Pick and Review); landing on it still needs a run.
@@ -1583,7 +1583,7 @@ export default function App() {
   const landingStep = (): Step => {
     if (START_RUN !== "idle") return "run";
     if (stepAllowed("review") && (LOADED_QA !== "" || LOADED_RULES !== null || LOADED_KEPT.length > 0)) return "review";
-    return "signin";
+    return "archive";
   };
   const [step, setStep] = useState<Step>(landingStep);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
@@ -1854,11 +1854,11 @@ export default function App() {
   // Warnings such as "X needs you to sign in again" still show.
   // Step 1 has ONE sign-in element (the line below the setup card), so info statuses never show there; sign-in info
   // statuses ("Sign in to X…", "Waiting for X sign-in", "Signed in…") are hidden on every step. Warnings still show.
-  const staleWait = !!PAGE_STATUS && PAGE_STATUS.tone === "info" && (step === "signin" || /^(Sign in to X|Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
+  const staleWait = !!PAGE_STATUS && PAGE_STATUS.tone === "info" && ((step === "archive" && SIGNED_IN_HANDLE === "") || /^(Sign in to X|Waiting for X sign-in|Signed in\b)/.test(PAGE_STATUS.lead));
   // Any sign-in warning shows as the neutral "Waiting to sign in" (the Page can't tell a stale one from a new one),
-  // and step 1 shows the same line until a handle is stamped. The Page never says "sign in again".
+  // and the Archive tab shows the same line until a handle is stamped. The Page never says "sign in again".
   const signInWarn = !!PAGE_STATUS && PAGE_STATUS.tone !== "info" && PAGE_STATUS.tone !== "ok" && /sign[\s-]?in/i.test(`${PAGE_STATUS.lead} ${PAGE_STATUS.text}`);
-  const waitSignIn = signInWarn || (step === "signin" && SIGNED_IN_HANDLE === "");
+  const waitSignIn = signInWarn || (step === "archive" && SIGNED_IN_HANDLE === "");
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
     { label: "Building your Pick screen…", done: PICK_BUILT },
@@ -2135,9 +2135,8 @@ export default function App() {
 
 
   const goStep = (id: Step) => {
-    // Tab 2 unlocks after sign-in. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
-    if (id === "signin") setStep(id);
-    else if (id === "archive" && SIGNED_IN_HANDLE !== "") setStep(id);
+    // Archive and Account health are always open. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
+    if (id === "archive" || id === "health") setStep(id);
     else if (id === "pick" && PICK_BUILT && archiveReady) setStep(id);
     else if (id === "review" && ALL_BUILT && archiveReady) setStep(id);
     else if (id === "run" && (runPhase !== "idle" || (ALL_BUILT && archiveReady))) setStep(id);
@@ -2204,8 +2203,8 @@ export default function App() {
   const reviewOpen = archiveReady && ALL_BUILT;
   // One Next: Archive button (side panel on wide screens, bottom bar on phones). It lights up after sign-in. Pick stays locked until the archive is in.
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
-    if (step === "signin") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Archive →", action: () => goStep("archive") } : null;
-    if (step === "archive") {
+    if (step === "archive") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Account health →", action: () => goStep("health") } : null;
+    if (step === "health") {
       if (!archiveReady || !PICK_BUILT) return null;
       return { label: "Next: Pick your rules →", action: () => goStep("pick") };
     }
@@ -2217,11 +2216,11 @@ export default function App() {
 
   const signedIn = SIGNED_IN_HANDLE !== "";
   const runPreview = step === "run" && runPhase === "idle";
-  const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : step === "signin" ? "" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "signin" ? "" : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
+  const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
-    step === "signin" || step === "archive"
+    step === "archive" || step === "health"
       ? []
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
@@ -2643,7 +2642,7 @@ export default function App() {
     </div>
   );
 
-  const countsReady = archiveReady && step !== "archive" && step !== "signin";
+  const countsReady = archiveReady && step !== "archive" && step !== "health";
   const finishLine =
     step === "run" && runPhase !== "idle"
       ? `Done by ${finishDate(Math.max(1, days - 1))}`
@@ -2729,7 +2728,7 @@ export default function App() {
     <Page
       title="X Post Cleaner"
       width="full"
-      summary="Free. No card. Nothing to cancel. Sign in, get your archive, pick what goes, approve once."
+      summary="Free. No card. Nothing to cancel. Get your archive, check account health, pick what goes, approve once."
       palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}
     >
       {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
@@ -2740,6 +2739,10 @@ export default function App() {
         .xpc-step[disabled] { cursor: default; opacity: 0.45; }
         .xpc-num { width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; flex-shrink: 0; }
         .xpc-step-label { font-size: 14px; font-weight: 600; white-space: nowrap; }
+        .xpc-hchip { border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+        .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 8px 18px; font-size: 18px; font-weight: 700; }
+        .xpc-hbar { height: 8px; border-radius: 4px; overflow: hidden; }
+        .xpc-hbar > div { height: 100%; border-radius: 4px; }
         .xpc-shell { display: grid; grid-template-columns: 200px minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
         .xpc-rail, .xpc-summary { position: sticky; top: 24px; }
         .xpc-rail { grid-column: 1; }
@@ -2766,32 +2769,25 @@ export default function App() {
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
         <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
-          {loadActive && (
-            <div role="progressbar" aria-label="Loading your archive" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loadPct)} style={{ display: "flex", alignItems: "center", gap: 10, margin: "2px 0" }}>
-              <div style={{ flex: 1, height: 6, borderRadius: 999, background: theme.fill.secondary, overflow: "hidden" }}>
-                <div style={{ width: `${Math.max(0, Math.min(100, loadPct))}%`, height: "100%", background: theme.text.accent }} />
-              </div>
-              <span style={{ fontSize: 13, color: theme.text.secondary }}>{loadLeftLabel}</span>
-            </div>
-          )}
           <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
           {!BUILD_DONE && (
-            <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page. Steps 1 and 2 are ready to read now." : `Still building the later steps (about ${buildLeftMin} min left). Steps 1 and 2 are ready to read now.`}</div>
+            <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page. Archive and Account health are ready to read now." : `Still building the later steps (about ${buildLeftMin} min left). Archive and Account health are ready to read now.`}</div>
           )}
           <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
         </div>
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
-          {(["signin", "archive", "pick", "review", "run"] as Step[]).map((id, i) => {
+          {(["archive", "health", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
             const active = step === id;
-            const locked = (id === "archive" && SIGNED_IN_HANDLE === "") || (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle" && !(ALL_BUILT && archiveReady));
-            const signedOk = id === "signin" && SIGNED_IN_HANDLE !== "";
+            const locked = (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle" && !(ALL_BUILT && archiveReady));
+            const muted = id === "health" && HEALTH_SKIPPED && !LOADED_HEALTH;
             const label = id === "run" && runPhase === "done" ? "Done" : id === "archive" && loadActive && !archiveReady ? "Archive · loading" : meta.label;
             return (
               <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < 4 ? 1 : "0 0 auto", minWidth: 0 }}>
                 <button type="button" className="xpc-step" disabled={locked} onClick={() => goStep(id)} aria-current={active ? "step" : undefined}>
-                  <span className="xpc-num" style={{ background: signedOk ? theme.fill.successSubtle : active ? theme.fill.primary : theme.fill.secondary, color: signedOk ? theme.text.success : active ? theme.text.onPrimary : theme.text.secondary }}>{meta.n}</span>
-                  <span className="xpc-step-label" style={{ color: signedOk ? theme.text.success : active ? theme.text.primary : theme.text.secondary }}>{label}</span>
+                  <span className="xpc-num" style={{ background: active && !muted ? theme.fill.primary : theme.fill.secondary, color: muted ? theme.text.tertiary : active ? theme.text.onPrimary : theme.text.secondary, opacity: muted ? 0.6 : 1 }}>{meta.n}</span>
+                  <span className="xpc-step-label" style={{ color: muted ? theme.text.tertiary : active ? theme.text.primary : theme.text.secondary, opacity: muted ? 0.6 : 1 }}>{label}</span>
+                  {muted && <span className="xpc-hchip" style={{ color: theme.text.tertiary, background: theme.fill.secondary }}>Skipped</span>}
                 </button>
                 {i < 4 && <div style={{ flex: 1, height: 1, background: theme.border.default, minWidth: 12 }} />}
               </div>
@@ -2814,7 +2810,7 @@ export default function App() {
           </aside>
 
           <main style={{ minWidth: 0 }}>
-            {step !== "signin" && step !== "archive" && setupItems.some((x) => !x.done) && (
+            {step !== "archive" && setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
                 <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
@@ -2826,7 +2822,7 @@ export default function App() {
                 </div>
               </div>
             )}
-            {unpacking && step !== "signin" && step !== "archive" && (
+            {unpacking && step !== "archive" && (
               <div role="status" aria-live="polite" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.fill.accentSubtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Still loading your archive.</div>
                 <div>{loadLeftLabel}. Counts and previews fill in automatically when it is done.</div>
@@ -2857,33 +2853,6 @@ export default function App() {
                 </button>
               )}
             </div>
-
-            {step === "signin" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-                <div id="sig-about">
-                  <div style={subhead}>What this does</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in once. The bot then requests your archive on its own. After the archive loads, you pick what goes, review the list, and approve once. It runs at X's pace. It is free. No card. Nothing to cancel.</div>
-                  <div id="sig-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
-                    Once your archive is in, you can also:
-                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      <li style={{ marginBottom: 6 }}>Unlike posts and clear bookmarks</li>
-                      <li style={{ marginBottom: 6 }}>Turn on an optional rolling auto-delete</li>
-                      <li style={{ marginBottom: 6 }}>Check that deletes really stuck</li>
-                      <li style={{ marginBottom: 6 }}>Get help asking Google and the Wayback Machine to remove leftover copies</li>
-                      <li style={{ marginBottom: 6 }}>See posts that may be worth a second look</li>
-                      <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
-                    </ul>
-                  </div>
-                  <div id="sig-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 10 }}>
-                    Want to stop spam and protect your phone and email? Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and phone scams) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (phishing, junk email and your inbox).
-                  </div>
-                </div>
-                <div id="sig-data">
-                  <div style={subhead}>Where your data goes</div>
-                  <Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />
-                </div>
-              </div>
-            )}
 
             {step === "archive" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -2956,11 +2925,73 @@ export default function App() {
                   )}
                 </div>
 
+                <div id="arc-about">
+                  <div style={subhead}>What this does</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in to X once, yourself, in the window in the chat; that's what lets the bot request your archive here and later delete only what you approve. Then you pick what goes, review the list, and approve once. It runs at X's pace. Free. No card. Nothing to cancel.</div>
+                  <div id="arc-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
+                    Once your archive is in, you can also:
+                    <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
+                      <li style={{ marginBottom: 6 }}>Unlike posts and clear bookmarks</li>
+                      <li style={{ marginBottom: 6 }}>Turn on an optional rolling auto-delete</li>
+                      <li style={{ marginBottom: 6 }}>Check that deletes really stuck</li>
+                      <li style={{ marginBottom: 6 }}>Get help asking Google and the Wayback Machine to remove leftover copies</li>
+                      <li style={{ marginBottom: 6 }}>See posts that may be worth a second look</li>
+                      <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
+                    </ul>
+                  </div>
+                  <div id="arc-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 10 }}>
+                    Want to stop spam and protect your phone and email? Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and phone scams) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (phishing, junk email and your inbox).
+                  </div>
+                </div>
                 {SHOW_WHERE_DATA && (
                   <div id="arc-data" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                     <div>{whatToExpect}</div>
                   </div>
                 )}
+                <div id="arc-where">
+                  <div style={subhead}>Where your data goes</div>
+                  <Properties items={dataGoesItems} />
+                </div>
+              </div>
+            )}
+
+            {step === "health" && (
+              <div id="health" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  {LOADED_HEALTH ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
+                      {LOADED_HEALTH.checks.map((c) => (
+                        <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
+                            <span style={{ fontWeight: 600 }}>{c.t}</span>
+                            <span style={{ color: hTone(c.k)[0], fontWeight: 600, whiteSpace: "nowrap" }}>{c.vl}</span>
+                          </div>
+                          {c.v !== null && <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: `${Math.round(c.v * 100)}%`, background: hTone(c.k)[0] }} /></div>}
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{`${c.r} · ${c.c} · ${c.d}`}</div>
+                        </div>
+                      ))}
+                      {LOADED_HEALTH.tips.map((t) => (
+                        <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 14, color: theme.text.primary, lineHeight: 1.45 }}>
+                          {t.text} <TextLink href={t.src}>Source ↗</TextLink>
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
+                        </div>
+                      ))}
+                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
+                      {LOADED_HEALTH.links.length > 0 && (
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
+                          Optional friend check: ask someone who doesn't follow you to open these and see if your reply is in the main list or under Show more.
+                          {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1} ↗`}</TextLink></div>)}
+                        </div>
+                      )}
+                    </div>
+                  ) : HEALTH_SKIPPED ? (
+                    <div style={{ ...panel, padding: 16, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", color: theme.text.tertiary, fontSize: 15 }}>
+                      <span className="xpc-hchip" style={{ color: theme.text.tertiary, background: theme.fill.secondary }}>Skipped</span>
+                      <span>You skipped this. Say <strong>Run health check</strong> in chat.</span>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say <strong>Run health check</strong> in chat. It's read-only and never deletes anything.</div>
+                  )}
               </div>
             )}
 
@@ -2989,9 +3020,6 @@ export default function App() {
                   .xpc-kinds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(168px, calc(50% - 10px)), 100%), 1fr)); gap: 4px 20px; align-items: start; }
                   .xpc-kinds-grid > div { min-width: 0; }
                   .xpc-kinds-row { grid-column: 1 / -1; }
-                  .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 8px 18px; font-size: 18px; font-weight: 700; }
-                  .xpc-hbar { height: 8px; border-radius: 4px; overflow: hidden; }
-                  .xpc-hbar > div { height: 100%; border-radius: 4px; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                   @media (max-width: 760px) {
                     .xpc-quick, .xpc-groups, .xpc-likes-pair { grid-template-columns: minmax(0, 1fr); }
@@ -3004,40 +3032,6 @@ export default function App() {
                     <span style={{ fontSize: 14, color: theme.text.secondary }}>Set your rules now. Once your X archive is loaded, your real posts and counts will show up here.</span>
                   </div>
                 )}
-
-                <div id="pick-health" style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
-                  <div style={subhead}>Account health</div>
-                  {LOADED_HEALTH ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
-                      {LOADED_HEALTH.checks.map((c) => (
-                        <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
-                            <span style={{ fontWeight: 600 }}>{c.t}</span>
-                            <span style={{ color: hTone(c.k)[0], fontWeight: 600, whiteSpace: "nowrap" }}>{c.vl}</span>
-                          </div>
-                          {c.v !== null && <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: `${Math.round(c.v * 100)}%`, background: hTone(c.k)[0] }} /></div>}
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{`${c.r} · ${c.c} · ${c.d}`}</div>
-                        </div>
-                      ))}
-                      {LOADED_HEALTH.tips.map((t) => (
-                        <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 14, color: theme.text.primary, lineHeight: 1.45 }}>
-                          {t.text} <TextLink href={t.src}>Source ↗</TextLink>
-                          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
-                        </div>
-                      ))}
-                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
-                      {LOADED_HEALTH.links.length > 0 && (
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
-                          Optional friend check: ask someone who doesn't follow you to open these and see if your reply is in the main list or under Show more.
-                          {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1} ↗`}</TextLink></div>)}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say "Run health check" in chat. It's read-only and never deletes anything.</div>
-                  )}
-                </div>
 
                 <div id="pick-quick">
                   <div style={subhead}>Quick cleanup</div>

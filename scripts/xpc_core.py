@@ -1149,7 +1149,7 @@ def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days
 # ---------------------------------------------------------------- Page build in stages
 # The canvas holds page.min.tsx (page.canvas.tsx with comments and spare whitespace removed;
 # see tools/shrink_page.js). It is built in three stages so the owner sees a working page fast:
-#   step 1      WriteCanvas: the FIRST page (page/01-first.tsx). Sign in, Get your archive, and the
+#   step 1      WriteCanvas: the FIRST page (page/01-first.tsx). Get your archive, and the
 #               shared header, stepper and styles. Pick, Review and Run show as locked steps.
 #               Each left-out part is a stub plus a marker line, chosen by tools/stage_plan.js
 #               (page/regions.json), never by hand.
@@ -1393,16 +1393,16 @@ def _page_landing_cases(page_src):
     base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
             "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
     cases = [
-        ("signin", {}, "before sign-in"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "waiting"}, "signed in, archive requested"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, "signed in, archive loading"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, "new start: archive ready, no picks"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "pick"}, "new start ignores OPEN_STEP pick"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "archive"}, "new start ignores OPEN_STEP archive"),
+        ("archive", {}, "before sign-in"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "waiting"}, "signed in, archive requested"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, "signed in, archive loading"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, "new start: archive ready, no picks"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "pick"}, "new start ignores OPEN_STEP pick"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "archive"}, "new start ignores OPEN_STEP archive"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, "return: quick card picked"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_RULES": {"posts": True}}, "return: own rules picked"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, "return: kept posts loaded"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing", "LOADED_QA": "oldest"}, "pick saved before the archive is in"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing", "LOADED_QA": "oldest"}, "pick saved before the archive is in"),
         ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest", "START_RUN": "running"}, "return: run started"),
         ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, "return: run done"),
     ]
@@ -1666,7 +1666,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -1837,9 +1837,9 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if load_eta_sec is not None:
         edits.append(_const_edit(src, "LOAD_ETA_SEC", str(int(load_eta_sec))))
     if open_step is not None:
-        step = "" if open_step in ("", "clear") else open_step
-        if step not in ("", "signin", "archive", "pick", "review", "run"):
-            raise ValueError("open_step must be signin, archive, pick, review, run, or clear")
+        step = "" if open_step in ("", "clear") else ("archive" if open_step == "signin" else open_step)  # 1.2.43: no Sign in tab
+        if step not in ("", "archive", "health", "pick", "review", "run"):
+            raise ValueError("open_step must be archive, health, pick, review, run, or clear")
         edits.append(_const_edit(src, "OPEN_STEP", '""' if step == "" else '"' + step + '"'))
     if last_checked_ms is not None:
         edits.append(_const_edit(src, "LAST_CHECKED_MS", str(int(last_checked_ms))))
@@ -5321,7 +5321,7 @@ def _hcard_tone(c):
 
 
 def health_card(report) -> dict:
-    """LOADED_HEALTH for the Page's Account health section (Pick step, before the rules; one small EditCanvas)."""
+    """LOADED_HEALTH for the Page's Account health tab (tab 2, before the rules; one small EditCanvas)."""
     day = str(report.get("checked_at") or "")[:10]
     rows, tips, links = [], [], []
     checks = report.get("checks") or []
@@ -5347,6 +5347,12 @@ def health_card(report) -> dict:
             "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
     return {"verdict": verdict, "tone": tone, "checks": rows, "tips": tips[:3],
             "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
+
+
+def page_health_skipped_edits(src=None, bundle_dir=BUNDLE_DIR) -> list:
+    """The owner skipped or declined the health offer: the Account health tab (tab 2) turns gray with a Skipped chip."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    return [_const_edit(src, "HEALTH_SKIPPED", "true")]
 
 
 def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR) -> list:
@@ -5440,6 +5446,8 @@ def _run_1243_selftests():
     page_src = open(_page_paths()[0], encoding="utf-8").read()
     filled = apply_const_edits(page_src, edits)
     assert normalize_page_boot(filled).rstrip() == normalize_page_boot(page_src).rstrip()
+    sk = page_health_skipped_edits()
+    assert sk[0]["new_string"].endswith("=true;") and normalize_page_boot(apply_const_edits(page_src, sk)).rstrip() == normalize_page_boot(page_src).rstrip()
     assert health_card(rl)["links"] and health_card(rl)["verdict"] == rl["verdict"]
     hc = health_card(rl)
     assert {r_["t"]: r_ for r_ in hc["checks"]}[c_rr["title"]]["k"] == ("yellow" if c_rr["status"] == "signal" else "green") and all(r_["k"] in ("green", "yellow", "red", "gray") for r_ in hc["checks"])
@@ -6310,11 +6318,11 @@ return {
         base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
                 "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
         cases = [
-            ({}, False, "signin"), ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, False, "signin"),
-            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, True, "signin"),
+            ({}, False, "archive"), ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, False, "archive"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, True, "archive"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, True, "review"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, True, "review"),
-            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "ALL_BUILT": False}, False, "signin"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "ALL_BUILT": False}, False, "archive"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "running"}, True, "run"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, True, "run"),
         ]
@@ -6711,7 +6719,8 @@ def _cli(argv=None):
     hr.add_argument("--baseline", help="an earlier health-report json to compare against")
     hr.add_argument("--save-baseline", help="also write this report here (before a cleanup: <home>/state/health_baseline.json)")
     phl = sub.add_parser("page-health", help="1.2.43: EditCanvas edit that fills the Page's Account health card from a health-report json")
-    phl.add_argument("report")
+    phl.add_argument("report", nargs="?", help="health-report json (omit with --skipped)")
+    phl.add_argument("--skipped", action="store_true", help="the owner skipped or declined the offer: gray the Account health tab")
     phl.add_argument("--canvas", help="saved ReadCanvas result to edit against (default: page.min.tsx)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
     lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
@@ -6847,7 +6856,7 @@ def _cli(argv=None):
     pstate.add_argument("--build-started-ms", type=int, help="epoch ms when the first page was written (loading screen)")
     pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
     pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
-    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page opens at the current step and ignores this for landing")
+    pstate.add_argument("--open-step", choices=["signin", "archive", "health", "pick", "review", "run", "clear"], help="kept for compatibility; the Page opens at the current step and ignores this for landing")
     pstate.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
@@ -7350,8 +7359,11 @@ def _cli(argv=None):
         print(json.dumps(out, ensure_ascii=False))
         return 0
     if a.cmd == "page-health":
-        rp = json.load(open(a.report, encoding="utf-8"))
         src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+        if a.skipped:
+            print(json.dumps(page_health_skipped_edits(src=src), ensure_ascii=False))
+            return 0
+        rp = json.load(open(a.report, encoding="utf-8"))
         print(json.dumps(page_health_edits(rp, src=src), ensure_ascii=False))
         return 0
     if a.cmd == "lane-plan":
@@ -7718,13 +7730,13 @@ def _cli(argv=None):
         assert "const LOAD_ETA_SEC:number=600;" in booted_load
         assert "const LAST_CHECKED_MS:number=1700000001000;" in booted_load
         assert normalize_page_boot(booted_load) == base
-        # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
+        # Gating (1.2.43): Archive (tab 1) and Account health (tab 2) are always open; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
         # 1.2.26: a return opens at the current step (Run > Review with picks); 1.2.30: anything else is a new start and
         # opens on Sign in, even with the archive ready (never on Pick or Archive).
         assert 'useState<Step>(landingStep)' in tight, "Page opens at the current step"
         _ls = tight[tight.index("constlandingStep=()"):tight.index("useState<Step>(landingStep)")]
-        assert '"archive"' not in _ls and 'return"signin"' in _ls and _ls.index('"run"') < _ls.index('"review"') < _ls.index('return"signin"'), "landing never on Archive"
+        assert 'return"archive"' in _ls and '"signin"' not in tight and _ls.index('"run"') < _ls.index('"review"') < _ls.index('return"archive"'), "a new start lands on Archive (tab 1)"
         assert '"pick"' not in _ls, "1.2.30: a new start (archive ready, nothing picked) never lands on Pick"
         _landing_cases = _page_landing_cases(at_f)
         if _landing_cases is not None:
@@ -7732,13 +7744,18 @@ def _cli(argv=None):
                 assert _want == _got, (_case, _want, _got)
         assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
         assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
-        assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight
-        assert 'step==="signin")returnSIGNED_IN_HANDLE!==""?{label:"Next:Archive→"' in tight, "Next: Archive only after sign-in"
+        assert 'if(id==="archive"||id==="health")returntrue;' in tight
+        assert 'step==="archive")returnSIGNED_IN_HANDLE!==""?{label:"Next:Accounthealth→"' in tight, "Next: Account health only after sign-in"
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
         assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
         # Regression guards (1.2.10+): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap, always tab 1.
         assert "Settingupyourpage" not in tight and 'position:"fixed"' not in tight, "no setup overlay"
-        assert tight.count("Next:Archive→") == 1, "exactly one Next: Archive"
+        assert tight.count("Next:Accounthealth→") == 1 and "Next:Archive→" not in tight, "exactly one Next: Account health"
+        # 1.2.43: one archive progress bar (on the Archive tab), none in the top status box
+        _top = tight[tight.index('id="xpc-top-status"'):tight.index('className="xpc-stepper"')]
+        assert 'role="progressbar"' not in _top, "no second progress bar at the top"
+        assert tight.count('aria-label="Loadingyourarchive"') == 1
+        assert '(["archive","health","pick","review","run"]asStep[])' in tight and "Skipped" in tight and "Youskippedthis.Say<strong>Runhealthcheck</strong>inchat." in tight
         # 1.2.27 (owner's rule): counts are exact or —, never stale numbers that contradict the selection
         assert "lastGoodRef" not in tight and "COUNT_INDEX.media" in tight and "constshownTotals:LoadedTotals|null=wholeTotals;" in tight, "counts are exact or —, never the last numbers"
         for lab in ("Posts", "Replies", "Reposts", "Quoteposts", "Photos", "Videos", "GIFs", "Textonly", "Communityposts"):
@@ -7748,7 +7765,7 @@ def _cli(argv=None):
         assert 'whiteSpace:"nowrap"' in kt and 'flex:"0028px"' in kt and "minWidth:0" in kt, "kind toggle label nowrap, switch fixed"
         assert "repeat(auto-fit,minmax(min(max(168px,calc(50%-10px)),100%),1fr))" in tight, "kind toggles stack when narrow, two columns at most"
         assert "LOADED_TOTALS&&(activeQA!==q.id||qaUnchanged)&&cardRules.keepWords.length===0?LOADED_CARDS[q.id]" in tight, "a modified active card never shows the preset count"
-        assert 'step!=="signin"&&step!=="archive"&&setupItems.some' in tight, "setup banner stays off steps 1 and 2"
+        assert 'step!=="archive"&&setupItems.some' in tight, "setup banner stays off the Archive tab"
         gb = tight[tight.index("id={`rules-${id}`}"):]
         assert "overflow" not in gb[:gb.index("toggleGroup")], "rules card must not clip"
         ci = count_index([{"daysAgo": 5, "type": "post", "likes": 1, "mediaKind": "photo"}, {"daysAgo": 5, "type": "post", "likes": 1}, {"daysAgo": 6, "type": "post", "likes": 0, "gif": True}], "owner")
@@ -7994,7 +8011,7 @@ def _cli(argv=None):
         assert "Waiting to sign in" in at_f and "needs you to sign in again" not in at_f.replace("// Warnings such as", "")
         assert "Sign in to X in the window in the chat. You sign in yourself" not in at_f
         tight15 = at_f.replace("\n", "").replace(" ", "")
-        assert "signInWarn||(step===\"signin\"&&SIGNED_IN_HANDLE===\"\")" in tight15
+        assert "signInWarn||(step===\"archive\"&&SIGNED_IN_HANDLE===\"\")" in tight15
         assert "!staleWait&&!signInWarn&&" in tight15
         # Fix 2, era copy; Fix 7, likes help; Fix 4/3, Page controls; Fix 5, toggle color; Fix 9, readable ink.
         assert "Choose a year range on this card." in at_f and "Starts with your oldest two years" not in at_f
@@ -8676,10 +8693,10 @@ return {
         assert _rep.index('{ label: "Reports", value: (') < _rep.index("The toggle under this note starts off.") < _rep.index('label="Yes, send error reports"')
         assert _rep.index('label="Yes, send error reports"') < _rep.index("Off by default. Turn it on to send anonymous error reports.") < _rep.index('{ label: "Deletes"')
         assert "The switch under this note" not in _pg_er and "Off unless you turn this on" not in _pg_er
-        _sig = _pg_er[_pg_er.index('id="sig-data"'):_pg_er.index('{step === "archive"')]
-        assert '<Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />' in _sig and _sig.count("<Properties") == 1
+        _sig = _pg_er[_pg_er.index('id="arc-where"'):_pg_er.index('{step === "health"')]
+        assert '<Properties items={dataGoesItems} />' in _sig and _sig.count("<Properties") == 1
         assert "<Toggle" not in _sig
-        assert _pg_er.index("const reportsKey") < _pg_er.index('id="sig-data"')
+        assert _pg_er.index("const reportsKey") < _pg_er.index('id="arc-where"')
         for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
             assert _call in _pg_er, _call
         _tight_er = _min_er.replace(" ", "")
