@@ -215,15 +215,18 @@
    "effect": "hurts_reach_beyond_followers",
    "applies_to": "posts with SPAM_HIGH_RECALL",
    "confidence": "confirmed_code",
-   "checks": [],
-   "what": "Posts labeled SPAM_HIGH_RECALL are dropped for non-followers only; followers still see them.",
+   "checks": [
+    "under_the_hood",
+    "reply_reach"
+   ],
+   "what": "Posts labeled SPAM_HIGH_RECALL are dropped for non-followers only; followers still see them. Under the Hood shows it as SPAM_HIGH_RECALL (post) and SpamHighRecall (account: 'The account's posts are hidden from recommendations to non-followers').",
    "source": {
     "type": "code",
     "ref": "visibility-filtering/rules/tweet_rules.rs (SPAM_HIGH_RECALL_OON_DROP_UNDESIRABLE)",
     "url": "https://github.com/xai-org/x-algorithm/blob/main/visibility-filtering/rules/tweet_rules.rs",
     "date": "2026-12-13"
    },
-   "fix": null
+   "fix": "Only if Under the Hood shows SPAM_HIGH_RECALL or SpamHighRecall: slow down, stop repeated or templated posts and replies, and ask X to review it if it looks wrong."
   },
   {
    "id": "label_untrusted_url",
@@ -326,38 +329,50 @@
    "fix": null
   },
   {
-   "id": "promotes_replies_label",
+   "id": "label_promotes_replies",
    "effect": "hurts_reach",
-   "applies_to": "posts that ask for replies",
-   "confidence": "unconfirmed",
+   "applies_to": "posts that look built to drive replies",
+   "confidence": "confirmed_code",
    "checks": [
-    "reply_bait"
+    "under_the_hood"
    ],
-   "what": "Creator claim: a promotes_replies post label removes the reply score; promotes_clicks is fine.",
+   "what": "PROMOTES_REPLIES: 'Post detected by automated systems as one that may be intended to artificially drive replies.' Effect: 'Predicted replies are not counted when ranking this post in the Home timeline.' PROMOTES_SHARES and PROMOTES_CLICKS work the same way for shares and clicks.",
    "source": {
-    "type": "creator",
-    "ref": "@venthewise 2026-12-10, 2026-12-13",
-    "url": "https://x.com/venthewise/status/2132090936306090299",
+    "type": "code",
+    "ref": "under-the-hood/strato/lib/underTheHoodLabels.strato (PROMOTES_REPLIES, PROMOTES_SHARES, PROMOTES_CLICKS)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/under-the-hood/strato/lib/underTheHoodLabels.strato",
     "date": "2026-12-13"
    },
-   "checked": "Not found by that name in visibility-filtering/rules/ (searched 2026-12-13). Keep as an unconfirmed tip.",
-   "tip": "Some code readers say posts that beg for replies get less reach. Unconfirmed."
+   "first_reported_by": {
+    "handle": "venthewise",
+    "url": "https://x.com/venthewise/status/2132090936306090299",
+    "date": "2026-12-13",
+    "checked": "Label and effect match the code. His 'promotes_clicks is fine' does not: clicks are discounted the same way."
+   },
+   "fix": "Only if Under the Hood shows PROMOTES_REPLIES (or _SHARES / _CLICKS): stop posts that ask people to reply, share or click (\"reply with your letter\", \"comment YES\")."
   },
   {
-   "id": "soft_nsfw_label",
+   "id": "label_soft_nsfw",
    "effect": "hurts_reach_beyond_followers",
    "applies_to": "suggestive posts",
-   "confidence": "unconfirmed",
-   "checks": [],
-   "what": "Creator claim: a SOFT_NSFW post label hides posts from non-followers who don't usually view suggestive content.",
+   "confidence": "confirmed_code",
+   "checks": [
+    "under_the_hood"
+   ],
+   "what": "SOFT_NSFW: 'Post detected by automated systems as one that may contain sexually suggestive content.' Effect: 'Post hidden from recommendations to non-followers for new accounts with limited activity.'",
    "source": {
-    "type": "creator",
-    "ref": "@venthewise 2026-12-12, 2026-12-13",
-    "url": "https://x.com/venthewise/status/2132055051933991162",
+    "type": "code",
+    "ref": "under-the-hood/strato/lib/underTheHoodLabels.strato (SOFT_NSFW)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/under-the-hood/strato/lib/underTheHoodLabels.strato",
     "date": "2026-12-13"
    },
-   "checked": "Not found by that name in visibility-filtering/rules/ (2026-12-13). Related official post: @michaelo 2026-12-03 on sensitive-label overreach.",
-   "tip": "Suggestive posts may reach fewer non-followers. Unconfirmed."
+   "first_reported_by": {
+    "handle": "venthewise",
+    "url": "https://x.com/venthewise/status/2132055051933991162",
+    "date": "2026-12-13",
+    "checked": "Label matches the code; the code limits the effect to new accounts with limited activity."
+   },
+   "fix": "Only if Under the Hood shows SOFT_NSFW and the post isn't suggestive: ask X to review it (X Safety said on 2026-12-03 the sensitive labels were over-applied and fixed)."
   },
   {
    "id": "dec5_code_changes",
@@ -373,7 +388,29 @@
     "date": "2026-12-07"
    },
    "checked": "Not individually re-verified yet; re-check at the next refresh.",
-   "tip": null
+   "tip": "A code reader lists 7 changes in X's Dec 5 code release that touch posts. Unconfirmed."
+  },
+  {
+   "id": "label_risky_high_viz_reply",
+   "effect": "hurts_reply_reach_beyond_followers",
+   "applies_to": "replies",
+   "confidence": "confirmed_code",
+   "checks": [
+    "reply_reach"
+   ],
+   "what": "X's reply-spam flow scores replies; a score of 0.0 applies the RiskyHighVizReply label unless the author's userCredScore is at least 66, and replies with RISKY_HIGH_VIZ_REPLY are dropped for non-followers. This label is not in Under the Hood's label list, so Under the Hood can't show it.",
+   "source": {
+    "type": "code",
+    "ref": "grox/flows/reply_spam/task_write.py (score == 0.0 -> RiskyHighVizReply); grox/flows/reply_spam/constants.py (RISKY_HIGH_VIZ_REPLY_EXEMPT_MIN_PAGE_RANK_SCORE = 66); visibility-filtering/rules/tweet_rules.rs (RISKY_HIGH_VIZ_REPLY_OON_DROP_UNSPECIFIED)",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/grox/flows/reply_spam/task_write.py",
+    "date": "2026-12-13"
+   },
+   "first_reported_by": {
+    "handle": "grok",
+    "date": "2026-12-13",
+    "checked": "RiskyHighVizReply on score 0 matches the code. The claim that score 0 also leads to SpamHighRecall was not found in task_write.py; enforcement_post.yaml was not checked."
+   },
+   "fix": "Under the Hood can't show this one. If your replies trail other replies in the same threads, write fewer, more specific replies that add something to the post; X's reply-spam flow scores each reply (grox/flows/reply_spam)."
   }
  ]
 }

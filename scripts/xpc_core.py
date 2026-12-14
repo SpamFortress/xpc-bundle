@@ -4972,7 +4972,13 @@ UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_M
                     "ENGAGEMENT_SPAMMER": "label_engagement_spammer", "ENGAGEMENTSPAMMER": "label_engagement_spammer",
                     "SPAM_HIGH_RECALL": "label_spam_high_recall_oon", "SPAMHIGHRECALL": "label_spam_high_recall_oon",
                     "UNTRUSTED_URL": "label_untrusted_url", "NSFW_AVATAR_IMAGE": "label_nsfw_avatar_banner", "NSFWAVATARIMAGE": "label_nsfw_avatar_banner",
-                    "NSFW_BANNER_IMAGE": "label_nsfw_avatar_banner", "NSFWBANNERIMAGE": "label_nsfw_avatar_banner"}
+                    "NSFW_BANNER_IMAGE": "label_nsfw_avatar_banner", "NSFWBANNERIMAGE": "label_nsfw_avatar_banner",
+                    "PROMOTES_REPLIES": "label_promotes_replies", "PROMOTES_SHARES": "label_promotes_replies", "PROMOTES_CLICKS": "label_promotes_replies",
+                    "SOFT_NSFW": "label_soft_nsfw", "SPAMHIGHRECALL_": "label_spam_high_recall_oon"}
+UTH_MONTHLY = ("X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report. "
+               "It needs 10+ posts last month and an account at least 1 year old.")
+UTH_REPLY_LABELS = ("Reply-related labels it can show: SPAM_HIGH_RECALL (post) and SpamHighRecall (account), which keep posts and replies from people who "
+                    "don't follow you, and PROMOTES_REPLIES, which stops predicted replies from counting. RiskyHighVizReply, the reply-spam label, is not in the report.")
 F4F_RE = re.compile(r"\b(follow ?back|follow4follow|follow for follow|f4f|ifb|followback|follow me back|gain ?train)\b", re.I)
 
 
@@ -5022,6 +5028,57 @@ def _hcheck(code, title, status, confidence, text, numbers=None, fixes=None, tip
             "numbers": numbers or {}, "fixes": [f for f in (fixes or []) if f], "tips": [t for t in (tips or []) if t]}
 
 
+REPLY_REACH_MIN_THREADS = 20   # fewer usable threads -> "not enough data"
+REPLY_REACH_MIN_PEERS = 5      # other replies needed in a thread
+REPLY_REACH_FLAG_PCT = 0.15    # validation 2026-12-13: healthy controls with 20+ threads had medians 0.44 (vincenzo_naked), 0.69 (denogrowth), 1.0 (kcoleman); about a third of the lowest
+REPLY_REACH_LIKED_SHARE = 0.4  # the user's replies must get likes (40%+ of usable replies with 1+ like) and still trail
+REPLY_REACH_LIKE_PCT = 0.25    # like-matched percentile must also trail when 10+ like-matched threads exist
+
+
+def _pct_rank(me, vals):
+    lo = sum(1 for v in vals if v < me); eq = sum(1 for v in vals if v == me)
+    return (lo + 0.5 * eq) / len(vals) if vals else None
+
+
+def reply_reach(threads, now_ms=None) -> dict:
+    """1.2.43 Reply reach vs other replies (read-only). Each thread: reply{id, created_at, impressions, likes}, peers[{created_at, impressions, likes}]
+    (other people's replies in the same conversation, the post author's left out), answered_by_author, excluded. Leaves out excluded threads
+    (parent deleted / protected, own thread), threads the post author answered, replies under 1 hour old and peers under 1 hour old."""
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+    bucket = lambda n: 0 if not n else (1 if n <= 2 else (2 if n <= 9 else 3))
+    rows, skipped = [], {}
+    for t in threads or []:
+        why = t.get("excluded") or ("answered_by_author" if t.get("answered_by_author") else None)
+        r = t.get("reply") or {}
+        ms = _iso_ms(r.get("created_at")) if r.get("created_at") else None
+        if not why and (ms is None or now_ms - ms < 3600000):
+            why = "too_new"
+        peers = [q for q in t.get("peers") or [] if q.get("impressions") is not None and q.get("created_at") and now_ms - (_iso_ms(q["created_at"]) or now_ms) >= 3600000]
+        if not why and (r.get("impressions") is None or len(peers) < REPLY_REACH_MIN_PEERS):
+            why = "few_peers"
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+            continue
+        me = r["impressions"]
+        vals = [q["impressions"] for q in peers]
+        same = [q["impressions"] for q in peers if bucket(q.get("likes")) == bucket(r.get("likes"))]
+        med = _hmed(vals)
+        rows.append({"id": r.get("id"), "views": me, "likes": r.get("likes") or 0, "peers": len(vals), "pct": round(_pct_rank(me, vals), 3),
+                     "like_pct": round(_pct_rank(me, same), 3) if len(same) >= 3 else None, "ratio": round(me / med, 2) if med else None})
+    n = len(rows)
+    out = {"usable": n, "skipped": skipped, "rows": rows}
+    if n < REPLY_REACH_MIN_THREADS:
+        out.update(status="not_enough_data")
+        return out
+    mp = _hmed([x["pct"] for x in rows]); lp = [x["like_pct"] for x in rows if x["like_pct"] is not None]
+    liked = sum(1 for x in rows if x["likes"] > 0) / n
+    mlp = _hmed(lp) if len(lp) >= 10 else None
+    flag = mp < REPLY_REACH_FLAG_PCT and liked >= REPLY_REACH_LIKED_SHARE and (mlp is None or mlp < REPLY_REACH_LIKE_PCT)
+    out.update(status="signal" if flag else "ok", median_pct=mp, median_like_pct=mlp, like_matched=len(lp), liked_share=round(liked, 2),
+               median_ratio=_hmed([x["ratio"] for x in rows if x["ratio"] is not None]))
+    return out
+
+
 def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     """1.2.43 read-only per-user investigator report from a probe gathered with public read tools (+ optional browser readings).
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
@@ -5048,12 +5105,12 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
             fixes += [_hfix(sigs, "sensitive_label_overreach_fixed")] if any("NSFW" in str(lb.get("name") or "").upper() or "SENSITIVE" in str(lb.get("name") or "").upper() for lb in labels) else []
             names = ", ".join(f"{lb.get('name')} ({lb.get('scope') or 'post'}{', ' + str(lb.get('count')) if lb.get('count') is not None else ''})" for lb in labels)
             checks.append(_hcheck("under_the_hood", "Under the Hood labels", "signal", "confirmed_by_x",
-                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels.",
+                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS,
                                   {"labels": len(labels), "posts_listed": len(uth.get("post_ids") or []), "period": uth.get("period")}, fixes))
         else:
-            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. It covers only the previous month.", {"labels": 0, "period": uth.get("period")}))
+            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS, {"labels": 0, "period": uth.get("period")}))
     else:
-        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). It needs 10+ posts in the prior month and an account at least 1 year old, and covers only the previous month."))
+        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). " + UTH_MONTHLY))
     # 2. Outsider search (public read tools, not the owner's login)
     runs, flip = _hratio_runs(p.get("search_runs"), "found", "total", 10, 0.8)
     if not runs:
@@ -5089,6 +5146,25 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         checks.append(_hcheck("reply_permalinks", "Reply links open signed out", "context", "weak",
                               f"{ok_n} of {len(pl)} reply links open for someone who isn't logged in. This only shows a direct link works, not reach.",
                               {"loads": ok_n, "checked": len(pl)}))
+    rr = reply_reach(p.get("reply_peers"), now_ms=int(today.timestamp() * 1000)) if p.get("reply_peers") is not None else None
+    if rr is None:
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell", "Not checked."))
+    elif rr["status"] == "not_enough_data":
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell",
+                              f"Not enough data: {rr['usable']} usable threads (needs {REPLY_REACH_MIN_THREADS}).", {"usable": rr["usable"], "skipped": rr["skipped"]}))
+    else:
+        sig_ = rr["status"] == "signal"
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "signal" if sig_ else "ok", "weak",
+                              (f"Across {rr['usable']} threads your replies sit at the {round(rr['median_pct'] * 100)}th percentile of views among other replies posted around the same time "
+                               f"(median {rr['median_ratio']}x their views). ")
+                              + ("Your replies get likes yet still trail: a pattern consistent with your replies being pushed down." if sig_ else "No pattern of your replies trailing."),
+                              {k: rr.get(k) for k in ("usable", "median_pct", "median_like_pct", "like_matched", "liked_share", "median_ratio", "skipped")},
+                              [_hfix(sigs, "label_risky_high_viz_reply"), _hfix(sigs, "label_spam_high_recall_oon")] if sig_ else []))
+    links = [x for x in p.get("posts") or [] if x.get("type") == "reply" and x.get("id")][:5]
+    if links and p.get("handle"):
+        checks.append(_hcheck("friend_check", "Optional friend check", "context", "cant_tell",
+                              "Optional, never required: if you want certainty, ask a friend who doesn't follow you to open these and see if your reply is in the main list or under Show more: "
+                              + " ".join(f"https://x.com/{p['handle']}/status/{x['id']}" for x in links), {"links": len(links)}))
     # 4b. API label fields
     posts = [x for x in p.get("posts") or [] if x.get("type") != "repost"]
     wh = [x for x in posts if x.get("withheld")]
@@ -5191,7 +5267,7 @@ def _run_1243_selftests():
                "reply_runs": [{"found": 12, "total": 12}] * 3}
     r = health_report(healthy, sd, today=today)
     assert r["summary"] == "No problem found." and all(c["status"] != "signal" for c in r["checks"]), r["summary"]
-    assert set(r["not_checked"]) == {"under_the_hood", "reply_collapse"} and all(not c["fixes"] for c in r["checks"])
+    assert set(r["not_checked"]) == {"under_the_hood", "reply_collapse", "reply_reach"} and all(not c["fixes"] for c in r["checks"])
     assert {c["code"]: c for c in r["checks"]}["reply_collapse"]["confidence"] == "cant_tell" and "account_status" not in json.dumps(r)
     by = {c["code"]: c for c in r["checks"]}
     assert by["outsider_search"]["confidence"] == "weak" and by["impressions"]["confidence"] == "weak" and by["api_labels"]["confidence"] == "confirmed_by_x"
@@ -5206,16 +5282,34 @@ def _run_1243_selftests():
     assert byb["follow_back"]["status"] == "signal" and byb["repeated_text"]["status"] == "signal" and byb["under_the_hood"]["confidence"] == "confirmed_by_x"
     assert byb["reply_permalinks"]["status"] == "context" and byb["reply_collapse"]["status"] == "not_checked"
     clean = health_report(dict(healthy, browser={"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026 UTC", "posts": 128, "labels": []}}), sd, today=today)
-    assert clean["summary"] == "No problem found." and "previous month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
+    assert clean["summary"] == "No problem found." and "last month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
     for c in rb["checks"]:
         for f in c["fixes"]:
             assert f["url"].startswith("https://") and f["confidence"] in ("confirmed_code", "confirmed_official")
             assert not f["text"].lower().startswith("unconfirmed")
-    assert _hfix({s["id"]: s for s in sd["signals"]}, "promotes_replies_label") is None and _htip({s["id"]: s for s in sd["signals"]}, "promotes_replies_label")["text"].startswith("Unconfirmed tip:")
+    assert _hfix({s["id"]: s for s in sd["signals"]}, "dec5_code_changes") is None and _htip({s["id"]: s for s in sd["signals"]}, "dec5_code_changes")["text"].startswith("Unconfirmed tip:")
     drop_posts = [dict(x, impressions=(20 if _iso_ms(x["created_at"]) > (today.timestamp() - 30 * 86400) * 1000 else 1000)) for x in
                   [{"id": str(i), "type": "post", "created_at": iso(2.5 + i * 1.2), "text": f"post {i} words here today", "impressions": 0} for i in range(52)]]
     rd = health_report(dict(healthy, posts=drop_posts), sd, today=today)
     assert {c["code"]: c for c in rd["checks"]}["impressions"]["status"] == "signal"
+    def th(i, me, likes, peers_views):
+        return {"cid": str(i), "reply": {"id": f"r{i}", "created_at": iso(3), "impressions": me, "likes": likes},
+                "peers": [{"created_at": iso(3), "impressions": v, "likes": 0} for v in peers_views]}
+    low = [th(i, 5, 2, [50, 60, 70, 80, 90, 100]) for i in range(22)]
+    rr = reply_reach(low, now_ms=int(today.timestamp() * 1000))
+    assert rr["status"] == "signal" and rr["median_pct"] == 0, rr
+    assert reply_reach(low[:19], now_ms=int(today.timestamp() * 1000))["status"] == "not_enough_data"
+    assert reply_reach([dict(t, reply=dict(t["reply"], likes=0)) for t in low], now_ms=int(today.timestamp() * 1000))["status"] == "ok"  # no likes -> no flag
+    mid = [th(i, 75, 1, [50, 60, 70, 80, 90, 100]) for i in range(22)]
+    assert reply_reach(mid, now_ms=int(today.timestamp() * 1000))["status"] == "ok"
+    ex = low[:3] + [dict(t, answered_by_author=True) for t in low[3:]]
+    assert reply_reach(ex, now_ms=int(today.timestamp() * 1000))["skipped"]["answered_by_author"] == 19
+    new = [dict(t, reply=dict(t["reply"], created_at=iso(0.01))) for t in low]
+    assert reply_reach(new, now_ms=int(today.timestamp() * 1000))["skipped"]["too_new"] == 22
+    rl = health_report(dict(healthy, reply_peers=low), sd, today=today)
+    c_rr = {c["code"]: c for c in rl["checks"]}["reply_reach"]
+    assert c_rr["status"] == "signal" and "pushed down" in c_rr["text"] and "hidden" not in c_rr["text"].lower() and c_rr["fixes"] and all(f["url"] for f in c_rr["fixes"])
+    assert "friend_check" in {c["code"] for c in rl["checks"]} and "once a month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
     cmp = health_report(healthy, sd, baseline=r, today=today)["compare"]["changes"]
     assert cmp["outsider_search.found"] == {"before": "25/25", "now": "25/25"} and "impressions.recent_median" in cmp
     try:
