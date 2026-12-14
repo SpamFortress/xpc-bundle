@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.44
+
+- Health tab extras, all read-only: each sourced suggestion shows how many posts, replies and reposts it would catch (same engine as the Pick counts); following checkup (suspended, not found, no post in 12+ months, following vs followers bar); followers that look like spam, with confidence and profile links (signals, not proof; nothing removed); lists you're on (can't tell when no read exists; X doesn't let you leave someone else's list).
+- Feed lean, a rough topic sort of likes and your own posts (data/topics.json keyword/hashtag lexicon, no X reads), with recent vs older likes only when like.js order tracks recency; preview a topic, then unlike only through the opt-in likes lane with its own Approve. Cites x-algorithm's user action sequence; no promise the feed changes.
+- Likes by year of the liked post (from like.js ids) and two small profile-mix pies on Review (now vs after the approved list).
+- Opt-in deep scan after the proof pass: daily routine, at most 800 X reads a run, merges into one report (mode deep, cumulative n), stops when settled 2 runs in a row or after 7 days, then pings once. New CLIs: likes-insights, likes-topic-preview, social-checkup, page-extras, health-deep-merge, health-deep-stop; page-health --posts.
+
 ## 1.2.43
 
 Account health investigator (John, 2026-12-13: "implement all five of those ideas"). Builds on 1.2.42; everything in 1.2.42 is kept. Read-only everywhere: no X writes, no deletes. Reports say `bundle` 1.2.43: the Worker must list 1.2.43 before tagging.

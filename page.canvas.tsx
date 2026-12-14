@@ -644,8 +644,12 @@ type StrangerReport = { label: string; scanned: number; flagged: number; flagged
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
+// 1.2.44 Health tab extras (read-only), written by page-extras.
+const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number; suspended: number; notFound: number; inactive: number; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
+const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null } | null = null;
+const LOADED_LIKE_YEARS: [string, number][] | null = null;
 const HEALTH_CHECKING: { done: number; total: number; step: string } | null = null;
-const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string }[]; note: string; links: string[] } | null = null;
+const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string; n?: string }[]; note: string; links: string[] } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
@@ -2299,6 +2303,22 @@ export default function App() {
   }, [step, runPhase]);
 
   const hTone = (k: string): [string, string] => k === "green" ? [theme.text.success, theme.fill.successSubtle] : k === "yellow" ? [theme.text.warning, theme.fill.warningSubtle] : k === "red" ? [theme.text.danger, theme.fill.dangerSubtle] : [theme.text.tertiary, theme.fill.secondary];
+  const hRows = (rows: [string, number][], col: string, unit = "") => {
+    const mx = Math.max(1, ...rows.map((r) => r[1]));
+    return rows.map(([l, n]) => (
+      <div key={l} style={{ display: "grid", gridTemplateColumns: "minmax(90px, 140px) 1fr auto", gap: 8, alignItems: "center", fontSize: 13, color: theme.text.secondary }}>
+        <span>{l}</span>
+        <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: Math.round((100 * n) / mx) + "%", background: col }} /></div>
+        <span style={{ fontVariantNumeric: "tabular-nums" }}>{n.toLocaleString("en-US") + unit}</span>
+      </div>
+    ));
+  };
+  const pieCols = [theme.text.success, theme.text.warning, theme.text.danger, theme.text.secondary, theme.text.tertiary, theme.text.primary];
+  const pie = (vals: number[]) => {
+    const t = vals.reduce((x, y) => x + y, 0) || 1;
+    let acc = 0;
+    return "conic-gradient(" + vals.map((v, k) => { const a0 = acc; acc += (360 * v) / t; return pieCols[k % 6] + " " + a0 + "deg " + acc + "deg"; }).join(", ") + ")";
+  };
   const panel: CSSProperties = {
     borderRadius: 16,
     border: `1px solid ${theme.border.default}`,
@@ -2975,9 +2995,43 @@ export default function App() {
                       {LOADED_HEALTH.tips.map((t) => (
                         <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 14, color: theme.text.primary, lineHeight: 1.45 }}>
                           {t.text} <TextLink href={t.src}>Source ↗</TextLink>
+                          {t.n && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{t.n}</div>}
                           <div style={{ fontSize: 12.5, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
                         </div>
                       ))}
+                      {LOADED_SOCIAL && LOADED_SOCIAL.following && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Following checkup</div>
+                          {hRows([["Suspended", LOADED_SOCIAL.following.suspended], ["Not found", LOADED_SOCIAL.following.notFound], ["No post in 12+ months", LOADED_SOCIAL.following.inactive]], theme.text.warning)}
+                          {LOADED_SOCIAL.following.following !== null && LOADED_SOCIAL.following.followers !== null && hRows([["Following", LOADED_SOCIAL.following.following], ["Followers", LOADED_SOCIAL.following.followers]], theme.text.secondary)}
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>{"Read-only · n=" + LOADED_SOCIAL.following.checked + " accounts checked. Unfollowing stays in the opt-in unfollow lane with its own Approve."}</div>
+                        </div>
+                      )}
+                      {LOADED_SOCIAL && LOADED_SOCIAL.spam && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: theme.text.secondary }}>
+                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{"Followers that look like spam · " + LOADED_SOCIAL.spam.rows.length + " of n=" + LOADED_SOCIAL.spam.checked}</div>
+                          {LOADED_SOCIAL.spam.rows.map((r) => <div key={r[3]}><TextLink href={r[3]}>{"@" + r[0] + " ↗"}</TextLink>{" · " + r[1] + " confidence · " + r[2]}</div>)}
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>Signals, not proof. Nothing is removed.</div>
+                        </div>
+                      )}
+                      {LOADED_SOCIAL && LOADED_SOCIAL.lists && (
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
+                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Lists you're on</div>
+                          {!LOADED_SOCIAL.lists.canTell ? "Can't tell: no read-only tool here lists the lists you were added to." : LOADED_SOCIAL.lists.rows.map((r) => <div key={r[0] + r[1]}>{r[3] ? <TextLink href={r[3]}>{r[0] + " ↗"}</TextLink> : r[0]}{" · @" + r[1] + (r[2] ? " · " + r[2] : "")}</div>)}
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>X doesn't let you remove yourself from someone else's list; blocking the owner does. Nothing is blocked for you.</div>
+                        </div>
+                      )}
+                      {LOADED_FEED && (LOADED_FEED.likes || LOADED_FEED.own) && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Feed lean · rough topic sort</div>
+                          {LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Your likes · n=" + LOADED_FEED.likes.n.toLocaleString("en-US")}</div>}
+                          {LOADED_FEED.likes && hRows(LOADED_FEED.likes.rows, theme.text.success)}
+                          {LOADED_FEED.split ? <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Newest " + LOADED_FEED.split.recentN + ": " + LOADED_FEED.split.recent.map((r) => r[0] + " " + r[1]).join(", ") + " · Older: " + LOADED_FEED.split.older.map((r) => r[0] + " " + r[1]).join(", ")}</div> : LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.tertiary }}>{LOADED_FEED.recency}</div>}
+                          {LOADED_FEED.own && <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Your own posts and replies · n=" + LOADED_FEED.own.n}</div>}
+                          {LOADED_FEED.own && hRows(LOADED_FEED.own.rows, theme.text.secondary)}
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>For You reads your recent engagement history (x-algorithm: Phoenix, user action sequence). Say "preview likes about" a topic to see them; unliking only runs in the likes lane with its own Approve. No promise your feed changes; X's "Not interested" and muted words act faster. Keyword sort, no X reads.</div>
+                        </div>
+                      )}
                       <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
                       {LOADED_HEALTH.links.length > 0 && (
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
@@ -3583,6 +3637,17 @@ export default function App() {
                       )}
                     </div>
                   )}
+                  {(() => {
+                    const rs = totalsRows.filter((r) => r[0] !== "Total" && /^\d+$/.test(r[1]) && /^\d+$/.test(r[2]));
+                    if (!rs.length) return null;
+                    const now = rs.map((r) => Number(r[1]) + Number(r[2])), after = rs.map((r) => Number(r[2]));
+                    return (
+                      <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "center", margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
+                        {[["Now", now], ["After cleanup", after]].map(([l, v]) => <div key={l as string} style={{ textAlign: "center" }}><div style={{ width: 72, height: 72, borderRadius: "50%", background: pie(v as number[]) }} />{l as string}</div>)}
+                        <div>{rs.map((r, k) => <div key={r[0]}><span style={{ color: pieCols[k % 6] }}>■</span>{" " + r[0] + ": " + now[k] + " → " + after[k]}</div>)}</div>
+                      </div>
+                    );
+                  })()}
                   <table className="xpc-totals" style={{ color: theme.text.primary, fontFamily: theme.font.family }}>
                     <thead>
                       <tr>
@@ -3808,6 +3873,7 @@ export default function App() {
                       <>
                         <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{likesTotal > 0 ? `With likes, done by ${finishDate(likesDays)}` : "The finish date shows once your like count loads."}</div>
                         <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from like.js, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
+                        {LOADED_LIKE_YEARS && LOADED_LIKE_YEARS.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}><div style={{ fontSize: 13, color: theme.text.secondary }}>Likes by year of the liked post</div>{hRows(LOADED_LIKE_YEARS, theme.text.secondary)}</div>}
                       </>
                     )}
                     <Toggle label="Remove my bookmarks" value={bookmarksOn} onChange={setBookmarksOn} />
