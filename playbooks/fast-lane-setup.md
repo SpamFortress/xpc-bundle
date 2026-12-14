@@ -73,3 +73,15 @@ Before the first Fast-lane delete and on every Resume:
 4. Any failure: stop before deleting; keep the list frozen, write `stopped_reason` (`key_read_only`, `key_invalid` or `key_wrong_account`) to the marker, and show the matching line on the Page plus one tap card (options in XPC fast lane setup). Log one `key_check` line to `run_log.jsonl` (time, HTTP status, scopes, result); never the key or token.
 5. Mid-run, a delete refused (403 or not permitted) is a **Hard** stop: run this check once to name the cause, then stop the same way.
 6. **Switch to the Free lane** → new preview. **I fixed it, check again** → steps 1–3, then resume from the marker. No other retry; never fall back to the browser on its own.
+
+## Smarter pacing: X's own wait and billing details (1.2.45)
+X's changelog: since Dec 1, 2026 a 429 carries a `retry-after` header (seconds) and body fields `limit_scope`, `limit_window`, `limit`, `remaining`, `reset`, `retry_after`; since Dec 2, 402 `credits-depleted` carries `billing_url`, 429 `usage-capped` carries `used` and `cap`, and 403 `missing-scopes` carries `missing_scopes`. Since Dec 4, 2026 a bad `x-api-minor-version` request header fails with 400, so **never send `x-api-minor-version`** (the token-safe calls above send only the Authorization header). Every response also has `x-request-id`; it may be logged, never a token.
+
+After every Fast-lane call (posts and replies, and the extras), save headers (`curl -D "$D"`) and body, then run:
+`python3 <home>/scripts/xpc_core.py fast-pace --headers-file "$D" --body-file "$B" [--consecutive-429 N] [--retried] --spent-mills S (--limit <Stop at $X> | --limit-cents C) --next-mills M --done D --left L`
+It reads only and sends nothing. Exit 1 = stop.
+- **429 rate limit:** wait exactly what X says: `retry-after` header, else the body's `retry_after`, else `x-rate-limit-reset` (or the body's `reset`) minus now, else 15 minutes (said plainly: "X didn't say how long"). Plus 5 s, never negative; a reset already passed means retry after 5 s. Retry that item once. A second 429 in a row, or a wait over 1 hour, stops; the owner can ask to continue after the time shown.
+- **Success with `x-rate-limit-remaining: 0`:** wait for the reset before the next write.
+- **Billing stops (no retry, no auto-resume):** 402 credits ran out, 429 usage cap (`used` of `cap`), or an X spending-cap error. Plain line plus the console link. The owner's **Stop at $X** is checked before every next write: if spent + the next write would pass it, stop with "Your Stop at $X is reached … N done, M left."
+- **Slowdown policy unchanged:** `kind` is `soft` (rate-limit waits resume on their own), `hard` (401 after refresh, 403, other refusals: stop), or `billing` (stop). A lock or verification check in the browser is still a Hard stop.
+- Show the result's `text` on the Page with `page-status`.

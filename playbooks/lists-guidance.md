@@ -15,3 +15,6 @@ Count, the worth-a-look lists first (name, owner, members), then the guidance. O
 
 ## Never
 Block, mute or report anyone for the owner · treat a list name as proof of spam · promise X will keep them off other lists
+
+## Remove me from unwanted lists (1.2.45, opt-in)
+On an explicit ask, offer the review in `<home>/playbooks/lists-leave.md`: pick lists to keep or leave, see per owner what blocking does (every list that owner made, follows lost both ways), then its own separate Approve. Nothing is blocked without it.

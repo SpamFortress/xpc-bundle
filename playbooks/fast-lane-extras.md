@@ -72,3 +72,6 @@ Off by default: `LANE_FAST_PACE` stays False and every extra runs at the Free pa
 - **429 `usage-capped`:** a usage cap, not a 15-minute limit, so waiting won't clear it: stop, no retry (`429_usage_capped`), with X's counts: "X's usage cap is reached: 2,000 of 2,000." plus the console link.
 - **429 rate limit:** the wait and the one retry are unchanged. The line says how much was used and when it resumes: "X's limit reached: 50 of 50 in this 15 minutes. Resuming at 10:15 AM." The counts come from the body (`limit`, `remaining`, `limit_window`) or the `x-rate-limit-*` headers.
 Every stop stays a stop: no new calls, no new retries, the Approve and spending-limit gates are untouched.
+
+## Smarter pacing (1.2.45)
+Use `fast-pace` (see fast-lane-setup.md, "Smarter pacing") in place of `lane-backoff` after each write: same decisions, plus exact waits from X's `retry-after` / `retry_after` / reset fields, the owner's Stop at $X checked before the next write (`--limit`, `--next-mills` = this extra's price in mills), and X spending-cap errors. Never send `x-api-minor-version`.

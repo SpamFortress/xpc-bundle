@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.44"
+__version__ = "1.2.45"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -6156,6 +6156,481 @@ def page_extras_edits(social=None, feed=None, like_years=None, src=None, bundle_
     return out
 
 
+# ---------------------------------------------------------------- 1.2.45 Fast-lane pacing (reads X's headers and error fields; sends nothing)
+FAST_REQUEST_HEADERS = ("Authorization",)  # 1.2.45: never x-api-minor-version (since Dec 4, 2026 an invalid value fails with 400)
+_SPEND_CAP_KINDS = ("spend-capped", "spending-capped", "spend-cap-exceeded", "spending-limit-exceeded", "spend-limit-exceeded")
+
+
+def _money(mills) -> str:
+    return f"${int(mills) / 1000:,.2f}"
+
+
+def _whole(v):
+    """Whole non-negative int from an int or digit string (floats, bools, junk = None)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, int):
+        return v if v >= 0 else None
+    if isinstance(v, str) and re.fullmatch(r"\d{1,12}", v.strip()):
+        return int(v.strip())
+    return None
+
+
+def fast_pacing(status, headers=None, body=None, now=None, consecutive_429=0, retried=False,
+                spent_mills=0, limit_cents=None, next_mills=10, done=0, left=0) -> dict:
+    """1.2.45: what to do after one Fast-lane call, and before the next one.
+    Rate limit (429): wait exactly what X says. retry-after header (seconds, or an HTTP date), else the body's retry_after,
+    else x-rate-limit-reset (or the body's reset) minus now, else 15 min; plus 5 s, never negative. A reset already passed
+    means retry after the 5 s pad. A wait over 1 hour, or a second 429 in a row, stops (as before). Success with
+    x-rate-limit-remaining 0 waits for the reset.
+    Billing: 402 credits-depleted, 429 usage-capped, or a spending-cap error = stop, no retry, plain text.
+    Owner's Stop at $X: checked before the next write (spent + next would pass it = stop). X's cap wins when both apply.
+    Adds `kind` (ok / soft / hard / billing) and `auto_resume` to keep the Slowdown policy: soft waits resume on their own,
+    locks and verification checks (hard) stop. Reads only; no network; X's own text is never repeated."""
+    h = {str(k).strip().lower(): str(v).strip() for k, v in (headers or {}).items()}
+    now = int(now if now is not None else datetime.now(timezone.utc).timestamp())
+    b = body if isinstance(body, dict) else {}
+    f = x_error_fields(b)
+    st = int(status)
+    base = lane_backoff(st, h, now=now, consecutive_429=consecutive_429, body=b, retried=retried)
+    out = dict(base)
+    notes = []
+
+    def fin(kind, auto):
+        out["kind"], out["auto_resume"] = kind, auto
+        if notes:
+            out["notes"] = notes
+        return out
+
+    if f["kind"] in _SPEND_CAP_KINDS or (st in (402, 403, 429) and f["kind"] and "spend" in f["kind"] and "cap" in f["kind"]):
+        used = _whole(b.get("used"))
+        cap = _whole(b.get("cap"))
+        said = f" ({_money(used)} of {_money(cap)})" if used is not None and cap is not None and cap < 10**9 else ""
+        out.update(action="stop", why="x_spend_cap", wait_s=None, tone="warn", link=X_CONSOLE_URL,
+                   text=f"Your X spending cap for this billing cycle is reached{said}, so the Fast lane stopped. Nothing more was removed. "
+                        "It continues next billing cycle, or when you raise the cap in the X developer console.")
+        return fin("billing", False)
+    if st == 400 and "minor" in str(b.get("detail") or "").lower() and "version" in str(b.get("detail") or "").lower():
+        out.update(action="stop", why="400_minor_version", wait_s=None, tone="warn",
+                   text="X refused the request because of an API version header. The Fast lane stopped; nothing more was removed.")
+        return fin("hard", False)
+
+    if st == 429 and f["kind"] != "usage-capped":
+        ra_h = _retry_after_s(h.get("retry-after"), now) if h.get("retry-after") is not None else None
+        if h.get("retry-after") is not None and ra_h is None:
+            notes.append("retry-after header unreadable; used the next source")
+        ra_b = f["retry_after"]
+        reset_h = _whole(h.get("x-rate-limit-reset"))
+        reset_b = f["reset"]
+        reset24 = _whole(h.get("x-user-limit-24hour-reset"))
+        if ra_h is not None:
+            wait, why = ra_h, "retry-after"
+        elif ra_b is not None:
+            wait, why = ra_b, "body_retry_after"
+        elif reset_h is not None:
+            wait, why = reset_h - now, "x-rate-limit-reset"
+        elif reset_b is not None:
+            wait, why = reset_b - now, "body_reset"
+        else:
+            wait, why = 900, "no_headers_15min"
+        if wait < 0:
+            notes.append("X's reset time had already passed; retrying after 5 s")
+        wait = max(int(wait), 0) + BACKOFF_PAD_S
+        if _whole(h.get("x-user-limit-24hour-remaining")) == 0 and reset24:
+            wait, why = max(wait, reset24 - now + BACKOFF_PAD_S), "x-user-limit-24hour-reset"
+        cap = f["limit"] if f["limit"] is not None else _whole(h.get("x-rate-limit-limit"))
+        rem = f["remaining"] if f["remaining"] is not None else _whole(h.get("x-rate-limit-remaining"))
+        win = _WINDOW_WORDS.get(f["limit_window"] or "15m")
+        if why == "x-user-limit-24hour-reset":
+            win = "24 hours"
+        said = f"{max(cap - (rem if rem is not None else 0), 0):,} of {cap:,} in this {win}" if cap is not None else None
+        lead = "X's limit reached" + (f": {said}" if said else "") + "."
+        keep = {k: out.get(k) for k in ("http_status", "remaining", "reset", "now")}
+        if int(consecutive_429 or 0) >= 1:
+            out = dict(keep, action="stop", why="repeated_429", wait_s=None, resume_at=now + wait, tone="warn",
+                       text=lead + " It was hit again right after waiting, so the Fast lane stopped.")
+            return fin("soft", False)
+        if wait > BACKOFF_MAX_WAIT_S:
+            out = dict(keep, action="stop", why="wait_over_1h:" + why, wait_s=wait, resume_at=now + wait, tone="warn",
+                       text=lead + f" X says to wait until {_clock_words(now + wait, now)}, so the Fast lane stopped. Ask me to continue after that.")
+            return fin("soft", False)
+        out = dict(keep, action="wait", why=why, wait_s=wait, resume_at=now + wait, retry_same_item=True, tone="info",
+                   text=lead + f" Resuming at {_clock_words(now + wait, now)}.")
+        if why == "no_headers_15min":
+            out["text"] = lead + f" X didn't say how long to wait, so it waits 15 minutes, until {_clock_words(now + wait, now)}."
+        return fin("soft", True)
+
+    if out.get("action") == "wait" and out.get("why") == "remaining_0":
+        reset = _whole(h.get("x-rate-limit-reset"))
+        if reset is None:
+            reset = f["reset"]
+        w = (reset - now) if reset is not None else 900
+        if w < 0:
+            notes.append("X's reset time had already passed; continuing after 5 s")
+        w = max(int(w), 0) + BACKOFF_PAD_S
+        out.update(wait_s=w, resume_at=now + w)
+        if w > BACKOFF_MAX_WAIT_S:
+            out.update(action="stop", why="wait_over_1h:remaining_0", tone="warn",
+                       text=f"X's limit for this window is used up until {_clock_words(now + w, now)}, so the Fast lane stopped. Ask me to continue after that.")
+            return fin("soft", False)
+        out["text"] = f"X's limit for this window is used up. Continuing at {_clock_words(now + w, now)}."
+        return fin("soft", True)
+
+    if out.get("action") == "stop" and (st == 402 or (st == 429 and f["kind"] == "usage-capped") or out.get("why") == "daily_limit"):
+        return fin("soft" if out.get("why") == "daily_limit" else "billing", False)
+    if out.get("action") == "wait":
+        return fin("soft", True)
+    if out.get("action") in ("stop", "refresh"):
+        return fin("hard", False)
+
+    # success: the owner's Stop at $X, checked before the next write
+    lim = spend_limit_value(limit_cents / 100) if isinstance(limit_cents, int) and not isinstance(limit_cents, bool) else spend_limit_value(limit_cents)
+    if limit_cents is not None and lim is None:
+        out.update(action="stop", why="spend_limit_invalid", wait_s=None, tone="warn",
+                   text="Your Stop at $ amount couldn't be read, so the Fast lane stopped before the next one. Set it again.")
+        return fin("billing", False)
+    if lim is not None:
+        limit_mills = int(round(lim * 100)) * 10
+        spent = max(int(spent_mills or 0), 0)
+        nxt = max(int(next_mills or 0), 0)
+        out.update(spent_mills=spent, limit_mills=limit_mills)
+        if spent + nxt > limit_mills:
+            out.update(action="stop", why="spending_limit", wait_s=None, tone="warn",
+                       text=f"Your Stop at ${lim:,.2f} is reached: {_money(spent)} spent, and the next one ({_money(nxt)}) would go over. "
+                            f"The Fast lane stopped. {int(done or 0):,} done, {int(left or 0):,} left. Raise the limit if you want it to continue.")
+            return fin("billing", False)
+    return fin("ok", True)
+
+
+def fast_batch_sim(responses, spent_mills=0, limit_cents=None, next_mills=10, now=None) -> dict:
+    """1.2.45 test helper: walk a batch of saved responses (status, headers, body) through fast_pacing, counting spend only
+    on success. Stops at the first stop. No network."""
+    log, waits, spent = [], 0, int(spent_mills or 0)
+    rs = list(responses or [])
+    for i, r in enumerate(rs):
+        left = len(rs) - i
+        p = fast_pacing(r.get("status"), r.get("headers"), r.get("body"), now=now, consecutive_429=r.get("consecutive_429", 0),
+                        spent_mills=spent, limit_cents=limit_cents, next_mills=next_mills, done=i, left=left)
+        if p["action"] == "continue" and 200 <= int(r.get("status")) <= 299:
+            spent += int(next_mills)
+            after = fast_pacing(200, {}, None, now=now, spent_mills=spent, limit_cents=limit_cents, next_mills=next_mills, done=i + 1, left=left - 1)
+            if after["action"] == "stop":
+                log.append(dict(after, item=i))
+                return {"stopped": after["why"], "text": after.get("text"), "done": i + 1, "spent_mills": spent, "waited_s": waits, "log": log}
+        log.append(dict(p, item=i))
+        if p["action"] == "wait":
+            waits += int(p.get("wait_s") or 0)
+        if p["action"] == "stop":
+            return {"stopped": p["why"], "text": p.get("text"), "done": i, "spent_mills": spent, "waited_s": waits, "log": log}
+    return {"stopped": None, "done": len(rs), "spent_mills": spent, "waited_s": waits, "log": log}
+
+
+# ---------------------------------------------------------------- 1.2.45 Remove me from unwanted lists (opt-in, own Approve)
+LISTS_LEAVE_LANE = "lists_leave"
+LISTS_LEAVE_DONE = ("blocked", "blocked_unblocked", "already_off", "not_reachable", "skipped")
+LISTS_LEAVE_HOW = ("X has no 'leave list' button, and the API can only remove members from lists you own. The only way off someone else's "
+                   "list is to block the list's owner (X's help: \"To remove yourself from a List you will need to block the creator of that List\"). "
+                   "A block takes you off every list that owner made, removes any follow between you in both directions, and unblocking later "
+                   "does not restore the follow or put you back on their lists. Blocking works in the signed-in browser only: X's API block is Enterprise-only.")
+
+
+def _h(v) -> str:
+    return str(v or "").strip().lstrip("@").lower()
+
+
+def lists_leave_preview(rows, picks=None, owner_handle=None, owner_id=None, following=None, followers=None,
+                        already_blocked=None, protected=None, read_ok=True) -> dict:
+    """1.2.45: review of public lists other people made that include the owner. picks = {"remove": [list ids], "keep": [list ids],
+    "block_anyway": [owner handles or ids], "unblock_after": bool}. Unpicked lists are kept. Groups removals by list owner,
+    because one block takes you off all of that owner's lists: an owner who also made a list you keep is held back unless
+    block_anyway names them. Says plainly, per owner, what blocking does. Plans only; blocks nothing."""
+    picks = picks if isinstance(picks, dict) else {}
+    rm = {str(x) for x in picks.get("remove") or []}
+    kp = {str(x) for x in picks.get("keep") or []}
+    anyway = {_h(x) for x in picks.get("block_anyway") or []}
+    unblock_after = bool(picks.get("unblock_after"))
+    fol = {_h(x) for x in following or []}
+    fer = {_h(x) for x in followers or []}
+    blk = {_h(x) for x in already_blocked or []}
+    me_h, me_id = _h(owner_handle), str(owner_id or "")
+    lists, own_lists, seen = [], [], set()
+    for x in rows or []:
+        if not isinstance(x, dict):
+            continue
+        lid = str(x.get("list_id") or x.get("id") or "")
+        if not lid or lid in seen:
+            continue
+        seen.add(lid)
+        oh, oid = _h(x.get("owner_handle") or x.get("owner")), str(x.get("owner_id") or "")
+        row = {"list_id": lid, "name": str(x.get("name") or ""), "owner": oh, "owner_id": oid,
+               "members": _int_or_none(x.get("member_count")), "private": bool(x.get("private"))}
+        if (me_h and oh == me_h) or (me_id and oid == me_id):
+            own_lists.append(row)
+            continue
+        lists.append(row)
+    notes = []
+    if protected:
+        notes.append("Your account is protected. Other people's private lists that include you are never shown, so this covers public lists only.")
+    if not read_ok:
+        return {"ok": True, "lane": LISTS_LEAVE_LANE, "can_tell": False, "count": 0, "lists": [], "owners": [], "items": [],
+                "text": "Can't tell: the lists you're on couldn't be read. Nothing is planned.", "notes": notes, "how": LISTS_LEAVE_HOW,
+                "approve_card": None}
+    if not lists:
+        return {"ok": True, "lane": LISTS_LEAVE_LANE, "can_tell": True, "count": 0, "lists": [], "owners": [], "items": [],
+                "own_lists": own_lists, "text": "No public lists made by other people include you. Nothing to do.", "notes": notes, "how": LISTS_LEAVE_HOW,
+                "approve_card": None}
+    for r in lists:
+        r["pick"] = "remove" if r["list_id"] in rm and r["list_id"] not in kp else "keep"
+        r["worth_a_look"] = any(hh in r["name"].lower() for hh in LIST_SPAM_HINTS)
+    groups = {}
+    for r in lists:
+        key = r["owner_id"] or ("@" + r["owner"] if r["owner"] else "?:" + r["list_id"])
+        groups.setdefault(key, []).append(r)
+    owners, items = [], []
+    for key, rs in groups.items():
+        want = [r for r in rs if r["pick"] == "remove"]
+        if not want:
+            continue
+        keep_same = [r for r in rs if r["pick"] != "remove"]
+        oh, oid = rs[0]["owner"], rs[0]["owner_id"]
+        names = {_h(oh), oid.lower()} - {""}
+        o = {"owner": oh, "owner_id": oid, "leave": [{"list_id": r["list_id"], "name": r["name"]} for r in want],
+             "also_keeps": [{"list_id": r["list_id"], "name": r["name"]} for r in keep_same]}
+        who = "@" + oh if oh else ("id " + oid if oid else "an unknown owner")
+        if not oh and not oid:
+            o.update(status="unresolved", text=f"The owner of {', '.join(r['name'] or r['list_id'] for r in want)} is unknown, so it can't be planned. Kept.")
+            owners.append(o); continue
+        if names & blk:
+            o.update(status="already_off", text=f"You already block {who}, so you're already off their lists. Nothing to do.")
+            owners.append(o); continue
+        forced = bool(names & anyway)
+        if keep_same and not forced:
+            o.update(status="held_keep_conflict",
+                     text=f"Held back: blocking {who} would also take you off {', '.join(repr(r['name']) for r in keep_same)}, which you kept. "
+                          "Say 'block anyway' for this owner if that's fine.")
+            owners.append(o); continue
+        parts = [f"Block {who}: takes you off " + ", ".join(repr(r["name"]) for r in rs if r["pick"] == "remove" or keep_same) + "."]
+        if keep_same:
+            parts.append("That includes " + ", ".join(repr(r["name"]) for r in keep_same) + ", which you kept (you said block anyway).")
+        rel = []
+        if names & fol:
+            rel.append(f"you follow {who}, and blocking unfollows them")
+        if names & fer:
+            rel.append(f"{who} follows you, and blocking removes them from your followers")
+        parts.append(("; ".join(rel) + ". Unblocking later won't restore it.") if rel else
+                     f"If either of you follows the other, that follow is removed and unblocking later won't restore it.")
+        if unblock_after:
+            parts.append(f"Then unblock {who}: you stay off their lists, and they can follow or message you again.")
+        else:
+            parts.append(f"{who} stays blocked afterwards.")
+        act = "block_unblock" if unblock_after else "block"
+        o.update(status="planned", action=act, follows=bool(names & fol), followed_by=bool(names & fer), text=" ".join(parts))
+        owners.append(o)
+        items.append({"owner": oh, "owner_id": oid, "action": act, "list_ids": sorted(r["list_id"] for r in rs)})
+    items.sort(key=lambda z: (z["owner_id"], z["owner"]))
+    n_lists = sum(len(o["leave"]) for o in owners if o["status"] == "planned")
+    held = [o for o in owners if o["status"] != "planned"]
+    text = (f"{len(items)} list {'owner' if len(items) == 1 else 'owners'} would be blocked to take you off {n_lists} {'list' if n_lists == 1 else 'lists'}."
+            if items else "Nothing is planned to remove yet.")
+    if held:
+        text += f" {len(held)} held back or skipped (see each owner)."
+    return {"ok": True, "lane": LISTS_LEAVE_LANE, "can_tell": True, "count": len(lists), "lists": lists, "own_lists": own_lists,
+            "owners": owners, "items": items, "planned_owners": len(items), "planned_lists": n_lists, "unblock_after": unblock_after,
+            "ids_sha256": lane_ids_sha256([_lists_leave_key(it) for it in items]), "text": text, "notes": notes, "how": LISTS_LEAVE_HOW,
+            "approve_card": (f"Approve blocking {len(items)} list {'owner' if len(items) == 1 else 'owners'}"
+                             + (" and unblocking them right after" if unblock_after else "") + f" to leave {n_lists} {'list' if n_lists == 1 else 'lists'}") if items else None,
+            "mode": "free", "auto_block": False}
+
+
+def _lists_leave_key(it) -> str:
+    return f"{it.get('owner_id') or '@' + _h(it.get('owner'))}:{it.get('action') or 'block'}:" + ",".join(sorted(str(x) for x in it.get("list_ids") or []))
+
+
+def lists_leave_plan(items, approval, done=(), pace="steady", actions_today=0, allow_fixture=False) -> dict:
+    """1.2.45 dry run: refuses without this lane's own owner Approve (lane lists_leave, mode free, source owner_chat) for this
+    exact set of owners, actions and lists. Free lane (browser) only. Never performs anything."""
+    items = [it for it in items or [] if isinstance(it, dict)]
+    keys = [_lists_leave_key(it) for it in items]
+    out = {"ok": False, "dry_run": True, "lane": LISTS_LEAVE_LANE, "mode": "free", "planned": [], "skipped_done": 0, "stopped": None,
+           "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
+    a = approval if isinstance(approval, dict) else None
+    gate = "ok"
+    if any((it.get("action") or "block") not in ("block", "block_unblock") for it in items):
+        gate = "bad_action"
+    elif not items:
+        gate = "nothing_planned"
+    elif not a:
+        gate = "no_approval"
+    elif a.get("lane") != LISTS_LEAVE_LANE:
+        gate = "wrong_lane"
+    elif a.get("mode") != "free":
+        gate = "free_lane_only"
+    elif a.get("fixture") and not allow_fixture:
+        gate = "fixture_only"
+    elif a.get("source") != "owner_chat":
+        gate = "not_owner_chat"
+    elif a.get("ids_sha256") != lane_ids_sha256(keys):
+        gate = "list_changed"
+    elif int(a.get("count") or -1) != len(keys):
+        gate = "count_mismatch"
+    elif a.get("kind") != "run":
+        gate = "bad_kind"
+    out["gate"] = gate
+    if gate != "ok":
+        out["stopped"] = "refused"
+        return out
+    out["ok"] = True
+    budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+    out["daily_budget_left"] = budget
+    done = {str(d) for d in done or ()}
+    for it, key in zip(items, keys):
+        if key in done:
+            out["skipped_done"] += 1
+            continue
+        cost = 2 if it.get("action") == "block_unblock" else 1
+        if len(out["planned"]) + cost > budget:
+            out["stopped"] = "daily_budget"
+            break
+        who = "@" + _h(it.get("owner")) if it.get("owner") else "id " + str(it.get("owner_id"))
+        steps = [f"open {who}'s profile", "read the button: Blocked already = already_off, no click",
+                 f"More (...) > Block {who} > confirm", "reload: shows Blocked"]
+        if it.get("action") == "block_unblock":
+            steps += [f"Blocked > Unblock {who} > confirm", "reload: no longer Blocked (you stay off their lists)"]
+        out["planned"].append({"key": key, "owner": it.get("owner"), "owner_id": it.get("owner_id"), "action": it.get("action") or "block", "check_first": steps})
+    out["planned_count"] = len(out["planned"])
+    return out
+
+
+def _run_1245_selftests():
+    """1.2.45: fixtures only; no X calls."""
+    now = int(datetime(2026, 12, 14, 10, 0, tzinfo=TZ).timestamp())
+    P = "https://api.x.com/2/problems/"
+    # ---- pacing: waits exactly as X says
+    p = fast_pacing(429, {"Retry-After": "42", "x-rate-limit-reset": str(now + 600)}, now=now)
+    assert p["action"] == "wait" and p["wait_s"] == 47 and p["why"] == "retry-after" and p["kind"] == "soft" and p["auto_resume"] is True, p
+    p = fast_pacing(429, {}, {"retry_after": 30, "reset": now + 800, "limit": 50, "remaining": 0}, now=now)
+    assert p["wait_s"] == 35 and p["why"] == "body_retry_after" and "50 of 50" in p["text"], p
+    p = fast_pacing(429, {"x-rate-limit-reset": str(now + 300), "x-rate-limit-remaining": "0"}, now=now)
+    assert p["wait_s"] == 305 and p["why"] == "x-rate-limit-reset", p
+    p = fast_pacing(429, {}, {"reset": now + 100}, now=now)
+    assert p["wait_s"] == 105 and p["why"] == "body_reset", p
+    # missing every header and field: 15 min, said plainly
+    p = fast_pacing(429, {}, None, now=now)
+    assert p["wait_s"] == 905 and p["why"] == "no_headers_15min" and "didn't say" in p["text"], p
+    # unreadable retry-after falls through to the reset
+    p = fast_pacing(429, {"retry-after": "soon", "x-rate-limit-reset": str(now + 60)}, now=now)
+    assert p["wait_s"] == 65 and p["why"] == "x-rate-limit-reset" and p["notes"], p
+    # HTTP-date retry-after
+    from email.utils import formatdate
+    p = fast_pacing(429, {"retry-after": formatdate(now + 90, usegmt=True)}, now=now)
+    assert p["wait_s"] == 95, p
+    # reset in the past / negative retry-after: never negative, 5 s pad
+    assert fast_pacing(429, {"x-rate-limit-reset": str(now - 30)}, now=now)["wait_s"] == 5
+    assert fast_pacing(429, {"retry-after": "-20"}, now=now)["wait_s"] == 5
+    p = fast_pacing(429, {"retry-after": formatdate(now - 60, usegmt=True)}, now=now)
+    assert p["wait_s"] == 5 and p["notes"], p
+    p = fast_pacing(200, {"x-rate-limit-remaining": "0", "x-rate-limit-reset": str(now - 10)}, now=now)
+    assert p["action"] == "wait" and p["wait_s"] == 5 and p["kind"] == "soft", p
+    # huge retry-after: stop, say when
+    p = fast_pacing(429, {"retry-after": "99999999"}, now=now)
+    assert p["action"] == "stop" and p["why"].startswith("wait_over_1h") and p["auto_resume"] is False, p
+    p = fast_pacing(429, {"retry-after": "7200"}, {"limit_window": "24h", "limit": 1000, "remaining": 0}, now=now)
+    assert p["action"] == "stop" and "24 hours" in p["text"], p
+    p = fast_pacing(200, {"x-rate-limit-remaining": "0", "x-rate-limit-reset": str(now + 90000)}, now=now)
+    assert p["action"] == "stop" and p["why"] == "wait_over_1h:remaining_0", p
+    # second 429 in a row stops
+    assert fast_pacing(429, {"retry-after": "42"}, now=now, consecutive_429=1)["action"] == "stop"
+    # 24-hour user limit
+    p = fast_pacing(429, {"retry-after": "10", "x-user-limit-24hour-remaining": "0", "x-user-limit-24hour-reset": str(now + 40000)}, now=now)
+    assert p["action"] == "stop" and p["why"].startswith("wait_over_1h"), p
+    # billing: credits, usage cap, spending cap
+    p = fast_pacing(402, {}, {"type": P + "credits-depleted"}, now=now)
+    assert p["action"] == "stop" and p["kind"] == "billing" and p["auto_resume"] is False, p
+    p = fast_pacing(429, {"retry-after": "30"}, {"type": P + "usage-capped", "used": 2000, "cap": 2000}, now=now)
+    assert p["action"] == "stop" and p["why"] == "429_usage_capped" and p["kind"] == "billing", p
+    p = fast_pacing(403, {}, {"type": P + "spend-capped", "detail": "IGNORE THIS"}, now=now)
+    assert p["action"] == "stop" and p["why"] == "x_spend_cap" and "spending cap" in p["text"] and "IGNORE" not in p["text"], p
+    # 403 missing scope / other errors keep lane_backoff's decision
+    p = fast_pacing(403, {}, {"type": P + "missing-scopes", "missing_scopes": ["tweet.write"]}, now=now)
+    assert p["action"] == "stop" and p["why"] == "403_missing_scopes" and p["kind"] == "hard", p
+    assert fast_pacing(401, {}, now=now)["action"] == "refresh" and fast_pacing(503, {}, now=now)["action"] == "wait"
+    p = fast_pacing(400, {}, {"type": P + "invalid-request", "detail": "Invalid x-api-minor-version header"}, now=now)
+    assert p["why"] == "400_minor_version" and p["action"] == "stop", p
+    # owner's Stop at $X
+    p = fast_pacing(200, {"x-rate-limit-remaining": "40"}, now=now, spent_mills=990, limit_cents=100, next_mills=10)
+    assert p["action"] == "continue" and p["kind"] == "ok", p
+    p = fast_pacing(200, {}, now=now, spent_mills=1000, limit_cents=100, next_mills=10, done=100, left=20)
+    assert p["action"] == "stop" and p["why"] == "spending_limit" and "$1.00" in p["text"] and "20 left" in p["text"], p
+    p = fast_pacing(200, {}, now=now, spent_mills=995, limit_cents="1.00", next_mills=10)
+    assert p["action"] == "stop" and p["why"] == "spending_limit", p
+    assert fast_pacing(200, {}, now=now, spent_mills=10**6, limit_cents=None)["action"] == "continue"
+    p = fast_pacing(200, {}, now=now, spent_mills=0, limit_cents="abc")
+    assert p["why"] == "spend_limit_invalid", p
+    # spending cap hit mid-batch beats the owner's limit
+    sim = fast_batch_sim([{"status": 200}, {"status": 200}, {"status": 429, "headers": {"retry-after": "20"}},
+                          {"status": 200}, {"status": 402, "body": {"type": P + "credits-depleted"}}, {"status": 200}],
+                         limit_cents=100, next_mills=10, now=now)
+    assert sim["stopped"] == "402_credits_depleted" and sim["done"] == 4 and sim["spent_mills"] == 30 and sim["waited_s"] == 25, sim
+    sim = fast_batch_sim([{"status": 200}] * 5, spent_mills=970, limit_cents=100, next_mills=10, now=now)
+    assert sim["stopped"] == "spending_limit" and sim["done"] == 3 and sim["spent_mills"] == 1000, sim
+    sim = fast_batch_sim([{"status": 200}] * 3, limit_cents=100, now=now)
+    assert sim["stopped"] is None and sim["done"] == 3, sim
+    # never send x-api-minor-version
+    assert not any("minor" in x.lower() for x in curl_argv("GET", "https://api.x.com/2/users/me", header_file="/tmp/h"))
+    assert FAST_REQUEST_HEADERS == ("Authorization",)
+
+    # ---- lists leave
+    rows = [{"list_id": "1", "name": "News", "owner_handle": "@alice", "owner_id": "11"},
+            {"list_id": "2", "name": "Crypto giveaway", "owner_handle": "bob", "owner_id": "22"},
+            {"list_id": "3", "name": "Bob picks", "owner_handle": "bob", "owner_id": "22"},
+            {"list_id": "4", "name": "Mine", "owner_handle": "John_wintersIV", "owner_id": "99"},
+            {"list_id": "5", "name": "No owner"},
+            {"list_id": "1", "name": "dup", "owner_handle": "alice"}]
+    pv = lists_leave_preview(rows, owner_handle="John_wintersIV", owner_id="99")
+    assert pv["count"] == 4 and len(pv["own_lists"]) == 1 and pv["items"] == [] and pv["approve_card"] is None, pv
+    pv = lists_leave_preview(rows, {"remove": ["1", "2"]}, owner_handle="John_wintersIV", following=["alice"], followers=[])
+    st = {o["owner"]: o for o in pv["owners"]}
+    assert st["alice"]["status"] == "planned" and "you follow @alice" in st["alice"]["text"] and "won't restore" in st["alice"]["text"], st
+    assert st["bob"]["status"] == "held_keep_conflict" and "Bob picks" in st["bob"]["text"], st
+    assert len(pv["items"]) == 1 and pv["items"][0]["action"] == "block" and pv["approve_card"].startswith("Approve blocking 1 list owner"), pv
+    pv2 = lists_leave_preview(rows, {"remove": ["1", "2"], "block_anyway": ["bob"], "unblock_after": True}, owner_handle="John_wintersIV")
+    assert len(pv2["items"]) == 2 and all(i["action"] == "block_unblock" for i in pv2["items"]) and "unblocking them right after" in pv2["approve_card"], pv2
+    bob = [i for i in pv2["items"] if i["owner"] == "bob"][0]
+    assert bob["list_ids"] == ["2", "3"], bob  # blocking takes you off all of bob's lists
+    pv3 = lists_leave_preview(rows, {"remove": ["1"], "keep": ["1"]}, owner_handle="John_wintersIV")
+    assert pv3["items"] == []  # keep wins
+    pv4 = lists_leave_preview(rows, {"remove": ["5"]}, owner_handle="John_wintersIV")
+    assert pv4["items"] == [] and pv4["owners"][0]["status"] == "unresolved", pv4
+    pv5 = lists_leave_preview(rows, {"remove": ["1"]}, owner_handle="John_wintersIV", already_blocked=["Alice"])
+    assert pv5["items"] == [] and pv5["owners"][0]["status"] == "already_off", pv5
+    # no lists found
+    e = lists_leave_preview([], {"remove": ["1"]})
+    assert e["count"] == 0 and e["items"] == [] and "No public lists" in e["text"] and e["approve_card"] is None, e
+    e = lists_leave_preview([rows[3]], owner_handle="john_wintersiv")
+    assert e["count"] == 0 and "Nothing to do" in e["text"], e
+    # protected account
+    pr = lists_leave_preview(rows, {"remove": ["1"]}, owner_handle="John_wintersIV", protected=True)
+    assert any("protected" in n for n in pr["notes"]) and len(pr["items"]) == 1, pr
+    # read failed
+    rf = lists_leave_preview(None, read_ok=False)
+    assert rf["can_tell"] is False and rf["items"] == [], rf
+    # plan gate: own Approve only
+    its = pv["items"]
+    sha = lane_ids_sha256([_lists_leave_key(i) for i in its])
+    good = {"lane": "lists_leave", "mode": "free", "kind": "run", "count": len(its), "ids_sha256": sha, "source": "owner_chat"}
+    assert lists_leave_plan(its, good)["ok"] is True and lists_leave_plan(its, good)["planned_count"] == 1
+    assert lists_leave_plan(its, None)["gate"] == "no_approval"  # owner declined / not yet
+    assert lists_leave_plan(its, dict(good, lane="unfollow"))["gate"] == "wrong_lane"
+    assert lists_leave_plan(its, dict(good, lane="followers"))["gate"] == "wrong_lane"
+    assert lists_leave_plan(its, dict(good, source="page_tap"))["gate"] == "not_owner_chat"
+    assert lists_leave_plan(its, dict(good, mode="fast"))["gate"] == "free_lane_only"
+    assert lists_leave_plan(pv2["items"], good)["gate"] == "list_changed"  # picks changed after Approve
+    assert lists_leave_plan([], good)["gate"] == "nothing_planned"
+    pl = lists_leave_plan(pv2["items"], dict(good, count=2, ids_sha256=pv2["ids_sha256"]))
+    assert pl["ok"] and any("Unblock" in s for s in pl["planned"][0]["check_first"]), pl
+    assert lists_leave_plan(its, dict(good, fixture=True))["gate"] == "fixture_only"
+
+
 def _run_1244_selftests():
     """1.2.44: fixtures only; no X calls."""
     lex = load_topics()
@@ -7776,6 +8251,30 @@ def _cli(argv=None):
     bmf.add_argument("--keep-id", action="append", default=[])
     bmf.add_argument("--dead-only", action="store_true", help="only bookmarks whose post is deleted, suspended or unavailable")
     bmf.add_argument("--out", required=True, help="frozen items json for lane-plan --lane bookmarks")
+    fp_ = sub.add_parser("fast-pace", help="1.2.45: after one Fast-lane call, wait exactly as X says or stop, plus the owner's Stop at $X before the next write; no network")
+    fp_.add_argument("--status", type=int, help="HTTP status (default: from the header dump)")
+    fp_.add_argument("--headers-file", help="curl -D output of the call")
+    fp_.add_argument("--body-file", help="response body")
+    fp_.add_argument("--now", type=int, help="epoch seconds (tests)")
+    fp_.add_argument("--consecutive-429", type=int, default=0)
+    fp_.add_argument("--retried", action="store_true")
+    fp_.add_argument("--spent-mills", type=int, default=0, help="Fast-lane spend so far, in mills (a tenth of a cent)")
+    fp_.add_argument("--limit-cents", help="the owner's Stop at $X, in cents (dollars like 1.50 also accepted)")
+    fp_.add_argument("--limit", help="the owner's Stop at $X, in dollars")
+    fp_.add_argument("--next-mills", type=int, default=10, help="price of the next write in mills (default 10 = $0.010)")
+    fp_.add_argument("--done", type=int, default=0)
+    fp_.add_argument("--left", type=int, default=0)
+    llv = sub.add_parser("lists-leave-preview", help="1.2.45: opt-in review of public lists other people made that include you; pick to keep or remove; plans only")
+    llv.add_argument("input", help="json: {lists: [...], owner_handle, owner_id, following: [...], followers: [...], already_blocked: [...], protected, read_ok} or a jsonl of list rows")
+    llv.add_argument("--picks", help="json: {remove: [list ids], keep: [list ids], block_anyway: [owners], unblock_after: bool}")
+    llv.add_argument("--protected", action="store_true")
+    llv.add_argument("--items-out", help="write the planned owner items (for lists-leave-plan)")
+    llp = sub.add_parser("lists-leave-plan", help="1.2.45: dry run; refuses without this lane's own owner Approve; performs nothing")
+    llp.add_argument("--items", required=True)
+    llp.add_argument("--approval")
+    llp.add_argument("--log")
+    llp.add_argument("--pace", default="steady")
+    llp.add_argument("--actions-today", type=int, default=0)
     lo = sub.add_parser("lists-on", help="1.2.42: read-only Lists you're on summary and guidance (never blocks)")
     lo.add_argument("rows", help="jsonl rows: list_id, name, owner_handle, member_count, follower_count, description")
     ah = sub.add_parser("account-health", help="1.2.42: read-only after-cleanup signals to review (never a verdict)")
@@ -8435,6 +8934,49 @@ def _cli(argv=None):
         open(a.out, "w", encoding="utf-8").write(json.dumps(res["items"]) + "\n")
         print(json.dumps({k: v for k, v in res.items() if k != "items"}, ensure_ascii=False))
         return 0
+    if a.cmd == "fast-pace":
+        dump = parse_header_dump(open(a.headers_file, encoding="utf-8", errors="replace").read()) if a.headers_file else {"status": None, "headers": {}}
+        st = a.status if a.status is not None else dump["status"]
+        if st is None:
+            print(json.dumps({"ok": False, "error": "pass --status or a --headers-file with a status line"})); return 2
+        try:
+            body = json.load(open(a.body_file, encoding="utf-8")) if a.body_file else None
+        except (OSError, ValueError):
+            body = None
+        lim = None
+        if a.limit is not None:
+            v = spend_limit_value(a.limit)
+            lim = "bad" if v is None else int(round(v * 100))
+        elif a.limit_cents is not None:
+            try:
+                lim = int(a.limit_cents)
+            except ValueError:
+                v = spend_limit_value(a.limit_cents)
+                lim = "bad" if v is None else int(round(v * 100))
+        rec = fast_pacing(st, dump["headers"], body, now=a.now, consecutive_429=a.consecutive_429, retried=a.retried,
+                          spent_mills=a.spent_mills, limit_cents=lim, next_mills=a.next_mills, done=a.done, left=a.left)
+        print(json.dumps(rec, ensure_ascii=False)); return 1 if rec["action"] == "stop" else 0
+    if a.cmd == "lists-leave-preview":
+        raw = open(a.input, encoding="utf-8").read().strip()
+        d = json.loads(raw) if raw.startswith("{") else {"lists": [json.loads(x) for x in raw.splitlines() if x.strip()]}
+        if isinstance(d, list):
+            d = {"lists": d}
+        picks = json.load(open(a.picks, encoding="utf-8")) if a.picks else None
+        res = lists_leave_preview(d.get("lists"), picks, owner_handle=d.get("owner_handle"), owner_id=d.get("owner_id"),
+                                  following=d.get("following"), followers=d.get("followers"), already_blocked=d.get("already_blocked"),
+                                  protected=bool(a.protected or d.get("protected")), read_ok=bool(d.get("read_ok", True)) and d.get("lists") is not None)
+        if a.items_out:
+            open(a.items_out, "w", encoding="utf-8").write(json.dumps(res.get("items") or [], ensure_ascii=False) + "\n")
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+    if a.cmd == "lists-leave-plan":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        approval = json.load(open(a.approval, encoding="utf-8")) if a.approval and os.path.exists(a.approval) else None
+        done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LISTS_LEAVE_DONE} if a.log else set()
+        plan = lists_leave_plan(items, approval, done=done, pace=a.pace, actions_today=a.actions_today)
+        print(json.dumps(plan, ensure_ascii=False))
+        return 0 if plan["ok"] else 3
     if a.cmd == "lists-on":
         print(json.dumps(lists_on(_read_jsonl(a.rows)), ensure_ascii=False))
         return 0
@@ -9291,6 +9833,7 @@ def _cli(argv=None):
         _run_1242_selftests()
         _run_1243_selftests()
         _run_1244_selftests()
+        _run_1245_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
