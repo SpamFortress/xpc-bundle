@@ -26,7 +26,7 @@ Claim an official or verified verdict · call it a shadowban test · delete, unf
 ## Investigator report (1.2.43, on the owner's ask: "check my account health")
 An outside look at the account, read-only. Outside checks use Grok Bot's shared X read tools (`x` namespace), which read as Grok Bot, never the owner's login. **Signals to review, never a verdict.** Never say shadowbanned, limited or safe.
 
-### Gather (stay under 30 reads a minute; a quick check uses about 55 reads, see Quick check below)
+### Gather (stay under 30 reads a minute; a quick check uses about 50 to 80 reads, see Quick check below)
 1. `get_users_by_username` (withheld, protected, followers).
 2. Posts and replies, last 65 days, reposts left out: `search_posts_all` `from:HANDLE -is:retweet` with `start_time` 65 days back, 25 per page (`get_users_posts` with `exclude` can stop early). Keep id, created_at, text (note_tweet.text when present), public_metrics.impression_count, withheld, possibly_sensitive.
 3. **Outsider search**: compare that list with the owner's own list (archive or `get_users_posts` pages) for the same window: found / total. Run it **3 times, at least 5 minutes apart**; record each run.
@@ -38,7 +38,7 @@ An outside look at the account, read-only. Outside checks use Grok Bot's shared 
 Write the probe json (`handle, checked_at, account, posts[type: post|reply|quote], search_runs[{found,total,at}], reply_runs[...], reply_peers?, reply_permalinks?, browser?`) to `<home>/state/health_probe.json`.
 
 ### Quick check: timing and read plan (1.2.43, the default for onboarding, on ask and monthly)
-Measured on @John_wintersIV, Dec 13, 2026 at 11:22 PM PT: **53 X reads, about 1 min 50 s** of X reads at the 30-a-minute pace, plus 0.2 s each for `health-report` and `page-health`. That fits inside the ~5-minute Page build, so run it **alongside** the build, never before it. The Under the Hood read runs in the browser lane at the same time.
+Measured on @John_wintersIV, Dec 13, 2026 at 11:22 PM PT: **about 50 to 80 X reads, 2 to 4 minutes** (53 reads and about 1 min 50 s on one account) of X reads at the 30-a-minute pace, plus 0.2 s each for `health-report` and `page-health`. That fits inside the ~5-minute Page build, so run it **alongside** the build, never before it. The Under the Hood read runs in the browser lane at the same time.
 | Stage | Reads | Time |
 |---|---|---|
 | Account, posts and replies for 65 days (`from:` search, 25 a page), own timeline for 14 days (outsider search) | 14 | 28 s |

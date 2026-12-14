@@ -501,7 +501,24 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     # An archive whose manifest names another account is never ready: replies would be misread as self-replies.
     report["archive_account_id"] = minfo.get("account_id")
     report["account_mismatch"] = bool(minfo.get("account_id") and str(own_id or "").strip() and minfo["account_id"] != str(own_id).strip())
+    # No account id in the archive (e.g. tweets.js only, no manifest.js): can't confirm whose archive it is.
+    if report["account_mismatch"]:
+        report["account_check"] = "mismatch"
+    elif minfo.get("account_id"):
+        report["account_check"] = "match" if str(own_id or "").strip() else "unverified"
+    else:
+        report["account_check"] = "unverified"
+    notes_owner = []
+    if report["account_check"] == "unverified" and not minfo.get("account_id"):
+        notes_owner.append("Can't confirm this archive belongs to @HANDLE (no account file). Check it's yours before deleting.")
+    elif report["account_check"] == "mismatch":
+        notes_owner.append("This archive belongs to a different X account. Download your own archive and try again.")
     report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
+    bad_files = list(dict.fromkeys(list(report["partial"]) + list(report["missing_files"])))
+    if bad_files:
+        names_txt = ", ".join(f"{n} was cut off" if n in report["partial"] else f"{n} is missing" for n in bad_files[:3])
+        notes_owner.append(f"Your archive looks incomplete ({names_txt}). Re-download it from X and try again.")
+    report["owner_notes"] = notes_owner
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
     report["parsed_tweets"] = n_tweets
@@ -5881,9 +5898,9 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
     ids_re = {str(p["id"]) for p in posts if p.get("type") == "repost"}
     like_items = {str(x["id"]): x for x in _like_items(likes or [])} if likes else {}
     raw = labels_doc.get("labels") if isinstance(labels_doc, dict) else labels_doc
-    labels, stats = {}, {"rows": 0, "bad_row": 0, "unknown_topic": 0, "unknown_id": 0, "duplicate": 0}
+    labels, stats = {}, {"rows_in": 0, "bad_row": 0, "unknown_topic": 0, "unknown_id": 0, "duplicate": 0}
     for row in raw if isinstance(raw, list) else []:
-        stats["rows"] += 1
+        stats["rows_in"] += 1
         if not isinstance(row, dict) or row.get("id") is None:
             stats["bad_row"] += 1
             continue
@@ -5916,7 +5933,8 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
                 tp = KEYWORD_TO_READ.get(tp, tp)
             counts[tp] = counts.get(tp, 0) + 1
         rows = [[t, counts[t]] for t in sorted(counts, key=lambda k: (-counts[k], k)) if counts[t]]
-        return {"label": "sorted by reading", "n": len(items), "rows": rows, "read_n": read_n,
+        return {"label": "rough keyword sort" if not read_n else ("sorted by reading" if read_n == len(items) else "partly sorted by reading"),
+                "n": len(items), "rows": rows, "read_n": read_n,
                 "method": "reading" if items and read_n == len(items) else ("mixed" if read_n else "keyword")}
 
     key = lambda z: int(z[0]) if z[0].isdigit() else 0
@@ -5973,7 +5991,8 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
     card["replyAccounts"] = (["Accounts you reply to most (last 90 days): " + ", ".join(f"@{h} {n}" for h, n in ra)] if ra else [])
     card["tips"] = FEED_TIPS
     return {"ok": True, "read_only": True, "likes": lx, "own": own, "engagement": eng, "card": card,
-            "like_years": lx["by_year"] if lx else None, "labels_used": len(labels), "ignored": stats, "themes": themes,
+            "like_years": lx["by_year"] if lx else None, "labels_used": len(labels), "accepted": len(labels),
+            "ignored": dict(stats, total=stats["rows_in"] - len(labels)), "themes": themes,
             "reply_accounts": ra}
 
 def feed_card(likes=None, own=None) -> dict:
@@ -6268,6 +6287,11 @@ def _run_1244_selftests():
     # 2: +10 points or more and 15+ posts, but fewer than 8 above the earlier rate (15 vs 9 expected)
     assert emerging_lean(_items(["Food"] * 15 + ["Tech"] * 25, ["Food"] * 90 + ["Tech"] * 310), _td)["lines"] == ["Your posts: No clear shift."]
     assert emerging_lean([], _td)["lines"] == ["Your posts: No clear shift."]
+    # topics-apply: accepted and ignored counted separately; keyword label when nothing was read
+    assert _ta["accepted"] == 68 and _ta["ignored"]["total"] == 4 and _ta["ignored"]["rows_in"] == 72
+    assert _kw["accepted"] == 0 and _kw["own"]["label"] == "rough keyword sort" and _kw["engagement"]["label"] == "rough keyword sort"
+    assert _ta["own"]["label"] == "sorted by reading"
+    assert _half["own"]["label"] == "sorted by reading" and _half["engagement"]["label"] == "rough keyword sort"
     # C1, C4, C8 copy; C2/C3 Under the Hood month and protected note
     _hp = {"handle": "fixture", "account": {}, "posts": [], "checked_at": "2026-12-13",
            "browser": {"under_the_hood": {"checked": True, "labels": [], "period": "Nov 1-30, 2026"}}}
@@ -6618,6 +6642,16 @@ def lane_export(rows, path) -> dict:
         assert parse_archive([td], "111")[1]["account_mismatch"] is False
         _pp, rr_ = parse_archive([td], "222")
         assert rr_["account_mismatch"] is True and rr_["ready_for_review"] is False
+        # tweets.js only (no manifest.js): account can't be confirmed
+        os.remove(os.path.join(td, "manifest.js"))
+        _ru = parse_archive([td], "111")[1]
+        assert _ru["account_check"] == "unverified" and _ru["owner_notes"][0].startswith("Can't confirm this archive belongs to @HANDLE (no account file)."), _ru["owner_notes"]
+        # truncated tweets.js: plain incomplete message
+        open(os.path.join(td, "manifest.js"), "w").write('window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}')
+        _t = open(os.path.join(td, "tweets.js")).read()
+        open(os.path.join(td, "tweets.js"), "w").write(_t[:len(_t) // 2])
+        _rc = parse_archive([td], "111")[1]
+        assert _rc["ready_for_review"] is False and any(n.startswith("Your archive looks incomplete (tweets.js was cut off") for n in _rc["owner_notes"]), _rc["owner_notes"]
 
 
 
@@ -10318,7 +10352,8 @@ console.log("ok");
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
                       "accounted": report.get("accounted"), "manifest_count": report.get("manifest_count"),
-                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", [])}))
+                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", []),
+                      "account_check": report.get("account_check"), "owner_notes": report.get("owner_notes", [])}))
     return 0
 
 

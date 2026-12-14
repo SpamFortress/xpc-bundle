@@ -1,6 +1,6 @@
 {
   "version": "1.2.44",
   "tag": "xpc-v1.2.44",
-  "manifest_sha256": "20d28102bdd47d45150fdd568074b6348d411ea50f60f616d0086fe12456ff5e",
+  "manifest_sha256": "6ff4ac4db253a897a00ecca4cfcdcd3131643433f01ddfa4b77aa7c364b96005",
   "notes": "Health tab extras (counts on suggestions, following checkup, spam-looking followers, lists you're on, feed lean, likes by year), profile-mix pies on Review, opt-in deep scan. All read-only."
 }

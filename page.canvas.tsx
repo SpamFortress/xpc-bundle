@@ -2948,7 +2948,7 @@ export default function App() {
 
                 <div id="arc-about">
                   <div style={subhead}>What this does</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in to X once, yourself, in the window in the chat; that's what lets the bot request your archive here and later delete only what you approve. Then you pick what goes, review the list, and approve once. It runs at X's pace. Free. No card. Nothing to cancel.</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in to X once, yourself, in the window in the chat; that's what lets the bot request your archive here and later delete only what you approve. Then you pick what goes, review the list, and approve once. It runs at X's pace.</div>
                   <div id="arc-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
                     Once your archive is in, you can also:
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
