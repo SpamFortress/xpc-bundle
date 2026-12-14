@@ -643,6 +643,7 @@ type StrangerCategory = { count: number; samples: StrangerSample[] };
 type StrangerReport = { label: string; scanned: number; flagged: number; flagged_with_political?: number; include_political?: boolean; suggested: string; old_media_days?: number; political?: StrangerCategory; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory; political?: StrangerCategory } };
 const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string } | null = null;
+const LOADED_HEALTH: { verdict: string; tone: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string }[]; note: string; links: string[] } | null = null;
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
@@ -2297,6 +2298,7 @@ export default function App() {
     };
   }, [step, runPhase]);
 
+  const hTone = (k: string): [string, string] => k === "green" ? [theme.text.success, theme.fill.successSubtle] : k === "yellow" ? [theme.text.warning, theme.fill.warningSubtle] : k === "red" ? [theme.text.danger, theme.fill.dangerSubtle] : [theme.text.tertiary, theme.fill.secondary];
   const panel: CSSProperties = {
     borderRadius: 16,
     border: `1px solid ${theme.border.default}`,
@@ -2987,6 +2989,9 @@ export default function App() {
                   .xpc-kinds-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(max(168px, calc(50% - 10px)), 100%), 1fr)); gap: 4px 20px; align-items: start; }
                   .xpc-kinds-grid > div { min-width: 0; }
                   .xpc-kinds-row { grid-column: 1 / -1; }
+                  .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 8px 18px; font-size: 18px; font-weight: 700; }
+                  .xpc-hbar { height: 8px; border-radius: 4px; overflow: hidden; }
+                  .xpc-hbar > div { height: 100%; border-radius: 4px; }
                   @media (max-width: 1280px) { .xpc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
                   @media (max-width: 760px) {
                     .xpc-quick, .xpc-groups, .xpc-likes-pair { grid-template-columns: minmax(0, 1fr); }
@@ -2999,6 +3004,40 @@ export default function App() {
                     <span style={{ fontSize: 14, color: theme.text.secondary }}>Set your rules now. Once your X archive is loaded, your real posts and counts will show up here.</span>
                   </div>
                 )}
+
+                <div id="pick-health" style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div style={subhead}>Account health</div>
+                  {LOADED_HEALTH ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                      <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
+                      {LOADED_HEALTH.checks.map((c) => (
+                        <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
+                            <span style={{ fontWeight: 600 }}>{c.t}</span>
+                            <span style={{ color: hTone(c.k)[0], fontWeight: 600, whiteSpace: "nowrap" }}>{c.vl}</span>
+                          </div>
+                          {c.v !== null && <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: `${Math.round(c.v * 100)}%`, background: hTone(c.k)[0] }} /></div>}
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{`${c.r} · ${c.c} · ${c.d}`}</div>
+                        </div>
+                      ))}
+                      {LOADED_HEALTH.tips.map((t) => (
+                        <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 14, color: theme.text.primary, lineHeight: 1.45 }}>
+                          {t.text} <TextLink href={t.src}>Source ↗</TextLink>
+                          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
+                        </div>
+                      ))}
+                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
+                      {LOADED_HEALTH.links.length > 0 && (
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
+                          Optional friend check: ask someone who doesn't follow you to open these and see if your reply is in the main list or under Show more.
+                          {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1} ↗`}</TextLink></div>)}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say "Run health check" in chat. It's read-only and never deletes anything.</div>
+                  )}
+                </div>
 
                 <div id="pick-quick">
                   <div style={subhead}>Quick cleanup</div>

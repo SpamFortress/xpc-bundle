@@ -1666,7 +1666,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER",
+    "LOADED_STRANGER", "LOADED_HEALTH",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -4977,6 +4977,7 @@ UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_M
                     "SOFT_NSFW": "label_soft_nsfw", "SPAMHIGHRECALL_": "label_spam_high_recall_oon"}
 UTH_MONTHLY = ("X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report. "
                "It needs 10+ posts last month and an account at least 1 year old.")
+UTH_MONTHLY_CARD = "Under the Hood: X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report."
 UTH_REPLY_LABELS = ("Reply-related labels it can show: SPAM_HIGH_RECALL (post) and SpamHighRecall (account), which keep posts and replies from people who "
                     "don't follow you, and PROMOTES_REPLIES, which stops predicted replies from counting. RiskyHighVizReply, the reply-spam label, is not in the report.")
 F4F_RE = re.compile(r"\b(follow ?back|follow4follow|follow for follow|f4f|ifb|followback|follow me back|gain ?train)\b", re.I)
@@ -5082,7 +5083,7 @@ def reply_reach(threads, now_ms=None) -> dict:
 def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     """1.2.43 read-only per-user investigator report from a probe gathered with public read tools (+ optional browser readings).
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
-    independent claims appear only as unconfirmed tips. Nothing found -> 'No problem found.' with no advice."""
+    independent claims appear only as unconfirmed tips. Nothing found -> 'No problems found' with no advice."""
     today = today or datetime.now(TZ)
     sd = signals_doc if signals_doc is not None else load_algo_signals()
     sigs = {s["id"]: s for s in sd.get("signals", [])}
@@ -5229,8 +5230,10 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     problems = [c for c in checks if c["status"] == "signal"]
     rep_out = {"ok": True, "read_only": True, "handle": p.get("handle"), "checked_at": p.get("checked_at") or today.isoformat(),
                "signals_updated": sd.get("updated"), "checks": checks,
-               "summary": "No problem found." if not problems else f"{len(problems)} {'signal' if len(problems) == 1 else 'signals'} to review.",
+               "verdict": health_verdict(checks),
+               "signals_to_review": len(problems),
                "not_checked": [c["code"] for c in checks if c["status"] == "not_checked"], "note": HEALTH_REPORT_NOTE}
+    rep_out["summary"] = rep_out["verdict"]
     rep_out["baseline"] = {c["code"]: {k: v for k, v in c["numbers"].items() if k != "runs"} | ({"last_run": c["numbers"]["runs"][-1]} if c["numbers"].get("runs") else {}) for c in checks}
     if baseline:
         old_b = baseline.get("baseline") or {}
@@ -5242,10 +5245,118 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                     cmp[f"{code_}.{k}"] = {"before": ob[k], "now": v}
                 elif k == "last_run" and isinstance(ob.get(k), dict):
                     cmp[f"{code_}.found"] = {"before": f"{ob[k].get('found')}/{ob[k].get('total')}", "now": f"{v.get('found')}/{v.get('total')}"}
-        rep_out["compare"] = {"baseline_at": baseline.get("checked_at"), "changes": cmp}
+        rep_out["compare"] = {"baseline_at": baseline.get("checked_at"), "changes": cmp, "note": HEALTH_COMPARE_NOTE,
+                              "verdict_before": baseline.get("verdict") or baseline.get("summary")}
     blob = json.dumps(rep_out, ensure_ascii=False).lower()
     assert not any(b in blob for b in HEALTH_BANNED), "health report must never give a verdict"
     return rep_out
+
+
+HEALTH_CONF_LABEL = {"confirmed_by_x": "Confirmed by X", "strong": "Strong", "weak": "Weak", "cant_tell": "Can't tell from outside"}
+HEALTH_STATUS_LABEL = {"ok": "No problem", "signal": "Worth a look", "context": "Context", "not_checked": "Not checked", "unreliable": "Unreliable"}
+HEALTH_CORE_CHECKS = ("outsider_search", "reply_threads", "impressions", "reply_reach", "under_the_hood")
+HEALTH_COMPARE_NOTE = ("Correlation, not proof: reach also changes with what you post, the news, your followers and X's own changes. "
+                       "Compare these numbers as a hint only.")
+
+
+def health_verdict(checks) -> str:
+    """One line for the top of the report. Worth a look only when a strong or confirmed check flags something,
+    or two or more weak checks flag together. Never a shadowban claim."""
+    sig = [c for c in checks if c["status"] == "signal"]
+    hard = [c for c in sig if c["confidence"] in ("strong", "confirmed_by_x")]
+    weak = [c for c in sig if c["confidence"] == "weak"]
+    if hard:
+        return "Worth a look: " + hard[0]["title"]
+    if len(weak) >= 2:
+        return "Worth a look: " + weak[0]["title"] + f" (and {len(weak) - 1} more)"
+    ran = [c for c in checks if c["code"] in HEALTH_CORE_CHECKS and c["status"] in ("ok", "signal")]
+    if len(ran) < 2:
+        return "Not enough data yet"
+    return "No problems found"
+
+
+def _hcard_value(c):
+    """(fraction 0..1 or None, label) from a check's own measured numbers. No composite score."""
+    n, code = c.get("numbers") or {}, c["code"]
+    if c["status"] == "not_checked":
+        return None, "Not checked"
+    if code == "under_the_hood":
+        k = int(n.get("labels") or 0)
+        return None, f"{k} label{'' if k == 1 else 's'}"
+    if code in ("outsider_search", "reply_threads") and n.get("runs"):
+        f, t, k = n["runs"][-1]["found"], n["runs"][-1]["total"], len(n["runs"])
+        return (f / t if t else None), f"{f}/{t} found" + (f" · {k} runs" if k > 1 else "")
+    if code == "reply_reach" and n.get("median_pct") is not None:
+        return float(n["median_pct"]), f"{round(n['median_pct'] * 100)}th percentile"
+    if code == "reply_permalinks" and n.get("checked"):
+        return n["loads"] / n["checked"], f"{n['loads']}/{n['checked']} loaded"
+    if code == "api_labels" and n.get("checked"):
+        bad = int(n.get("withheld_posts") or 0) + int(n.get("possibly_sensitive") or 0)
+        return (n["checked"] - bad) / n["checked"], f"{n['checked'] - bad}/{n['checked']} unflagged"
+    if code == "reply_share" and (n.get("replies") or 0) + (n.get("posts") or 0):
+        t = n["replies"] + n["posts"]
+        return n["replies"] / t, f"{round(100 * n['replies'] / t)}% replies"
+    if code == "impressions" and n.get("recent_median") is not None:
+        return None, f"{n['recent_median']} vs {n.get('earlier_median')} median views"
+    return None, HEALTH_STATUS_LABEL.get(c["status"], c["status"])
+
+
+HEALTH_TIP_TEXT = {
+    "under_the_hood": "Under the Hood shows labels on some posts: add those posts to your delete list?",
+    "api_labels": "{n} posts carry withheld or sensitive flags: add them to your delete list?",
+    "repeated_text": "Some posts repeat the same text: add the copies to your delete list?",
+    "repeated_mentions": "The same @mention message repeats: add those posts to your delete list?",
+    "follow_back": "Follow-for-follow posts found: add them to your delete list?",
+    "short_replies": "Many very short replies: consider a rule for short replies?",
+    "reply_share": "Mostly replies: consider keeping your original posts.",
+}
+
+
+def _hcard_tone(c):
+    if c["status"] == "ok":
+        return "green"
+    if c["status"] == "signal":
+        return "red" if c["confidence"] == "confirmed_by_x" else "yellow"
+    return "gray"
+
+
+def health_card(report) -> dict:
+    """LOADED_HEALTH for the Page's Account health section (Pick step, before the rules; one small EditCanvas)."""
+    day = str(report.get("checked_at") or "")[:10]
+    rows, tips, links = [], [], []
+    checks = report.get("checks") or []
+    for c in checks:
+        if c["code"] == "friend_check":
+            links = re.findall(r"https://x\.com/\S+/status/\d+", c["text"])[:5]
+            continue
+        txt = re.split(r"(?<=[.!?])\s", c["text"].strip(), maxsplit=1)[0]
+        if len(txt) > 150:
+            txt = txt[:147].rstrip() + "…"
+        when = c["numbers"].get("period") if c["code"] == "under_the_hood" and c["numbers"].get("period") else day
+        v, vl = _hcard_value(c)
+        rows.append({"t": c["title"], "r": txt, "c": HEALTH_CONF_LABEL[c["confidence"]], "d": str(when or ""),
+                     "k": _hcard_tone(c), "v": None if v is None else round(max(0.0, min(1.0, v)), 3), "vl": vl})
+        fix = next((f for f in (c.get("fixes") or []) if f and f.get("url")), None)
+        if c["status"] == "signal" and fix and c["code"] in HEALTH_TIP_TEXT:
+            n = c["numbers"]
+            tips.append({"text": HEALTH_TIP_TEXT[c["code"]].format(n=int(n.get("withheld_posts") or 0) + int(n.get("possibly_sensitive") or 0)),
+                         "src": fix["url"]})
+    verdict = report.get("verdict") or ""
+    sig = [c for c in checks if c["status"] == "signal"]
+    tone = ("green" if verdict == "No problems found" else "gray" if verdict.startswith("Not enough") else
+            "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
+    return {"verdict": verdict, "tone": tone, "checks": rows, "tips": tips[:3],
+            "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
+
+
+def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR) -> list:
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    card = health_card(report)
+    e = _const_edit(src, "LOADED_HEALTH", json.dumps(card, ensure_ascii=False))
+    n = len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    if n >= PAGE_POOL_MAX:
+        raise ValueError(f"LOADED_HEALTH edit is {n} bytes (limit {PAGE_POOL_MAX})")
+    return [e]
 
 
 def _run_1243_selftests():
@@ -5266,7 +5377,7 @@ def _run_1243_selftests():
                "search_runs": [{"found": 25, "total": 25}, {"found": 25, "total": 25}, {"found": 25, "total": 25}],
                "reply_runs": [{"found": 12, "total": 12}] * 3}
     r = health_report(healthy, sd, today=today)
-    assert r["summary"] == "No problem found." and all(c["status"] != "signal" for c in r["checks"]), r["summary"]
+    assert r["verdict"] == "No problems found" and all(c["status"] != "signal" for c in r["checks"]), r["summary"]
     assert set(r["not_checked"]) == {"under_the_hood", "reply_collapse", "reply_reach"} and all(not c["fixes"] for c in r["checks"])
     assert {c["code"]: c for c in r["checks"]}["reply_collapse"]["confidence"] == "cant_tell" and "account_status" not in json.dumps(r)
     by = {c["code"]: c for c in r["checks"]}
@@ -5282,7 +5393,7 @@ def _run_1243_selftests():
     assert byb["follow_back"]["status"] == "signal" and byb["repeated_text"]["status"] == "signal" and byb["under_the_hood"]["confidence"] == "confirmed_by_x"
     assert byb["reply_permalinks"]["status"] == "context" and byb["reply_collapse"]["status"] == "not_checked"
     clean = health_report(dict(healthy, browser={"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026 UTC", "posts": 128, "labels": []}}), sd, today=today)
-    assert clean["summary"] == "No problem found." and "last month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
+    assert clean["verdict"] == "No problems found" and "last month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
     for c in rb["checks"]:
         for f in c["fixes"]:
             assert f["url"].startswith("https://") and f["confidence"] in ("confirmed_code", "confirmed_official")
@@ -5310,6 +5421,40 @@ def _run_1243_selftests():
     c_rr = {c["code"]: c for c in rl["checks"]}["reply_reach"]
     assert c_rr["status"] == "signal" and "pushed down" in c_rr["text"] and "hidden" not in c_rr["text"].lower() and c_rr["fixes"] and all(f["url"] for f in c_rr["fixes"])
     assert "friend_check" in {c["code"] for c in rl["checks"]} and "once a month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
+    # verdict outcomes
+    W = lambda code, conf, st="signal": {"code": code, "title": code, "status": st, "confidence": conf}
+    ok2 = [W("outsider_search", "weak", "ok"), W("impressions", "weak", "ok")]
+    assert health_verdict(ok2) == "No problems found"
+    assert health_verdict(ok2 + [W("repeated_text", "weak")]) == "No problems found"  # one weak signal alone
+    assert health_verdict(ok2 + [W("repeated_text", "weak"), W("short_replies", "weak")]).startswith("Worth a look: repeated_text (and 1 more)")
+    assert health_verdict(ok2 + [W("follow_back", "strong")]) == "Worth a look: follow_back"
+    assert health_verdict([W("under_the_hood", "confirmed_by_x")]) == "Worth a look: under_the_hood"
+    assert health_verdict([W("outsider_search", "weak", "ok")]) == "Not enough data yet"
+    assert health_verdict([W("reply_reach", "cant_tell", "not_checked")]) == "Not enough data yet"
+    for v_ in (health_verdict(ok2), rb["verdict"], rl["verdict"]):
+        assert "shadow" not in v_.lower() and "limited" not in v_.lower()
+    assert rb["verdict"].startswith("Worth a look: ")
+    # Page card from a report: small, fills LOADED_HEALTH, and verify still matches
+    edits = page_health_edits(rl)
+    assert len(edits) == 1 and len((edits[0]["old_string"] + edits[0]["new_string"]).encode()) < PAGE_POOL_MAX and "once a month" in edits[0]["new_string"]
+    page_src = open(_page_paths()[0], encoding="utf-8").read()
+    filled = apply_const_edits(page_src, edits)
+    assert normalize_page_boot(filled).rstrip() == normalize_page_boot(page_src).rstrip()
+    assert health_card(rl)["links"] and health_card(rl)["verdict"] == rl["verdict"]
+    hc = health_card(rl)
+    assert {r_["t"]: r_ for r_ in hc["checks"]}[c_rr["title"]]["k"] == ("yellow" if c_rr["status"] == "signal" else "green") and all(r_["k"] in ("green", "yellow", "red", "gray") for r_ in hc["checks"])
+    assert {r_["t"]: r_ for r_ in health_card(r)["checks"]}  # healthy fixture renders
+    assert health_card(r)["tone"] == "green" and all(r_["v"] is None or 0 <= r_["v"] <= 1 for r_ in health_card(r)["checks"])
+    assert "score" not in json.dumps(hc).lower()
+    hb = health_card(rb)
+    assert hb["tone"] == "red" and hb["tips"] and all(t_["src"].startswith("http") for t_ in hb["tips"])  # red only for X's own labels
+    assert {r_["t"]: r_ for r_ in hb["checks"]}[byb["under_the_hood"]["title"]]["k"] == "red"
+    hy = health_card(health_report(dict(bad, browser={}), sd, today=today))
+    assert hy["tone"] == "yellow" and hy["verdict"].startswith("Worth a look: "), hy["verdict"]
+    assert not any("fix" in t_["text"].lower() and "reach" in t_["text"].lower() for t_ in hb["tips"])
+    assert health_card(dict(rb, verdict="Not enough data yet"))["tone"] == "gray"
+    cmp_full = health_report(healthy, sd, baseline=r, today=today)["compare"]
+    assert "Correlation, not proof" in cmp_full["note"] and cmp_full["verdict_before"] == "No problems found"
     cmp = health_report(healthy, sd, baseline=r, today=today)["compare"]["changes"]
     assert cmp["outsider_search.found"] == {"before": "25/25", "now": "25/25"} and "impressions.recent_median" in cmp
     try:
@@ -6564,6 +6709,10 @@ def _cli(argv=None):
     hr.add_argument("probe", help="probe json: handle, account, posts, search_runs, reply_runs, optional browser readings")
     hr.add_argument("--signals", help="algo signals json (default data/algo_signals.json)")
     hr.add_argument("--baseline", help="an earlier health-report json to compare against")
+    hr.add_argument("--save-baseline", help="also write this report here (before a cleanup: <home>/state/health_baseline.json)")
+    phl = sub.add_parser("page-health", help="1.2.43: EditCanvas edit that fills the Page's Account health card from a health-report json")
+    phl.add_argument("report")
+    phl.add_argument("--canvas", help="saved ReadCanvas result to edit against (default: page.min.tsx)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
     lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
     lp.add_argument("--mode", required=True, choices=list(LANE_MODES))
@@ -7192,7 +7341,18 @@ def _cli(argv=None):
         pr = json.load(open(a.probe, encoding="utf-8"))
         sd = load_algo_signals(a.signals) if a.signals else load_algo_signals()
         bl = json.load(open(a.baseline, encoding="utf-8")) if a.baseline and os.path.exists(a.baseline) else None
-        print(json.dumps(health_report(pr, sd, baseline=bl), ensure_ascii=False))
+        out = health_report(pr, sd, baseline=bl)
+        if a.save_baseline:
+            d_ = os.path.dirname(a.save_baseline)
+            if d_:
+                os.makedirs(d_, exist_ok=True)
+            open(a.save_baseline, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False) + "\n")
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    if a.cmd == "page-health":
+        rp = json.load(open(a.report, encoding="utf-8"))
+        src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+        print(json.dumps(page_health_edits(rp, src=src), ensure_ascii=False))
         return 0
     if a.cmd == "lane-plan":
         raw = open(a.items, encoding="utf-8").read().strip()

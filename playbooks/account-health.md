@@ -57,4 +57,22 @@ Signals come from `data/algo_signals.json` (refresh: `playbooks/algo-signals-ref
 A check whose result flips between runs shows as unreliable and is never a signal.
 
 ### Show it
-Lead with the summary. Nothing fired → exactly "No problem found." and no advice. Each signal: its plain line, confidence, and fixes **with their source link** (an xai-org/x-algorithm file or a post from @XOpenSource, @kcoleman or @michaelo). Independent claims appear only as "Unconfirmed tip:", never as an instruction. Save the report as the baseline for the next run (`compare` shows before/now).
+Lead with the `verdict` line. Nothing fired → exactly "No problems found" and no advice. Each signal: its plain line, confidence, and fixes **with their source link** (an xai-org/x-algorithm file or a post from @XOpenSource, @kcoleman or @michaelo). Independent claims appear only as "Unconfirmed tip:", never as an instruction. Save the report as the baseline for the next run (`compare` shows before/now).
+
+### One-line verdict (top of every report)
+`verdict` is exactly one of: "No problems found", "Worth a look: <the one thing>", "Not enough data yet". Worth a look only when a strong or confirmed-by-X check flags something, or two or more weak checks flag together; one weak signal alone stays "No problems found" (it still shows in its row). Not enough data yet when fewer than two core checks (outsider search, reply threads, impressions, reply reach, Under the Hood) could run. Never say shadowbanned.
+
+### Account health card on the Page
+The section sits on the Pick step, before the rules. After a report, fill it: `python3 <home>/xpc-bundle/scripts/xpc_core.py page-health <report.json> --canvas <saved ReadCanvas>` prints one EditCanvas edit (LOADED_HEALTH, about 3 KB, always under 20,000 B). It shows a colored verdict badge (green No problems found, yellow Worth a look, red only when X's own labels flag, gray Not enough data yet), each check with a bar or chip for its real measured value (found/total, reply-views percentile, unflagged/checked, share of replies, label count; never a made-up overall score), its confidence and date, the month-behind Under the Hood note, and the friend-check links. page-verify and page-where ignore the card's data, so they still pass.
+### Offer while the Page builds (onboarding, once)
+While the Page builds (about 5 minutes), send one tap card: "Want me to check your account's health while your Page builds?" with **Yes** and **Skip**. Yes → gather + `health-report`, then fill the card with `page-health` once the full Page is written. Skip → nothing more; the section says "Not checked yet. Say "Run health check" in chat." and that phrase runs it later. Save the answer in `<home>/state/health_offer.json`; never offer again or nag.
+
+### Suggested rule tweaks (in the card)
+Only for a check that flags (status signal) and has a sourced fix in `data/algo_signals.json`: one line such as "Under the Hood shows labels on some posts: add those posts to your delete list?" with its Source link, plus "A suggestion for your rules, not a fix: deleting posts isn't shown to change reach." Never claim deleting will fix reach. The owner applies a tweak with the normal rules on Pick; nothing is added to the list automatically.
+
+### Before and after a cleanup
+- After Approve, before the first delete batch: run the gather steps and `health-report <probe.json> --save-baseline <home>/state/health_baseline.json` (read-only, within the shared 30/min and 1,000/day X reads; about 60 reads). Skip it if reads are short; never delay the cleanup for it.
+- 7 days after the run finishes (with the final proof-pass re-check): gather again and run `health-report <probe.json> --baseline <home>/state/health_baseline.json`. Show the verdict before and now, the `compare` numbers, and the `compare.note` word for word: correlation, not proof; other things also change reach. Never claim the cleanup caused a change.
+
+### Monthly re-check reminder (opt-in, offered once)
+X builds Under the Hood once a month (Dec 2026 report was generated Dec 7). After the first report, offer once: "Want a monthly account-health re-check around the 8th? Read-only, you can pause it any time." Yes → the main bot creates the routine (never auto-created, never offered again after a No). Each run: gather + `health-report --baseline <last report>`, read Under the Hood in the signed-in browser (x.com/i/jf/under_the_hood) for last month, fill the Page card, one short message with the verdict line. "Pause health check" pauses it.
