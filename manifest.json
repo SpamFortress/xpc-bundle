@@ -169,8 +169,8 @@
   },
   {
    "path": "playbooks/account-health.md",
-   "bytes": 20526,
-   "sha256": "21f943687063d9206052182b5c478785f683c36d57a1c86fee0e556e7fd37e4d",
+   "bytes": 20560,
+   "sha256": "8fee5c0ee5e85bb969b062cf342123e37332da7145c75a2f61e6a077ea35fdf0",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.44/playbooks/account-health.md"
   },
   {
