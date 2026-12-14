@@ -1,6 +1,6 @@
 {
   "version": "1.2.43",
   "tag": "xpc-v1.2.43",
-  "manifest_sha256": "f8f105dc020be378ba623cedc1b5136cb6381868df0e211fe888d765b6d08028",
-  "notes": "Account health investigator, read-only. Ask \"check my account health\" and the bot looks at your account from the outside with public read tools (not your login): whether your posts and replies come back in search and in their threads, withheld or sensitive flags, and your views trend, plus X's own Account status page and Under the Hood labels when your signed-in browser is available. Every check shows how sure it is, fixes link to X's published code or posts from X's own accounts, other tips are marked unconfirmed, and if nothing turns up it says No problem found."
+  "manifest_sha256": "6d2d5f5f9ab5e5755cc5bc95f6b9f092d824b4d721c739fe04ecf96957f114e0",
+  "notes": "Account health investigator, read-only. Ask \"check my account health\" and the bot looks at your account from the outside with public read tools (not your login): whether your posts and replies come back in search and in their threads, withheld or sensitive flags, and your views trend, plus X's own Under the Hood labels for last month when your signed-in browser is available. Every check shows how sure it is, fixes link to X's published code or posts from X's own accounts, other tips are marked unconfirmed, and if nothing turns up it says No problem found."
 }

@@ -4964,7 +4964,7 @@ def account_health(posts, logs=(), gone_ids=(), today=None) -> dict:
 
 # ---------------------------------------------------------------- 1.2.43 Account health investigator (read-only, signals never a verdict)
 HEALTH_REPORT_NOTE = ("Signals to review, never a verdict. Outside checks use public read tools, not your login. "
-                      "Only X's own Account status page and Under the Hood report are X's word.")
+                      "Only X's own Under the Hood report is X's word, and it covers only the previous month.")
 HEALTH_CONF = ("confirmed_by_x", "strong", "weak", "cant_tell")
 HEALTH_BANNED = ("shadowban", "shadow ban", "you are limited", "you're limited", "account is limited", "you are safe", "you're safe", "account is safe")
 UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_MENTION": "label_duplicate_mention",
@@ -5032,19 +5032,13 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     p = probe or {}
     checks = []
     br = p.get("browser") or {}
-    # 1. X's own Account status page (browser lane, owner signed in, read-only)
-    st = br.get("account_status") or {}
-    if st.get("checked"):
-        rs = [str(x) for x in st.get("restrictions") or []]
-        checks.append(_hcheck("account_status", "X Account status page", "signal" if rs else "ok", "confirmed_by_x",
-                              ("X's Account status page lists: " + "; ".join(rs) + ". Follow the steps X shows on that page.") if rs else "X's Account status page shows nothing applied.",
-                              {"restrictions": len(rs)}))
-    else:
-        checks.append(_hcheck("account_status", "X Account status page", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X)."))
-    # 1b/4a. Under the Hood labels (browser lane)
+    # Account status: x.com/settings/account_status no longer exists (2026-12-13); Under the Hood is X's own answer.
+    # 1/4a. Under the Hood labels (browser lane, owner signed in, read-only): previous month only
     uth = br.get("under_the_hood") or {}
     if uth.get("checked"):
         labels = uth.get("labels") or []
+        per = f" for {uth['period']}" if uth.get("period") else ""
+        per += f" ({uth['posts']} posts)" if uth.get("posts") is not None else ""
         fixes, seen = [], set()
         for lb in labels:
             sid = UTH_LABEL_SIGNAL.get(re.sub(r"[^A-Z_]", "", str(lb.get("name") or "").upper()))
@@ -5054,12 +5048,12 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
             fixes += [_hfix(sigs, "sensitive_label_overreach_fixed")] if any("NSFW" in str(lb.get("name") or "").upper() or "SENSITIVE" in str(lb.get("name") or "").upper() for lb in labels) else []
             names = ", ".join(f"{lb.get('name')} ({lb.get('scope') or 'post'}{', ' + str(lb.get('count')) if lb.get('count') is not None else ''})" for lb in labels)
             checks.append(_hcheck("under_the_hood", "Under the Hood labels", "signal", "confirmed_by_x",
-                                  f"Under the Hood shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels.",
-                                  {"labels": len(labels), "posts_listed": len(uth.get("posts") or [])}, fixes))
+                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels.",
+                                  {"labels": len(labels), "posts_listed": len(uth.get("post_ids") or []), "period": uth.get("period")}, fixes))
         else:
-            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", "Under the Hood shows no visibility labels.", {"labels": 0}))
+            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. It covers only the previous month.", {"labels": 0, "period": uth.get("period")}))
     else:
-        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood)."))
+        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). It needs 10+ posts in the prior month and an account at least 1 year old, and covers only the previous month."))
     # 2. Outsider search (public read tools, not the owner's login)
     runs, flip = _hratio_runs(p.get("search_runs"), "found", "total", 10, 0.8)
     if not runs:
@@ -5074,7 +5068,7 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                               {"runs": runs, "ratio": round(last["found"] / max(1, last["total"]), 3)}))
     # 3. Reply visibility in each reply's own thread
     runs, flip = _hratio_runs(p.get("reply_runs"), "found", "total", 10, 0.8)
-    col = p.get("replies_collapsed") or []
+    col = p.get("replies_collapsed") or []  # kept for old probes; never a signal
     if not runs:
         checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked."))
     elif flip:
@@ -5085,11 +5079,16 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                               f"{last['found']} of {last['total']} recent replies came back when their conversation was searched from outside. "
                               "This shows the reply is attached to its thread; it can't show X's in-app reply order.",
                               {"runs": runs}, [_hfix(sigs, "label_downrank_spam_reply")] if last["flag"] else []))
-    if col:
-        hid = [c for c in col if c.get("state") in ("show_more", "probable_spam", "missing")]
-        checks.append(_hcheck("reply_collapse", "Replies collapsed (signed-out view)", "signal" if len(hid) >= max(3, len(col) // 2) else "ok", "strong",
-                              f"In a signed-out view, {len(hid)} of {len(col)} checked replies were under Show more replies / probable spam or not shown.",
-                              {"checked": len(col), "collapsed": len(hid)}, [_hfix(sigs, "label_downrank_spam_reply")] if len(hid) >= max(3, len(col) // 2) else []))
+    # Signed-out collapse can't be seen: X shows only the top 2-3 replies, then a login wall (checked 2026-12-13).
+    checks.append(_hcheck("reply_collapse", "Replies collapsed (Show more replies / probable spam)", "not_checked", "cant_tell",
+                          "Can't tell from outside: signed out, X shows only the top few replies, then asks you to log in.",
+                          {"readings": len(col)} if col else {}))
+    pl = p.get("reply_permalinks") or []
+    if pl:
+        ok_n = sum(1 for c in pl if c.get("loads"))
+        checks.append(_hcheck("reply_permalinks", "Reply links open signed out", "context", "weak",
+                              f"{ok_n} of {len(pl)} reply links open for someone who isn't logged in. This only shows a direct link works, not reach.",
+                              {"loads": ok_n, "checked": len(pl)}))
     # 4b. API label fields
     posts = [x for x in p.get("posts") or [] if x.get("type") != "repost"]
     wh = [x for x in posts if x.get("withheld")]
@@ -5192,18 +5191,22 @@ def _run_1243_selftests():
                "reply_runs": [{"found": 12, "total": 12}] * 3}
     r = health_report(healthy, sd, today=today)
     assert r["summary"] == "No problem found." and all(c["status"] != "signal" for c in r["checks"]), r["summary"]
-    assert set(r["not_checked"]) == {"account_status", "under_the_hood"} and all(not c["fixes"] for c in r["checks"])
+    assert set(r["not_checked"]) == {"under_the_hood", "reply_collapse"} and all(not c["fixes"] for c in r["checks"])
+    assert {c["code"]: c for c in r["checks"]}["reply_collapse"]["confidence"] == "cant_tell" and "account_status" not in json.dumps(r)
     by = {c["code"]: c for c in r["checks"]}
     assert by["outsider_search"]["confidence"] == "weak" and by["impressions"]["confidence"] == "weak" and by["api_labels"]["confidence"] == "confirmed_by_x"
     flip = dict(healthy, search_runs=[{"found": 25, "total": 25}, {"found": 5, "total": 25}, {"found": 25, "total": 25}])
     assert {c["code"]: c for c in health_report(flip, sd, today=today)["checks"]}["outsider_search"]["status"] == "unreliable"
     bad = dict(healthy, posts=posts + [{"id": f"f{i}", "type": "post", "created_at": iso(4), "text": "follow me back! f4f gain train go go go", "impressions": 10} for i in range(3)],
                browser={"under_the_hood": {"checked": True, "labels": [{"name": "DUPLICATE_CONTENT", "scope": "post", "count": 3}]},
-                        "account_status": {"checked": True, "restrictions": []}})
+                        }, reply_permalinks=[{"id": "1", "loads": True}, {"id": "3", "loads": False}],
+               replies_collapsed=[{"id": "1", "state": "probable_spam"}] * 5)
     rb = health_report(bad, sd, today=today)
     byb = {c["code"]: c for c in rb["checks"]}
     assert byb["follow_back"]["status"] == "signal" and byb["repeated_text"]["status"] == "signal" and byb["under_the_hood"]["confidence"] == "confirmed_by_x"
-    assert byb["account_status"]["status"] == "ok"
+    assert byb["reply_permalinks"]["status"] == "context" and byb["reply_collapse"]["status"] == "not_checked"
+    clean = health_report(dict(healthy, browser={"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026 UTC", "posts": 128, "labels": []}}), sd, today=today)
+    assert clean["summary"] == "No problem found." and "previous month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
     for c in rb["checks"]:
         for f in c["fixes"]:
             assert f["url"].startswith("https://") and f["confidence"] in ("confirmed_code", "confirmed_official")

@@ -31,9 +31,9 @@ An outside look at the account, read-only. Outside checks use Grok Bot's shared 
 2. Posts and replies, last 65 days, reposts left out: `search_posts_all` `from:HANDLE -is:retweet` with `start_time` 65 days back, 25 per page (`get_users_posts` with `exclude` can stop early). Keep id, created_at, text (note_tweet.text when present), public_metrics.impression_count, withheld, possibly_sensitive.
 3. **Outsider search**: compare that list with the owner's own list (archive or `get_users_posts` pages) for the same window: found / total. Run it **3 times, at least 5 minutes apart**; record each run.
 4. **Reply threads**: 10 newest replies, each `search_posts_all` `conversation_id:<id> from:HANDLE` (1 read each): found / total, 3 runs. Relevancy order is not X's in-app reply order: never use it.
-5. Optional browser lane, signed-out/private window, read-only: open the same 10 threads and note each reply as shown / show_more / probable_spam / missing → `replies_collapsed`.
-6. Browser lane where the owner is signed in, read-only: Settings → Your account → Account status (list what it shows) and Under the Hood (x.com/i/jf/under_the_hood: label names, account or post, counts, listed posts) → `browser`.
-Write the probe json (`handle, checked_at, account, posts[type: post|reply|quote], search_runs[{found,total,at}], reply_runs[...], replies_collapsed?, browser?`) to `<home>/state/health_probe.json`.
+5. Optional, any browser signed out: open each of those replies' own permalink (x.com/HANDLE/status/<id>) and note whether it loads → `reply_permalinks[{id, loads}]`. Context only: it shows a direct link works, not reach. Do **not** try to judge "Show more replies" / "probable spam" signed out: X shows only the top 2-3 replies, then a login wall, so collapse is "can't tell from outside".
+6. Browser lane where the owner is signed in, read-only: Under the Hood (x.com/i/jf/under_the_hood) is X's own answer. Record the period, post count, generated date, label names (account or post), counts and listed posts → `browser.under_the_hood{checked, period, posts, generated, labels[{name, scope, count}], post_ids}`. Limits: it needs 10+ posts in the prior month and an account at least 1 year old, and it covers **only the previous month**, so say "for <period>". X's old Account status page (x.com/settings/account_status) no longer exists; don't send the owner there or ask for a password.
+Write the probe json (`handle, checked_at, account, posts[type: post|reply|quote], search_runs[{found,total,at}], reply_runs[...], reply_permalinks?, browser?`) to `<home>/state/health_probe.json`.
 
 ### Run
 `python3 <home>/scripts/xpc_core.py health-report <home>/state/health_probe.json [--baseline <home>/state/health_report_prev.json] > <home>/state/health_report.json`
@@ -42,11 +42,12 @@ Signals come from `data/algo_signals.json` (refresh: `playbooks/algo-signals-ref
 ### Confidence (every check shows one)
 | Check | Confidence | Why |
 |---|---|---|
-| Account status page, Under the Hood | confirmed_by_x | X's own word |
+| Under the Hood (previous month only) | confirmed_by_x | X's own word |
 | Withheld flag (API) | confirmed_by_x | X's own field |
-| Collapsed replies (signed-out view) | strong | what an outsider actually sees |
+| Reply links open signed out | weak (context) | a direct link works; says nothing about reach |
+| Collapsed replies | cant_tell | hidden behind X's login wall when signed out |
 | Follow-for-follow posts | strong | confirmed by an X post |
-| Outsider search, reply threads | weak | API search index, not the app's ranking |
+| Outsider search, reply threads | weak | API search index, not the app's ranking; agreed with Under the Hood for 1 account (Nov 2026) |
 | Views trend, repeated text, short replies | weak | a hint, triggers aren't public |
 | Not run | cant_tell | |
 A check whose result flips between runs shows as unreliable and is never a signal.
