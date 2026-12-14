@@ -3021,7 +3021,7 @@ export default function App() {
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
                           <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Lists you're on</div>
                           {!LOADED_SOCIAL.lists.canTell ? "Can't tell: no read-only tool here lists the lists you were added to." : LOADED_SOCIAL.lists.rows.map((r) => <div key={r[0] + r[1]}>{r[3] ? <TextLink href={r[3]}>{r[0] + " ↗"}</TextLink> : r[0]}{" · @" + r[1] + (r[2] ? " · " + r[2] : "")}</div>)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>X doesn't let you remove yourself from someone else's list; blocking the owner does. Nothing is blocked for you.</div>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>X doesn't let you remove yourself from someone else's list; blocking the owner does, and a block also removes any follow between you. Nothing is blocked for you.</div>
                         </div>
                       )}
                       {LOADED_FEED && (LOADED_FEED.likes || LOADED_FEED.own) && (
