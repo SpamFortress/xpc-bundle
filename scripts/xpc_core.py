@@ -6327,7 +6327,7 @@ def fast_batch_sim(responses, spent_mills=0, limit_cents=None, next_mills=10, no
 
 # ---------------------------------------------------------------- 1.2.45 Remove me from unwanted lists (opt-in, own Approve)
 LISTS_LEAVE_LANE = "lists_leave"
-LISTS_LEAVE_DONE = ("blocked", "blocked_unblocked", "already_off", "not_reachable", "skipped")
+LISTS_LEAVE_SETTLED = ("blocked", "blocked_unblocked", "already_off", "not_reachable", "skipped")
 LISTS_LEAVE_HOW = ("X has no 'leave list' button, and the API can only remove members from lists you own. The only way off someone else's "
                    "list is to block the list's owner (X's help: \"To remove yourself from a List you will need to block the creator of that List\"). "
                    "A block takes you off every list that owner made, removes any follow between you in both directions, and unblocking later "
@@ -8973,7 +8973,7 @@ def _cli(argv=None):
         raw = open(a.items, encoding="utf-8").read().strip()
         items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
         approval = json.load(open(a.approval, encoding="utf-8")) if a.approval and os.path.exists(a.approval) else None
-        done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LISTS_LEAVE_DONE} if a.log else set()
+        done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LISTS_LEAVE_SETTLED} if a.log else set()
         plan = lists_leave_plan(items, approval, done=done, pace=a.pace, actions_today=a.actions_today)
         print(json.dumps(plan, ensure_ascii=False))
         return 0 if plan["ok"] else 3
