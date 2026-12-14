@@ -25,8 +25,8 @@
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 699993,
-   "sha256": "986ec071d973042e911060fcad3f02675d7fee47a249105b3edc797e260caf47",
+   "bytes": 712834,
+   "sha256": "696fc716564ae38d71c8775f5a9eef57c569a760c59620ff708a836b1c714a5d",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.45/scripts/xpc_core.py"
   },
   {
@@ -181,8 +181,8 @@
   },
   {
    "path": "playbooks/lists-guidance.md",
-   "bytes": 1905,
-   "sha256": "aef4e5644e71017e506c199dfbedaf1d08d8862bd29980661908e058a6a40ccd",
+   "bytes": 1956,
+   "sha256": "00566a349cb1a342649fdca0e95ec746a85d768e9b013e6ca31ae3908f5b78ee",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.45/playbooks/lists-guidance.md"
   },
   {
@@ -199,8 +199,8 @@
   },
   {
    "path": "playbooks/lists-leave.md",
-   "bytes": 4870,
-   "sha256": "eba4ecba960e9e95b7d8a42b51ce2ff169f85ffbc50974f50587d182a0866783",
+   "bytes": 6658,
+   "sha256": "b1f1dcfd6f5f9dc9c1adf721eb5d66151e68a2e1ad50fab0ea5743c0e6c31b69",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.45/playbooks/lists-leave.md"
   }
  ],

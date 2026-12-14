@@ -6331,7 +6331,7 @@ LISTS_LEAVE_SETTLED = ("blocked", "blocked_unblocked", "already_off", "not_reach
 LISTS_LEAVE_HOW = ("X has no 'leave list' button, and the API can only remove members from lists you own. The only way off someone else's "
                    "list is to block the list's owner (X's help: \"To remove yourself from a List you will need to block the creator of that List\"). "
                    "A block takes you off every list that owner made, removes any follow between you in both directions, and unblocking later "
-                   "does not restore the follow or put you back on their lists. Blocking works in the signed-in browser only: X's API block is Enterprise-only.")
+                   "does not restore the follow or put you back on their lists. Each owner is blocked and then unblocked right away, so nobody stays blocked. Blocking works in the signed-in browser only: X's API block is Enterprise-only.")
 
 
 def _h(v) -> str:
@@ -6339,16 +6339,19 @@ def _h(v) -> str:
 
 
 def lists_leave_preview(rows, picks=None, owner_handle=None, owner_id=None, following=None, followers=None,
-                        already_blocked=None, protected=None, read_ok=True) -> dict:
+                        already_blocked=None, protected=None, read_ok=True, following_known=None, followers_known=None) -> dict:
     """1.2.45: review of public lists other people made that include the owner. picks = {"remove": [list ids], "keep": [list ids],
-    "block_anyway": [owner handles or ids], "unblock_after": bool}. Unpicked lists are kept. Groups removals by list owner,
-    because one block takes you off all of that owner's lists: an owner who also made a list you keep is held back unless
-    block_anyway names them. Says plainly, per owner, what blocking does. Plans only; blocks nothing."""
+    "block_anyway": [owner handles or ids]}. Unpicked lists are kept. Groups removals by list owner, because one block takes you
+    off all of that owner's lists: an owner who also made a list you keep is held back unless block_anyway names them.
+    Every planned owner is a soft block: block, confirm, unblock right away, confirm (2 actions). The follow warning names only
+    follows that exist; a direction that couldn't be read (following / followers list missing or marked incomplete) is
+    "Follow status unknown" and treated as possibly affected. No-follow owners come first. Plans only; blocks nothing."""
     picks = picks if isinstance(picks, dict) else {}
     rm = {str(x) for x in picks.get("remove") or []}
     kp = {str(x) for x in picks.get("keep") or []}
     anyway = {_h(x) for x in picks.get("block_anyway") or []}
-    unblock_after = bool(picks.get("unblock_after"))
+    f_known = (following is not None) if following_known is None else bool(following_known)
+    r_known = (followers is not None) if followers_known is None else bool(followers_known)
     fol = {_h(x) for x in following or []}
     fer = {_h(x) for x in followers or []}
     blk = {_h(x) for x in already_blocked or []}
@@ -6409,53 +6412,116 @@ def lists_leave_preview(rows, picks=None, owner_handle=None, owner_id=None, foll
                      text=f"Held back: blocking {who} would also take you off {', '.join(repr(r['name']) for r in keep_same)}, which you kept. "
                           "Say 'block anyway' for this owner if that's fine.")
             owners.append(o); continue
-        parts = [f"Block {who}: takes you off " + ", ".join(repr(r["name"]) for r in rs if r["pick"] == "remove" or keep_same) + "."]
+        you_follow = True if names & fol else (False if f_known else None)
+        follows_you = True if names & fer else (False if r_known else None)
+        allnames = ", ".join(repr(r["name"]) for r in rs)
+        parts = [f"Block {who}, then unblock right away: takes you off " + (f"all of their lists ({allnames})" if len(rs) > 1 else f"their list {allnames}") + "."]
         if keep_same:
             parts.append("That includes " + ", ".join(repr(r["name"]) for r in keep_same) + ", which you kept (you said block anyway).")
-        rel = []
-        if names & fol:
-            rel.append(f"you follow {who}, and blocking unfollows them")
-        if names & fer:
-            rel.append(f"{who} follows you, and blocking removes them from your followers")
-        parts.append(("; ".join(rel) + ". Unblocking later won't restore it.") if rel else
-                     f"If either of you follows the other, that follow is removed and unblocking later won't restore it.")
-        if unblock_after:
-            parts.append(f"Then unblock {who}: you stay off their lists, and they can follow or message you again.")
+        if you_follow is False and follows_you is False:
+            fstat, ftext = "none", "No follows affected."
+        elif you_follow is True and follows_you is True:
+            fstat, ftext = "both", f"You follow each other: both follows are removed and don't come back after the unblock."
+        elif you_follow is True and follows_you is False:
+            fstat, ftext = "you_follow", f"You follow {who}: that follow is removed and doesn't come back after the unblock."
+        elif you_follow is False and follows_you is True:
+            fstat, ftext = "follows_you", f"{who} follows you: that follow is removed and doesn't come back after the unblock."
         else:
-            parts.append(f"{who} stays blocked afterwards.")
-        act = "block_unblock" if unblock_after else "block"
-        o.update(status="planned", action=act, follows=bool(names & fol), followed_by=bool(names & fer), text=" ".join(parts))
+            lost = []
+            if you_follow is True:
+                lost.append(f"you follow {who}")
+            if follows_you is True:
+                lost.append(f"{who} follows you")
+            unk = []
+            if you_follow is None:
+                unk.append(f"whether you follow {who}")
+            if follows_you is None:
+                unk.append(f"whether {who} follows you")
+            fstat = "unknown"
+            ftext = "Follow status unknown (couldn't read " + " or ".join(unk) + ")" + ("; " + " and ".join(lost) + ", and that follow is removed" if lost else "") + \
+                    ". Treated as possibly affected: any follow between you would be removed and wouldn't come back after the unblock."
+        parts.append(ftext)
+        parts.append(f"{who} is not left blocked.")
+        rank = {"none": 0, "you_follow": 1, "follows_you": 1, "both": 1, "unknown": 2}[fstat]
+        o.update(status="planned", action="block_unblock", follows=you_follow, followed_by=follows_you, follow_status=fstat,
+                 group="no_follow" if fstat == "none" else ("follow_unknown" if fstat == "unknown" else "follow_lost"), text=" ".join(parts))
         owners.append(o)
-        items.append({"owner": oh, "owner_id": oid, "action": act, "list_ids": sorted(r["list_id"] for r in rs)})
-    items.sort(key=lambda z: (z["owner_id"], z["owner"]))
+        items.append({"owner": oh, "owner_id": oid, "action": "block_unblock", "list_ids": sorted(r["list_id"] for r in rs),
+                      "follow_status": fstat, "_rank": rank})
+    items.sort(key=lambda z: (z["_rank"], z["owner_id"], z["owner"]))
+    for it in items:
+        it.pop("_rank", None)
+    order = {"no_follow": 0, "follow_lost": 1, "follow_unknown": 2}
+    owners.sort(key=lambda o: (o.get("status") != "planned", order.get(o.get("group"), 3), o["owner_id"], o["owner"]))
     n_lists = sum(len(o["leave"]) for o in owners if o["status"] == "planned")
     held = [o for o in owners if o["status"] != "planned"]
-    text = (f"{len(items)} list {'owner' if len(items) == 1 else 'owners'} would be blocked to take you off {n_lists} {'list' if n_lists == 1 else 'lists'}."
+    easy = sum(1 for it in items if it["follow_status"] == "none")
+    text = (f"{len(items)} list {'owner' if len(items) == 1 else 'owners'} would be blocked and unblocked right away to take you off {n_lists} {'list' if n_lists == 1 else 'lists'}."
             if items else "Nothing is planned to remove yet.")
+    if items:
+        text += f" {easy} with no follows affected."
     if held:
         text += f" {len(held)} held back or skipped (see each owner)."
+    groups_out = {g: [o["owner"] or o["owner_id"] for o in owners if o.get("group") == g] for g in ("no_follow", "follow_lost", "follow_unknown")}
     return {"ok": True, "lane": LISTS_LEAVE_LANE, "can_tell": True, "count": len(lists), "lists": lists, "own_lists": own_lists,
-            "owners": owners, "items": items, "planned_owners": len(items), "planned_lists": n_lists, "unblock_after": unblock_after,
+            "owners": owners, "items": items, "planned_owners": len(items), "planned_lists": n_lists, "actions": 2 * len(items), "groups": groups_out,
             "ids_sha256": lane_ids_sha256([_lists_leave_key(it) for it in items]), "text": text, "notes": notes, "how": LISTS_LEAVE_HOW,
-            "approve_card": (f"Approve blocking {len(items)} list {'owner' if len(items) == 1 else 'owners'}"
-                             + (" and unblocking them right after" if unblock_after else "") + f" to leave {n_lists} {'list' if n_lists == 1 else 'lists'}") if items else None,
+            "approve_card": (f"Approve block-then-unblock for {len(items)} list {'owner' if len(items) == 1 else 'owners'} to leave {n_lists} {'list' if n_lists == 1 else 'lists'}") if items else None,
             "mode": "free", "auto_block": False}
 
 
 def _lists_leave_key(it) -> str:
-    return f"{it.get('owner_id') or '@' + _h(it.get('owner'))}:{it.get('action') or 'block'}:" + ",".join(sorted(str(x) for x in it.get("list_ids") or []))
+    return f"{it.get('owner_id') or '@' + _h(it.get('owner'))}:{it.get('action') or 'block_unblock'}:" + ",".join(sorted(str(x) for x in it.get("list_ids") or []))
 
 
-def lists_leave_plan(items, approval, done=(), pace="steady", actions_today=0, allow_fixture=False) -> dict:
+def _owner_key(x) -> str:
+    if isinstance(x, dict):
+        return str(x.get("owner_id") or "") or ("@" + _h(x.get("owner")) if x.get("owner") else "")
+    return str(x or "")
+
+
+def lists_leave_recovery(pending, blocked_now=None) -> dict:
+    """1.2.45: pending-unblock records (written before each block, cleared only after the unblock is confirmed). Anything still
+    pending must be finished before any other lists-leave step, on any stop, crash, soft stop or next run. blocked_now =
+    owners observed still Blocked (optional). Reads only."""
+    recs, seen = [], set()
+    for p in pending or []:
+        k = _owner_key(p)
+        if not k or k in seen or (isinstance(p, dict) and p.get("cleared")):
+            continue
+        seen.add(k)
+        recs.append(p if isinstance(p, dict) else {"owner_id": k})
+    bn = {_owner_key(b) for b in blocked_now or []} | {_h(b.get("owner")) if isinstance(b, dict) else _h(b) for b in blocked_now or []}
+    steps = []
+    for p in recs:
+        who = "@" + _h(p.get("owner")) if p.get("owner") else "id " + str(p.get("owner_id"))
+        steps.append({"owner": p.get("owner"), "owner_id": p.get("owner_id"), "key": _owner_key(p),
+                      "check_first": [f"open {who}'s profile", "not Blocked (block never took, or already unblocked) = clear the record, no click",
+                                       f"Blocked > Unblock {who} > confirm", "reload: no longer Blocked, then clear the pending record",
+                                       "still Blocked = keep the record and report it (failed unblock)"]})
+    n = len(steps)
+    still = len([p for p in recs if _owner_key(p) in bn or _h(p.get("owner")) in bn]) if blocked_now is not None else n
+    return {"ok": True, "pending": n, "still_blocked": still, "must_finish_first": n > 0, "steps": steps,
+            "status_line": (f"{still} {'account' if still == 1 else 'accounts'} still blocked, finishing unblocks" if n else ""),
+            "one_liner_add": (f" {still} {'account' if still == 1 else 'accounts'} still blocked, finishing unblocks." if n else "")}
+
+
+def lists_leave_plan(items, approval, done=(), pace="steady", actions_today=0, allow_fixture=False, pending=()) -> dict:
     """1.2.45 dry run: refuses without this lane's own owner Approve (lane lists_leave, mode free, source owner_chat) for this
-    exact set of owners, actions and lists. Free lane (browser) only. Never performs anything."""
+    exact set of owners and lists. Each owner = block then unblock (2 actions from the shared daily budget). If any pending
+    unblock exists, plans only those unblocks first. Free lane (browser) only. Never performs anything."""
+    rec = lists_leave_recovery(pending)
+    if rec["pending"]:
+        return {"ok": True, "dry_run": True, "lane": LISTS_LEAVE_LANE, "mode": "free", "phase": "finish_pending_unblocks",
+                "planned": [], "recovery": rec, "status_line": rec["status_line"], "stopped": None,
+                "note": "Finish all pending unblocks before anything else."}
     items = [it for it in items or [] if isinstance(it, dict)]
     keys = [_lists_leave_key(it) for it in items]
-    out = {"ok": False, "dry_run": True, "lane": LISTS_LEAVE_LANE, "mode": "free", "planned": [], "skipped_done": 0, "stopped": None,
+    out = {"ok": False, "dry_run": True, "lane": LISTS_LEAVE_LANE, "mode": "free", "phase": "block_unblock", "planned": [], "skipped_done": 0, "stopped": None,
            "batch": LANE_BATCH, "gap_s": list(LANE_GAP_S)}
     a = approval if isinstance(approval, dict) else None
     gate = "ok"
-    if any((it.get("action") or "block") not in ("block", "block_unblock") for it in items):
+    if any((it.get("action") or "block_unblock") != "block_unblock" for it in items):
         gate = "bad_action"
     elif not items:
         gate = "nothing_planned"
@@ -6483,22 +6549,47 @@ def lists_leave_plan(items, approval, done=(), pace="steady", actions_today=0, a
     budget = max(0, DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"]) - int(actions_today or 0))
     out["daily_budget_left"] = budget
     done = {str(d) for d in done or ()}
+    used = 0
     for it, key in zip(items, keys):
         if key in done:
             out["skipped_done"] += 1
             continue
-        cost = 2 if it.get("action") == "block_unblock" else 1
-        if len(out["planned"]) + cost > budget:
+        if used + 2 > budget:  # never start a block that can't be followed by its unblock today
             out["stopped"] = "daily_budget"
             break
+        used += 2
         who = "@" + _h(it.get("owner")) if it.get("owner") else "id " + str(it.get("owner_id"))
-        steps = [f"open {who}'s profile", "read the button: Blocked already = already_off, no click",
-                 f"More (...) > Block {who} > confirm", "reload: shows Blocked"]
-        if it.get("action") == "block_unblock":
-            steps += [f"Blocked > Unblock {who} > confirm", "reload: no longer Blocked (you stay off their lists)"]
-        out["planned"].append({"key": key, "owner": it.get("owner"), "owner_id": it.get("owner_id"), "action": it.get("action") or "block", "check_first": steps})
+        steps = [f"write the pending-unblock record for {who} (durable, before any block)",
+                 f"open {who}'s profile", "read the button: Blocked already = already_off, clear the record, no click",
+                 f"More (...) > Block {who} > confirm", "reload: shows Blocked (confirm the block took)",
+                 f"right away: Blocked > Unblock {who} > confirm", "reload: no longer Blocked (you stay off their lists)",
+                 "only then clear the pending-unblock record"]
+        out["planned"].append({"key": key, "owner": it.get("owner"), "owner_id": it.get("owner_id"), "action": "block_unblock", "actions": 2, "check_first": steps})
     out["planned_count"] = len(out["planned"])
+    out["planned_actions"] = used
     return out
+
+
+def lists_leave_proof(items, observed) -> dict:
+    """1.2.45 proof pass for the lists lane: observed = [{owner / owner_id, blocked: bool|None, on_lists: [list ids] or None}].
+    Each planned owner must be unblocked; still blocked, or can't read = reported, never assumed fine."""
+    obs = {}
+    for x in observed or []:
+        if isinstance(x, dict):
+            for k in (str(x.get("owner_id") or ""), _h(x.get("owner"))):
+                if k:
+                    obs[k] = x
+    rows = []
+    for it in items or []:
+        x = obs.get(str(it.get("owner_id") or "")) or obs.get(_h(it.get("owner")))
+        b = x.get("blocked") if x else None
+        st = "unblocked" if b is False else ("still_blocked" if b is True else "cant_tell")
+        rows.append({"owner": it.get("owner"), "owner_id": it.get("owner_id"), "result": st,
+                     "still_on_lists": sorted(set(map(str, x.get("on_lists") or [])) & set(map(str, it.get("list_ids") or []))) if x and x.get("on_lists") is not None else None})
+    bad = [r for r in rows if r["result"] != "unblocked"]
+    return {"ok": True, "checked": len(rows), "unblocked": len(rows) - len(bad), "still_blocked": sum(r["result"] == "still_blocked" for r in rows),
+            "cant_tell": sum(r["result"] == "cant_tell" for r in rows), "rows": rows,
+            "text": (f"{len(rows) - len(bad)} of {len(rows)} list owners unblocked." + (f" {len(bad)} still blocked or can't tell: finishing unblocks." if bad else ""))}
 
 
 def _run_1245_selftests():
@@ -6585,18 +6676,40 @@ def _run_1245_selftests():
             {"list_id": "3", "name": "Bob picks", "owner_handle": "bob", "owner_id": "22"},
             {"list_id": "4", "name": "Mine", "owner_handle": "John_wintersIV", "owner_id": "99"},
             {"list_id": "5", "name": "No owner"},
-            {"list_id": "1", "name": "dup", "owner_handle": "alice"}]
+            {"list_id": "1", "name": "dup", "owner_handle": "alice"},
+            {"list_id": "6", "name": "Cars", "owner_handle": "carol", "owner_id": "33"},
+            {"list_id": "7", "name": "Fans", "owner_handle": "dave", "owner_id": "44"},
+            {"list_id": "8", "name": "Misc", "owner_handle": "erin", "owner_id": "55"}]
     pv = lists_leave_preview(rows, owner_handle="John_wintersIV", owner_id="99")
-    assert pv["count"] == 4 and len(pv["own_lists"]) == 1 and pv["items"] == [] and pv["approve_card"] is None, pv
+    assert pv["count"] == 7 and len(pv["own_lists"]) == 1 and pv["items"] == [] and pv["approve_card"] is None, pv
     pv = lists_leave_preview(rows, {"remove": ["1", "2"]}, owner_handle="John_wintersIV", following=["alice"], followers=[])
     st = {o["owner"]: o for o in pv["owners"]}
-    assert st["alice"]["status"] == "planned" and "you follow @alice" in st["alice"]["text"] and "won't restore" in st["alice"]["text"], st
+    assert st["alice"]["status"] == "planned" and "You follow @alice: that follow is removed and doesn't come back after the unblock." in st["alice"]["text"], st
     assert st["bob"]["status"] == "held_keep_conflict" and "Bob picks" in st["bob"]["text"], st
-    assert len(pv["items"]) == 1 and pv["items"][0]["action"] == "block" and pv["approve_card"].startswith("Approve blocking 1 list owner"), pv
-    pv2 = lists_leave_preview(rows, {"remove": ["1", "2"], "block_anyway": ["bob"], "unblock_after": True}, owner_handle="John_wintersIV")
-    assert len(pv2["items"]) == 2 and all(i["action"] == "block_unblock" for i in pv2["items"]) and "unblocking them right after" in pv2["approve_card"], pv2
+    assert len(pv["items"]) == 1 and pv["items"][0]["action"] == "block_unblock" and pv["approve_card"].startswith("Approve block-then-unblock for 1 list owner"), pv
+    pv2 = lists_leave_preview(rows, {"remove": ["1", "2"], "block_anyway": ["bob"]}, owner_handle="John_wintersIV", following=[], followers=["bob"])
+    assert len(pv2["items"]) == 2 and all(i["action"] == "block_unblock" for i in pv2["items"]), pv2
     bob = [i for i in pv2["items"] if i["owner"] == "bob"][0]
     assert bob["list_ids"] == ["2", "3"], bob  # blocking takes you off all of bob's lists
+    stb = {o["owner"]: o for o in pv2["owners"]}
+    assert "@bob follows you: that follow is removed" in stb["bob"]["text"] and "which you kept (you said block anyway)" in stb["bob"]["text"], stb
+    assert "Takes you off" not in stb["alice"]["text"] and "No follows affected." in stb["alice"]["text"], stb
+    assert [i["owner"] for i in pv2["items"]] == ["alice", "bob"], pv2["items"]  # no-follow owners first
+    # follow cases: both, neither, unknown
+    fb = lists_leave_preview(rows, {"remove": ["6", "7", "8"]}, owner_handle="John_wintersIV", following=["carol", "erin"], followers=["carol"])
+    s3 = {o["owner"]: o for o in fb["owners"]}
+    assert s3["carol"]["follow_status"] == "both" and "both follows are removed and don't come back after the unblock" in s3["carol"]["text"], s3
+    assert s3["dave"]["follow_status"] == "none" and "Takes you off" not in s3["dave"]["text"] and s3["dave"]["text"].count("No follows affected.") == 1, s3
+    assert "takes you off their list 'Fans'" in s3["dave"]["text"] and "follow" not in s3["dave"]["text"].replace("No follows affected.", ""), s3["dave"]
+    assert s3["erin"]["follow_status"] == "you_follow", s3
+    fu = lists_leave_preview(rows, {"remove": ["6", "7"]}, owner_handle="John_wintersIV", following=["carol"], followers=None)
+    s4 = {o["owner"]: o for o in fu["owners"]}
+    assert s4["dave"]["follow_status"] == "unknown" and "Follow status unknown" in s4["dave"]["text"] and "possibly affected" in s4["dave"]["text"], s4
+    assert s4["carol"]["follow_status"] == "unknown" and "you follow @carol" in s4["carol"]["text"], s4  # one direction known lost, other unknown
+    fu2 = lists_leave_preview(rows, {"remove": ["7"]}, owner_handle="John_wintersIV", following=[], followers=[], followers_known=False)
+    assert fu2["owners"][0]["follow_status"] == "unknown", fu2
+    fo = lists_leave_preview(rows, {"remove": ["6", "7", "8"]}, owner_handle="John_wintersIV", following=["erin"], followers=["carol"])
+    assert [i["owner"] for i in fo["items"]][0] == "dave" and fo["groups"]["no_follow"] == ["dave"], fo
     pv3 = lists_leave_preview(rows, {"remove": ["1"], "keep": ["1"]}, owner_handle="John_wintersIV")
     assert pv3["items"] == []  # keep wins
     pv4 = lists_leave_preview(rows, {"remove": ["5"]}, owner_handle="John_wintersIV")
@@ -6618,7 +6731,10 @@ def _run_1245_selftests():
     its = pv["items"]
     sha = lane_ids_sha256([_lists_leave_key(i) for i in its])
     good = {"lane": "lists_leave", "mode": "free", "kind": "run", "count": len(its), "ids_sha256": sha, "source": "owner_chat"}
-    assert lists_leave_plan(its, good)["ok"] is True and lists_leave_plan(its, good)["planned_count"] == 1
+    pl = lists_leave_plan(its, good)
+    assert pl["ok"] is True and pl["planned_count"] == 1 and pl["planned_actions"] == 2, pl
+    steps = pl["planned"][0]["check_first"]
+    assert steps[0].startswith("write the pending-unblock record") and any("Unblock" in s for s in steps) and steps[-1].startswith("only then clear"), steps
     assert lists_leave_plan(its, None)["gate"] == "no_approval"  # owner declined / not yet
     assert lists_leave_plan(its, dict(good, lane="unfollow"))["gate"] == "wrong_lane"
     assert lists_leave_plan(its, dict(good, lane="followers"))["gate"] == "wrong_lane"
@@ -6626,9 +6742,31 @@ def _run_1245_selftests():
     assert lists_leave_plan(its, dict(good, mode="fast"))["gate"] == "free_lane_only"
     assert lists_leave_plan(pv2["items"], good)["gate"] == "list_changed"  # picks changed after Approve
     assert lists_leave_plan([], good)["gate"] == "nothing_planned"
-    pl = lists_leave_plan(pv2["items"], dict(good, count=2, ids_sha256=pv2["ids_sha256"]))
-    assert pl["ok"] and any("Unblock" in s for s in pl["planned"][0]["check_first"]), pl
+    assert lists_leave_plan([dict(its[0], action="block")], good)["gate"] == "bad_action"  # block-only is never planned
     assert lists_leave_plan(its, dict(good, fixture=True))["gate"] == "fixture_only"
+    # budget counts 2 per owner: 1 action left today = nothing started
+    pl = lists_leave_plan(its, good, actions_today=DAILY_ACTIONS["steady"] - 1)
+    assert pl["planned_count"] == 0 and pl["stopped"] == "daily_budget", pl
+    # crash between block and unblock: the pending record survives; recovery comes first, even without Approve
+    pend = [{"owner": "alice", "owner_id": "11", "blocked_at": "2026-12-14T10:00:00-08:00"}]
+    rc = lists_leave_recovery(pend)
+    assert rc["pending"] == 1 and rc["must_finish_first"] and rc["status_line"] == "1 account still blocked, finishing unblocks", rc
+    pl = lists_leave_plan(its, None, pending=pend)
+    assert pl["phase"] == "finish_pending_unblocks" and pl["planned"] == [] and pl["recovery"]["steps"][0]["owner"] == "alice", pl
+    # failed unblock: still blocked after the unblock attempt -> record kept, reported
+    rc = lists_leave_recovery(pend, blocked_now=[{"owner_id": "11"}])
+    assert rc["still_blocked"] == 1 and any("failed unblock" in s for s in rc["steps"][0]["check_first"]), rc
+    # re-run with pending unblocks (several, duplicates, cleared ones ignored)
+    pend2 = pend + [{"owner": "bob", "owner_id": "22"}, {"owner": "alice", "owner_id": "11"}, {"owner": "dave", "owner_id": "44", "cleared": True}]
+    rc = lists_leave_recovery(pend2)
+    assert rc["pending"] == 2 and rc["status_line"] == "2 accounts still blocked, finishing unblocks" and "finishing unblocks" in rc["one_liner_add"], rc
+    assert lists_leave_plan(pv2["items"], good, pending=pend2)["phase"] == "finish_pending_unblocks"
+    assert lists_leave_recovery([])["must_finish_first"] is False and lists_leave_recovery([])["status_line"] == ""
+    # proof pass checks each owner is unblocked
+    pf = lists_leave_proof(pv2["items"], [{"owner_id": "11", "blocked": False, "on_lists": []}, {"owner": "bob", "blocked": True}])
+    assert pf["unblocked"] == 1 and pf["still_blocked"] == 1 and "finishing unblocks" in pf["text"], pf
+    pf = lists_leave_proof(pv2["items"], [{"owner_id": "11", "blocked": False}])
+    assert pf["cant_tell"] == 1, pf
 
 
 def _run_1244_selftests():
@@ -8265,7 +8403,7 @@ def _cli(argv=None):
     fp_.add_argument("--done", type=int, default=0)
     fp_.add_argument("--left", type=int, default=0)
     llv = sub.add_parser("lists-leave-preview", help="1.2.45: opt-in review of public lists other people made that include you; pick to keep or remove; plans only")
-    llv.add_argument("input", help="json: {lists: [...], owner_handle, owner_id, following: [...], followers: [...], already_blocked: [...], protected, read_ok} or a jsonl of list rows")
+    llv.add_argument("input", help="json: {lists: [...], owner_handle, owner_id, following: [...], followers: [...], following_known, followers_known, already_blocked: [...], protected, read_ok} or a jsonl of list rows")
     llv.add_argument("--picks", help="json: {remove: [list ids], keep: [list ids], block_anyway: [owners], unblock_after: bool}")
     llv.add_argument("--protected", action="store_true")
     llv.add_argument("--items-out", help="write the planned owner items (for lists-leave-plan)")
@@ -8275,6 +8413,13 @@ def _cli(argv=None):
     llp.add_argument("--log")
     llp.add_argument("--pace", default="steady")
     llp.add_argument("--actions-today", type=int, default=0)
+    llp.add_argument("--pending", help="1.2.45: pending-unblock records jsonl; any pending = plan only those unblocks first")
+    llr = sub.add_parser("lists-leave-recover", help="1.2.45: pending unblocks to finish first (status line, one-liner add); reads only")
+    llr.add_argument("--pending", required=True)
+    llr.add_argument("--blocked-now", help="json list of owners observed still Blocked (optional)")
+    llpf = sub.add_parser("lists-leave-proof", help="1.2.45: proof pass for the lists lane: each planned owner must be unblocked")
+    llpf.add_argument("--items", required=True)
+    llpf.add_argument("--observed", required=True, help="json list: owner / owner_id, blocked true|false|null, on_lists")
     lo = sub.add_parser("lists-on", help="1.2.42: read-only Lists you're on summary and guidance (never blocks)")
     lo.add_argument("rows", help="jsonl rows: list_id, name, owner_handle, member_count, follower_count, description")
     ah = sub.add_parser("account-health", help="1.2.42: read-only after-cleanup signals to review (never a verdict)")
@@ -8964,7 +9109,8 @@ def _cli(argv=None):
         picks = json.load(open(a.picks, encoding="utf-8")) if a.picks else None
         res = lists_leave_preview(d.get("lists"), picks, owner_handle=d.get("owner_handle"), owner_id=d.get("owner_id"),
                                   following=d.get("following"), followers=d.get("followers"), already_blocked=d.get("already_blocked"),
-                                  protected=bool(a.protected or d.get("protected")), read_ok=bool(d.get("read_ok", True)) and d.get("lists") is not None)
+                                  protected=bool(a.protected or d.get("protected")), read_ok=bool(d.get("read_ok", True)) and d.get("lists") is not None,
+                                  following_known=d.get("following_known"), followers_known=d.get("followers_known"))
         if a.items_out:
             open(a.items_out, "w", encoding="utf-8").write(json.dumps(res.get("items") or [], ensure_ascii=False) + "\n")
         print(json.dumps(res, ensure_ascii=False))
@@ -8974,9 +9120,20 @@ def _cli(argv=None):
         items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
         approval = json.load(open(a.approval, encoding="utf-8")) if a.approval and os.path.exists(a.approval) else None
         done = {str(r.get("key")) for r in _read_jsonl(a.log) if r.get("result") in LISTS_LEAVE_SETTLED} if a.log else set()
-        plan = lists_leave_plan(items, approval, done=done, pace=a.pace, actions_today=a.actions_today)
+        pending = _read_jsonl(a.pending) if a.pending and os.path.exists(a.pending) else []
+        plan = lists_leave_plan(items, approval, done=done, pace=a.pace, actions_today=a.actions_today, pending=pending)
         print(json.dumps(plan, ensure_ascii=False))
         return 0 if plan["ok"] else 3
+    if a.cmd == "lists-leave-recover":
+        pend = _read_jsonl(a.pending) if os.path.exists(a.pending) else []
+        bn = json.load(open(a.blocked_now, encoding="utf-8")) if a.blocked_now else None
+        print(json.dumps(lists_leave_recovery(pend, bn), ensure_ascii=False))
+        return 0
+    if a.cmd == "lists-leave-proof":
+        raw = open(a.items, encoding="utf-8").read().strip()
+        items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
+        print(json.dumps(lists_leave_proof(items, json.load(open(a.observed, encoding="utf-8"))), ensure_ascii=False))
+        return 0
     if a.cmd == "lists-on":
         print(json.dumps(lists_on(_read_jsonl(a.rows)), ensure_ascii=False))
         return 0
