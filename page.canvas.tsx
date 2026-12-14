@@ -2961,7 +2961,7 @@ export default function App() {
                   {LOADED_HEALTH ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
-                      {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.basis}</div>}
+                      {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, whiteSpace: "pre-line" }}>{LOADED_HEALTH.basis}</div>}
                       {LOADED_HEALTH.checks.map((c) => (
                         <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>

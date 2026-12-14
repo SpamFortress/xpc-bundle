@@ -5170,6 +5170,10 @@ def health_sanitize_probe(probe) -> dict:
     return p
 
 
+PROTECTED_HEADSUP = ("Your account is protected, so the outside-view checks (search, reply threads, reply reach) "
+                     "will show Can't tell. Everything else still works.")
+
+
 def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     """1.2.43 read-only per-user investigator report from a probe gathered with public read tools (+ optional browser readings).
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
@@ -5337,6 +5341,7 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                "not_checked": [c["code"] for c in checks if c["status"] == "not_checked"], "note": HEALTH_REPORT_NOTE}
     rep_out["summary"] = rep_out["verdict"]
     rep_out["basis"] = health_basis(p, checks, rep_out["checked_at"])
+    rep_out["protected"] = bool((p.get("account") or {}).get("protected"))
     rep_out["basis_line"] = health_basis_line(rep_out["basis"])
     rep_out["baseline"] = {c["code"]: {k: v for k, v in c["numbers"].items() if k != "runs"} | ({"last_run": c["numbers"]["runs"][-1]} if c["numbers"].get("runs") else {}) for c in checks}
     if baseline:
@@ -5497,7 +5502,10 @@ def health_card(report) -> dict:
     sig = [c for c in checks if c["status"] == "signal"]
     tone = ("green" if verdict == "No problems found" else "gray" if verdict.startswith("Not enough") else
             "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
-    return {"verdict": verdict, "tone": tone, "basis": report.get("basis_line") or "", "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
+    basis_txt = report.get("basis_line") or ""
+    if report.get("protected"):
+        basis_txt = (basis_txt + "\n" if basis_txt else "") + PROTECTED_HEADSUP
+    return {"verdict": verdict, "tone": tone, "basis": basis_txt, "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
             "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
 
 
@@ -5644,6 +5652,12 @@ def _run_1243_selftests():
         _hcheck("x", "x", "ok", "certain", "x"); raise RuntimeError("bad confidence accepted")
     except AssertionError:
         pass
+
+
+    # A: protected heads-up line
+    _hp = {"handle": "fixture", "account": {"protected": True}, "posts": [], "checked_at": "2026-12-13"}
+    assert PROTECTED_HEADSUP in health_card(health_report(_hp))["basis"]
+    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_hp, account={"protected": False})))["basis"]
 
 
 def risky_reasons(p) -> list:
