@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.48"
+__version__ = "1.2.49"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1688,7 +1688,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -3376,6 +3376,8 @@ def decode_picks(code, posts=None, handle="", today=None, frozen=None):
            "approve_count": int(body.get("a") or 0),
            # The Page's shown delete count, in every code (older Pages: Approve codes only). Chat "Approve this cleanup" needs page_matches too.
            "page_count": int(body["n"]) if isinstance(body.get("n"), int) else int(body.get("a") or 0) or -1}
+    # 1.2.49: goal items the picks carry (Goals in Analytics -> Pick -> Review); unknown ids are dropped
+    out["goal"] = [str(x) for x in body.get("g") if GOAL_ID_RE.match(str(x))][:12] if isinstance(body.get("g"), list) else []
     if str(diff.get("topic") or "").strip():
         out["topic_ignored"] = True  # Topic was removed in 1.2.17; an older Page's topic is not a rule
         out["warning"] = "this code has a Topic, which is no longer a rule; reopen the Page and pick again"
@@ -8401,6 +8403,579 @@ def an_csv_export(card, pill_id):
     return buf.getvalue()
 
 
+# ---------------------------------------------------------------- 1.2.49 Goals into Pick and Review, Suggest rules, My feed
+# Read-only everywhere. Goals and suggestions only pre-fill Pick; every cleanup still ends at the preview and one Approve.
+GOAL_MAX = 3
+GOAL_WORDS_MAX = 12
+GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach."
+GOAL_KEEP_FIELDS = ("keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions")
+GOAL_TYPE_MAP = {"post": "posts", "posts": "posts", "reply": "replies", "replies": "replies", "repost": "reposts", "reposts": "reposts",
+                 "quote": "quotes", "quotes": "quotes"}
+GOAL_ID_RE = re.compile(r"^(?:g[1-9]\d?|f1|s\d{1,2}|l\d{1,2})[kwo]?$")
+SUGGEST_NONE = ("Nothing to suggest: no possible limits, no posts competing with each other, and no goal set. "
+                "Deleting old posts with few likes isn't shown to lift reach, so the bot doesn't suggest it on its own.")
+SUGGEST_RULE = "Suggestions only pre-fill Pick. Nothing is deleted until you see the preview in Review and tap Approve."
+FEED_SAMPLE_MAX = 400
+FEED_EX_MAX = 3
+FEED_SLOP_MIN_EX = 3
+FEED_TEXT_MAX = 400
+FEED_TUNE_NOTE = ("A read-only sample of your For You feed, not all of it; shares are of the posts the bot saw. "
+                  "Nothing changes until you pick actions, and each action has its own Approve.")
+FEED_ACTIONS = ("unlike", "unfollow", "interests", "mute", "replies")
+FEED_PROTECT_TOPICS = ("Giveaways and contests",)  # John, Dec 14: contest accounts look like spam but are never removed by a feed cleanup
+FEED_MUTE_PACKS = {"crypto": ("Crypto shilling", ["airdrop", "presale", "100x", "to the moon", "pump", "memecoin", "shitcoin", "whitelist"]),
+                   "bait": ("Engagement bait", ["like if", "rt if", "follow for follow", "f4f", "tag someone", "drop a", "only real ones", "who else"]),
+                   "politics": ("Political overload", ["maga", "trump", "biden", "democrats", "republicans", "election", "liberals", "woke"])}
+FEED_MUTE_DUR = ("30d", "forever")
+FEED_JUNK_NAMES = {"ads": "Ads", "intl_spam": "Spam in other languages", "bait": "Engagement bait",
+                   "slop": "Looks machine-made (possible AI slop)"}
+FEED_SPAM_WORDS = ("giveaway", "airdrop", "dm me", "whatsapp", "telegram", "promo", "discount", "earn", "profit", "investment",
+                   "forex", "casino", "betting", "onlyfans", "click", "free money", "usdt", "presale", "pump")
+FEED_BAIT = ("like if", "rt if", "repost if", "retweet if", "follow for follow", "f4f", "follow me", "comment below", "drop a",
+             "who else", "agree?", "tag someone", "tag a friend", "reply with", "say yes", "type yes", "only real ones")
+FEED_SLOP = ("let that sink in", "here's why", "here is why", "game-changer", "game changer", "delve", "in today's fast-paced",
+             "unlock the", "dive into", "it's not just", "isn't just", "here's the thing", "buckle up", "a thread", "\U0001f9f5",
+             "the future is here", "mind-blowing", "absolutely insane", "this changes everything", "as an ai", "tapestry",
+             "revolutionize", "elevate your", "harness the power", "in conclusion", "key takeaways")
+
+
+def _goal_words(v):
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[,;\n]+", str(v or ""))
+    out = []
+    for x in parts:
+        w = re.sub(r"\s+", " ", re.sub(r"[^\w#@$'\- ]", " ", str(x or ""), flags=re.U)).strip(" -'").lower()[:40].strip()
+        if w and re.search(r"\w", w) and w not in out:
+            out.append(w)
+    return out[:GOAL_WORDS_MAX]
+
+
+def _goal_types(v):
+    parts = v if isinstance(v, (list, tuple)) else re.split(r"[\s,+/&]+|\band\b", str(v or ""))
+    out = []
+    for x in parts:
+        t = GOAL_TYPE_MAP.get(str(x or "").strip().lower())
+        if t and t not in out:
+            out.append(t)
+    return out
+
+
+def _goal_int(v, lo, hi, name):
+    if v is None or v == "":
+        return None
+    try:
+        n = int(str(v).strip().replace(",", ""))
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a whole number")
+    if n < lo or n > hi:
+        raise ValueError(f"{name} must be {lo} to {hi:,}")
+    return n
+
+
+_GOAL_SPAN = {"day": 1, "days": 1, "week": 7, "weeks": 7, "month": 30, "months": 30, "year": 365, "years": 365}
+
+
+def goal_parse_phrase(text):
+    """'Set my goal: toward AI, startups; away from crypto; older than 2 years; 2 or fewer likes; posts, replies' -> fields.
+    Tolerant: any order, missing parts, 'move my account toward ...'. Unknown parts are ignored, never guessed."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    t = re.sub(r"^(?:set|use)?\s*my goals?\s*:?\s*", "", t, flags=re.I)
+    out = {"toward": [], "away": [], "older_days": None, "likes_max": None, "types": [], "text": _ov_detail(t, 80)}
+    for part in re.split(r"[;\n]+|\.\s+", t):
+        p = part.strip().rstrip(".")
+        pl = p.lower()
+        m = re.search(r"older than (\d{1,4})\s*(day|days|week|weeks|month|months|year|years)\b", pl)
+        if m:
+            out["older_days"] = int(m.group(1)) * _GOAL_SPAN[m.group(2)]
+            continue
+        m = re.search(r"(\d{1,6})\s*(?:or fewer|or less|or under|and under)\s*likes?|(?:under|below|fewer than|less than)\s*(\d{1,6})\s*likes?", pl)
+        if m:
+            out["likes_max"] = int(m.group(1)) if m.group(1) else max(0, int(m.group(2)) - 1)
+            continue
+        m = re.match(r"(?:move (?:my account )?|more )?(?:toward|towards|more of|more about)\s*:?\s*(.+)$", pl)
+        if m:
+            out["toward"] = _goal_words(m.group(1))
+            continue
+        m = re.match(r"(?:away from|less of|less about|fewer|no more|drop)\s*:?\s*(.+)$", pl)
+        if m:
+            out["away"] = _goal_words(m.group(1))
+            continue
+        ty = _goal_types(pl)
+        if ty and not re.search(r"\b(?:toward|away)\b", pl):
+            out["types"] = ty
+    return out
+
+
+def _goal_load(store):
+    st = _an_load(store)["settings"]
+    goals = [g for g in (st.get("goals") or []) if isinstance(g, dict) and GOAL_ID_RE.match(str(g.get("id") or ""))]
+    return st, goals[:GOAL_MAX]
+
+
+def an_goal(store, text=None, toward=None, away=None, older_days=None, likes_max=None, types=None, remove=None, clear=False,
+            phrase=None, now=None):
+    """1.2.49: goals in state/analytics/settings.json ("goals"), up to 3. A goal is the owner's own direction: words to move
+    toward (kept), words to move away from (picked for delete), and an optional older-than / likes cap. Nothing is deleted here."""
+    st, goals = _goal_load(store)
+    if clear:
+        goals = []
+    elif remove:
+        rid = str(remove).strip().lower()
+        if not any(g["id"] == rid for g in goals):
+            raise ValueError(f"no goal {rid}; goals are " + (", ".join(g["id"] for g in goals) or "none"))
+        goals = [g for g in goals if g["id"] != rid]
+    else:
+        if phrase:
+            f = goal_parse_phrase(phrase)
+            toward = toward if toward is not None else f["toward"]
+            away = away if away is not None else f["away"]
+            older_days = older_days if older_days is not None else f["older_days"]
+            likes_max = likes_max if likes_max is not None else f["likes_max"]
+            types = types if types is not None else f["types"]
+            text = text or f["text"]
+        g = {"toward": _goal_words(toward), "away": _goal_words(away),
+             "older_days": _goal_int(older_days, 1, 5475, "older than (days)"), "likes_max": _goal_int(likes_max, 0, 100000, "likes cap"),
+             "types": _goal_types(types)}
+        if not (g["toward"] or g["away"] or g["older_days"] is not None or g["likes_max"] is not None):
+            raise ValueError("a goal needs at least one of: toward words, away words, older than, likes cap")
+        clash = sorted(set(g["toward"]) & set(g["away"]))
+        if clash:
+            raise ValueError("the same word can't be both toward and away: " + ", ".join(clash))
+        if len(goals) >= GOAL_MAX:
+            raise ValueError(f"up to {GOAL_MAX} goals; remove one first (--remove {goals[0]['id']})")
+        used = {g0["id"] for g0 in goals}
+        g["id"] = next(f"g{i}" for i in range(1, 20) if f"g{i}" not in used)
+        g["text"] = _ov_detail(text, 80) if text and str(text).strip() else goal_summary(g)
+        g["set"] = (now or datetime.now(TZ)).date().isoformat()
+        goals.append(g)
+    st["goals"] = goals
+    _an_save(store, "settings.json", st)
+    return {"ok": True, "goals": goals}
+
+
+def _span_words(days):
+    if days % 365 == 0:
+        n = days // 365; return f"{n} year{'s' if n != 1 else ''}"
+    if days % 30 == 0:
+        n = days // 30; return f"{n} month{'s' if n != 1 else ''}"
+    return f"{days} day{'s' if days != 1 else ''}"
+
+
+def goal_summary(g):
+    parts = []
+    if g.get("toward"):
+        parts.append("toward " + ", ".join(g["toward"][:4]))
+    if g.get("away"):
+        parts.append("away from " + ", ".join(g["away"][:4]))
+    if g.get("older_days") is not None:
+        parts.append("older than " + _span_words(g["older_days"]))
+    if g.get("likes_max") is not None:
+        parts.append(f"{g['likes_max']} or fewer likes")
+    return _ov_detail("; ".join(parts) or "goal", 80)
+
+
+def _goal_type_patch(types, default=("posts", "replies", "quotes")):
+    ty = types or list(default)
+    return {"posts": "posts" in ty, "replies": "replies" in ty, "reposts": "reposts" in ty, "quotes": "quotes" in ty}
+
+
+def goal_items(goals):
+    """Pick-ready items from goals. kind keep = composable (keep words); kind delete = one cleanup scope (rules are AND,
+    so two delete items are never merged: the owner runs one, then the next)."""
+    items = []
+    for g in goals or []:
+        gid = g["id"]
+        if g.get("toward"):
+            items.append({"id": gid + "k", "goal": gid, "cause": "goal", "kind": "keep", "title": "Keep posts about " + ", ".join(g["toward"][:4]),
+                          "why": "Posts with these words stay out of every cleanup.", "patch": {"keepWords": list(g["toward"])}, "pins": []})
+        od, lm = g.get("older_days"), g.get("likes_max")
+        if g.get("away"):
+            p = {"timeMode": "older" if od else "all", "olderDays": od or 365, "deleteWords": list(g["away"]), **_goal_type_patch(g.get("types"))}
+            items.append({"id": gid + "w", "goal": gid, "cause": "goal", "kind": "delete",
+                          "title": "Delete posts with " + ", ".join(g["away"][:4]) + (f" older than {_span_words(od)}" if od else ""),
+                          "why": GOAL_DISCLAIMER, "patch": p, "pins": []})
+        if od is not None or lm is not None:
+            ty = g.get("types") or ["posts", "replies"]
+            p = {"timeMode": "older" if od else "all", "olderDays": od or 365, **_goal_type_patch(ty)}
+            if lm is not None:
+                p["postsLikesMax"] = lm if ("posts" in ty or "quotes" in ty) else -1
+                p["repliesLikesMax"] = lm if "replies" in ty else -1
+            what = " and ".join(t for t in ty if t in ("posts", "replies", "reposts", "quotes")) or "posts"
+            items.append({"id": gid + "o", "goal": gid, "cause": "goal", "kind": "delete",
+                          "title": "Delete " + what + (f" older than {_span_words(od)}" if od else "") + (f" with {lm} or fewer likes" if lm is not None else ""),
+                          "why": GOAL_DISCLAIMER, "patch": p, "pins": []})
+    return items
+
+
+def goal_apply(rules, items, delete_id=None, keep_ids=(), pins=()):
+    """Same as the Page's goalApply: a delete item replaces the cleanup scope (keep settings stay); keep items add keep words;
+    pins add to the kept ids. A word in both lists is kept (keep wins, as everywhere)."""
+    cur = {**base_rules(), **(rules or {})}
+    by = {i["id"]: i for i in items}
+    out = dict(cur)
+    if delete_id:
+        it = by.get(delete_id)
+        if not it or it["kind"] != "delete":
+            raise ValueError(f"{delete_id} is not a delete suggestion")
+        out = {**base_rules(), **{k: cur[k] for k in GOAL_KEEP_FIELDS}, **it["patch"]}
+    kw, pn = list(out.get("keepWords") or []), [str(x) for x in pins]
+    for kid in keep_ids:
+        it = by.get(kid)
+        if not it or it["kind"] != "keep":
+            raise ValueError(f"{kid} is not a keep suggestion")
+        kw += [w for w in it["patch"].get("keepWords", []) if w not in kw]
+    for iid in [delete_id] + list(keep_ids):
+        pn += [x for x in (by.get(iid) or {}).get("pins", []) if x not in pn]
+    out["keepWords"] = kw
+    return {"rules": out, "pins": pn}
+
+
+def _item_counts(items, arch_posts, today=None, handle=""):
+    if not arch_posts:
+        for it in items:
+            it["n"] = -1
+        return items
+    today = today or datetime.now(TZ)
+    norm = None
+    for it in items:
+        if it["kind"] == "delete":
+            it["n"] = compute_verdicts(arch_posts, {**base_rules(), **it["patch"]}, pins=it.get("pins"), today=today, handle=handle)["matched"]
+        elif it["kind"] == "keep":
+            norm = norm if norm is not None else [normalize_post(p, today) for p in arch_posts]
+            it["n"] = sum(1 for p in norm if _keep_word(p, it["patch"]))
+        else:
+            it["n"] = -1
+    return items
+
+
+def an_suggest(card=None, goals=None, arch_posts=None, today=None, handle=""):
+    """1.2.49 Suggest rules: only from real causes. limits = the Possible limits card; self = posts competing with each other
+    (X's Dec 9 repeat change); goal = the owner's goals. Never 'delete old low-like posts to lift reach'. Pre-fill only."""
+    card = card if isinstance(card, dict) else {}
+    items = []
+    lines = [r[0] for r in ((card.get("limits") or {}).get("lines") or []) if isinstance(r, (list, tuple)) and r]
+    if "Sensitive-media warning seen" in lines:
+        items.append({"id": "l1", "goal": "", "cause": "limits", "kind": "delete", "title": "Look over your photo and video posts",
+                      "why": "The outside account saw a sensitive-media warning on some of your media. Review them and keep the ones that are fine; this is a possible limit, not a verdict.",
+                      "patch": {"timeMode": "all", "posts": True, "quotes": True, "replies": True, "mediaPhotos": True, "mediaVideos": True, "mediaGifs": True}, "pins": []})
+    if any(x in lines for x in ("Profile notice", "Missing from search", "Reach down while responses held")):
+        items.append({"id": "l2", "goal": "", "cause": "limits", "kind": "delete", "title": "Find posts and replies with slurs",
+                      "why": "In X's published code some account labels keep posts from people who don't follow you; abusive words are one thing X's rules act on. A possible limit, not a verdict.",
+                      "patch": {"timeMode": "all", "posts": True, "replies": True, "quotes": True, "deleteSlurs": True}, "pins": []})
+    dupes = [d for d in (card.get("dupes") or []) if isinstance(d, dict)]
+    arch = {str(p.get("id")): p for p in (arch_posts or []) if isinstance(p, dict)}
+    rep_handles, rep_keep, media_pairs = [], [], 0
+    for d in dupes:
+        if d.get("why") == "share media":
+            media_pairs += 1
+            continue
+        a, b = arch.get(str(d.get("a"))), arch.get(str(d.get("b")))
+        for p in (a, b):
+            if p and p.get("type") == "repost":
+                h = _handle(p.get("repost_of") or p.get("repostOf") or "") or _handle((re.match(r"RT @(\w{1,15})", str(p.get("text") or "")) or [None, ""])[1])
+                if h and h not in rep_handles:
+                    rep_handles.append(h)
+        if b and str(d.get("b")) not in rep_keep:
+            rep_keep.append(str(d.get("b")))
+    if rep_handles:
+        items.append({"id": "s1", "goal": "", "cause": "self", "kind": "delete",
+                      "title": "Undo repeat reposts of " + ", ".join("@" + h for h in rep_handles[:3]),
+                      "why": "You shared the same post more than once within 3 days. Since Dec 9, X shows only one copy in a feed, so the copies compete. This picks your reposts of these accounts; the newest copy is kept. Check the list in Review.",
+                      "patch": {"timeMode": "all", "reposts": True, "repostOf": " ".join(rep_handles[:5])}, "pins": rep_keep[:10]})
+    if media_pairs:
+        items.append({"id": "s2", "goal": "", "cause": "self", "kind": "info", "title": "Space out repeat photos and videos",
+                      "why": AN_DEDUP_ADVICE + " No delete needed.", "patch": {}, "pins": []})
+    items += goal_items(goals)
+    _item_counts(items, arch_posts, today=today, handle=handle)
+    return {"items": items, "none": "" if items else SUGGEST_NONE, "rule": SUGGEST_RULE}
+
+
+def page_goal_data(store, card=None, arch_posts=None, today=None, handle=""):
+    """LOADED_GOAL for the Page: goals, suggestions (with counts when the archive is given) and the auto pre-fill (the first goal's
+    first delete item plus every goal keep item). Limits and self suggestions are never pre-filled on their own."""
+    _st, goals = _goal_load(store)
+    sg = an_suggest(card, goals, arch_posts, today=today, handle=handle)
+    first = next((i for i in sg["items"] if i["cause"] == "goal" and i["kind"] == "delete"), None)
+    keeps = [i["id"] for i in sg["items"] if i["cause"] == "goal" and i["kind"] == "keep"]
+    return {"v": 1, "set": max([g.get("set", "") for g in goals] or [""]), "goals": [{"id": g["id"], "text": g["text"]} for g in goals],
+            "items": sg["items"], "none": sg["none"], "auto": {"d": first["id"] if first else "", "k": keeps}}
+
+
+def page_goal_edit(data, src=None, bundle_dir=BUNDLE_DIR):
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    data = json.loads(json.dumps(data, ensure_ascii=False))
+    dumps = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    size = lambda e: len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    e = _const_edit(src, "LOADED_GOAL", dumps(data))
+    while size(e) >= PAGE_POOL_MAX - 200 and data["items"]:
+        data["items"] = data["items"][:-1]
+        e = _const_edit(src, "LOADED_GOAL", dumps(data))
+    if size(e) >= PAGE_POOL_MAX - 200:
+        raise ValueError("LOADED_GOAL edit too big")
+    return e
+
+
+def goal_decode(code, store=None):
+    """The goal ids a picks code carries (field g), checked against the saved goals; unknown ids are dropped, never guessed."""
+    import base64
+    m = re.search(r"XPC1\.([A-Za-z0-9_-]+)", str(code or ""))
+    if not m:
+        raise ValueError("not a picks code")
+    raw = m.group(1)
+    body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    ids = [str(x) for x in (body.get("g") or []) if GOAL_ID_RE.match(str(x))][:12] if isinstance(body.get("g"), list) else []
+    if store is not None:
+        _st, goals = _goal_load(store)
+        known = {i["id"] for i in goal_items(goals)}
+        ids = [i for i in ids if i in known or i[0] in "slf"]
+    return ids
+
+
+# ---- My feed (read-only): X's Interests list + a For You sample, grouped by share
+def _feed_handle(h):
+    h = re.sub(r"^@+", "", str(h or "").strip())
+    return h if re.fullmatch(r"\w{1,15}", h) else ""
+
+
+def feed_record(store, res, now=None):
+    """Save what the browser read (state/analytics/myfeed.json). res: {interests: [{name, checked}], samples: [{id, handle, text,
+    lang, liked, following, promoted, replied}], muted: [words], langs: [owner languages]}. Bad rows are dropped and counted."""
+    if not isinstance(res, dict):
+        raise ValueError("feed read must be a JSON object")
+    bad = 0
+    samples, seen = [], set()
+    for s in (res.get("samples") or [])[:FEED_SAMPLE_MAX * 2] if isinstance(res.get("samples"), list) else []:
+        if not isinstance(s, dict) or not ID_RE.match(str(s.get("id") or "")) or str(s.get("id")) in seen:
+            bad += 1
+            continue
+        seen.add(str(s["id"]))
+        samples.append({"id": str(s["id"]), "handle": _feed_handle(s.get("handle")), "text": str(s.get("text") or "")[:FEED_TEXT_MAX],
+                        "lang": re.sub(r"[^a-z]", "", str(s.get("lang") or "").lower())[:3], "liked": s.get("liked") is True,
+                        "following": s.get("following") is True, "promoted": s.get("promoted") is True, "replied": s.get("replied") is True})
+        if len(samples) >= FEED_SAMPLE_MAX:
+            break
+    interests = []
+    for it in (res.get("interests") or [])[:400] if isinstance(res.get("interests"), list) else []:
+        name, chk = (it.get("name"), it.get("checked")) if isinstance(it, dict) else (it[0], it[1]) if isinstance(it, (list, tuple)) and len(it) == 2 else (None, None)
+        name = re.sub(r"\s+", " ", str(name or "")).strip()[:60]
+        if name and isinstance(chk, bool):
+            interests.append([name, chk])
+        else:
+            bad += 1
+    muted = [re.sub(r"\s+", " ", w).strip()[:60] for w in res.get("muted") if isinstance(w, str) and w.strip()][:200] \
+        if isinstance(res.get("muted"), list) else []
+    langs = [re.sub(r"[^a-z]", "", str(x).lower())[:3] for x in (res.get("langs") if isinstance(res.get("langs"), list) else ["en"]) if isinstance(x, str) and x.strip()][:6] or ["en"]
+    protect = [h for h in (_feed_handle(x) for x in (res.get("protect") if isinstance(res.get("protect"), list) else [])) if h][:200]
+    doc = {"read": (now or datetime.now(TZ)).isoformat(timespec="seconds"), "src": str(res.get("src") or "foryou")[:20],
+           "samples": samples, "interests": interests, "muted": muted, "langs": langs, "protect": protect}
+    fp = os.path.join(store, "myfeed.json")
+    if os.path.exists(fp):
+        try:
+            old = json.load(open(fp, encoding="utf-8"))
+            if isinstance(old, dict) and old.get("samples"):
+                _an_save(store, "myfeed_prev.json", old)  # 1.2.49 Did it work?: the read before this one
+        except (OSError, ValueError):
+            pass
+    _an_save(store, "myfeed.json", doc)
+    return {"ok": True, "samples": len(samples), "interests": len(interests), "muted": len(muted), "dropped": bad}
+
+
+def _feed_junk(s, langs):
+    t = " " + re.sub(r"\s+", " ", s["text"].lower()) + " "
+    if s.get("promoted"):
+        return "ads", "marked Promoted"
+    foreign = s["lang"] and s["lang"] not in langs and s["lang"] not in ("und", "zxx", "qme", "qht", "qam", "art")
+    spam = [w for w in FEED_SPAM_WORDS if re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", t)]
+    if foreign and (spam or re.search(r"https?://|t\.co/", t) or not s.get("following")):
+        return "intl_spam", "language " + s["lang"] + (", " + spam[0] if spam else "")
+    bait = [w for w in FEED_BAIT if w in t]
+    if bait:
+        return "bait", '"' + bait[0] + '"'
+    slop = [w for w in FEED_SLOP if w in t]
+    dashes = t.count("\u2014")
+    if len(slop) + (1 if dashes >= 2 else 0) >= 2:
+        return "slop", ", ".join(('"' + w + '"') for w in slop[:2]) + (", many long dashes" if dashes >= 2 else "")
+    return "", ""
+
+
+def feed_tune(doc, labels=None, lex=None):
+    """Group the sample by topic (the bot's labels, else the keyword sort) and junk, by share. 'Looks machine-made' needs at
+    least 3 examples, or those posts stay in their topic. Each group carries its examples first, then counts for the actions."""
+    lex = lex or load_topics()
+    samples = [{"id": str(s.get("id") or ""), "handle": _feed_handle(s.get("handle")), "text": str(s.get("text") or "")[:FEED_TEXT_MAX],
+                "lang": str(s.get("lang") or "")[:3], "liked": s.get("liked") is True, "following": s.get("following") is True,
+                "promoted": s.get("promoted") is True, "replied": s.get("replied") is True}
+               for s in ((doc or {}).get("samples") or []) if isinstance(s, dict) and ID_RE.match(str(s.get("id") or ""))][:FEED_SAMPLE_MAX]
+    langs = (doc or {}).get("langs") or ["en"]
+    known = {_topic_key(t): t for t in READ_TOPICS}
+    lab = {}
+    for row in ((labels or {}).get("labels") if isinstance(labels, dict) else labels) or []:
+        if isinstance(row, dict) and ID_RE.match(str(row.get("id") or "")):
+            tp = known.get(_topic_key(row.get("topic")))
+            if tp and str(row["id"]) not in lab:
+                lab[str(row["id"])] = tp
+    names = dict(lex["names"], other="Other")
+    groups = {}
+    junk_of = {s["id"]: _feed_junk(s, langs) for s in samples}
+    slop_n = sum(1 for s in samples if junk_of[s["id"]][0] == "slop")
+    for s in samples:
+        jk, why = junk_of[s["id"]]
+        if jk == "slop" and slop_n < FEED_SLOP_MIN_EX:
+            jk = ""
+        if jk:
+            key, name, junk = "j_" + jk, FEED_JUNK_NAMES[jk], True
+        else:
+            tp = lab.get(s["id"])
+            if tp in ("Can't tell", None):
+                tk = topic_of(s["text"], lex)
+                tp = names.get(tk, "Other") if tp is None else "Other"
+            if tp == "Spam and promo":
+                key, name, junk, why = "j_promo", "Spam and promo", True, "labeled spam or promo"
+            else:
+                key, name, junk, why = "t_" + _topic_key(tp)[:24], tp, False, ""
+        g = groups.setdefault(key, {"k": key, "name": name, "junk": junk, "n": 0, "ex": [], "liked": [], "follows": [], "handles": {},
+                                    "replied": 0, "texts": []})
+        g["n"] += 1
+        if len(g["ex"]) < FEED_EX_MAX and s["text"].strip():
+            g["ex"].append([s["handle"], _ov_detail(s["text"], 160), s["id"], why])
+        if s["liked"]:
+            g["liked"].append(s["id"])
+        if s["following"] and s["handle"] and s["handle"] not in g["follows"]:
+            g["follows"].append(s["handle"])
+        if s["handle"]:
+            g["handles"][s["handle"]] = g["handles"].get(s["handle"], 0) + 1
+        g["replied"] += 1 if s["replied"] else 0
+        g["texts"].append(s["text"])
+    n = len(samples)
+    interests = (doc or {}).get("interests") or []
+    lexwords = {lex["names"][k]: lex["words"][k] for k in lex["order"]}
+    out_t, out_j = [], []
+    for g in groups.values():
+        words = [w for w in lexwords.get(g["name"], []) if any(find_words(t, [w]) for t in g["texts"][:80])][:5] if not g["junk"] else []
+        if g["k"] == "j_bait":
+            words = sorted({w for w in FEED_BAIT for t in g["texts"] if w in t.lower()})[:5]
+        nm = set(re.findall(r"[a-z]{3,}", g["name"].lower())) - {"and", "the"}
+        ints = [i[0] for i in interests if i[1] and (set(re.findall(r"[a-z]{3,}", i[0].lower())) & (nm | set(words)))][:6]
+        row = {"k": g["k"], "name": g["name"], "n": g["n"], "share": round(100.0 * g["n"] / n, 1) if n else 0.0, "ex": g["ex"],
+               "liked": len(g["liked"]), "likedIds": g["liked"][:50], "follows": g["follows"][:20],
+               "top": [h for h, _c in sorted(g["handles"].items(), key=lambda x: (-x[1], x[0]))[:3]], "replied": g["replied"],
+               "interests": ints, "mute": words}
+        (out_j if g["junk"] else out_t).append(row)
+    key = lambda r: (-r["n"], r["name"])
+    prot = set(h.lower() for h in ((doc or {}).get("protect") or []))
+    for r in out_t + out_j:
+        r["protected"] = r["name"] in FEED_PROTECT_TOPICS
+        if r["protected"] or prot:
+            r["follows"] = [h for h in r["follows"] if not r["protected"] and h.lower() not in prot]
+            if r["protected"]:
+                r["likedIds"], r["liked"] = [], 0
+    return {"v": 1, "junkShare": round(sum(r["share"] for r in out_j), 1), "before": None, "protect": sorted(prot)[:50], "read": str((doc or {}).get("read") or "")[:10], "src": str((doc or {}).get("src") or "foryou"), "n": n,
+            "topics": sorted(out_t, key=key)[:12], "junk": sorted(out_j, key=key),
+            "interests": [i for i in interests if isinstance(i, list)][:60], "muted": ((doc or {}).get("muted") or [])[:30],
+            "note": FEED_TUNE_NOTE, "labeled": bool(lab)}
+
+
+def page_feed_edit(card, src=None, bundle_dir=BUNDLE_DIR):
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    card = json.loads(json.dumps(card, ensure_ascii=False))
+    dumps = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    size = lambda e: len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    e = _const_edit(src, "LOADED_MYFEED", dumps(card))
+    while size(e) >= PAGE_POOL_MAX - 200:
+        cut = False
+        for g in card["topics"] + card["junk"]:
+            if len(g["likedIds"]) > 10:
+                g["likedIds"] = g["likedIds"][:10]; cut = True
+        if not cut:
+            for g in sorted(card["topics"] + card["junk"], key=lambda g: -len(g["ex"])):
+                if len(g["ex"]) > (FEED_SLOP_MIN_EX if g["k"] == "j_slop" else 1):
+                    g["ex"] = g["ex"][:-1]; cut = True; break
+        if not cut and len(card["interests"]) > 10:
+            card["interests"] = card["interests"][:len(card["interests"]) // 2]; cut = True
+        if not cut and card["topics"]:
+            card["topics"] = card["topics"][:-1]; cut = True
+        if not cut:
+            raise ValueError("LOADED_MYFEED edit too big")
+        e = _const_edit(src, "LOADED_MYFEED", dumps(card))
+    return e
+
+
+def feed_plan(code, card):
+    """Decode the Page's Tune my feed code (XPCF1.<base64url JSON>) into separate steps; each write step needs its own Approve.
+    more/less/rm are group keys from the card; a = the opt-in actions. Unknown keys and actions are dropped."""
+    import base64
+    m = re.search(r"XPCF1\.([A-Za-z0-9_-]+)", str(code or ""))
+    if not m:
+        raise ValueError("not a Tune my feed code")
+    raw = m.group(1)
+    try:
+        body = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        raise ValueError("unreadable Tune my feed code")
+    if not isinstance(body, dict):
+        raise ValueError("unreadable Tune my feed code")
+    groups = {g["k"]: g for g in (card or {}).get("topics", []) + (card or {}).get("junk", [])}
+    pick = lambda k: [groups[x] for x in (body.get(k) or []) if isinstance(x, str) and x in groups][:20] if isinstance(body.get(k), list) else []
+    more, less = pick("more"), pick("less") + [g for g in pick("rm") if g["k"].startswith("j_")]
+    less = [g for i, g in enumerate(less) if g not in less[:i] and g not in more and not g.get("protected")]
+    acts = body.get("a") if isinstance(body.get("a"), dict) else {}
+    on = {a for a in FEED_ACTIONS if acts.get(a) is True}
+    steps = []
+    if "unlike" in on:
+        ids = [i for g in less for i in g.get("likedIds", [])]
+        if ids:
+            steps.append({"action": "unlike", "n": len(ids), "ids": ids, "lane": "likes lane (playbooks/likes-lane.md)", "approve": "own"})
+    if "unfollow" in on:
+        hs = sorted({h for g in less for h in g.get("follows", [])})
+        if hs:
+            steps.append({"action": "unfollow", "n": len(hs), "handles": hs, "lane": "unfollow lane (playbooks/unfollow-lane.md)", "approve": "own"})
+    if "interests" in on:
+        off = sorted({i for g in less for i in g.get("interests", [])})
+        want = sorted({i[0] for g in more for i in (card or {}).get("interests", []) if not i[1] and set(re.findall(r"[a-z]{3,}", i[0].lower())) & set(re.findall(r"[a-z]{3,}", g["name"].lower()))})
+        if off:
+            steps.append({"action": "uncheck_interests", "n": len(off), "names": off, "where": "x.com/settings/your_twitter_data/twitter_interests", "approve": "own"})
+        if want:
+            steps.append({"action": "check_interests", "n": len(want), "names": want, "where": "x.com/settings/your_twitter_data/twitter_interests", "approve": "own"})
+    packs = [p for p in (body.get("packs") or []) if isinstance(p, str) and p in FEED_MUTE_PACKS][:3] if isinstance(body.get("packs"), list) else []
+    dur = body.get("dur") if body.get("dur") in FEED_MUTE_DUR else "forever"
+    if "mute" in on or packs:
+        have = {w.lower() for w in (card or {}).get("muted", [])}
+        ws = [w for g in less for w in g.get("mute", []) if w.lower() not in have] if "mute" in on else []
+        ws += [w for p in packs for w in FEED_MUTE_PACKS[p][1] if w.lower() not in have]
+        ws = [w for i, w in enumerate(ws) if w not in ws[:i]][:20]
+        if ws:
+            steps.append({"action": "mute", "n": len(ws), "words": ws, "for": dur, "packs": [FEED_MUTE_PACKS[p][0] for p in packs], "where": "x.com/settings/muted_keywords", "approve": "own"})
+    if "replies" in on:
+        ws = [w for g in less if not g["k"].startswith("j_") for w in g.get("mute", [])][:GOAL_WORDS_MAX]
+        if ws:
+            r = {**base_rules(), "timeMode": "all", "replies": True, "deleteWords": ws}
+            steps.append({"action": "delete_replies", "words": ws, "rules": r, "next": "Pick, then the Review preview and Approve", "approve": "own"})
+    return {"more": [g["name"] for g in more], "less": [g["name"] for g in less], "steps": steps, "approve_each": True, "writes_now": 0,
+            "note": "Each step is separate: show it, wait for its own Approve, then do it, then record it with feed-undo-log. Nothing here deletes posts on its own."}
+
+
+def feed_compare(prev_card, card):
+    """1.2.49 Did it work?: junk share and each junk group's share, last read vs this one (same sampling, so a rough guide)."""
+    if not isinstance(prev_card, dict) or not prev_card.get("n") or not isinstance(card, dict) or not card.get("n"):
+        return None
+    pj = {g["k"]: g["share"] for g in prev_card.get("junk", [])}
+    rows = [[g["name"], pj.get(g["k"], 0.0), g["share"]] for g in card.get("junk", [])]
+    rows += [[g["name"], g["share"], 0.0] for g in prev_card.get("junk", []) if g["k"] not in {x["k"] for x in card.get("junk", [])}]
+    return {"date": prev_card.get("read", ""), "was": prev_card.get("junkShare", 0.0), "now": card.get("junkShare", 0.0), "rows": rows[:8]}
+
+
+def feed_undo_log(store, action, items, now=None):
+    """1.2.49 Undo log: every unfollow, mute and unlike that ran is appended to state/analytics/undo.jsonl so it can be reversed."""
+    if action not in ("unlike", "unfollow", "mute", "uncheck_interests", "check_interests"):
+        raise ValueError("unknown action for the undo log")
+    items = [str(x)[:60] for x in (items or []) if str(x).strip()][:5000]
+    os.makedirs(store, exist_ok=True)
+    rec = {"at": (now or datetime.now(TZ)).isoformat(timespec="seconds"), "action": action, "items": items,
+           "undo": {"unlike": "like again", "unfollow": "follow again", "mute": "unmute", "uncheck_interests": "check again", "check_interests": "uncheck"}[action]}
+    with open(os.path.join(store, "undo.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return rec
+
+
 # ---------------------------------------------------------------- 1.2.45 Fast-lane pacing (reads X's headers and error fields; sends nothing)
 FAST_REQUEST_HEADERS = ("Authorization",)  # 1.2.45: never x-api-minor-version (since Dec 4, 2026 an invalid value fails with 400)
 _SPEND_CAP_KINDS = ("spend-capped", "spending-capped", "spend-cap-exceeded", "spending-limit-exceeded", "spend-limit-exceeded")
@@ -9111,6 +9686,201 @@ def _run_1248_selftests():
             assert t in pm, t
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+def _run_1249_selftests():
+    """1.2.49: goals -> Pick/Review, Suggest rules (real causes only), My feed (read-only), fuzz and speed."""
+    import tempfile, shutil, base64, time as _t, random as _r
+    td = tempfile.mkdtemp()
+    try:
+        st = os.path.join(td, "analytics")
+        # phrase parsing
+        f = goal_parse_phrase("Set my goal: toward AI, startups; away from crypto, NFTs; older than 2 years; 2 or fewer likes; posts, replies")
+        assert f["toward"] == ["ai", "startups"] and f["away"] == ["crypto", "nfts"] and f["older_days"] == 730 and f["likes_max"] == 2 and f["types"] == ["posts", "replies"], f
+        f = goal_parse_phrase("move my account toward faith and family. under 5 likes")
+        assert f["toward"] == ["faith and family"] and f["likes_max"] == 4, f
+        assert goal_parse_phrase("")["toward"] == [] and goal_parse_phrase(None)["likes_max"] is None
+        for junk in ["\x00\x01;;;;", "older than 99999 years", "toward " + "x" * 5000, "<b>alert(1)</b>", "likes; likes; 5 or fewer likes" * 200, "\u202e\u200b toward \u0000"]:
+            g = goal_parse_phrase(junk)
+            assert all(len(w) <= 40 for w in g["toward"] + g["away"]) and len(g["text"]) <= 80
+        # goals store
+        r = an_goal(st, phrase="toward AI, startups; away from crypto; older than 2 years; 2 or fewer likes; replies")
+        assert r["goals"][0]["id"] == "g1" and r["goals"][0]["types"] == ["replies"], r
+        for bad in [dict(), dict(older_days="abc"), dict(older_days=0), dict(likes_max=-1), dict(toward="ai", away="AI")]:
+            try:
+                an_goal(st, **bad); raise AssertionError(("accepted", bad))
+            except ValueError:
+                pass
+        an_goal(st, away="politics"); an_goal(st, older_days=365)
+        try:
+            an_goal(st, toward="x"); raise AssertionError("4th goal accepted")
+        except ValueError as e:
+            assert "up to 3" in str(e)
+        assert [g["id"] for g in an_goal(st, remove="g2")["goals"]] == ["g1", "g3"]
+        assert [g["id"] for g in an_goal(st, toward="cars")["goals"]] == ["g1", "g3", "g2"]
+        try:
+            an_goal(st, remove="g9"); raise AssertionError("bad remove")
+        except ValueError:
+            pass
+        # a hand-edited settings file with junk goals is read safely
+        s0 = _an_load(st)["settings"]; s0["goals"] = s0["goals"] + [{"id": "../x"}, "bad", None, {"id": "g7x9"}]
+        _an_save(st, "settings.json", s0)
+        assert [g["id"] for g in _goal_load(st)[1]] == ["g1", "g3", "g2"]
+        goals = _goal_load(st)[1]
+        items = goal_items(goals)
+        ids = [i["id"] for i in items]
+        assert ids == ["g1k", "g1w", "g1o", "g3o", "g2k"], ids
+        g1o = next(i for i in items if i["id"] == "g1o")
+        assert g1o["patch"]["repliesLikesMax"] == 2 and g1o["patch"]["postsLikesMax"] == -1 and g1o["patch"]["replies"] and not g1o["patch"]["posts"], g1o
+        # apply: delete replaces the scope, keep settings stay, keep words compose, keep wins over delete words
+        cur = {**base_rules(), "timeMode": "all", "reposts": True, "protectDays": 30, "keepWords": ["family"]}
+        ap = goal_apply(cur, items, delete_id="g1w", keep_ids=["g1k", "g2k"])
+        R = ap["rules"]
+        assert not R["reposts"] and R["protectDays"] == 30 and R["keepWords"] == ["family", "ai", "startups", "cars"] and R["deleteWords"] == ["crypto"] and R["timeMode"] == "older" and R["olderDays"] == 730, R
+        for bad in [dict(delete_id="g1k"), dict(keep_ids=["g1w"]), dict(delete_id="nope")]:
+            try:
+                goal_apply(cur, items, **bad); raise AssertionError(bad)
+            except ValueError:
+                pass
+        assert goal_apply(cur, items)["rules"] == {**base_rules(), **cur}
+        # archive for counts and the Review recount
+        now = datetime(2026, 12, 15, 12, 0, tzinfo=TZ)
+        def sid(days, k):
+            return str((int((now - timedelta(days=days)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+        arch = []
+        for k in range(400):
+            typ = ("post", "reply", "repost")[k % 3]
+            arch.append({"id": sid(10 + k * 3, k), "type": typ, "text": (f"RT @bob: same {k % 7}" if typ == "repost" else ["crypto pump", "ai news", "family dinner", "hello"][k % 4] + f" {k}"),
+                         "favorite_count": k % 6, "repost_of": "bob" if typ == "repost" else None, "created_at": (now - timedelta(days=10 + k * 3)).isoformat()})
+        sg = an_suggest({}, goals, arch, today=now)
+        assert all(i["cause"] == "goal" for i in sg["items"]) and sg["none"] == "", sg["items"][:1]
+        assert next(i for i in sg["items"] if i["id"] == "g1k")["n"] > 0 and next(i for i in sg["items"] if i["id"] == "g1w")["n"] > 0
+        nores = an_suggest({}, [], arch, today=now)
+        assert nores["items"] == [] and nores["none"] == SUGGEST_NONE
+        # real causes only, and never a reach claim
+        card = {"limits": {"lines": [["Sensitive-media warning seen", "Likely", "x"], ["Missing from search", "Early sign", "y"]]},
+                "dupes": [{"a": arch[2]["id"], "b": arch[5]["id"], "why": "quote or repost the same post", "date": "Dec 1"}, {"a": "1", "b": "2", "why": "share media", "date": "Dec 2"}]}
+        sg = an_suggest(card, [], arch, today=now)
+        assert [i["id"] for i in sg["items"]] == ["l1", "l2", "s1", "s2"], [i["id"] for i in sg["items"]]
+        s1 = sg["items"][2]
+        assert s1["patch"]["repostOf"] == "bob" and s1["pins"] == [arch[5]["id"]] and s1["n"] >= 1
+        claim = re.compile(r"(boost|lift|increase|improve|grow|raise)s?\s+(your\s+)?reach", re.I)
+        for it in an_suggest(card, goals, arch, today=now)["items"]:
+            txt = it["title"] + " " + it["why"]
+            assert not claim.search(txt.replace("isn't shown to lift reach", "")), txt
+            assert not an_banned_names(txt), txt
+            assert not re.search(r"\b0\.\d{2,}\b", txt), ("raw weight", txt)
+        assert not claim.search(SUGGEST_NONE.replace("isn't shown to lift reach", ""))
+        # suggest never invents a low-like rule without the owner's goal
+        for it in an_suggest(card, [], arch, today=now)["items"]:
+            assert it["patch"].get("postsLikesMax", -1) < 0 and it["patch"].get("repliesLikesMax", -1) < 0
+        # Page data + edit size; auto pre-fill is a goal item only
+        pg = page_goal_data(st, card, arch, today=now)
+        assert pg["auto"]["d"] == "g1w" and pg["auto"]["k"] == ["g1k", "g2k"], pg["auto"]
+        src = "const LOADED_GOAL: GoalData | null = null;\n"
+        e = page_goal_edit(pg, src=src)
+        assert len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX
+        big = dict(pg, items=pg["items"] * 80)
+        e = page_goal_edit(big, src=src)
+        assert len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX - 200
+        # decode_picks carries goal ids; junk ids dropped
+        body = {"v": 1, "h": "", "q": "", "r": {k: v for k, v in R.items() if base_rules().get(k) != v}, "k": ap["pins"], "g": ["g1w", "g1k", "../evil", 5, "s1"], "n": -1}
+        code = "XPC1." + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+        dp = decode_picks(code, posts=arch, today=now)
+        assert dp["goal"] == ["g1w", "g1k", "s1"] and dp["rules"]["deleteWords"] == ["crypto"], dp.get("goal")
+        assert goal_decode(code, st) == ["g1w", "g1k", "s1"]
+        assert decode_picks("XPC1." + base64.urlsafe_b64encode(b'{"v":1,"g":"g1w"}').decode())["goal"] == []
+        # My feed: record (fuzz), tune, plan
+        for bad in [None, [], "x", 5]:
+            try:
+                feed_record(st, bad); raise AssertionError(bad)
+            except ValueError:
+                pass
+        rec = feed_record(st, {"samples": [None, {"id": "x"}, {"id": "1" * 30}, {"id": "12", "text": None}, {"id": "12"}, "s", 7] + [{"id": str(100 + i), "handle": "@a<b>", "text": "t" * 9000} for i in range(900)],
+                              "interests": [["Crypto", True], {"name": "Tech", "checked": False}, ["bad"], None, {"name": "", "checked": True}, {"name": "x", "checked": "yes"}],
+                              "muted": ["", None, "  spam  ", 5], "langs": ["EN", "", None]})
+        assert rec["samples"] == FEED_SAMPLE_MAX and rec["interests"] == 2 and rec["muted"] == 1 and rec["dropped"] >= 9, rec
+        doc = json.load(open(os.path.join(st, "myfeed.json"), encoding="utf-8"))
+        assert all(len(s["text"]) <= FEED_TEXT_MAX and s["handle"] == "" for s in doc["samples"]) and doc["langs"] == ["en"], doc["langs"]
+        rnd = _r.Random(7)
+        samp = []
+        for i in range(200):
+            kind = i % 10
+            text = ["bitcoin to the moon", "nfl game tonight", "new ai model", "trump rally", "lol meme", "like if you agree", "Here's why this changes everything \u2014 let that sink in \u2014 wow", "gana dinero rapido https://t.co/x", "my dog", "promo"][kind]
+            samp.append({"id": str(1000 + i), "handle": f"user{i % 23}", "text": text, "lang": "es" if kind == 7 else "en", "liked": kind in (0, 3) and i % 3 == 0,
+                         "following": kind in (0, 1, 3), "promoted": kind == 9})
+        feed_record(st, {"samples": samp, "interests": [["Cryptocurrency", True], ["Bitcoin", True], ["Football", False], ["NFL", False]], "muted": ["giveaway"]})
+        card2 = feed_tune(json.load(open(os.path.join(st, "myfeed.json"), encoding="utf-8")))
+        ks = {g["k"]: g for g in card2["topics"] + card2["junk"]}
+        assert {"j_ads", "j_intl_spam", "j_bait", "j_slop"} <= set(ks), sorted(ks)
+        assert abs(sum(g["share"] for g in card2["topics"] + card2["junk"]) - 100) < 1.5
+        assert len(ks["j_slop"]["ex"]) == FEED_SLOP_MIN_EX and all(x[3] for x in ks["j_slop"]["ex"]), ks["j_slop"]["ex"]
+        crypto = next(g for g in card2["topics"] if g["name"].lower().startswith("crypto"))
+        assert crypto["liked"] > 0 and crypto["follows"] and "Bitcoin" in crypto["interests"] and "bitcoin" in crypto["mute"], crypto
+        # fewer than 3 machine-made examples: no slop label at all
+        few = feed_tune({"samples": [dict(samp[6], id="1"), dict(samp[6], id="2"), dict(samp[2], id="3")], "langs": ["en"]})
+        assert not any(g["k"] == "j_slop" for g in few["junk"]) and few["n"] == 3
+        assert feed_tune({})["n"] == 0 and feed_tune(None)["topics"] == []
+        # labels from the bot win over the keyword sort; unknown topics ignored
+        lab = feed_tune({"samples": samp[:20]}, labels={"labels": [{"id": "1002", "topic": "Science"}, {"id": "1004", "topic": "Nope"}, {"id": "bad"}]})
+        assert any(g["name"] == "Science" for g in lab["topics"]) and lab["labeled"]
+        def fcode(b):
+            return "XPCF1." + base64.urlsafe_b64encode(json.dumps(b).encode()).decode().rstrip("=")
+        pl = feed_plan(fcode({"v": 1, "more": ["t_sports"], "less": [crypto["k"], "nope"], "rm": ["j_slop", "t_tech"], "a": {"unlike": True, "unfollow": True, "interests": True, "mute": True, "replies": False, "nuke": True}}), card2)
+        acts = [s["action"] for s in pl["steps"]]
+        assert acts[:2] == ["unlike", "unfollow"] and "uncheck_interests" in acts and "mute" in acts and "delete_replies" not in acts, acts
+        assert all(s["approve"] == "own" for s in pl["steps"]) and pl["writes_now"] == 0 and pl["less"][-1].startswith("Looks machine-made"), pl
+        assert "giveaway" not in next(s for s in pl["steps"] if s["action"] == "mute")["words"]
+        pl2 = feed_plan(fcode({"less": [crypto["k"]], "a": {"replies": True}}), card2)
+        assert [s["action"] for s in pl2["steps"]] == ["delete_replies"] and pl2["steps"][0]["rules"]["replies"] and not pl2["steps"][0]["rules"]["posts"]
+        assert feed_plan(fcode({"less": [crypto["k"]]}), card2)["steps"] == []
+        for bad in ["", "XPCF1.!!!", "XPCF1.bm90IGpzb24", "XPCF1." + base64.urlsafe_b64encode(b"[1,2]").decode(), None]:
+            try:
+                feed_plan(bad, card2); raise AssertionError(bad)
+            except ValueError:
+                pass
+        assert feed_plan(fcode({"more": "x", "less": {"a": 1}, "a": [1]}), card2)["steps"] == []
+        # 1.2.49 ideas: protected contest accounts, muted-word packs, did-it-work compare, undo log
+        cp = dict(card2, topics=card2["topics"] + [{"k": "t_giveaways", "name": "Giveaways and contests", "n": 3, "share": 1.0, "ex": [], "liked": 0, "likedIds": [], "follows": [], "top": [], "replied": 0, "interests": [], "mute": ["giveaway"], "protected": True}])
+        pp = feed_plan(fcode({"less": ["t_giveaways"], "packs": ["crypto", "bad"], "dur": "30d", "a": {"mute": True, "unfollow": True}}), cp)
+        assert pp["less"] == [] and [s["action"] for s in pp["steps"]] == ["mute"] and pp["steps"][0]["for"] == "30d" and "airdrop" in pp["steps"][0]["words"], pp
+        assert feed_plan(fcode({"packs": ["politics"], "dur": "1y"}), card2)["steps"][0]["for"] == "forever"
+        feed_record(st, {"samples": samp[:50], "protect": ["user3", "bad handle!"]})
+        assert json.load(open(os.path.join(st, "myfeed.json"), encoding="utf-8"))["protect"] == ["user3"] and os.path.exists(os.path.join(st, "myfeed_prev.json"))
+        c_now = feed_tune(json.load(open(os.path.join(st, "myfeed.json"), encoding="utf-8")))
+        assert all("user3" not in g["follows"] for g in c_now["topics"] + c_now["junk"])
+        cmpr = feed_compare(card2, c_now)
+        assert cmpr["was"] == card2["junkShare"] and cmpr["now"] == c_now["junkShare"] and feed_compare(None, c_now) is None
+        u = feed_undo_log(st, "unfollow", ["a", "b"])
+        assert u["undo"] == "follow again" and open(os.path.join(st, "undo.jsonl")).read().count("unfollow") == 1
+        try:
+            feed_undo_log(st, "delete", ["x"]); raise AssertionError("bad undo action")
+        except ValueError:
+            pass
+        # Page edit for My feed stays under the cap even with a full sample and long texts
+        fullsamp = [{"id": str(5000 + i), "handle": f"h{i}", "text": ("\u00e9mojis \U0001f600 " * 40) + str(i), "lang": "en", "liked": True, "following": True} for i in range(400)]
+        feed_record(st, {"samples": fullsamp, "interests": [[f"Interest {i}", i % 2 == 0] for i in range(300)], "muted": [f"w{i}" for i in range(300)]})
+        bigc = feed_tune(json.load(open(os.path.join(st, "myfeed.json"), encoding="utf-8")))
+        e = page_feed_edit(bigc, src="const LOADED_MYFEED: MyFeedData | null = null;\n")
+        assert len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX - 200
+        # banned names / raw weights stay out of the new user-facing text
+        for txt in (GOAL_DISCLAIMER, SUGGEST_NONE, SUGGEST_RULE, FEED_TUNE_NOTE, *FEED_JUNK_NAMES.values()):
+            assert not an_banned_names(txt) and not re.search(r"\b0\.\d{2,}\b", txt), txt
+        # speed: suggestions with counts at 5k and 100k posts
+        for size, budget in ((5000, 20), (100000, 240)):
+            big_arch = [{"id": sid(1 + (k % 3000), k), "type": ("post", "reply", "repost")[k % 3], "text": ["crypto", "ai", "x", "family"][k % 4] + f" {k}", "favorite_count": k % 9,
+                         "repost_of": "bob" if k % 3 == 2 else None} for k in range(size)]
+            t0 = _t.time()
+            sgb = an_suggest(card, goals, big_arch, today=now)
+            dt = _t.time() - t0
+            assert dt < budget and all(i["n"] >= -1 for i in sgb["items"]), (size, dt)
+            print(f"  1.2.49 suggest {size:,} posts: {dt:.1f}s, {len(sgb['items'])} items")
+            t0 = _t.time()
+            feed_tune({"samples": fullsamp})
+            assert _t.time() - t0 < 5
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    print("1.2.49 selftests: ok")
+
 
 def _run_1247_selftests():
     """1.2.47: Outside view check (opt-in second account the owner made): plan, record, summary, score, breakdowns, trend,
@@ -11229,6 +11999,23 @@ def _cli(argv=None):
     pa_.add_argument("--store", required=True); pa_.add_argument("--posts", help="archive posts.jsonl"); pa_.add_argument("--outside", help="state/outside_view.jsonl")
     pa_.add_argument("--run-log", help="run_log.jsonl (cleanup pills)"); pa_.add_argument("--handle"); pa_.add_argument("--canvas")
     pa_.add_argument("--card-out", help="also write the card json here (chat summary)"); pa_.add_argument("--csv-pill", help="print this pill's CSV instead of the edit")
+    gg_ = sub.add_parser("an-goal", help="1.2.49: set, remove or clear a goal (state/analytics/settings.json); it pre-fills Pick and shows in Review, never deletes")
+    gg_.add_argument("--store", required=True, help="state/analytics"); gg_.add_argument("--phrase", help="the owner's words or the Page's Copy goal text")
+    gg_.add_argument("--toward"); gg_.add_argument("--away"); gg_.add_argument("--older-days"); gg_.add_argument("--likes-max"); gg_.add_argument("--types")
+    gg_.add_argument("--text"); gg_.add_argument("--remove"); gg_.add_argument("--clear", action="store_true")
+    sg_ = sub.add_parser("an-suggest", help="1.2.49 Suggest rules: only from possible limits, posts competing with each other and goals; pre-fill only")
+    sg_.add_argument("--store", required=True); sg_.add_argument("--card", help="analytics card json (page-analytics --card-out)")
+    sg_.add_argument("--posts", help="archive posts.jsonl (adds counts)"); sg_.add_argument("--handle")
+    pg_ = sub.add_parser("page-goal", help="1.2.49: print the EditCanvas edit for LOADED_GOAL (Goals in Analytics, Pick pre-fill, Review card)")
+    pg_.add_argument("--store", required=True); pg_.add_argument("--card"); pg_.add_argument("--posts"); pg_.add_argument("--handle"); pg_.add_argument("--canvas")
+    fr_ = sub.add_parser("feed-read", help="1.2.49 My feed: record the read-only For You sample and X Interests (state/analytics/myfeed.json)")
+    fr_.add_argument("--store", required=True); fr_.add_argument("--result", required=True, help="json {samples, interests, muted, langs}")
+    pf_ = sub.add_parser("page-feed", help="1.2.49 My feed: print the EditCanvas edit for LOADED_MYFEED")
+    pf_.add_argument("--store", required=True); pf_.add_argument("--labels", help="bot topic labels json {labels: [{id, topic}]}"); pf_.add_argument("--canvas"); pf_.add_argument("--card-out")
+    fp_ = sub.add_parser("feed-plan", help="1.2.49 My feed: turn the Page's Tune my feed code into separate steps, each with its own Approve")
+    fp_.add_argument("--store", required=True); fp_.add_argument("--code", required=True); fp_.add_argument("--labels")
+    fu_ = sub.add_parser("feed-undo-log", help="1.2.49 My feed: record an action that ran (unlike, unfollow, mute, interests) so it can be reversed; --list shows the log")
+    fu_.add_argument("--store", required=True); fu_.add_argument("--action"); fu_.add_argument("--items", nargs="*"); fu_.add_argument("--list", action="store_true")
     dm_ = sub.add_parser("health-deep-merge", help="1.2.44 deep scan: merge a new probe into the cumulative one (mode deep)")
     dm_.add_argument("prev", help="cumulative probe json (missing file = first run)"); dm_.add_argument("new"); dm_.add_argument("--out", required=True)
     ds_ = sub.add_parser("health-deep-stop", help="1.2.44 deep scan: should the daily routine stop? (settled 2 runs in a row, or 7 days)")
@@ -12078,6 +12865,54 @@ def _cli(argv=None):
                 print(json.dumps({"ok": False, "error": str(e)})); return 1
         src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
         print(json.dumps(page_analytics_edits(card, src=src), ensure_ascii=False)); return 0
+    if a.cmd == "feed-undo-log":
+        try:
+            if a.list:
+                p_ = os.path.join(a.store, "undo.jsonl")
+                print(json.dumps(_read_jsonl(p_) if os.path.exists(p_) else [], ensure_ascii=False)); return 0
+            print(json.dumps(feed_undo_log(a.store, a.action, a.items), ensure_ascii=False)); return 0
+        except ValueError as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+    if a.cmd in ("an-goal", "an-suggest", "page-goal", "feed-read", "page-feed", "feed-plan"):
+        def _jl(path):
+            try:
+                return json.load(open(path, encoding="utf-8")) if path else None
+            except (OSError, ValueError) as e:
+                raise ValueError(f"can't read {path}: {e}")
+        try:
+            if a.cmd == "an-goal":
+                out = an_goal(a.store, text=a.text, toward=a.toward, away=a.away, older_days=a.older_days, likes_max=a.likes_max,
+                              types=a.types, remove=a.remove, clear=a.clear, phrase=a.phrase)
+                out["items"] = goal_items(out["goals"])
+            elif a.cmd in ("an-suggest", "page-goal"):
+                posts = _read_jsonl(a.posts) if a.posts else None
+                if a.cmd == "an-suggest":
+                    out = an_suggest(_jl(a.card), _goal_load(a.store)[1], posts, handle=a.handle or "")
+                else:
+                    data = page_goal_data(a.store, _jl(a.card), posts, handle=a.handle or "")
+                    src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+                    out = page_goal_edit(data, src=src)
+            elif a.cmd == "feed-read":
+                out = feed_record(a.store, _jl(a.result))
+            else:
+                fp = os.path.join(a.store, "myfeed.json")
+                doc = _jl(fp) if os.path.exists(fp) else None
+                if not isinstance(doc, dict):
+                    raise ValueError("no feed read yet (feed-read first)")
+                card = feed_tune(doc, labels=_jl(a.labels))
+                pp_ = os.path.join(a.store, "myfeed_prev.json")
+                if os.path.exists(pp_):
+                    card["before"] = feed_compare(feed_tune(_jl(pp_), labels=_jl(a.labels)), card)
+                if a.cmd == "page-feed":
+                    if a.card_out:
+                        open(a.card_out, "w", encoding="utf-8").write(json.dumps(card, ensure_ascii=False, indent=1) + "\n")
+                    src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+                    out = page_feed_edit(card, src=src)
+                else:
+                    out = feed_plan(a.code, card)
+        except ValueError as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+        print(json.dumps(out, ensure_ascii=False)); return 0
     if a.cmd == "health-deep-merge":
         prev = json.load(open(a.prev, encoding="utf-8")) if os.path.exists(a.prev) else None
         m = health_merge_probes(prev, json.load(open(a.new, encoding="utf-8")))
@@ -12765,7 +13600,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 23  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 29  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -12874,6 +13709,7 @@ def _cli(argv=None):
         _run_1246_selftests()
         _run_1247_selftests()
         _run_1248_selftests()
+        _run_1249_selftests()
         _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
