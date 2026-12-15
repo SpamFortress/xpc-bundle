@@ -1,6 +1,6 @@
 {
   "version": "1.2.48",
   "tag": "xpc-v1.2.48",
-  "manifest_sha256": "7fbea189d24dbe8168c0af76f55f4c9be75253940c290292641ef3c2dd54533c",
+  "manifest_sha256": "5c1bff3a8b4e1b1b6062920ec50cf4b61a91164690a60f59710a10f7934c8dd7",
   "notes": "Account analytics (read-only, off until asked): its own Analytics tab with Summary, Reach, Posts, Audience, Video, Experiments and Settings, from X's own numbers first."
 }

@@ -5224,8 +5224,14 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
     independent claims appear only as unconfirmed tips. Nothing found -> 'No problems found' with no advice."""
     today = today or datetime.now(TZ)
-    sd = signals_doc if signals_doc is not None else load_algo_signals()
-    sigs = {s["id"]: s for s in sd.get("signals", [])}
+    if signals_doc is None:
+        try:
+            sd = load_algo_signals()
+        except (OSError, ValueError):
+            sd = {}  # 1.2.48 red-team: a missing or broken data file means no fixes, never a crash
+    else:
+        sd = signals_doc
+    sigs = {s["id"]: s for s in ((sd.get("signals") if isinstance(sd, dict) else None) or []) if isinstance(s, dict) and s.get("id")}
     p = health_sanitize_probe(probe)
     checks = []
     br = p.get("browser") or {}
@@ -6839,6 +6845,8 @@ AN_SRC_RANK = {"dash": 0, "csv": 1, "api": 2, "archive": 3, "outside": 4}
 AN_MIN_AGE_D, AN_EARLY_AGE_D = 7, 2
 AN_NOT_READY_N = 3
 AN_BOOT = 400
+AN_BOOT_CAP = 400  # 1.2.48 red-team: periods over 400 posts resample 400 per side, rescaled (normal accounts unchanged)
+AN_PCT_MIN = 10  # percentile badges need 10+ posts of your own history
 AN_CLEANUP_MIN = 10
 AN_GRADES = ("Clear", "Likely", "Early sign", "No clear change", "Not ready")
 AN_NA = "not available"
@@ -6869,14 +6877,16 @@ AN_CREATOR = (
 )
 AN_API_READ_USD = 0.001  # owned read per post (docs.x.com pricing, as in Fast-lane extras); the Developer Console is the source of truth
 _AN_HDR = {
-    "id": ("postid", "tweetid", "id"), "date": ("date", "day", "time", "posttime", "createdat", "postdate"),
+    "id": ("postid", "tweetid", "id", "iddelpost", "iddopost", "iddupost", "postidentifier"), "date": ("date", "day", "time", "posttime", "createdat", "postdate", "fecha", "datum"),
     "text": ("posttext", "tweettext", "text"), "link": ("postlink", "tweetpermalink"),
-    "imp": ("impressions", "views", "postimpressions"), "likes": ("likes", "favorites"), "eng": ("engagements",),
+    "imp": ("impressions", "views", "postimpressions", "impresiones", "impresses", "impressionen", "impressioni", "visualizaciones"),
+    "likes": ("likes", "favorites", "megusta", "curtidas", "jaime", "gefalltmir", "mipiace"), "eng": ("engagements", "interacciones", "interaes", "interaktionen"),
     "er": ("engagementrate",), "bm": ("bookmarks",), "sh": ("shares",), "fol": ("newfollows", "follows", "followsgained"),
     "unf": ("unfollows",), "rep": ("replies",), "rt": ("reposts", "retweets"), "pv": ("profilevisits", "userprofileclicks", "profileclicks"),
     "posts": ("createpost", "posts", "postscreated"), "dx": ("detailexpands",), "url": ("urlclicks", "linkclicks"),
     "ht": ("hashtagclicks",), "pl": ("permalinkclicks",), "mv": ("mediaviews", "mediaengagements"), "vv": ("videoviews",),
 }
+_AN_HDR_BASE = dict(_AN_HDR)
 _AN_NUM = ("imp", "likes", "eng", "bm", "sh", "fol", "unf", "rep", "rt", "pv", "posts", "dx", "url", "ht", "pl", "mv", "vv")
 _AN_URL_RE = re.compile(r"https?://|\b[\w-]+\.(?:com|org|net|io|co|gov|news|ly)/\S", re.I)
 _AN_M = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -6945,7 +6955,7 @@ def an_parse_csv(text):
     hm = an_header_map(rd[0])
     keys = set(hm.values())
     if "imp" not in keys:
-        raise ValueError("no Impressions column: not an X analytics export")
+        raise ValueError("no Impressions column (found: " + ", ".join(str(h)[:30] for h in rd[0][:12]) + "). Use X's Download CSV export, or rename the views column to Impressions")
     kind = "content" if ("id" in keys or "link" in keys) else ("overview" if "date" in keys else None)
     if kind is None:
         raise ValueError("no Post id or Date column")
@@ -6981,8 +6991,13 @@ def _an_load(store):
             return json.load(open(os.path.join(store, n), encoding="utf-8"))
         except (OSError, ValueError):
             return dflt
-    return {"posts": j("posts.json", {}), "daily": j("daily.json", {}), "audience": j("audience.json", None),
-            "video": j("video.json", None), "settings": j("settings.json", {}) or {}, "experiments": j("experiments.json", [])}
+    def t(v, typ, dflt):
+        return v if isinstance(v, typ) else dflt
+    posts = {str(k): v for k, v in t(j("posts.json", {}), dict, {}).items() if isinstance(v, dict)}
+    daily = {str(k): v for k, v in t(j("daily.json", {}), dict, {}).items() if isinstance(v, dict)}
+    return {"posts": posts, "daily": daily, "audience": t(j("audience.json", None), dict, None),
+            "video": t(j("video.json", None), dict, None), "settings": t(j("settings.json", {}), dict, {}),
+            "experiments": [e for e in t(j("experiments.json", []), list, []) if isinstance(e, dict)]}
 
 
 def _an_save(store, name, obj):
@@ -7026,6 +7041,26 @@ def an_import(store, parsed_list, src="csv", as_of=None):
     return {"ok": True, "posts_rows": np_, "day_rows": nd, "posts_total": len(st["posts"]), "days_total": len(st["daily"])}
 
 
+def _an_fin(v, pct=False):
+    """A finite non-negative number or None (not available). Accepts "12,345" and "45%" strings; NaN, Infinity, words -> None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    else:
+        f = _an_num(v)
+        if f is None:
+            return None
+        f = float(f)
+    if not math.isfinite(f) or f < 0 or (pct and f > 100):
+        return None
+    return int(f) if f.is_integer() else round(f, 3)
+
+
+_AN_AUD_NUM = ("followers", "verified_followers", "active_followers", "verified_imp_90d", "organic_imp_90d", "nonfollower_pct")
+_AN_VID_NUM = ("views", "watch_hours", "completion_pct", "retention_pct", "avg_watch_s")
+
+
 def an_dashboard_record(store, res, as_of=None, now=None):
     """What the browser read on x.com/i/account_analytics (read-only). Optional keys: overview_csv, content_csv (Download CSV text),
     audience {active: [[weekday 0=Mon, hour, value], ...], followers, verified_followers, active_followers, verified_imp_90d,
@@ -7039,13 +7074,22 @@ def an_dashboard_record(store, res, as_of=None, now=None):
     if parsed:
         out.update(an_import(store, parsed, src="dash", as_of=as_of))
     if isinstance(res.get("audience"), dict):
-        a = dict(res["audience"])
-        a["active"] = [[int(x[0]) % 7, int(x[1]) % 24, float(x[2])] for x in (a.get("active") or []) if isinstance(x, (list, tuple)) and len(x) == 3]
+        a = {k: _an_fin(res["audience"].get(k), pct=k.endswith("_pct")) for k in _AN_AUD_NUM}
+        act = []
+        for x in (res["audience"].get("active") or []):
+            if isinstance(x, (list, tuple)) and len(x) == 3:
+                try:
+                    v = _an_fin(x[2])
+                    if v is not None:
+                        act.append([int(x[0]) % 7, int(x[1]) % 24, float(v)])
+                except (TypeError, ValueError):
+                    pass
+        a["active"] = act
         a["src"], a["as_of"] = "dash", as_of
         _an_save(store, "audience.json", a)
         out["audience"] = len(a["active"])
     if isinstance(res.get("video"), dict):
-        v = {k: res["video"].get(k) for k in ("views", "watch_hours", "completion_pct", "retention_pct", "avg_watch_s")}
+        v = {k: _an_fin(res["video"].get(k), pct=k.endswith("_pct")) for k in _AN_VID_NUM}
         v["src"], v["as_of"] = "dash", as_of
         _an_save(store, "video.json", v)
         out["video"] = True
@@ -7158,11 +7202,14 @@ def an_grade(a, b, stat, tau=0.35, c=1.0, kind="pct", seed=0, boots=AN_BOOT, ear
     f = (lambda x, y: math.log((y + c) / (x + c))) if kind == "pct" else (lambda x, y: y - x)
     obs = f(sa, sb)
     ds = []
+    ma, mb = min(na, AN_BOOT_CAP), min(nb, AN_BOOT_CAP)
+    ka, kb = math.sqrt(ma / na), math.sqrt(mb / nb)
     for _ in range(boots):
-        x = stat([a[rnd.randrange(na)] for _ in range(na)])
-        y = stat([b[rnd.randrange(nb)] for _ in range(nb)])
+        x = stat(rnd.choices(a, k=ma))
+        y = stat(rnd.choices(b, k=mb))
         if x is not None and y is not None:
-            ds.append(f(x, y))
+            # rescaled m-out-of-n draw: same centre, spread of a full-size resample (convex mix keeps rates >= 0)
+            ds.append(f(sa + (x - sa) * ka, sb + (y - sb) * kb))
     mu = sum(ds) / max(1, len(ds))
     se = math.sqrt(sum((d - mu) ** 2 for d in ds) / max(1, len(ds) - 1)) or 1e-9
     w = tau * tau / (tau * tau + se * se)
@@ -7258,17 +7305,33 @@ def _an_er(x):
 def _an_pool(keys, scale=1000.0):
     """Pooled rate over posts that have every input; None (not available) when none do."""
     def f(rows):
-        ok = [r for r in rows if all(r.get(k) is not None for k in keys) and r["imp"]]
-        imp = sum(r["imp"] for r in ok)
-        return (sum(sum(r[k] for k in keys) for r in ok) / imp * scale) if imp else None
+        num = den = 0
+        for r in rows:
+            im = r["imp"]
+            if not im:
+                continue
+            tot = 0
+            for k in keys:
+                v = r.get(k)
+                if v is None:
+                    break
+                tot += v
+            else:
+                num += tot
+                den += im
+        return (num / den * scale) if den else None
     return f
 
 
 def _an_ratio(num, den, scale=1.0):
     def f(rows):
-        ok = [r for r in rows if r.get(num) is not None and r.get(den) is not None]
-        d = sum(r[den] for r in ok)
-        return (sum(r[num] for r in ok) / d * scale) if d else None
+        n = d = 0
+        for r in rows:
+            a, b = r.get(num), r.get(den)
+            if a is not None and b is not None:
+                n += a
+                d += b
+        return (n / d * scale) if d else None
     return f
 
 
@@ -7351,7 +7414,7 @@ def an_pills(today, first, cleanups=(), custom=None, markers=AN_X_UPDATES, month
     (newest pairs), then X updates and cleanups inside the data range (28 days each side with 2-day buffers), then custom."""
     out = [{"id": "28d", "label": "Last 28 days vs the 28 before", "A": (today - timedelta(55), today - timedelta(27)), "B": (today - timedelta(27), today + timedelta(1))}]
     cur, mons = _an_mon(today), []
-    m = _an_mon(first) if first else cur
+    m = (_an_mon(first) if first.day == 1 else _an_next_mon(first)) if first else cur
     while m < cur:
         mons.append(m)
         m = _an_next_mon(m)
@@ -7706,24 +7769,32 @@ def _an_guess(x, items, B, pill_label, usual_er):
 
 
 def an_explain(items, B, allv, pill_label):
-    """Top and low posts in the later period vs your usual, with percentile of your own history. Top-20% posts that pass the
-    guard get a labeled guess (signal, guess, evidence, what would disprove it, next test)."""
+    """Top and low posts in the later period vs your usual, with percentile of your own history (needs AN_PCT_MIN posts).
+    Top-20% posts that pass the guard get a labeled guess (signal, guess, evidence, what would disprove it, next test)."""
+    import bisect
     if not B:
         return [], []
     ers = [e for e in (_an_er(i) for i in items) if e is not None]
     usual_er = _an_median(ers) if len(ers) >= 5 else None
-    out = []
+    srt = sorted(allv or [])
+    ucache, out = {}, []
     for x in B:
-        usual = _an_usual(items, x["d"])
+        if x["d"] not in ucache:
+            ucache[x["d"]] = _an_usual(items, x["d"])
+        usual = ucache[x["d"]]
         if not usual:
             continue
-        pc = _an_pctile(x["imp"], allv)
-        g = _an_guess(x, items, B, pill_label, usual_er) if pc is not None and pc >= 80 else None
+        pc = round(100 * bisect.bisect_left(srt, x["imp"]) / len(srt)) if len(srt) >= AN_PCT_MIN else None
         out.append({"id": x["id"], "d": x["d"], "h": x["h"], "fmt": x["fmt"], "v": x["imp"], "x": round(x["imp"] / usual, 1), "pct": pc,
-                    "win": None if g is None else g["win"], "guess": None if g is None else g.get("guess"), "guard": "" if g is None or g["win"] else g["why"],
-                    "early": x["early"]["imp"] if x.get("early") else None})
+                    "win": None, "guess": None, "guard": "", "early": x["early"]["imp"] if x.get("early") else None, "_x": x})
     top = sorted(out, key=lambda o: -o["x"])[:3]
-    low = sorted([o for o in out if o not in top], key=lambda o: o["x"])[:3]
+    ids = {o["id"] for o in top}
+    low = sorted([o for o in out if o["id"] not in ids], key=lambda o: o["x"])[:3]
+    for o in top + low:
+        x = o.pop("_x")
+        g = _an_guess(x, items, B, pill_label, usual_er) if o["pct"] is not None and o["pct"] >= 80 else None
+        if g is not None:
+            o["win"], o["guess"], o["guard"] = g["win"], g.get("guess"), "" if g["win"] else g["why"]
     return top, low
 
 
@@ -7755,8 +7826,13 @@ def an_heat(st, items):
     a = st.get("audience") or {}
     cells = [0.0] * 168
     if a.get("active"):
-        for wd, h, v in a["active"]:
-            cells[wd * 24 + h] += v
+        for x in a["active"]:
+            try:
+                wd, h, v = int(x[0]) % 7, int(x[1]) % 24, float(x[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(v) and v > 0:
+                cells[wd * 24 + h] += v
         src, title = AN_SRC["dash"], "When your followers are active (X analytics, Audience tab)"
     elif len([x for x in items if x["eng"] is not None]) >= 20:
         for x in items:
@@ -7765,7 +7841,9 @@ def an_heat(st, items):
         src, title = AN_SRC[items[-1]["src"]], "When your posts got engagement (from your posts' times)"
     else:
         return None
-    mx = max(cells) or 1
+    mx = max(cells)
+    if not (mx > 0):
+        return None
     return {"src": src, "title": title, "cells": [round(c / mx * 9) for c in cells]}
 
 
@@ -8128,8 +8206,8 @@ def an_card(comp):
     return {"v": AN_VERSION, "read": (max(reads) if reads else "")[:10], "handle": comp["handle"] or "", "size": size, "def": "28d", "sparks": sparks,
             "coverage": comp["coverage"], "missing": comp["missing"], "pills": pills, "weeks": comp["weeks"][-26:], "marks": marks,
             "heat": comp["heat"], "flow": comp["flow"], "funnel": funnel,
-            "aud": {k: aud.get(k) for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")} if aud else None,
-            "video": None if not vid else {k: vid.get(k) for k in ("views", "watch_hours", "completion_pct", "retention_pct", "avg_watch_s")},
+            "aud": ({k: _an_fin(aud.get(k), pct=k.endswith("_pct")) for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")} if aud else None) if any(_an_fin(aud.get(k)) is not None for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")) else None,
+            "video": None if not vid or all(_an_fin(vid.get(k)) is None for k in _AN_VID_NUM) else {k: _an_fin(vid.get(k), pct=k.endswith("_pct")) for k in _AN_VID_NUM},
             "alert": comp["alert"], "tryit": comp["tryit"], "cleanups": [[c["start"].isoformat(), c["end"].isoformat(), c["n"]] for c in comp["cleanups"]],
             "creator": comp["creator"], "cold": cold, "rank": [AN_RANK_NOTE, AN_RANK_CITE[0], AN_RANK_CITE[1]],
             "dupes": comp["dupes"], "dedup": list(AN_DEDUP_CITE) + [AN_DEDUP_ADVICE], "vnote": AN_VIDEO_ADVICE, "facts_date": AN_FACTS_DATE,
@@ -8196,44 +8274,91 @@ def _an_cite(f):
     return f"xai-org/x-algorithm {f['repo_path']} {f['lines']} (commit {f['commit']}, checked {f['verified']})"
 
 
+def _an_ok_text(v):
+    """Plain advice only: a non-empty string with no raw decimal weights and no banned names."""
+    return isinstance(v, str) and 0 < len(v) <= 600 and not re.search(r"\d\.\d", v) and not an_banned_names(v)
+
+
 def an_apply_signals(doc=None):
     """1.2.48: every algorithm fact the analytics uses comes from data/algo_signals.json "analytics" (data-only updates).
-    Missing or broken entries keep the built-in values."""
+    Each section is checked on its own; a missing, partial or broken one keeps the built-in values. Returns the sections used."""
     global AN_RANK_NOTE, AN_RANK_CITE, AN_DEDUP_CITE, AN_DEDUP_ADVICE, AN_LABELS_CITE, AN_LABELS_NOTE, AN_UTH_URL, AN_VIDEO_ADVICE, AN_X_UPDATES, AN_CREATOR, _AN_HDR, AN_FACTS_DATE
     try:
-        a = (doc if doc is not None else load_algo_signals()).get("analytics") or {}
-        fx = a.get("facts") or {}
-        cs = fx.get("cold_start")
-        if cs:
-            AN_COLD.update({"followers": int(cs["limits"]["follower_cap"]), "url": cs["url"], "advice": cs["advice"],
-                            "cite": _an_cite(cs) + "".join(f"; {x['repo_path']} {x['lines']}" for x in cs.get("also") or [])})
-        if fx.get("ranking"):
-            AN_RANK_NOTE, AN_RANK_CITE = fx["ranking"]["advice"], (_an_cite(fx["ranking"]), fx["ranking"]["url"])
-        if fx.get("dedup"):
-            AN_DEDUP_CITE, AN_DEDUP_ADVICE = (_an_cite(fx["dedup"]), fx["dedup"]["url"]), fx["dedup"]["advice"]
-        if fx.get("labels"):
-            AN_LABELS_CITE, AN_LABELS_NOTE = (_an_cite(fx["labels"]), fx["labels"]["url"]), fx["labels"]["advice"]
-            AN_UTH_URL = fx["labels"].get("report_url") or AN_UTH_URL
-        if fx.get("video"):
-            AN_VIDEO_ADVICE = fx["video"]["advice"]
-        if a.get("x_updates"):
-            AN_X_UPDATES = tuple((u["date"], u["label"]) for u in a["x_updates"])
-        if a.get("creator_programs"):
-            AN_CREATOR = tuple({"name": c["name"], "url": c["url"], "needs": tuple(tuple(n) for n in c["needs"]), "cost": c["cost"], "checked": c.get("checked")} for c in a["creator_programs"])
-        if (a.get("csv_headers") or {}).get("map"):
-            _AN_HDR = {k: tuple(v) for k, v in a["csv_headers"]["map"].items()}
-        AN_FACTS_DATE = a.get("verified") or AN_FACTS_DATE
-        return True
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
+        d = doc if doc is not None else load_algo_signals()
+    except (OSError, ValueError, TypeError):
+        return []
+    a = d.get("analytics") if isinstance(d, dict) else None
+    if not isinstance(a, dict):
+        return []
+    fx = a.get("facts") if isinstance(a.get("facts"), dict) else {}
+    used = []
+    def sec(name, fn):
+        try:
+            if fn() is not False:
+                used.append(name)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            pass
+    def cold():
+        cs = fx["cold_start"]
+        if not _an_ok_text(cs["advice"]):
+            return False
+        n = int(cs["limits"]["follower_cap"])
+        if n <= 0:
+            return False
+        AN_COLD.update({"followers": n, "url": str(cs["url"]), "advice": cs["advice"],
+                        "cite": _an_cite(cs) + "".join(f"; {x['repo_path']} {x['lines']}" for x in cs.get("also") or [])})
+    def simple(key):
+        def f():
+            e = fx[key]
+            if not _an_ok_text(e["advice"]):
+                return False
+            cite = (_an_cite(e), str(e["url"]))
+            global AN_RANK_NOTE, AN_RANK_CITE, AN_DEDUP_CITE, AN_DEDUP_ADVICE, AN_LABELS_CITE, AN_LABELS_NOTE, AN_UTH_URL, AN_VIDEO_ADVICE
+            if key == "ranking":
+                AN_RANK_NOTE, AN_RANK_CITE = e["advice"], cite
+            elif key == "dedup":
+                AN_DEDUP_CITE, AN_DEDUP_ADVICE = cite, e["advice"]
+            elif key == "labels":
+                AN_LABELS_CITE, AN_LABELS_NOTE = cite, e["advice"]
+                AN_UTH_URL = e.get("report_url") or AN_UTH_URL
+            elif key == "video":
+                AN_VIDEO_ADVICE = e["advice"]
+        return f
+    def upd():
+        global AN_X_UPDATES
+        v = tuple((date.fromisoformat(u["date"]).isoformat(), str(u["label"])) for u in a["x_updates"])
+        if not v or any(an_banned_names(l) for _, l in v):
+            return False
+        AN_X_UPDATES = v
+    def creator():
+        global AN_CREATOR
+        v = tuple({"name": str(c["name"]), "url": str(c["url"]), "needs": tuple((str(n[0]), float(n[1])) + tuple(n[2:]) for n in c["needs"]), "cost": c["cost"], "checked": c.get("checked")} for c in a["creator_programs"])
+        if not v:
+            return False
+        AN_CREATOR = v
+    def hdr():
+        global _AN_HDR
+        m = a["csv_headers"]["map"]
+        _AN_HDR = {k: tuple(dict.fromkeys(tuple(_an_key(x) for x in m.get(k, ())) + _AN_HDR_BASE[k])) for k in _AN_HDR_BASE}
+    sec("cold_start", cold)
+    for k in ("ranking", "dedup", "labels", "video"):
+        sec(k, simple(k))
+    sec("x_updates", upd)
+    sec("creator_programs", creator)
+    sec("csv_headers", hdr)
+    if isinstance(a.get("verified"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["verified"]):
+        AN_FACTS_DATE = a["verified"]
+    return used
 
 
-an_apply_signals()
 
 
 def an_banned_names(text):
     t = str(text or "").lower()
     return [b for b in _AN_BANNED if b in t]
+
+
+an_apply_signals()
 
 
 def an_csv_export(card, pill_id):
@@ -8685,6 +8810,96 @@ def lists_leave_proof(items, observed) -> dict:
             "text": (f"{len(rows) - len(bad)} of {len(rows)} list owners unblocked." + (f" {len(bad)} still blocked or can't tell: finishing unblocks." if bad else ""))}
 
 
+def _run_1248_redteam_selftests():
+    """1.2.48 red-team regressions: speed on busy accounts, tiny-sample percentiles, junk/NaN from the dashboard, wrong-shaped
+    state files, broken algo_signals.json sections, localized CSV headers, partial first month, 9/10/11 cleanup deletes."""
+    import tempfile, shutil, time as _t, random as _r
+    _now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+
+    def _sid(days_ago, k):
+        return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+    rnd = _r.Random(5)
+    # busy account: bootstrap stays fast and still sees a real 50% change
+    A = [{"imp": rnd.randint(500, 1500), "eng": rnd.randint(5, 20), "likes": 1} for _ in range(3000)]
+    B = [{"imp": int(r["imp"] * 1.5), "eng": r["eng"], "likes": 1} for r in A]
+    t0 = _t.time()
+    g = an_grade(A, B, _an_med_views)
+    g2 = an_grade(A, B, _an_pool(("eng",)))
+    assert _t.time() - t0 < 5 and g["grade"] == "Clear" and 45 <= g["chg"] <= 55 and g2["grade"] in ("Clear", "Likely"), (g, g2, _t.time() - t0)
+    # small samples are unchanged by the cap
+    sm = an_grade([1, 2, 3, 4], [2, 3, 4, 5], _an_median)
+    assert sm["nA"] == 4 and sm["grade"] in ("No clear change", "Early sign"), sm
+    # percentile badges need 10+ posts of history
+    items = [{"id": str(i), "d": date(2026, 12, 1) + timedelta(i % 10), "h": 9, "wd": 1, "fmt": "text", "imp": 100 + i, "eng": 1,
+              "likes": 1, "rep": 0, "sh": 0, "bm": 0, "fol": 0, "pv": 0, "early": None, "age": 5, "src": "csv"} for i in range(12)]
+    top, _ = an_explain(items[:3], items[:3], [x["imp"] for x in items[:3]], "x")
+    assert all(o["pct"] is None and o["guess"] is None for o in top), top
+    top, _ = an_explain(items, items, [x["imp"] for x in items], "x")
+    assert top and top[0]["pct"] is not None and "_x" not in top[0], top
+    # junk, NaN and Infinity from a dashboard read never reach the Page; all-zero heat shows nothing
+    store = tempfile.mkdtemp(prefix="xpc-rt-")
+    try:
+        an_dashboard_record(store, {"audience": {"active": [[0, 1, float("nan")], [1, 2, float("inf")], [2, 3, -4], [3, 4, "7"]],
+                                                 "followers": "lots", "nonfollower_pct": 140, "verified_followers": "1,200"},
+                                    "video": {"views": "12k", "completion_pct": float("nan"), "retention_pct": "45%"}}, now=_now)
+        st = _an_load(store)
+        assert st["audience"]["followers"] is None and st["audience"]["verified_followers"] == 1200 and st["audience"]["nonfollower_pct"] is None
+        assert st["audience"]["active"] == [[3, 4, 7.0]] and st["video"]["views"] is None and st["video"]["retention_pct"] == 45, st
+        c = an_card(an_compute(store, now=_now))
+        json.dumps(c, allow_nan=False)
+        assert max(c["heat"]["cells"]) == 9 and c["video"]["completion_pct"] is None
+        assert an_heat({"audience": {"active": [[d, h, 0] for d in range(7) for h in range(24)]}}, []) is None
+        assert an_heat({"audience": {"active": [[0, 0, float("nan")]]}}, []) is None
+        an_dashboard_record(store, {"audience": {"followers": "n/a"}, "video": {"views": None}}, now=_now)
+        c = an_card(an_compute(store, now=_now))
+        assert c["aud"] is None and c["video"] is None, (c["aud"], c["video"])
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    # wrong-shaped state files (hand edits, older builds) fall back to empty instead of crashing
+    store = tempfile.mkdtemp(prefix="xpc-rt-")
+    try:
+        for n, v in (("settings.json", "[1,2]"), ("posts.json", '"x"'), ("daily.json", '{"2026-12-01": 5}'), ("experiments.json", '{"a":1}'),
+                     ("audience.json", "[]"), ("video.json", "3"), ("history.jsonl", "{bad\n")):
+            open(os.path.join(store, n), "w").write(v)
+        st = _an_load(store)
+        assert st["posts"] == {} and st["daily"] == {} and st["settings"] == {} and st["experiments"] == [] and st["audience"] is None
+        c = an_card(an_compute(store, now=_now))
+        an_history_append(store, c)
+        an_settings(store)
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    # algo_signals.json: each section checked alone; junk keeps the built-ins; raw weights and names are refused
+    keep = (AN_RANK_NOTE, AN_X_UPDATES, AN_COLD["followers"], dict(_AN_HDR))
+    assert an_apply_signals({"analytics": "junk"}) == [] and an_apply_signals([]) == [] and an_apply_signals({}) == []
+    used = an_apply_signals({"analytics": {"facts": {"ranking": {"advice": "Replies weigh 13.5 times a like", "repo_path": "a", "lines": "1", "sha": "b", "url": "u"},
+                                                      "cold_start": {"advice": "ok"}}, "x_updates": [{"date": "2026-13-40", "label": "bad"}],
+                                        "csv_headers": {"map": {"imp": ["Vistas"]}}, "zzz": 1}})
+    assert used == ["csv_headers"] and AN_RANK_NOTE == keep[0] and AN_X_UPDATES == keep[1] and AN_COLD["followers"] == keep[2], used
+    assert "vistas" in _AN_HDR["imp"] and "impressions" in _AN_HDR["imp"], "json header map must add to, never replace, the built-ins"
+    assert an_apply_signals(), "shipped algo_signals.json must load"
+    assert AN_RANK_NOTE and not re.search(r"\d\.\d", AN_RANK_NOTE)
+    # localized or renamed headers map; a wrong file names what it found
+    assert set(an_header_map(["Id. del post", "Fecha", "Impresiones", "Me gusta"]).values()) == {"id", "date", "imp", "likes"}
+    try:
+        an_parse_csv("Name,Score\na,1\n")
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "found: Name, Score" in str(e), e
+    # month pills skip a partial first month
+    ids = [p["id"] for p in an_pills(date(2026, 12, 14), date(2026, 8, 20), markers=())]
+    assert ids == ["28d", "m202610", "m202611"], ids
+    assert [p["id"] for p in an_pills(date(2026, 12, 14), date(2026, 9, 1), markers=())] == ["28d", "m202610", "m202611"]
+    # cleanup pill: 9 deletes no, 10 and 11 yes
+    assert [len(an_cleanup_runs([{"result": "deleted", "at": "2026-11-01T10:00:00Z"}] * n)) for n in (9, 10, 11)] == [0, 1, 1]
+    # repost-only archive: no likes fallback from reposts
+    arch = [{"id": _sid(40 - i, i), "type": "repost", "text": "RT @a: x", "favorite_count": 999} for i in range(30)]
+    c = an_card(an_compute(tempfile.mkdtemp(prefix="xpc-rt-"), arch_posts=arch, now=_now))
+    assert all(r["k"] != "alikes" for p in c["pills"] for r in p["rows"])
+    # health report survives a broken signals document
+    assert isinstance(health_report({}, {"signals": "junk"}), dict)
+    print("1.2.48 red-team selftests: ok")
+
+
 def _run_1248_selftests():
     """1.2.48: Account analytics (read-only): CSV mapping, merge, grades, pills, guards, commentary, standouts, Fading,
     try-it, settings gates, creator guide, card and Page. Fixtures only; no X calls."""
@@ -8747,7 +8962,7 @@ def _run_1248_selftests():
         pl = an_pills(_today, date(2026, 7, 3), cleanups=[{"start": date(2026, 11, 10), "end": date(2026, 11, 12), "n": 300}], custom=["2026-10-01", "2026-10-15", "2026-11-01", "2026-11-15"])
         ids = [x["id"] for x in pl]
         assert ids[0] == "28d" and pl[0]["A"] == (date(2026, 10, 20), date(2026, 11, 17)) and pl[0]["B"] == (date(2026, 11, 17), date(2026, 12, 15)) and not pl[0]["soFar"]
-        assert "m202612" not in ids and "m202611" in ids and "m202608" in ids and "m202607" not in ids, ids
+        assert "m202612" not in ids and "m202611" in ids and "m202609" in ids and "m202608" not in ids, ids  # July starts on the 3rd: partial, skipped
         assert "x20261209" in ids and "x20260813" in ids and "c20261110" in ids and ids[-1] == "custom", ids
         assert next(x for x in pl if x["id"] == "x20261209")["soFar"]
         assert [x["id"] for x in an_pills(_today, date(2026, 12, 1))] == ["28d", "x20261209"], "no month pills without a finished pair"
@@ -12607,6 +12822,7 @@ def _cli(argv=None):
         _run_1246_selftests()
         _run_1247_selftests()
         _run_1248_selftests()
+        _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
