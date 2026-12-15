@@ -23,7 +23,7 @@ import {
 } from "grok/canvas";
 import type { CSSProperties, ReactNode, SegmentedOption } from "grok/canvas";
 
-type Step = "archive" | "health" | "pick" | "review" | "run";
+type Step = "archive" | "health" | "analytics" | "pick" | "review" | "run";
 type HomePhase = "choose" | "grabbing" | "waiting" | "ready" | "manual";
 type RunPhase = "idle" | "running" | "done";
 type Speed = "steady" | "faster" | "fastest";
@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.47";
+const XPC_VERSION: string = "1.2.48";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -1120,13 +1120,14 @@ function toB64(text: string): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = {
+const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = ({
   archive: { n: 1, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
   health: { n: 2, label: "Health", heading: "Account health", hint: "Read-only signals from outside your account, never a verdict." },
+  analytics: { n: 0, label: "Analytics", heading: "Account analytics", hint: "Your reach and what to try next, from X's own numbers. Read-only." },
   pick: { n: 3, label: "Pick", heading: "Pick what goes", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
-};
+} as Record<Step, { n: number; label: string; heading: string; hint: string }>);
 
 function formatEngage(n: number): string {
   return n.toLocaleString("en-US");
@@ -1741,6 +1742,523 @@ function OutsideCard() {
   );
 }
 
+// 1.2.48: Account analytics (its own tab). Written by page-analytics from X's own numbers (dashboard read read-only, or an
+// export), the archive and the outside view. Counts, short lines and post ids only, never post text.
+type AnGuess = { signal: string; guess: string; evidence: string; disprove: string; next: string };
+type AnPost = { d: string; h: number; f: string; v: number; x: number; pct: number | null; win: boolean | null; guess: AnGuess | null; guard: string; early: number | null; id: string };
+type AnCardT = { k: string; label: string; value: string; delta: number | null; unit: string; good: number; grade: string; take: string; src: string; inp: string };
+type AnRow = { k: string; name: string; a: string; b: string; chg: string; rng: string; n: string; grade: string; src: string; dir: number; why: string; inA: string; inB: string };
+type AnPill = {
+  o: number; id: string; label: string; A: string; B: string; soFar: boolean; event: string; from: string; split: string; to: string; nA: number; nB: number; nAall: number; nBall: number; early: boolean; pooled: boolean;
+  head: string; summary: string; cards: AnCardT[]; badge: string | null; rows: AnRow[]; movers: [string, string, string][]; comm: string[]; step: string; gaps: string[];
+  tries: [string, string, string][]; fmt: [string, number | null, number, number | null, number, boolean][]; top: AnPost[]; low: AnPost[];
+};
+type AnalyticsData = {
+  v: number; read: string; handle: string; size: string; def: string; sparks: Record<string, (number | null)[]>; coverage: string; missing: string[]; pills: AnPill[];
+  weeks: [string, number | null, number | null, number][]; marks: [string, string][];
+  heat: { src: string; title: string; cells: number[] } | null; flow: [string, number, number][]; funnel: [number, number, number, number] | null;
+  aud: { followers?: number | null; verified_followers?: number | null; active_followers?: number | null; nonfollower_pct?: number | null } | null;
+  video: { views?: number | null; watch_hours?: number | null; completion_pct?: number | null; retention_pct?: number | null; avg_watch_s?: number | null } | null;
+  alert: { state: string; text: string }; tryit: { change: string; state: string; line: string; grade: string; start: string; end: string }[]; cleanups: [string, string, number][];
+  creator: { name: string; url: string; rows: [string, string, boolean | null][]; cost: string }[]; cold: { text: string; cite: string; url: string } | null;
+  rank: [string, string, string]; dupes: { a: string; b: string; why: string; date: string }[]; dedup: [string, string, string]; vnote: string; facts_date: string;
+  limits: { lines: [string, string, string][]; uth: string; cite: [string, string]; outside: boolean; note: string };
+  settings: { reading: string; schedule: string; api: boolean }; sources: string[];
+};
+const LOADED_ANALYTICS: AnalyticsData | null = null;
+const LOADED_AN_MORE1: AnPill[] = [];
+const LOADED_AN_MORE2: AnPill[] = [];
+const LOADED_AN_MORE3: AnPill[] = [];
+const LOADED_AN_MORE4: AnPill[] = [];
+const LOADED_AN_MORE5: AnPill[] = [];
+// 1.2.48: the Analytics tab. Sub-tabs (persist in the window memo), each about one screen; colorblind-safe cues (arrows, dots, words).
+type AnSub = "summary" | "reach" | "posts" | "audience" | "video" | "experiments" | "settings";
+const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["settings", "Settings"]];
+const AN_DOTS: Record<string, string> = { "Clear": "●●●", "Likely": "●●○", "Early sign": "●○○", "No clear change": "○○○", "Not ready": "…", "Not available": "–" };
+
+function anStyles(theme: ReturnType<typeof useXpcTheme>) {
+  return {
+    box: { borderRadius: 14, border: "1px solid " + theme.border.default, background: theme.bg.subtle, padding: 16, display: "flex", flexDirection: "column", gap: 8, minWidth: 0 } as CSSProperties,
+    body: { fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.5 } as CSSProperties,
+    small: { fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 } as CSSProperties,
+    h: { fontSize: 15, fontWeight: 650, color: theme.text.primary } as CSSProperties,
+    grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))", gap: 10 } as CSSProperties,
+  };
+}
+
+function AnGrade(props: { g: string }) {
+  const theme = useXpcTheme();
+  const c = props.g === "Clear" || props.g === "Likely" ? [theme.text.primary, theme.fill.accentSubtle] : [theme.text.tertiary, theme.fill.secondary];
+  return <span className="xpc-hchip" title={props.g} style={{ color: c[0], background: c[1] }}>{(AN_DOTS[props.g] || "") + " " + props.g}</span>;
+}
+
+function AnDelta(props: { v: number | null; unit: string; good: number }) {
+  const theme = useXpcTheme();
+  if (props.v === null || props.v === undefined) return <span style={{ color: theme.text.tertiary }}>—</span>;
+  const col = props.good > 0 ? theme.text.success : props.good < 0 ? theme.text.danger : theme.text.secondary;
+  const arrow = props.v > 0 ? "▲ " : props.v < 0 ? "▼ " : "";
+  return <span style={{ color: col, fontWeight: 600 }}>{arrow + Math.abs(props.v).toFixed(1) + (props.unit === "pts" ? " pts" : "%")}</span>;
+}
+
+function AnSpark(props: { pts: (number | null)[]; w?: number; h?: number }) {
+  const theme = useXpcTheme();
+  const w = props.w || 120, h = props.h || 28;
+  const vals = props.pts.filter((x): x is number => x !== null);
+  if (vals.length < 2) return null;
+  const lo = Math.min(...vals), hi = Math.max(...vals), sp = hi - lo || 1;
+  let d = "";
+  props.pts.forEach((v, i) => {
+    if (v === null) return;
+    const x = (i / Math.max(1, props.pts.length - 1)) * w, y = h - 2 - ((v - lo) / sp) * (h - 4);
+    d += (d === "" ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+  });
+  return <svg width={w} height={h} role="img" aria-label="12-week trend"><path d={d} fill="none" stroke={theme.text.accent} strokeWidth={1.6} /></svg>;
+}
+
+function AnEmpty(props: { title: string; text: string; how?: string }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  return (
+    <div style={s.box}>
+      <div style={s.h}>{props.title}</div>
+      <div style={s.body}>{props.text}</div>
+      {props.how && <div style={s.small}>{props.how}</div>}
+    </div>
+  );
+}
+
+const AN_GET = "Say Read my X analytics in chat. The bot opens your X analytics read-only (up to a year) in its signed-in browser. Or download an export at x.com/i/account_analytics (Content: up to 3 months at a time) and send it in chat.";
+
+function AnPills(props: { a: AnalyticsData; sel: string; onSel: (id: string) => void }) {
+  const theme = useXpcTheme();
+  return (
+    <div role="tablist" aria-label="Compare periods" style={{ display: "flex", flexWrap: "nowrap", overflowX: "auto", gap: 6, paddingBottom: 2 }}>
+      {props.a.pills.map((p) => {
+        const on = p.id === props.sel;
+        return (
+          <button key={p.id} type="button" role="tab" aria-selected={on} onClick={() => props.onSel(p.id)}
+            style={{ flex: "0 0 auto", whiteSpace: "nowrap", borderRadius: 999, padding: "5px 11px", fontSize: 12.5, fontFamily: theme.font.family, cursor: "pointer", border: "1px solid " + (on ? theme.border.focus : theme.border.default), background: on ? theme.fill.primary : "transparent", color: on ? theme.text.onPrimary : theme.text.secondary, fontWeight: on ? 650 : 500 }}>
+            {p.label + (p.soFar ? " (so far)" : "")}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function AnKpi(props: { c: AnCardT; spark: (number | null)[] }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const [open, setOpen] = useState<boolean>(false);
+  const c = props.c;
+  return (
+    <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ ...s.box, padding: 12, gap: 4, textAlign: "left", cursor: "pointer", fontFamily: theme.font.family }}>
+      <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{c.label}</div>
+      <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 20, fontWeight: 700, color: theme.text.primary }}>{c.value}</span>
+        <AnDelta v={c.delta} unit={c.unit} good={c.good} />
+      </div>
+      <AnSpark pts={props.spark} />
+      <AnGrade g={c.grade} />
+      <div style={s.small}>{open ? (c.inp !== "" ? "Inputs: " + c.inp + ". " : "") + "Source: " + c.src + "." : c.take}</div>
+    </button>
+  );
+}
+
+function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p = props.p;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.small}>{props.a.coverage + (props.a.missing.length ? " Missing: " + props.a.missing.join(", ") + "." : "")}</div>
+      <AnPills a={props.a} sel={props.sel} onSel={props.onSel} />
+      <div style={s.box}>
+        <div style={s.h}>{p.head}</div>
+        <div style={s.body}>{p.summary}</div>
+        <div style={s.small}>{p.A + " vs " + p.B + " · " + p.nAall + " vs " + p.nBall + " posts with views" + (p.nB < p.nBall && !p.early ? " (" + (p.nBall - p.nB) + " under a week old wait to be compared)" : "") + (p.early ? " · includes posts 2 to 6 days old (early)" : "") + (p.badge ? " · engagement rate: " + p.badge.toLowerCase() : "")}</div>
+      </div>
+      {p.cards.length > 0 && <div style={s.grid}>{p.cards.map((c) => <AnKpi key={c.k} c={c} spark={props.a.sparks[c.k] || []} />)}</div>}
+      {p.movers.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Biggest movers</div>
+          {p.movers.slice(0, 5).map((m) => <div key={m[0]} style={{ ...s.body, display: "flex", justifyContent: "space-between", gap: 8 }}><span>{m[0]}</span><span>{m[1] + " · " + m[2]}</span></div>)}
+        </div>
+      )}
+      {p.tries.length > 0 && (
+        <div style={{ ...s.box, background: theme.fill.accentSubtle }}>
+          <div style={s.h}>{"Try next: " + p.tries[0][0]}</div>
+          <div style={s.body}>{p.tries[0][1]}</div>
+          <AnGrade g={p.tries[0][2]} />
+        </div>
+      )}
+      {p.gaps.length > 0 && <div style={s.small}>{"Gaps: " + p.gaps.join("; ") + "."}</div>}
+    </div>
+  );
+}
+
+function AnWeeks(props: { a: AnalyticsData }) {
+  const theme = useXpcTheme();
+  const wk = props.a.weeks;
+  const w = 560, h = 150;
+  const vals = wk.flatMap((r) => [r[1], r[2]]).filter((x): x is number => x !== null);
+  if (wk.length < 3 || vals.length < 3) return null;
+  const hi = Math.max(...vals) || 1;
+  const X = (i: number) => 8 + (i / Math.max(1, wk.length - 1)) * (w - 16);
+  const Y = (v: number) => h - 18 - (v / hi) * (h - 30);
+  let usual = "";
+  wk.forEach((r, i) => { if (r[2] !== null) usual += (usual === "" ? "M" : "L") + X(i).toFixed(1) + " " + Y(r[2]).toFixed(1); });
+  const first = wk[0][0], last = wk[wk.length - 1][0];
+  const marks = props.a.marks.filter((m) => m[0] >= first && m[0] <= last);
+  const idx = (d: string) => { let k = 0; wk.forEach((r, i) => { if (r[0] <= d) k = i; }); return k; };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+    <svg viewBox={"0 0 " + w + " " + h} width="100%" role="img" aria-label="Typical views per post by week, with your usual">
+      {marks.map((m, i) => <g key={i}><line x1={X(idx(m[0]))} x2={X(idx(m[0]))} y1={14} y2={h - 18} stroke={theme.text.tertiary} strokeDasharray="3 3" /><circle cx={X(idx(m[0]))} cy={8} r={6} fill={theme.fill.secondary} /><text x={X(idx(m[0]))} y={11} fontSize={9} textAnchor="middle" fill={theme.text.secondary}>{i + 1}</text></g>)}
+      {wk.map((r, i) => r[1] === null ? null : <rect key={r[0]} x={X(i) - 5} y={Y(r[1])} width={10} height={h - 18 - Y(r[1])} rx={2} fill={theme.text.accent} opacity={0.75} />)}
+      {usual !== "" && <path d={usual} fill="none" stroke={theme.text.primary} strokeWidth={1.4} strokeDasharray="5 3" />}
+      <text x={8} y={h - 4} fontSize={10} fill={theme.text.tertiary}>{first}</text>
+      <text x={w - 8} y={h - 4} fontSize={10} fill={theme.text.tertiary} textAnchor="end">{last}</text>
+    </svg>
+    {marks.length > 0 && <div style={{ fontSize: 12, color: theme.text.tertiary, lineHeight: 1.45 }}>{marks.map((m, i) => (i + 1) + " " + m[0].slice(5).replace("-", "/") + ": " + m[1]).join(" · ")}</div>}
+    </div>
+  );
+}
+
+function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void; toHealth: () => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const [row, setRow] = useState<string>("");
+  const [all, setAll] = useState<boolean>(false);
+  const a = props.a, p = props.p;
+  const fl = a.flow;
+  const fmax = Math.max(1, ...fl.map((r) => Math.max(r[1], r[2])));
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <AnPills a={a} sel={props.sel} onSel={props.onSel} />
+      <div style={s.box}>
+        <div style={s.h}>Typical views per post, by week</div>
+        {a.weeks.length >= 3 ? <AnWeeks a={a} /> : <div style={s.body}>The weekly chart needs 3 weeks of posts with views. {AN_GET}</div>}
+        <div style={s.small}>Bars: typical views per post that week. Dashed line: your usual (the 8 weeks before). Dotted lines: X updates and cleanups.</div>
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>{"Volume vs rate: " + p.label}</div>
+        {p.comm.length === 0 && <div style={s.body}>No change to split for this period yet.</div>}
+        {p.comm.slice(0, 3).map((t, i) => <div key={i} style={s.body}>{t}</div>)}
+        {p.nAall > 0 && p.nBall > 0 && <div style={s.small}>{"Posts: " + p.nAall + " → " + p.nBall + ". Views per post (typical): " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).a) + " → " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).b) + "."}</div>}
+        {p.step !== "" && <div style={s.small}>{"A one-step change around " + p.step + "."}</div>}
+      </div>
+      <div style={s.box}>
+        <button type="button" onClick={() => setAll(!all)} aria-expanded={all} style={{ ...s.h, textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family }}>{(all ? "▾ " : "▸ ") + "All numbers for this period (" + p.rows.length + ")"}</button>
+        {!all && <div style={s.small}>Each number shows how it was worked out when you tap it.</div>}
+        {all && p.rows.map((r) => (
+          <button key={r.k} type="button" onClick={() => setRow(row === r.k ? "" : r.k)} aria-expanded={row === r.k} style={{ textAlign: "left", background: "transparent", border: 0, borderTop: "1px solid " + theme.border.default, padding: "6px 0", cursor: "pointer", fontFamily: theme.font.family }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}>
+              <span>{r.name}</span><span>{r.a + " → " + r.b + " (" + r.chg + ") "}<AnGrade g={r.grade} /></span>
+            </div>
+            {row === r.k && <div style={s.small}>{(r.why !== "" ? r.why + " " : "") + "Earlier: " + r.inA + ". Later: " + r.inB + ". 95% range " + r.rng + ". Source: " + r.src + "."}</div>}
+          </button>
+        ))}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Follows vs unfollows, by week</div>
+        {fl.length ? fl.map((r) => (
+          <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "56px 1fr 1fr", gap: 6, alignItems: "center", fontSize: 12 }}>
+            <span style={{ color: theme.text.tertiary }}>{r[0]}</span>
+            <div title={"Follows " + r[1]} style={{ height: 8, borderRadius: 4, width: (100 * r[1] / fmax) + "%", background: theme.text.success }} />
+            <div title={"Unfollows " + r[2]} style={{ height: 8, borderRadius: 4, width: (100 * r[2] / fmax) + "%", background: theme.text.danger, backgroundImage: "repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.45) 3px 5px)" }} />
+          </div>
+        )) : <div style={s.body}>Follows and unfollows come from X analytics daily totals. {AN_GET}</div>}
+        {fl.length > 0 && <div style={s.small}>Solid: follows. Striped: unfollows.</div>}
+      </div>
+      <button type="button" onClick={props.toHealth} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach dropped suddenly? Check possible limits in Health →</button>
+    </div>
+  );
+}
+
+function AnPostRow(props: { o: AnPost; handle: string }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const [open, setOpen] = useState<boolean>(false);
+  const o = props.o, g = o.guess;
+  const url = props.handle !== "" ? "https://x.com/" + props.handle + "/status/" + o.id : "https://x.com/i/status/" + o.id;
+  const badge = o.pct === null ? "" : o.pct >= 80 ? "Top " + Math.max(1, 100 - o.pct) + "%" : o.pct < 20 ? "Bottom " + Math.max(1, o.pct + 1) + "%" : "";
+  return (
+    <div style={{ borderTop: "1px solid " + theme.border.default, padding: "8px 0", display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}>
+        <span>{o.f + " · " + o.d + " · " + o.v.toLocaleString("en-US") + " views (" + o.x.toFixed(1) + "× your usual)"}</span>
+        <span style={{ display: "flex", gap: 6 }}>{badge !== "" && <span className="xpc-hchip" style={{ color: theme.text.primary, background: theme.fill.secondary }}>{badge}</span>}<TextLink href={url}>Open ↗</TextLink></span>
+      </div>
+      {o.guard !== "" && <div style={s.small}>{o.guard}</div>}
+      {g && (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} style={{ textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family }}>
+          <div style={s.body}>{g.guess + (open ? "" : " Details ▾")}</div>
+          {open && <div style={{ ...s.small, display: "flex", flexDirection: "column", gap: 2 }}>
+            <span>{"Signal: " + g.signal}</span><span>{"Evidence: " + g.evidence}</span><span>{"What would disprove it: " + g.disprove}</span><span>{"Next test: " + g.next}</span>
+          </div>}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const [more, setMore] = useState<boolean>(false);
+  const [how, setHow] = useState<boolean>(false);
+  const a = props.a, p = props.p;
+  if (!p.top.length && !p.fmt.length) return <div style={{ display: "flex", flexDirection: "column", gap: 12 }}><AnPills a={a} sel={props.sel} onSel={props.onSel} /><AnEmpty title="No posts with views in this period" text={"Pick another period above, or add views for it. " + AN_GET} /></div>;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <AnPills a={a} sel={props.sel} onSel={props.onSel} />
+      <div style={s.box}>
+        <div style={s.h}>Your top posts</div>
+        <div style={s.small}>Badges compare with all your posts we have views for. A guess is only a guess; the next test checks it.</div>
+        {p.top.map((o) => <AnPostRow key={o.id} o={o} handle={a.handle} />)}
+        {more && p.low.length > 0 && <div style={{ ...s.h, marginTop: 6 }}>Your weakest posts</div>}
+        {more && p.low.map((o) => <AnPostRow key={o.id} o={o} handle={a.handle} />)}
+        {p.low.length > 0 && <button type="button" onClick={() => setMore(!more)} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13, fontFamily: theme.font.family }}>{more ? "Hide weakest posts" : "Show weakest posts"}</button>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Formats, × your usual views</div>
+        {p.fmt.length ? p.fmt.map((f) => (
+          <div key={f[0]} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13.5, color: theme.text.primary, borderTop: "1px solid " + theme.border.default, padding: "5px 0" }}>
+            <span>{f[0]}{f[5] && <span className="xpc-hchip" style={{ marginLeft: 6, color: theme.text.warning, background: theme.fill.warningSubtle }}>↘ Fading</span>}</span>
+            <span style={{ color: theme.text.secondary }}>{(f[1] === null ? "–" : f[1].toFixed(1) + "×") + " (" + f[2] + ") → " + (f[3] === null ? "–" : f[3].toFixed(1) + "×") + " (" + f[4] + ")"}</span>
+          </div>
+        )) : <div style={s.body}>No posts with views in this period.</div>}
+        <div style={s.small}>Earlier → later period, posts in brackets. Few posts are pulled toward 1.0×. Fading: its lead over your usual shrank each of the last 3 months.</div>
+      </div>
+      {a.dupes.length > 0 && (
+        <div style={{ ...s.box, background: theme.fill.warningSubtle }}>
+          <div style={s.h}>Your posts may compete with each other</div>
+          <div style={s.body}>{a.dupes.length + " pair" + (a.dupes.length !== 1 ? "s" : "") + " of your posts " + a.dupes[0].why + " within 3 days (latest " + a.dupes[a.dupes.length - 1].date + "). " + a.dedup[2]}</div>
+          <div style={s.small}>{"Source: " + a.dedup[0]}</div>
+        </div>
+      )}
+      <div style={s.box}>
+        <button type="button" onClick={() => setHow(!how)} aria-expanded={how} style={{ ...s.h, textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family }}>{(how ? "▾ " : "▸ ") + (a.cold ? "Your first 2 hours, and how X ranks posts" : "How X ranks posts")}</button>
+        {how && a.cold && <div style={s.body}>{a.cold.text}</div>}
+        {how && a.cold && <div style={s.small}><TextLink href={a.cold.url}>{"Source: " + a.cold.cite + " ↗"}</TextLink></div>}
+        {how && <div style={s.body}>{a.rank[0] + " (X's published code as of " + a.facts_date + ")"}</div>}
+        {how && <div style={s.small}><TextLink href={a.rank[2]}>{"Source: " + a.rank[1] + " ↗"}</TextLink></div>}
+      </div>
+    </div>
+  );
+}
+
+const AN_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const a = props.a, ht = a.heat, au = a.aud, fu = a.funnel;
+  if (!ht && !au && !fu) return <AnEmpty title="No audience numbers yet" text="Best times, followers vs non-followers and the follow funnel come from your X analytics (Audience tab) and your posts' views." how={AN_GET} />;
+  const best = ht ? ht.cells.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]).slice(0, 3).map((x) => AN_DAYS[Math.floor(x[1] / 24)] + " " + ((x[1] % 24) % 12 || 12) + (x[1] % 24 < 12 ? " AM" : " PM")) : [];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Best times</div>
+        {ht ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={s.small}>{ht.title + ". Darker = more. Times in your time zone."}</div>
+            <div style={{ overflowX: "auto" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "34px repeat(24, minmax(9px, 1fr))", gap: 2, minWidth: 300 }}>
+                {AN_DAYS.map((d, wd) => [<span key={d} style={{ fontSize: 10.5, color: theme.text.tertiary }}>{d}</span>, ...Array.from({ length: 24 }, (_, hh) => {
+                  const v = ht.cells[wd * 24 + hh];
+                  return <div key={d + hh} title={d + " " + hh + ":00 · " + v + "/9"} style={{ height: 12, borderRadius: 2, background: theme.text.accent, opacity: 0.08 + v * 0.1 }} />;
+                })])}
+              </div>
+            </div>
+            <div style={s.body}>{"Busiest: " + best.join(", ") + "."}</div>
+          </div>
+        ) : <div style={s.body}>Needs X analytics' Audience tab, or 20 posts with engagement numbers. {AN_GET}</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Followers vs non-followers</div>
+        {au && au.nonfollower_pct !== null && au.nonfollower_pct !== undefined ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", height: 12, borderRadius: 6, overflow: "hidden" }}>
+              <div style={{ width: (100 - au.nonfollower_pct) + "%", background: theme.text.accent }} />
+              <div style={{ width: au.nonfollower_pct + "%", background: theme.fill.secondary }} />
+            </div>
+            <div style={s.body}>{"Followers " + (100 - au.nonfollower_pct).toFixed(1) + "% · non-followers " + au.nonfollower_pct.toFixed(1) + "% of impressions (X analytics)."}</div>
+          </div>
+        ) : <div style={s.body}>Not available yet: X shows this split in its Audience tab. Say Read my X analytics.</div>}
+        {au && typeof au.followers === "number" && <div style={s.small}>{au.followers.toLocaleString("en-US") + " followers" + (typeof au.verified_followers === "number" ? ", " + au.verified_followers.toLocaleString("en-US") + " verified" : "") + "."}</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Follow funnel (this period)</div>
+        {fu ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {([["Views", fu[0]], ["Profile visits", fu[1]], ["Follows", fu[2]]] as [string, number][]).map((r, i) => (
+              <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "100px 1fr 80px", gap: 8, alignItems: "center", fontSize: 13 }}>
+                <span style={{ color: theme.text.secondary }}>{r[0]}</span>
+                <div style={{ height: 10, borderRadius: 5, background: theme.text.accent, width: Math.max(2, 100 * Math.pow(r[1] / Math.max(1, fu[0]), 0.35)) + "%", opacity: 1 - i * 0.25 }} />
+                <span style={{ color: theme.text.primary, textAlign: "right" }}>{r[1].toLocaleString("en-US")}</span>
+              </div>
+            ))}
+            <div style={s.small}>{(fu[1] ? (100 * fu[2] / fu[1]).toFixed(1) + "% of profile visits became follows" : "No profile visits") + ", over " + fu[3] + " posts (bars on a compressed scale)."}</div>
+          </div>
+        ) : <div style={s.body}>Needs profile visits and follows per post (X analytics Content export or dashboard read).</div>}
+      </div>
+    </div>
+  );
+}
+
+function AnVideo(props: { a: AnalyticsData }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const v = props.a.video;
+  if (!v) return <AnEmpty title="No video numbers yet" text="When you post video, X analytics' Video tab shows views, watch time, completion and retention. The bot reads it with the rest (read-only)." how="Say Read my X analytics in chat." />;
+  const items: [string, string][] = [["Video views", v.views == null ? "not available" : Math.round(v.views).toLocaleString("en-US")], ["Watch time", v.watch_hours == null ? "not available" : v.watch_hours.toFixed(1) + " hours"],
+    ["Completion rate", v.completion_pct == null ? "not available" : v.completion_pct.toFixed(1) + "%"], ["Retention", v.retention_pct == null ? "not available" : v.retention_pct.toFixed(1) + "%"], ["Average watch", v.avg_watch_s == null ? "not available" : v.avg_watch_s.toFixed(1) + " s"]];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.grid}>{items.map((r) => <div key={r[0]} style={{ ...s.box, padding: 12, gap: 2 }}><span style={{ fontSize: 12.5, color: theme.text.secondary }}>{r[0]}</span><span style={{ fontSize: 19, fontWeight: 700, color: theme.text.primary }}>{r[1]}</span></div>)}</div>
+      <div style={s.small}>{"From X analytics' Video tab. " + props.a.vnote}</div>
+    </div>
+  );
+}
+
+function AnExperiments(props: { a: AnalyticsData }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const a = props.a;
+  const cp = a.pills.filter((p) => p.id.charAt(0) === "c");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>2-week tests</div>
+        {a.tryit.length ? a.tryit.map((t, i) => (
+          <div key={i} style={{ borderTop: "1px solid " + theme.border.default, padding: "6px 0", display: "flex", flexDirection: "column", gap: 3 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}><span>{t.change}</span><span>{t.start + "–" + t.end + " · " + (t.state === "running" ? "running" : "done") + " "}<AnGrade g={t.grade} /></span></div>
+            <div style={s.small}>{t.line}</div>
+          </div>
+        )) : <div style={s.body}>No test running. Pick one change (for example the link in a reply, or posting at your busiest time) and say Start a 2-week test: [the change]. The bot compares those posts with your 8 weeks before, and only calls it when the lead holds in both weekly checks.</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Cleanup impact</div>
+        {cp.length ? cp.map((p) => {
+          const v = p.rows.find((r) => r.k === "views");
+          const e = p.rows.find((r) => r.k === "er");
+          return (
+            <div key={p.id} style={{ borderTop: "1px solid " + theme.border.default, padding: "6px 0", display: "flex", flexDirection: "column", gap: 3 }}>
+              <div style={{ fontSize: 13.5, color: theme.text.primary }}>{p.label + (p.event ? " · " + p.event : "")}</div>
+              {v && <div style={s.body}>{"Views per post " + v.a + " → " + v.b + " (" + v.chg + ") "}<AnGrade g={v.grade} /></div>}
+              {e && <div style={s.body}>{"Engagement rate " + e.a + " → " + e.b + " (" + e.chg + ") "}<AnGrade g={e.grade} /></div>}
+              <div style={s.small}>Lines up with the cleanup in time; other things changed too.</div>
+            </div>
+          );
+        }) : <div style={s.body}>{a.cleanups.length ? "A cleanup needs 2 days of posts before and after it inside the numbers we have. It shows here once there are." : "After a cleanup of 10 or more posts, this compares the 4 weeks before and after it."}</div>}
+      </div>
+    </div>
+  );
+}
+
+function AnSettings(props: { a: AnalyticsData | null }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const a = props.a;
+  const st = a ? a.settings : { reading: "ask", schedule: "", api: false };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Data sources</div>
+        <div style={s.body}>{a ? a.coverage : "Nothing read yet."}</div>
+        <div style={s.small}>{"In order: " + (a ? a.sources.join(", ") : "X analytics (read-only, up to 1 year), X analytics export, Archive, Outside view") + ". X's own numbers come first. Missing inputs show as not available, never 0."}</div>
+        {a && a.read !== "" && <div style={s.small}>{"Last read " + a.read + "."}</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>When the bot reads</div>
+        <div style={s.body}>{st.reading === "schedule" ? "On a schedule you turned on: " + st.schedule + ". Say Turn off analytics schedule to stop." : "Only when you ask (say Read my X analytics). Say Turn on analytics schedule to pick a day and time; nothing is set up until you say yes."}</div>
+        {a && <div style={s.small}>{"Reach-drop alert: " + a.alert.text}</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Paid X API backup (optional)</div>
+        <div style={s.body}>{st.api ? "On. It uses your own X developer key, stops at your spending limit, and fills gaps only. Say Turn off analytics API to stop." : "Off. It can fill gaps with your own X developer key (the Fast lane key). X bills your developer account per read; the bot shows the cost first and it stops at your limit. Say Analytics API cost to see it."}</div>
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Creator programs</div>
+        {a && a.creator.length ? a.creator.map((c) => (
+          <div key={c.name} style={{ display: "flex", flexDirection: "column", gap: 3, borderTop: "1px solid " + theme.border.default, padding: "6px 0" }}>
+            <TextLink href={c.url}>{c.name + " ↗"}</TextLink>
+            {c.rows.map((r) => <div key={r[0]} style={s.small}>{(r[2] === true ? "✓ " : r[2] === false ? "○ " : "? ") + r[0] + ": " + r[1]}</div>)}
+            <div style={s.small}>{c.cost}</div>
+          </div>
+        )) : <div style={s.body}>X's creator programs (revenue sharing and subscriptions) need hundreds of verified followers and millions of impressions. The bot shows your progress here when you're close.</div>}
+        <TextLink href="https://help.x.com/en/using-x/original-content-rewards">X's creator programs help ↗</TextLink>
+      </div>
+    </div>
+  );
+}
+
+const AN_EMPTY: Record<string, [string, string, string]> = {
+  summary: ["No summary yet", "The summary needs views for your posts from X analytics: what changed, how sure we are, and one thing to try.", "Read-only: the bot never posts, likes or changes anything while reading. Off until you ask; you can add a schedule in Settings."],
+  reach: ["No reach numbers yet", "Reach needs X analytics daily totals or per-post views (3+ weeks for the weekly chart) and follows vs unfollows.", "After a read, X updates and cleanups show as markers here."],
+  posts: ["No posts to rank yet", "Posts needs views per post (X analytics Content export or a dashboard read) to show your top posts, formats and why one may have worked.", "Uses your own history only."],
+  audience: ["No audience numbers yet", "Audience needs X analytics' Audience tab: when your followers are active, followers vs non-followers, and the follow funnel.", "The bot reads that tab when you say Read my X analytics."],
+  video: ["No video numbers yet", "Video needs X analytics' Video tab (views, watch time, completion). It fills in only if you post video.", "Nothing to do if you don't post video."],
+  experiments: ["No tests yet", "Experiments needs a first analytics read; then say Start a 2-week test: [the change] in chat. A test is called only after its lead holds for 2 checks in a row.", "Cleanup impact also shows here after a cleanup of 10+ posts."],
+};
+
+function AnalyticsTab(props: { toHealth: () => void }) {
+  const theme = useXpcTheme();
+  const a0 = LOADED_ANALYTICS;
+  const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3, ...LOADED_AN_MORE4, ...LOADED_AN_MORE5].sort((x, y) => x.o - y.o) } : null;
+  const [sub, setSubS] = useState<AnSub>(((): AnSub => { const m = memoGet("xpc-an-sub"); return (AN_SUBS.some((x) => x[0] === m) ? m : "summary") as AnSub; })());
+  const [sel, setSelS] = useState<string>(memoGet("xpc-an-pill") || (a ? a.def : "28d"));
+  const setSub = (v: AnSub) => { memoSet("xpc-an-sub", v); setSubS(v); };
+  const setSel = (v: string) => { memoSet("xpc-an-pill", v); setSelS(v); };
+  const p = a ? a.pills.find((x) => x.id === sel) || a.pills[0] : null;
+  const body = ((): ReactNode => {
+    if (sub === "settings") return <AnSettings a={a} />;
+    if (!a || !p) {
+      const e = AN_EMPTY[sub] || AN_EMPTY.summary;
+      return <AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} />;
+    }
+    if (sub === "reach") return <AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} />;
+    if (sub === "posts") return <AnPosts a={a} p={p} sel={p.id} onSel={setSel} />;
+    if (sub === "audience") return <AnAudience a={a} p={p} />;
+    if (sub === "video") return <AnVideo a={a} />;
+    if (sub === "experiments") return <AnExperiments a={a} />;
+    return <AnSummary a={a} p={p} sel={p.id} onSel={setSel} />;
+  })();
+  return (
+    <div id="analytics" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", gap: 4, overflowX: "auto", borderBottom: "1px solid " + theme.border.default, paddingBottom: 2 }}>
+        {AN_SUBS.map(([id, label]) => {
+          const on = id === sub;
+          return (
+            <button key={id} type="button" role="tab" aria-selected={on} onClick={() => setSub(id)}
+              style={{ flex: "0 0 auto", background: "transparent", border: 0, borderBottom: "2px solid " + (on ? theme.border.focus : "transparent"), padding: "7px 10px", cursor: "pointer", fontFamily: theme.font.family, fontSize: 13.5, fontWeight: on ? 650 : 500, color: on ? theme.text.primary : theme.text.secondary }}>
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      {body}
+    </div>
+  );
+}
+
+// Health keeps restrictions and possible limits; one cross-link to Analytics.
+function AnLimits(props: { toAnalytics: () => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const L = LOADED_ANALYTICS ? LOADED_ANALYTICS.limits : null;
+  return (
+    <div id="possible-limits" style={s.box}>
+      <div style={s.h}>Possible limits</div>
+      {L && L.lines.length ? L.lines.map((r) => <div key={r[0]} style={s.body}><strong>{r[0]}</strong>{" "}<AnGrade g={r[1]} />{" " + r[2]}</div>)
+        : <div style={s.body}>{L ? "Nothing in your numbers or the outside view points to limits right now." : "Shows here after the bot reads your X analytics or runs the Outside view check."}</div>}
+      <div style={s.small}>{L ? L.note : "Possible limits, not a verdict."}</div>
+      {L && <div style={s.small}><TextLink href={L.uth}>X's Under the Hood report ↗</TextLink>{" · "}<TextLink href={L.cite[1]}>{"Source: " + L.cite[0] + " ↗"}</TextLink></div>}
+      <button type="button" onClick={props.toAnalytics} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach, top posts and what to try: Analytics →</button>
+    </div>
+  );
+}
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
@@ -1764,7 +2282,7 @@ export default function App() {
   // in the chat), even when the archive is ready (never on Pick). OPEN_STEP and the window memo are not used for landing; after
   // landing only a tap moves tabs.
   const stepAllowed = (id: Step): boolean => {
-    if (id === "archive" || id === "health") return true;
+    if (id === "archive" || id === "health" || id === "analytics") return true;
     if (id === "pick") return PICK_BUILT && START_PHASE === "ready";
     if (id === "review") return ALL_BUILT && START_PHASE === "ready";
     // 1.2.38: Run opens as a read-only preview once the archive is in (with Pick and Review); landing on it still needs a run.
@@ -2337,7 +2855,7 @@ export default function App() {
 
   const goStep = (id: Step) => {
     // Archive and Account health are always open. Pick unlocks only after the archive has loaded; Review and Run keep their later gates.
-    if (id === "archive" || id === "health") setStep(id);
+    if (id === "archive" || id === "health" || id === "analytics") setStep(id);
     else if (id === "pick" && PICK_BUILT && archiveReady) setStep(id);
     else if (id === "review" && ALL_BUILT && archiveReady) setStep(id);
     else if (id === "run" && (runPhase !== "idle" || (ALL_BUILT && archiveReady))) setStep(id);
@@ -2409,6 +2927,7 @@ export default function App() {
       if (!archiveReady || !PICK_BUILT) return null;
       return { label: "Next: Pick your rules →", action: () => goStep("pick") };
     }
+    if (step === "analytics") return null;
     if (step === "pick") return reviewOpen ? { label: "Next: Review →", action: () => goStep("review") } : null;
     if (step === "review") return null;
     if (failedCount > 0) return { label: "Open failure tray", action: () => scrollToId("run-tray") };
@@ -2421,7 +2940,7 @@ export default function App() {
   const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const railItems: Array<[string, string]> =
-    step === "archive" || step === "health"
+    step === "archive" || step === "health" || step === "analytics"
       ? []
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
@@ -3024,6 +3543,7 @@ export default function App() {
         @media (max-width: 520px) {
           .xpc-step-label { display: none; }
           .xpc-step[aria-current] .xpc-step-label { display: inline; }
+          .xpc-stepper > div:has(.xpc-step[aria-current]) { flex: 0 0 auto !important; }
         }
       `}</style>
 
@@ -3039,20 +3559,20 @@ export default function App() {
           <div className="xpc-version" style={{ fontSize: 12, color: theme.text.tertiary }}>{"Version " + XPC_VERSION}</div>
         </div>
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
-          {(["archive", "health", "pick", "review", "run"] as Step[]).map((id, i) => {
+          {(["archive", "health", "analytics", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
             const active = step === id;
             const locked = (id === "pick" && !(PICK_BUILT && archiveReady)) || (id === "review" && !(ALL_BUILT && archiveReady)) || (id === "run" && runPhase === "idle" && !(ALL_BUILT && archiveReady));
             const muted = id === "health" && HEALTH_SKIPPED && !LOADED_HEALTH;
             const label = id === "run" && runPhase === "done" ? "Done" : id === "archive" && loadActive && !archiveReady ? "Archive · loading" : meta.label;
             return (
-              <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < 4 ? 1 : "0 0 auto", minWidth: 0 }}>
+              <div key={id} style={{ display: "flex", alignItems: "center", gap: 6, flex: i < 5 ? 1 : "0 0 auto", minWidth: 0 }}>
                 <button type="button" className="xpc-step" disabled={locked} onClick={() => goStep(id)} aria-current={active ? "step" : undefined}>
-                  <span className="xpc-num" style={{ background: active && !muted ? theme.fill.primary : theme.fill.secondary, color: muted ? theme.text.tertiary : active ? theme.text.onPrimary : theme.text.secondary, opacity: muted ? 0.6 : 1 }}>{meta.n}</span>
+                  <span className="xpc-num" style={{ background: active && !muted ? theme.fill.primary : theme.fill.secondary, color: muted ? theme.text.tertiary : active ? theme.text.onPrimary : theme.text.secondary, opacity: muted ? 0.6 : 1 }}>{meta.n > 0 ? meta.n : <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1" y="6" width="2.4" height="5" fill="currentColor" /><rect x="4.8" y="3" width="2.4" height="8" fill="currentColor" /><rect x="8.6" y="1" width="2.4" height="10" fill="currentColor" /></svg>}</span>
                   <span className="xpc-step-label" style={{ color: muted ? theme.text.tertiary : active ? theme.text.primary : theme.text.secondary, opacity: muted ? 0.6 : 1 }}>{label}</span>
                   {muted && <span className="xpc-hchip" style={{ color: theme.text.tertiary, background: theme.fill.secondary }}>Skipped</span>}
                 </button>
-                {i < 4 && <div style={{ flex: 1, height: 1, background: theme.border.default, minWidth: 12 }} />}
+                {i < 5 && <div style={{ flex: 1, height: 1, background: theme.border.default, minWidth: 12 }} />}
               </div>
             );
           })}
@@ -3300,8 +3820,11 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say <strong>Run health check</strong> in chat. It's read-only and never deletes anything.</div>
                   )}
                   <OutsideCard />
+                  <AnLimits toAnalytics={() => goStep("analytics")} />
               </div>
             )}
+
+            {step === "analytics" && <AnalyticsTab toHealth={() => goStep("health")} />}
 
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>

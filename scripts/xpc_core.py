@@ -49,11 +49,11 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
 """
 from __future__ import annotations
 import base64, csv, functools, glob, hashlib, html, io, json, math, mmap, os, re, secrets, struct, time, unicodedata, zipfile, zlib
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.47"
+__version__ = "1.2.48"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1688,7 +1688,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -1860,7 +1860,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
         edits.append(_const_edit(src, "LOAD_ETA_SEC", str(int(load_eta_sec))))
     if open_step is not None:
         step = "" if open_step in ("", "clear") else ("archive" if open_step == "signin" else open_step)  # 1.2.43: no Sign in tab
-        if step not in ("", "archive", "health", "pick", "review", "run"):
+        if step not in ("", "archive", "health", "analytics", "pick", "review", "run"):
             raise ValueError("open_step must be archive, health, pick, review, run, or clear")
         edits.append(_const_edit(src, "OPEN_STEP", '""' if step == "" else '"' + step + '"'))
     if last_checked_ms is not None:
@@ -5224,8 +5224,14 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
     Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
     independent claims appear only as unconfirmed tips. Nothing found -> 'No problems found' with no advice."""
     today = today or datetime.now(TZ)
-    sd = signals_doc if signals_doc is not None else load_algo_signals()
-    sigs = {s["id"]: s for s in sd.get("signals", [])}
+    if signals_doc is None:
+        try:
+            sd = load_algo_signals()
+        except (OSError, ValueError):
+            sd = {}  # 1.2.48 red-team: a missing or broken data file means no fixes, never a crash
+    else:
+        sd = signals_doc
+    sigs = {s["id"]: s for s in ((sd.get("signals") if isinstance(sd, dict) else None) or []) if isinstance(s, dict) and s.get("id")}
     p = health_sanitize_probe(probe)
     checks = []
     br = p.get("browser") or {}
@@ -6828,6 +6834,1573 @@ def page_outside_edits(card, src=None, bundle_dir=BUNDLE_DIR) -> list:
     return [e]
 
 
+# ---------------------------------------------------------------- 1.2.48 Account analytics (read-only; X's own numbers first)
+# Sources, in order: X analytics (the owner's dashboard at x.com/i/account_analytics, read read-only in the bot's signed-in browser,
+# or an export CSV the owner downloads), then the archive and public counts, then the 1.2.47 outside view. The owner's own paid
+# X API key is an optional backup (off by default; reuses the Fast-lane key and stop-at-$ limit; cost shown first). Reading is
+# off by default: only when the owner asks, or on a schedule the owner turned on. Nothing here talks to X or creates a schedule.
+AN_VERSION = 1
+AN_SRC = {"dash": "X analytics", "csv": "X analytics export", "api": "X API (your key)", "archive": "Archive", "outside": "Outside view"}
+AN_SRC_RANK = {"dash": 0, "csv": 1, "api": 2, "archive": 3, "outside": 4}
+AN_MIN_AGE_D, AN_EARLY_AGE_D = 7, 2
+AN_NOT_READY_N = 3
+AN_BOOT = 400
+AN_BOOT_CAP = 400  # 1.2.48 red-team: periods over 400 posts resample 400 per side, rescaled (normal accounts unchanged)
+AN_PCT_MIN = 10  # percentile badges need 10+ posts of your own history
+AN_CLEANUP_MIN = 10
+AN_GRADES = ("Clear", "Likely", "Early sign", "No clear change", "Not ready")
+AN_NA = "not available"
+AN_COLD = {"followers": 50000, "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/scorers/author_cold_start.rs",
+           "cite": "xai-org/x-algorithm home-mixer/params/param.rs L768-806 and home-mixer/scorers/author_cold_start.rs L240-245, L268-277, L351-362 (commit 613091d, checked Dec 14, 2026); widened in commit 77d431a on Sep 29, 2026"}
+AN_RANK_NOTE = ("X's published ranking code currently counts shares (most of all copied links), replies (more when you and the replier "
+                "follow each other), quotes, follows and video far more than likes, and pushes a post down hard when people mute, block, "
+                "report or tap Not interested. It scales each viewer's predicted chance of acting, not raw counts, and it changes often.")
+AN_RANK_CITE = ("xai-org/x-algorithm home-mixer/params/param.rs L468-626 (commit 613091d, checked Dec 14, 2026)",
+                "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs")
+AN_DEDUP_CITE = ("xai-org/x-algorithm vm-ranker/scoring/content_dedup.rs, on since Dec 9, 2026 (commit 26cc435)",
+                 "https://github.com/xai-org/x-algorithm/blob/main/vm-ranker/scoring/content_dedup.rs")
+AN_LABELS_CITE = ("xai-org/x-algorithm under-the-hood/strato/lib/underTheHoodLabels.strato L141-206 (commit c0101e4)",
+                  "https://github.com/xai-org/x-algorithm/blob/main/under-the-hood/strato/lib/underTheHoodLabels.strato")
+AN_UTH_URL = "https://x.com/i/jf/under_the_hood"
+AN_DASH_URL = "https://x.com/i/account_analytics"
+# Dated X changes the pills can compare around (X's published code and README); "lines up with", never "caused".
+AN_X_UPDATES = (("2026-08-13", "X published its ranking weights"), ("2026-09-29", "small-account boost widened"),
+                ("2026-10-08", "ranking predicts time spent"), ("2026-10-13", "retrieval trained on read-through"),
+                ("2026-12-09", "repeat posts and media collapse"))
+AN_CREATOR = (
+    {"name": "Original Content Rewards", "url": "https://help.x.com/en/using-x/original-content-rewards",
+     "needs": (("verified_followers", 500, "verified followers"), ("verified_imp_90d", 500000, "Home Timeline impressions from verified users in 90 days (replies excluded)")),
+     "cost": "Needs an active Premium ($8 a month on web), Premium+ or Premium Business plan; Basic ($3) doesn't qualify. Also 18+, a supported country and good standing. Payouts every two weeks, $30 minimum; not guaranteed."},
+    {"name": "Creator Subscriptions", "url": "https://help.x.com/en/using-x/subscriptions-creator",
+     "needs": (("verified_followers", 2000, "verified followers"), ("organic_imp_90d", 5000000, "organic impressions in the last 3 months")),
+     "cost": "Needs the Premium tier or higher, 18+ and activity in the last 30 days. You set a price from $0.99 to $399.99 a month; creators keep up to about 97%; $50 minimum payout."},
+)
+AN_API_READ_USD = 0.001  # owned read per post (docs.x.com pricing, as in Fast-lane extras); the Developer Console is the source of truth
+_AN_HDR = {
+    "id": ("postid", "tweetid", "id", "iddelpost", "iddopost", "iddupost", "postidentifier"), "date": ("date", "day", "time", "posttime", "createdat", "postdate", "fecha", "datum"),
+    "text": ("posttext", "tweettext", "text"), "link": ("postlink", "tweetpermalink"),
+    "imp": ("impressions", "views", "postimpressions", "impresiones", "impresses", "impressionen", "impressioni", "visualizaciones"),
+    "likes": ("likes", "favorites", "megusta", "curtidas", "jaime", "gefalltmir", "mipiace"), "eng": ("engagements", "interacciones", "interaes", "interaktionen"),
+    "er": ("engagementrate",), "bm": ("bookmarks",), "sh": ("shares",), "fol": ("newfollows", "follows", "followsgained"),
+    "unf": ("unfollows",), "rep": ("replies",), "rt": ("reposts", "retweets"), "pv": ("profilevisits", "userprofileclicks", "profileclicks"),
+    "posts": ("createpost", "posts", "postscreated"), "dx": ("detailexpands",), "url": ("urlclicks", "linkclicks"),
+    "ht": ("hashtagclicks",), "pl": ("permalinkclicks",), "mv": ("mediaviews", "mediaengagements"), "vv": ("videoviews",),
+}
+_AN_HDR_BASE = dict(_AN_HDR)
+_AN_NUM = ("imp", "likes", "eng", "bm", "sh", "fol", "unf", "rep", "rt", "pv", "posts", "dx", "url", "ht", "pl", "mv", "vv")
+_AN_URL_RE = re.compile(r"https?://|\b[\w-]+\.(?:com|org|net|io|co|gov|news|ly)/\S", re.I)
+_AN_M = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _an_key(h):
+    return re.sub(r"[^a-z0-9]", "", str(h or "").lower())
+
+
+def an_header_map(headers):
+    """Map an export's headers to XPC keys; tolerates case, spacing, punctuation and older names (Tweet id, Retweets, User profile clicks)."""
+    m = {}
+    for i, h in enumerate(headers):
+        k = _an_key(h)
+        for canon, alts in _AN_HDR.items():
+            if canon not in m.values() and k in alts:
+                m[i] = canon
+                break
+    return m
+
+
+def _an_num(v):
+    s = str(v if v is not None else "").strip().replace(",", "").replace("%", "")
+    if s in ("", "-", "—", "n/a", "N/A"):
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def _an_date(v):
+    s = str(v or "").strip()
+    if not s:
+        return None
+    s2 = re.sub(r"^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,?\s*", "", s)
+    for fmt in ("%b %d, %Y", "%B %d, %Y", "%d %b %Y"):
+        try:
+            return datetime.strptime(s2, fmt).date().isoformat()
+        except ValueError:
+            pass
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y-%m-%d %H:%M %z", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            pass
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+    return m.group(1) if m else None
+
+
+def _an_id_time(pid):
+    try:
+        return datetime.fromtimestamp(((int(pid) >> 22) + SNOWFLAKE_EPOCH_MS) / 1000, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def an_parse_csv(text):
+    """One X analytics CSV: overview (one row per day) or content (one row per post). Returns {kind, rows, headers, unknown}.
+    Blank cells stay None (shown as not available, never 0)."""
+    text = str(text or "").lstrip("\ufeff")
+    rd = [r for r in csv.reader(io.StringIO(text)) if any(c.strip() for c in r)]
+    if not rd:
+        raise ValueError("empty CSV")
+    hm = an_header_map(rd[0])
+    keys = set(hm.values())
+    if "imp" not in keys:
+        raise ValueError("no Impressions column (found: " + ", ".join(str(h)[:30] for h in rd[0][:12]) + "). Use X's Download CSV export, or rename the views column to Impressions")
+    kind = "content" if ("id" in keys or "link" in keys) else ("overview" if "date" in keys else None)
+    if kind is None:
+        raise ValueError("no Post id or Date column")
+    rows = []
+    for r in rd[1:]:
+        d = {c: r[i] for i, c in hm.items() if i < len(r)}
+        o = {k: _an_num(d.get(k)) for k in _AN_NUM if k in d}
+        if kind == "content":
+            pid = str(d.get("id") or "").strip()
+            if not pid and d.get("link"):
+                mm = re.search(r"/status/(\d+)", d["link"])
+                pid = mm.group(1) if mm else ""
+            if not re.fullmatch(r"\d{5,25}", pid):
+                continue
+            o["id"] = pid
+            t = _an_id_time(pid)
+            o["date"] = t.astimezone(TZ).date().isoformat() if t else _an_date(d.get("date"))
+            txt = str(d.get("text") or "")
+            o["link_in_text"] = bool(_AN_URL_RE.search(txt))
+            o["at_start"] = txt.lstrip().startswith("@")
+        else:
+            dt = _an_date(d.get("date"))
+            if not dt:
+                continue
+            o["date"] = dt
+        rows.append(o)
+    return {"kind": kind, "rows": rows, "headers": rd[0], "unknown": [h for i, h in enumerate(rd[0]) if i not in hm]}
+
+
+def _an_load(store):
+    def j(n, dflt):
+        try:
+            return json.load(open(os.path.join(store, n), encoding="utf-8"))
+        except (OSError, ValueError):
+            return dflt
+    def t(v, typ, dflt):
+        return v if isinstance(v, typ) else dflt
+    posts = {str(k): v for k, v in t(j("posts.json", {}), dict, {}).items() if isinstance(v, dict)}
+    daily = {str(k): v for k, v in t(j("daily.json", {}), dict, {}).items() if isinstance(v, dict)}
+    return {"posts": posts, "daily": daily, "audience": t(j("audience.json", None), dict, None),
+            "video": t(j("video.json", None), dict, None), "settings": t(j("settings.json", {}), dict, {}),
+            "experiments": [e for e in t(j("experiments.json", []), list, []) if isinstance(e, dict)]}
+
+
+def _an_save(store, name, obj):
+    os.makedirs(store, exist_ok=True)
+    tmp = os.path.join(store, name + ".tmp")
+    open(tmp, "w", encoding="utf-8").write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n")
+    os.replace(tmp, os.path.join(store, name))
+
+
+def _an_merge(cur, new, src, as_of):
+    """Higher source wins; within a source the newer read wins (numbers only grow as a post ages)."""
+    if cur and AN_SRC_RANK.get(cur.get("src"), 9) < AN_SRC_RANK.get(src, 9):
+        return cur
+    if cur and cur.get("src") == src and str(cur.get("as_of") or "") > as_of:
+        return cur
+    out = dict(cur or {})
+    out.update({k: v for k, v in new.items() if v is not None})
+    out["src"], out["as_of"] = src, as_of
+    return out
+
+
+def an_import(store, parsed_list, src="csv", as_of=None):
+    """Stack parsed exports into state/analytics (posts.json by post id, daily.json by date). Overlapping exports merge safely."""
+    if src not in AN_SRC:
+        raise ValueError("src must be one of " + ", ".join(AN_SRC))
+    as_of = as_of or datetime.now(TZ).isoformat(timespec="seconds")
+    st = _an_load(store)
+    np_ = nd = 0
+    for p in parsed_list:
+        for r in p["rows"]:
+            if p["kind"] == "content":
+                st["posts"][r["id"]] = _an_merge(st["posts"].get(r["id"]), r, src, as_of)
+                np_ += 1
+            else:
+                st["daily"][r["date"]] = _an_merge(st["daily"].get(r["date"]), r, src, as_of)
+                nd += 1
+    _an_save(store, "posts.json", st["posts"])
+    _an_save(store, "daily.json", st["daily"])
+    with open(os.path.join(store, "imports.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"at": as_of, "src": src, "posts": np_, "days": nd}) + "\n")
+    return {"ok": True, "posts_rows": np_, "day_rows": nd, "posts_total": len(st["posts"]), "days_total": len(st["daily"])}
+
+
+def _an_fin(v, pct=False):
+    """A finite non-negative number or None (not available). Accepts "12,345" and "45%" strings; NaN, Infinity, words -> None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    else:
+        f = _an_num(v)
+        if f is None:
+            return None
+        f = float(f)
+    if not math.isfinite(f) or f < 0 or (pct and f > 100):
+        return None
+    return int(f) if f.is_integer() else round(f, 3)
+
+
+_AN_AUD_NUM = ("followers", "verified_followers", "active_followers", "verified_imp_90d", "organic_imp_90d", "nonfollower_pct")
+_AN_VID_NUM = ("views", "watch_hours", "completion_pct", "retention_pct", "avg_watch_s")
+
+
+def an_dashboard_record(store, res, as_of=None, now=None):
+    """What the browser read on x.com/i/account_analytics (read-only). Optional keys: overview_csv, content_csv (Download CSV text),
+    audience {active: [[weekday 0=Mon, hour, value], ...], followers, verified_followers, active_followers, verified_imp_90d,
+    organic_imp_90d}, video {views, watch_hours, completion_pct, retention_pct, avg_watch_s} (Video tab),
+    early {post_id: {age_min, imp}} from a post's analytics page. Early numbers count only for posts under 2 hours old at read
+    time; older ones are skipped quietly."""
+    now = now or datetime.now(timezone.utc)
+    as_of = as_of or now.astimezone(TZ).isoformat(timespec="seconds")
+    out = {"ok": True}
+    parsed = [an_parse_csv(res[k]) for k in ("overview_csv", "content_csv") if res.get(k)]
+    if parsed:
+        out.update(an_import(store, parsed, src="dash", as_of=as_of))
+    if isinstance(res.get("audience"), dict):
+        a = {k: _an_fin(res["audience"].get(k), pct=k.endswith("_pct")) for k in _AN_AUD_NUM}
+        act = []
+        for x in (res["audience"].get("active") or []):
+            if isinstance(x, (list, tuple)) and len(x) == 3:
+                try:
+                    v = _an_fin(x[2])
+                    if v is not None:
+                        act.append([int(x[0]) % 7, int(x[1]) % 24, float(v)])
+                except (TypeError, ValueError):
+                    pass
+        a["active"] = act
+        a["src"], a["as_of"] = "dash", as_of
+        _an_save(store, "audience.json", a)
+        out["audience"] = len(a["active"])
+    if isinstance(res.get("video"), dict):
+        v = {k: _an_fin(res["video"].get(k), pct=k.endswith("_pct")) for k in _AN_VID_NUM}
+        v["src"], v["as_of"] = "dash", as_of
+        _an_save(store, "video.json", v)
+        out["video"] = True
+    kept = 0
+    if isinstance(res.get("early"), dict):
+        st = _an_load(store)
+        for pid, e in res["early"].items():
+            try:
+                age, imp = float(e.get("age_min")), int(e.get("imp"))
+            except (TypeError, ValueError, AttributeError):
+                continue
+            if age > 120 or imp < 0:
+                continue
+            p = st["posts"].get(str(pid)) or {"id": str(pid), "src": "dash", "as_of": as_of}
+            p["early"] = {"age_min": age, "imp": imp}
+            st["posts"][str(pid)] = p
+            kept += 1
+        _an_save(store, "posts.json", st["posts"])
+    out["early_kept"] = kept
+    return out
+
+
+def an_settings(store, reading=None, schedule=None, owner_yes=False, api=None, api_limit=None, fast_key_ok=False, custom=None):
+    """state/analytics/settings.json. reading: ask (default) or schedule. A schedule is recorded only with owner_yes; the bot
+    then makes the routine. The paid X API backup needs owner_yes after the cost, a checked Fast-lane key and a stop-at-$ limit."""
+    st = _an_load(store)["settings"]
+    st.setdefault("reading", "ask")
+    st.setdefault("api", {"on": False})
+    if reading is not None:
+        if reading not in ("ask", "schedule"):
+            raise ValueError("reading must be ask or schedule")
+        if reading == "schedule":
+            if not owner_yes:
+                raise ValueError("a schedule needs the owner's yes first (--owner-yes); nothing was set up")
+            if not schedule:
+                raise ValueError("say which schedule (for example: weekly Mon 9:00)")
+            st["schedule"] = {"what": _ov_detail(schedule, 60), "ok_at": datetime.now(TZ).isoformat(timespec="seconds")}
+        else:
+            st["schedule"] = None
+        st["reading"] = reading
+    if api is not None:
+        if api:
+            if not owner_yes:
+                raise ValueError("the paid X API backup needs the owner's yes after seeing the cost (--owner-yes)")
+            if not fast_key_ok:
+                raise ValueError("check the Fast-lane key first (oauth key-check); nothing was turned on")
+            lim = spend_limit_value(api_limit) if api_limit is not None else None
+            if lim is None:
+                raise ValueError("set a stop-at-$ limit (--api-limit, e.g. 2 or 1.50)")
+            st["api"] = {"on": True, "limit": lim, "ok_at": datetime.now(TZ).isoformat(timespec="seconds")}
+        else:
+            st["api"] = {"on": False}
+    if custom is not None:
+        if custom == "clear":
+            st["custom"] = None
+        else:
+            parts = [_an_date(x) for x in str(custom).split(",")]
+            if len(parts) != 4 or not all(parts) or not (parts[0] < parts[1] and parts[2] < parts[3]):
+                raise ValueError("custom range: A start,A end,B start,B end as YYYY-MM-DD (ends exclusive)")
+            st["custom"] = parts
+    _an_save(store, "settings.json", st)
+    return st
+
+
+def an_api_estimate(posts_30d, refreshes=1):
+    """Cost shown before the paid backup is turned on: one owned read per post under 30 days old, per refresh."""
+    n = max(0, int(posts_30d)) * max(1, int(refreshes))
+    usd = round(n * AN_API_READ_USD, 3)
+    return {"reads": n, "usd": usd,
+            "text": f"About {n:,} reads, about " + "$" + f"{usd:,.2f}. X bills your own developer account (about " + "$" + f"{AN_API_READ_USD} a read; "
+                    "the Developer Console shows the real price). Owner-only numbers like profile visits and link clicks cover posts from the last 30 days. "
+                    "It stays off until you say yes, and it stops at your spending limit."}
+
+
+# ---- statistics
+def _an_median(a):
+    s = sorted(a)
+    n = len(s)
+    if not n:
+        return None
+    return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
+
+
+def _an_pct(a, q):
+    s = sorted(a)
+    if not s:
+        return None
+    k = (len(s) - 1) * q
+    f = int(k)
+    c = min(f + 1, len(s) - 1)
+    return s[f] + (s[c] - s[f]) * (k - f)
+
+
+def _an_phi(z):
+    return 0.5 * (1 + math.erf(z / math.sqrt(2)))
+
+
+def an_grade(a, b, stat, tau=0.35, c=1.0, kind="pct", seed=0, boots=AN_BOOT, early=False):
+    """Change A -> B: bootstrap each period, shrink toward no change by w = tau^2/(tau^2+se^2). kind pct: log ratio of
+    (stat+c); pts: difference. Clear: P>=.995 and |change| >= 10% (5 pts); Likely: P>=.975; Early sign: P>=.90; else
+    No clear change. Not ready only when a side has fewer than 3 items (after pooling)."""
+    na, nb = len(a), len(b)
+    if na < AN_NOT_READY_N or nb < AN_NOT_READY_N:
+        return {"grade": "Not ready", "nA": na, "nB": nb, "a": stat(a) if a else None, "b": stat(b) if b else None}
+    import random as _r
+    rnd = _r.Random(seed)
+    sa, sb = stat(a), stat(b)
+    if sa is None or sb is None:
+        return {"grade": "Not ready", "nA": na, "nB": nb, "a": sa, "b": sb}
+    f = (lambda x, y: math.log((y + c) / (x + c))) if kind == "pct" else (lambda x, y: y - x)
+    obs = f(sa, sb)
+    ds = []
+    ma, mb = min(na, AN_BOOT_CAP), min(nb, AN_BOOT_CAP)
+    ka, kb = math.sqrt(ma / na), math.sqrt(mb / nb)
+    for _ in range(boots):
+        x = stat(rnd.choices(a, k=ma))
+        y = stat(rnd.choices(b, k=mb))
+        if x is not None and y is not None:
+            # rescaled m-out-of-n draw: same centre, spread of a full-size resample (convex mix keeps rates >= 0)
+            ds.append(f(sa + (x - sa) * ka, sb + (y - sb) * kb))
+    mu = sum(ds) / max(1, len(ds))
+    se = math.sqrt(sum((d - mu) ** 2 for d in ds) / max(1, len(ds) - 1)) or 1e-9
+    w = tau * tau / (tau * tau + se * se)
+    m, sd = w * obs, math.sqrt(w) * se
+    p = _an_phi(abs(m) / sd) if sd > 0 else (1.0 if m else 0.5)
+    # chg is the observed change (what the two numbers show); lo..hi is the likely range after pulling toward no change
+    if kind == "pct":
+        chg, lo, hi = (math.exp(obs) - 1) * 100, (math.exp(m - 1.96 * sd) - 1) * 100, (math.exp(m + 1.96 * sd) - 1) * 100
+        big = abs(math.exp(m) - 1) >= 0.10
+    else:
+        chg, lo, hi = obs, m - 1.96 * sd, m + 1.96 * sd
+        big = abs(m) >= 5
+    g = "Clear" if p >= 0.995 and big else "Likely" if p >= 0.975 else "Early sign" if p >= 0.90 else "No clear change"
+    if early and g in ("Clear", "Likely"):
+        g = "Early sign"
+    need = None
+    if g not in ("Clear", "Likely") and abs(m) > 1e-6:
+        k = (1.96 * sd / abs(m)) ** 2
+        need = max(1, int(math.ceil(min(na, nb) * k)) - min(na, nb)) if k < 4 else None
+    return {"grade": g, "nA": na, "nB": nb, "a": sa, "b": sb, "chg": round(chg, 1), "lo": round(lo, 1), "hi": round(hi, 1),
+            "p": round(p, 4), "w": round(w, 3), "more": need}
+
+
+def _an_tau(by_month, stat, c=1.0, kind="pct"):
+    """Month-to-month spread of the account's own history (floor 0.08); 0.35 until there are 3 months."""
+    vals = [stat(v) for _, v in sorted(by_month.items()) if len(v) >= AN_NOT_READY_N]
+    vals = [v for v in vals if v is not None]
+    if len(vals) < 3:
+        return 0.35 if kind == "pct" else 15.0
+    if kind == "pct":
+        d, floor = [math.log((y + c) / (x + c)) for x, y in zip(vals, vals[1:])], 0.08
+    else:
+        d, floor = [y - x for x, y in zip(vals, vals[1:])], 3.0
+    mu = sum(d) / len(d)
+    return max(floor, math.sqrt(sum((x - mu) ** 2 for x in d) / max(1, len(d) - 1)))
+
+
+# ---- post features
+def _an_fmt(p, arch):
+    a = arch.get(p.get("id")) if arch else None
+    if a:
+        if a.get("type") in ("reply", "repost"):
+            return a["type"]
+        mk = a.get("media_kinds") or []
+        if "video" in mk:
+            return "video"
+        if mk:
+            return "image"
+        return "link" if _AN_URL_RE.search(str(a.get("text") or "")) else "text"
+    if p.get("at_start"):
+        return "reply"
+    if (p.get("vv") or 0) > 0:
+        return "video"
+    if (p.get("mv") or 0) > 0:
+        return "image"
+    if p.get("link_in_text") or (p.get("url") or 0) > 0:
+        return "link"
+    return "text"
+
+
+_AN_FMT_WORD = {"text": "Text", "image": "Image", "video": "Video", "link": "Link", "reply": "Reply", "repost": "Repost"}
+_AN_BLOCKS = (("5–9 AM", 5, 9), ("9 AM–noon", 9, 12), ("noon–3 PM", 12, 15), ("3–6 PM", 15, 18), ("6 PM+", 18, 24), ("midnight–5 AM", 0, 5))
+
+
+def _an_block(h):
+    return next((n for n, lo, hi in _AN_BLOCKS if lo <= h < hi), "midnight–5 AM")
+
+
+def _an_items(st, arch, now):
+    """Posts with views from X analytics, with local time, age and format. Reposts carry no reach of their own and are left out."""
+    out = []
+    for pid, p in st["posts"].items():
+        if p.get("imp") is None:
+            continue
+        t = _an_id_time(pid)
+        if not t:
+            continue
+        f = _an_fmt(p, arch)
+        if f == "repost":
+            continue
+        lt = t.astimezone(TZ)
+        out.append({"id": pid, "t": t, "d": lt.date(), "h": lt.hour, "wd": lt.weekday(), "age": (now - t).total_seconds() / 86400,
+                    "fmt": f, "imp": p.get("imp") or 0, "eng": p.get("eng"), "likes": p.get("likes"), "rep": p.get("rep"),
+                    "sh": p.get("sh"), "bm": p.get("bm"), "fol": p.get("fol"), "pv": p.get("pv"), "src": p.get("src") or "csv", "early": p.get("early")})
+    out.sort(key=lambda x: x["t"])
+    return out
+
+
+def _an_er(x):
+    return (x["eng"] / x["imp"] * 100) if x["imp"] and x["eng"] is not None else None
+
+
+def _an_pool(keys, scale=1000.0):
+    """Pooled rate over posts that have every input; None (not available) when none do."""
+    def f(rows):
+        num = den = 0
+        for r in rows:
+            im = r["imp"]
+            if not im:
+                continue
+            tot = 0
+            for k in keys:
+                v = r.get(k)
+                if v is None:
+                    break
+                tot += v
+            else:
+                num += tot
+                den += im
+        return (num / den * scale) if den else None
+    return f
+
+
+def _an_ratio(num, den, scale=1.0):
+    def f(rows):
+        n = d = 0
+        for r in rows:
+            a, b = r.get(num), r.get(den)
+            if a is not None and b is not None:
+                n += a
+                d += b
+        return (n / d * scale) if d else None
+    return f
+
+
+def _an_med_views(rows):
+    return _an_median([r["imp"] for r in rows])
+
+
+def _an_med_er(rows):
+    return _an_median([e for e in (_an_er(r) for r in rows) if e is not None])
+
+
+# key, name, stat, c, kind, good direction, unit, inputs (num keys, den key, scale) for show-inputs
+_AN_METRICS = (
+    ("views", "Views per post (typical)", _an_med_views, 1.0, "pct", 1, "n", None),
+    ("er", "Engagement rate (typical)", _an_med_er, 0.05, "pct", 1, "pct", None),
+    ("rep_k", "Replies per 1,000 views", _an_pool(("rep",)), 0.05, "pct", 1, "r", (("rep",), "imp", 1000)),
+    ("rl", "Replies per 100 likes", _an_ratio("rep", "likes", 100.0), 0.5, "pct", 1, "r", (("rep",), "likes", 100)),
+    ("sh_k", "Shares and bookmarks per 1,000 views", _an_pool(("sh", "bm")), 0.05, "pct", 1, "r", (("sh", "bm"), "imp", 1000)),
+    ("fol_k", "Follows per 1,000 views", _an_pool(("fol",)), 0.05, "pct", 1, "r", (("fol",), "imp", 1000)),
+    ("conv", "Profile visits that became follows", _an_ratio("fol", "pv", 100.0), 0.5, "pct", 1, "pct", (("fol",), "pv", 100)),
+)
+_AN_WORD = {"imp": "views", "rep": "replies", "likes": "likes", "sh": "shares", "bm": "bookmarks", "fol": "follows", "pv": "profile visits"}
+
+
+def _an_fmtv(v, unit):
+    if v is None:
+        return AN_NA
+    if unit == "n":
+        return f"{int(round(v)):,}"
+    if unit == "pct":
+        return f"{v:.1f}%"
+    return f"{v:.1f}"
+
+
+def _an_inputs(m, rows):
+    k, name, stat, c, kind, good, unit, inp = m
+    if not rows:
+        return "no posts"
+    if inp is None:
+        if k == "views":
+            return f"median of {len(rows)} posts' views"
+        return f"median of {len([r for r in rows if _an_er(r) is not None])} posts' engagements ÷ views"
+    nums, den, scale = inp
+    ok = [r for r in rows if all(r.get(x) is not None for x in nums) and r.get(den) is not None]
+    if not ok:
+        return AN_NA + " (" + " and ".join(_AN_WORD[x] for x in nums + (den,)) + " missing)"
+    top = sum(sum(r[x] for x in nums) for r in ok)
+    bot = sum(r[den] for r in ok)
+    return f"{' + '.join(_AN_WORD[x] for x in nums)} {top:,} ÷ {_AN_WORD[den]} {bot:,} × {scale:,} over {len(ok)} posts"
+
+
+def _an_chg(g):
+    if g.get("chg") is None:
+        return "—"
+    v = g["chg"]
+    return ("+" if v > 0 else "−" if v < 0 else "") + f"{abs(v):.1f}%"
+
+
+def _an_rng(g):
+    if g.get("lo") is None:
+        return "—"
+    f = lambda v: ("+" if v > 0 else "−" if v < 0 else "") + f"{abs(v):.1f}%"
+    return f(g["lo"]) + " to " + f(g["hi"])
+
+
+def _an_lab(d):
+    return f"{_AN_M[d.month - 1]} {d.day}"
+
+
+def _an_mon(d):
+    return date(d.year, d.month, 1)
+
+
+def _an_next_mon(d):
+    return date(d.year + (d.month == 12), d.month % 12 + 1, 1)
+
+
+def an_pills(today, first, cleanups=(), custom=None, markers=AN_X_UPDATES, months=4):
+    """Default first: last 28 days vs the 28 before (X's 4W range; equal weekday mix). Then completed calendar months only
+    (newest pairs), then X updates and cleanups inside the data range (28 days each side with 2-day buffers), then custom."""
+    out = [{"id": "28d", "label": "Last 28 days vs the 28 before", "A": (today - timedelta(55), today - timedelta(27)), "B": (today - timedelta(27), today + timedelta(1))}]
+    cur, mons = _an_mon(today), []
+    m = (_an_mon(first) if first.day == 1 else _an_next_mon(first)) if first else cur
+    while m < cur:
+        mons.append(m)
+        m = _an_next_mon(m)
+    for a, b in list(zip(mons, mons[1:]))[-months:]:
+        lab = f"{_AN_M[a.month - 1]} → {_AN_M[b.month - 1]}" if a.year == b.year else f"{_AN_M[a.month - 1]} {a.year} → {_AN_M[b.month - 1]} {b.year}"
+        out.append({"id": "m" + b.strftime("%Y%m"), "label": lab, "A": (a, b), "B": (b, _an_next_mon(b))})
+    for iso, name in markers:
+        d = date.fromisoformat(iso)
+        if first and first <= d - timedelta(2) and d + timedelta(2) <= today:
+            out.append({"id": "x" + iso.replace("-", ""), "label": f"Before → after {_an_lab(d)} X update", "event": name,
+                        "A": (d - timedelta(30), d - timedelta(2)), "B": (d + timedelta(2), min(today + timedelta(1), d + timedelta(30)))})
+    for c in cleanups:
+        s, e = c["start"], c["end"]
+        if first and first <= s - timedelta(2) and e + timedelta(2) <= today:
+            out.append({"id": "c" + s.strftime("%Y%m%d"), "label": f"Before → after cleanup ({_an_lab(s)})", "event": f"cleanup of {c['n']:,} posts",
+                        "A": (s - timedelta(30), s - timedelta(2)), "B": (e + timedelta(2), min(today + timedelta(1), e + timedelta(30)))})
+    if custom:
+        a1, a2, b1, b2 = [date.fromisoformat(x) for x in custom]
+        out.append({"id": "custom", "label": f"{_an_lab(a1)}–{_an_lab(a2 - timedelta(1))} vs {_an_lab(b1)}–{_an_lab(b2 - timedelta(1))}", "A": (a1, a2), "B": (b1, b2)})
+    for p in out:
+        p["soFar"] = p["B"][1] > today + timedelta(1) or (p["id"] != "28d" and p["B"][1] > today)
+    return out
+
+
+def an_cleanup_runs(rows, min_n=AN_CLEANUP_MIN, gap_days=3):
+    """Cleanups from run_log.jsonl (result deleted or already_gone, with at): a gap over 3 days splits runs; 10+ deletes count."""
+    ds = []
+    for r in rows or []:
+        if r.get("result") in ("deleted", "already_gone") and r.get("at"):
+            try:
+                ds.append(datetime.fromisoformat(str(r["at"]).replace("Z", "+00:00")).astimezone(TZ).date())
+            except ValueError:
+                pass
+    ds.sort()
+    runs, cur = [], []
+    for d in ds:
+        if cur and (d - cur[-1]).days > gap_days:
+            runs.append(cur)
+            cur = []
+        cur.append(d)
+    if cur:
+        runs.append(cur)
+    return [{"start": r[0], "end": r[-1], "n": len(r)} for r in runs if len(r) >= min_n]
+
+
+def _an_in(items, a, b):
+    return [x for x in items if a <= x["d"] < b]
+
+
+def _an_guard(items):
+    """Posts 7+ days old; when fewer than 3, posts 2+ days old count too, labeled early."""
+    full = [x for x in items if x["age"] >= AN_MIN_AGE_D]
+    if len(full) >= AN_NOT_READY_N:
+        return full, False
+    young = [x for x in items if x["age"] >= AN_EARLY_AGE_D]
+    return young, len(young) > len(full)
+
+
+def _an_ready(n, items_all, now, has_dash, which, period_end):
+    """Not ready: what's missing, when it's ready, and the fix."""
+    need = AN_NOT_READY_N - n
+    today = now.astimezone(TZ).date()
+    pace = len([x for x in items_all if (now - x["t"]).days < 56]) / 56.0
+    fix = ("Say Read my X analytics in chat: the bot reads up to a year from your X dashboard, read-only." if not has_dash
+           else "Upload a Content export for that range (X's Content tab exports up to 3 months at a time).")
+    have = f"{which} has {n} post{'s' if n != 1 else ''} with views in what's been read"
+    if period_end <= today - timedelta(AN_EARLY_AGE_D) or pace <= 0:
+        return f"{have}; 3 are needed. It won't fill in by waiting; it's ready as soon as those views are read. {fix}"
+    rd = today + timedelta(int(math.ceil(need / pace)) + AN_EARLY_AGE_D)
+    return f"{have}; 3 are needed. At your pace it's ready about {_an_lab(rd)}. {fix}"
+
+
+def _an_weeks(items, today, weeks=26):
+    """Weekly typical views (posts 2+ days old) with your usual = median of the prior 8 weeks."""
+    start = today - timedelta(today.weekday()) - timedelta(7 * (weeks - 1))
+    out = []
+    for i in range(weeks):
+        ws = start + timedelta(7 * i)
+        cur = [x["imp"] for x in items if ws <= x["d"] < ws + timedelta(7) and x["age"] >= AN_EARLY_AGE_D]
+        prior = [x["imp"] for x in items if ws - timedelta(56) <= x["d"] < ws and x["age"] >= AN_EARLY_AGE_D]
+        out.append([ws.isoformat(), None if not cur else round(_an_median(cur)), None if len(prior) < AN_NOT_READY_N else round(_an_median(prior)), len(cur)])
+    while out and out[0][1] is None and out[0][2] is None:
+        out.pop(0)
+    return out
+
+
+def _an_usual(items, before_d, days=56):
+    v = [x["imp"] for x in items if before_d - timedelta(days) <= x["d"] < before_d]
+    if len(v) < AN_NOT_READY_N:
+        v = [x["imp"] for x in items if x["d"] < before_d] or [x["imp"] for x in items]
+    return _an_median(v) or 0
+
+
+def _an_pctile(v, allv):
+    return None if not allv else round(100 * sum(1 for x in allv if x < v) / len(allv))
+
+
+def _an_spark(items, stat, today, weeks=12):
+    start = today - timedelta(today.weekday()) - timedelta(7 * (weeks - 1))
+    out = []
+    for i in range(weeks):
+        ws = start + timedelta(7 * i)
+        rows = [x for x in items if ws <= x["d"] < ws + timedelta(7) and x["age"] >= AN_EARLY_AGE_D]
+        v = stat(rows) if rows else None
+        out.append(None if v is None else round(v, 3))
+    return out
+
+
+def _an_step(daily, a0, b1):
+    """One-step search on daily impressions over A..B (log scale): the split that best separates two levels."""
+    days = sorted((d, v) for d, v in daily.items() if a0.isoformat() <= d < b1.isoformat() and v.get("imp") is not None)
+    if len(days) < 14:
+        return None
+    y = [math.log(1 + v["imp"]) for _, v in days]
+    n = len(y)
+    mu = sum(y) / n
+    sst = sum((v - mu) ** 2 for v in y) or 1e-9
+    best = None
+    for k in range(4, n - 3):
+        l, r = y[:k], y[k:]
+        ml, mr = sum(l) / len(l), sum(r) / len(r)
+        sse = sum((v - ml) ** 2 for v in l) + sum((v - mr) ** 2 for v in r)
+        if best is None or sse < best[0]:
+            best = (sse, k, ml, mr)
+    sse, k, ml, mr = best
+    drop = 1 - math.exp(mr - ml)
+    return {"date": days[k][0], "drop": round(drop * 100), "sudden": drop >= 0.35 and (1 - sse / sst) >= 0.5}
+
+
+def an_compare(pill, items, st, now, tau, has_dash, outside=None, arch_items=None):
+    a0, a1 = pill["A"]
+    b0, b1 = pill["B"]
+    A_all, B_all = _an_in(items, a0, a1), _an_in(items, b0, b1)
+    A, eA = _an_guard(A_all)
+    B, eB = _an_guard(B_all)
+    pA, pB = [x for x in A if x["fmt"] != "reply"], [x for x in B if x["fmt"] != "reply"]
+    pooled = len(pA) < AN_NOT_READY_N or len(pB) < AN_NOT_READY_N
+    vA, vB = (A, B) if pooled else (pA, pB)
+    seed = int(hashlib.sha256(pill["id"].encode()).hexdigest()[:8], 16)
+    rows, res = [], {}
+    for i, m in enumerate(_AN_METRICS):
+        k, name, stat, c, kind, good, unit, inp = m
+        aa, bb = (vA, vB) if k in ("views", "er") else (A, B)
+        if k == "er":
+            aa, bb = [x for x in aa if _an_er(x) is not None], [x for x in bb if _an_er(x) is not None]
+        if inp:
+            need = inp[0] + (inp[1],)
+            aa = [x for x in aa if all(x.get(n_) is not None for n_ in need)]
+            bb = [x for x in bb if all(x.get(n_) is not None for n_ in need)]
+        g = an_grade(aa, bb, stat, tau=tau.get(k, 0.35), c=c, kind=kind, seed=seed + i, early=eA or eB)
+        if not aa and not bb and (A or B):
+            g["na"] = True
+        res[k] = g
+        src = AN_SRC[(bb or aa)[0]["src"]] if (aa or bb) else AN_SRC["dash"]
+        if g["grade"] == "Not ready" and not g.get("na"):
+            short = "A" if g["nA"] < AN_NOT_READY_N else "B"
+            g["why"] = _an_ready(g["nA"] if short == "A" else g["nB"], items, now, has_dash, "The earlier period" if short == "A" else "The later period", a1 if short == "A" else b1)
+        if g.get("na"):
+            g["why"] = "Not available: X's export for this range has no " + " or ".join(_AN_WORD[x] for x in (inp[0] + (inp[1],) if inp else ("eng",)) if x in _AN_WORD) + " column."
+        rows.append({"k": k, "name": name + (" (posts and replies pooled)" if pooled and k in ("views", "er") else ""), "a": _an_fmtv(g.get("a"), unit), "b": _an_fmtv(g.get("b"), unit),
+                     "chg": _an_chg(g), "rng": _an_rng(g), "n": f"{g['nA']} / {g['nB']}", "grade": "Not available" if g.get("na") else g["grade"], "src": src,
+                     "dir": 0 if g.get("chg") is None else (1 if g["chg"] * good > 0 else -1), "why": g.get("why") or "",
+                     "inA": _an_inputs(m, aa), "inB": _an_inputs(m, bb)})
+    if (res["views"]["grade"] == "Not ready") and arch_items:
+        xa = [x for x in arch_items if a0 <= x["d"] < a1 and x["age"] >= AN_MIN_AGE_D]
+        xb = [x for x in arch_items if b0 <= x["d"] < b1 and x["age"] >= AN_MIN_AGE_D]
+        arch_x = (xa, xb, max(x["d"] for x in arch_items))
+        if xa or xb:
+            med_l = lambda r: _an_median([x["likes"] for x in r])
+            g = an_grade(xa, xb, med_l, tau=tau.get("alikes", 0.35), c=1.0, seed=seed + 40)
+            if g["grade"] == "Not ready":
+                short = "The earlier period" if g["nA"] < AN_NOT_READY_N else "The later period"
+                n_ = g["nA"] if g["nA"] < AN_NOT_READY_N else g["nB"]
+                last = max(x["d"] for x in arch_items)
+                g["why"] = (f"{short} has {n_} post{'s' if n_ != 1 else ''} or repl{'ies' if n_ != 1 else 'y'} in your archive (it ends {_an_lab(last)}). "
+                            "A fresh archive request adds anything newer; X analytics adds views.")
+            res["alikes"] = g
+            rows.append({"k": "alikes", "name": "Likes per post or reply (archive; no views)", "a": _an_fmtv(g.get("a"), "n"), "b": _an_fmtv(g.get("b"), "n"),
+                         "chg": _an_chg(g), "rng": _an_rng(g), "n": f"{g['nA']} / {g['nB']}", "grade": g["grade"], "src": AN_SRC["archive"],
+                         "dir": 0 if g.get("chg") is None else (1 if g["chg"] > 0 else -1), "why": g.get("why") or "",
+                         "inA": f"median likes of {len(xa)} of your own posts and replies (reposts left out; likes as of the archive download)",
+                         "inB": f"median likes of {len(xb)} of your own posts and replies (reposts left out; likes as of the archive download)"})
+            if g["grade"] != "Not ready":
+                for r_ in rows:
+                    if r_["grade"] == "Not ready" and r_["k"] != "alikes":
+                        r_["grade"] = "Not available"
+                        r_["why"] = "No X analytics views for the earlier period yet, so your archive likes are compared instead. Say Read my X analytics to add views (up to a year, read-only)."
+                        res[r_["k"]]["na"] = True
+    arch_x = locals().get("arch_x")
+    dA = [v for d, v in st["daily"].items() if a0.isoformat() <= d < a1.isoformat()]
+    dB = [v for d, v in st["daily"].items() if b0.isoformat() <= d < b1.isoformat()]
+    if dA and dB and all(v.get("fol") is not None and v.get("unf") is not None for v in dA + dB):
+        net = lambda vs: [v["fol"] - v["unf"] for v in vs]
+        g = an_grade(net(dA), net(dB), lambda r: sum(r) / len(r), tau=5.0, kind="pts", seed=seed + 50)
+        res["net"] = g
+        rows.append({"k": "net", "name": "Net follows per day", "a": f"{sum(net(dA)) / len(dA):.1f}", "b": f"{sum(net(dB)) / len(dB):.1f}",
+                     "chg": "—" if g.get("chg") is None else f"{g['chg']:+.1f}", "rng": "—" if g.get("lo") is None else f"{g['lo']:+.1f} to {g['hi']:+.1f}",
+                     "n": f"{len(dA)} / {len(dB)} days", "grade": g["grade"], "src": AN_SRC[dB[0].get("src", "csv")], "dir": 0 if g.get("chg") is None else (1 if g["chg"] > 0 else -1),
+                     "why": g.get("why") or ("Not ready: fewer than 3 days of follows in a period. Say Read my X analytics." if g["grade"] == "Not ready" else ""),
+                     "inA": f"follows {sum(v['fol'] for v in dA):,} − unfollows {sum(v['unf'] for v in dA):,} over {len(dA)} days",
+                     "inB": f"follows {sum(v['fol'] for v in dB):,} − unfollows {sum(v['unf'] for v in dB):,} over {len(dB)} days"})
+    if outside:
+        oA = [r for r in outside if a0.isoformat() <= r["date"] < a1.isoformat()]
+        oB = [r for r in outside if b0.isoformat() <= r["date"] < b1.isoformat()]
+        if oA and oB:
+            seen = lambda rs: [1.0 if t == "main" else 0.0 for r in rs for t in r["threads"]]
+            g = an_grade(seen(oA), seen(oB), lambda r: 100.0 * sum(r) / len(r), tau=15.0, kind="pts", seed=seed + 60)
+            res["fold"] = g
+            rows.append({"k": "fold", "name": "Replies outsiders see in the main list", "a": _an_fmtv(g.get("a"), "pct"), "b": _an_fmtv(g.get("b"), "pct"),
+                         "chg": "—" if g.get("chg") is None else f"{g['chg']:+.1f} pts", "rng": "—" if g.get("lo") is None else f"{g['lo']:+.1f} to {g['hi']:+.1f} pts",
+                         "n": f"{g['nA']} / {g['nB']} replies", "grade": g["grade"], "src": AN_SRC["outside"], "dir": 0 if g.get("chg") is None else (1 if g["chg"] > 0 else -1),
+                         "why": "", "inA": f"{int(sum(seen(oA)))} of {len(seen(oA))} checked replies in the main list", "inB": f"{int(sum(seen(oB)))} of {len(seen(oB))} checked replies in the main list"})
+    return {"A": A, "B": B, "A_all": A_all, "B_all": B_all, "dA": dA, "dB": dB, "arch": arch_x, "pill": pill, "early": eA or eB, "pooled": pooled, "rows": rows, "res": res,
+            "step": _an_step(st["daily"], a0, b1)}
+
+
+_AN_REAL = ("Clear", "Likely")
+
+
+def an_diagnose(res, step, outside_on):
+    """Views down with engagement rate steady: distribution. Both down: content. A sudden step: rule out possible limits first."""
+    v, e = res.get("views") or {}, res.get("er") or {}
+    out, kind = [], "none"
+    vdown = v.get("grade") in _AN_REAL and v.get("chg", 0) < 0
+    edown = e.get("grade") in _AN_REAL and e.get("chg", 0) < 0
+    if vdown and not edown:
+        kind = "distribution"
+        out.append(f"Fewer people were shown your typical post ({_an_chg(v)}, {v['grade'].lower()}), but the people who saw it responded about as before. That points to distribution (how widely X spreads your posts), not your writing.")
+    elif vdown and edown:
+        kind = "content"
+        out.append(f"Fewer people saw your typical post ({_an_chg(v)}) and fewer of them responded ({_an_chg(e)}). That points to the posts themselves or who they reached, not only to distribution.")
+    elif v.get("grade") in _AN_REAL and v.get("chg", 0) > 0:
+        kind = "up"
+        out.append(f"Your typical post reached more people ({_an_chg(v)}, {v['grade'].lower()}).")
+    if step and step.get("sudden") and vdown:
+        out.append(f"The drop came as one step around {_an_lab(date.fromisoformat(step['date']))} (about {step['drop']}% lower after it). For a sudden step, rule out possible limits first: "
+                   + ("rerun the Outside view check." if outside_on else "the Outside view check in the Health tab shows what other people see."))
+
+    return kind, out
+
+
+def _an_sum(vs, k):
+    xs = [v.get(k) for v in vs]
+    return None if not xs or any(x is None for x in xs) else sum(xs)
+
+
+def an_commentary(pill_label, c):
+    """Lines like: Impressions down 8,400 (−62.0%) vs the 28 days before, mostly from fewer posts, 3 instead of 9. <Action>.
+    Each change is split into volume (posts) and rate (views per post), tied to a visible cause, or the one missing fact is named."""
+    out = []
+    prior = "the 28 days before" if pill_label.startswith("Last 28") else "the earlier period"
+    tA, tB = _an_sum(c["dA"], "imp"), _an_sum(c["dB"], "imp")
+    if tA is None or tB is None:
+        tA = sum(x["imp"] for x in c["A_all"]) if c["A_all"] else None
+        tB = sum(x["imp"] for x in c["B_all"]) if c["B_all"] else None
+    nA, nB = len(c["A_all"]), len(c["B_all"])
+    if (tA is None or tB is None or not tA) and c.get("arch") and c["arch"][0] and c["arch"][1]:
+        xa, xb, last = c["arch"]
+        lA, lB = sum(x["likes"] for x in xa), sum(x["likes"] for x in xb)
+        mA, mB = lA / len(xa), lB / len(xb)
+        medA, medB = _an_median([x["likes"] for x in xa]), _an_median([x["likes"] for x in xb])
+        pct = (lB - lA) / lA * 100 if lA else 0.0
+        vol, rate = math.log(len(xb) / len(xa)), (math.log(mB / mA) if mA and mB else 0.0)
+        driver = (f"mostly from {'fewer' if len(xb) < len(xa) else 'more'} posts and replies, {len(xb):,} instead of {len(xa):,}" if abs(vol) >= abs(rate)
+                  else f"mostly from likes per post (average {int(round(mA)):,} to {int(round(mB)):,}; typical {_an_fmtv(medA, 'n')} to {_an_fmtv(medB, 'n')}) with {len(xb):,} posts vs {len(xa):,}")
+        big = max(xa + xb, key=lambda x: x["likes"])
+        side = "earlier" if big in xa else "later"
+        tot = lA if side == "earlier" else lB
+        if tot and big["likes"] >= 0.3 * tot:
+            driver += f"; one post on {_an_lab(big['d'])} had {big['likes']:,} likes, {big['likes'] / tot * 100:.0f}% of the {side} period's likes"
+        out.append(f"Likes on your own posts and replies (archive, no views) {'up' if lB > lA else 'down'} {abs(lB - lA):,} ({'+' if pct > 0 else '−'}{abs(pct):.1f}%) vs {prior}, {driver}. Reposts are left out: they carry the original post's likes.")
+        p_end = c["pill"]["B"][1] - timedelta(1)
+        if last < p_end:
+            out.append(f"Your archive ends {_an_lab(last)}, so the later period covers only part of its days; a fresh archive request fills the rest.")
+        return out
+    if tA is None or tB is None or not tA:
+        which = "the earlier period" if not tA else "the later period"
+        out.append(f"Impressions: not available for {which}. The one fact needed: X analytics daily totals for it (say Read my X analytics; it reads up to a year).")
+        return out
+    d = tB - tA
+    pct = d / tA * 100
+    word = "up" if d > 0 else "down"
+    head = f"Impressions {word} {abs(d):,} ({'+' if pct > 0 else '−'}{abs(pct):.1f}%) vs {prior}"
+    if nA and nB:
+        vol = math.log(nB / nA)
+        mA, mB = sum(x["imp"] for x in c["A_all"]) / nA, sum(x["imp"] for x in c["B_all"]) / nB
+        rate = math.log(mB / mA) if mA and mB else 0.0
+        vg = (c["res"].get("views") or {}).get("grade", "")
+        if abs(vol) >= abs(rate):
+            act = "Post on your usual schedule." if nB < nA else "Keep the pace if the time suits you."
+            out.append(f"{head}, mostly from {'fewer' if nB < nA else 'more'} posts, {nB:,} instead of {nA:,}; views per post {'held' if vg in ('No clear change', '') else 'changed too (' + vg.lower() + ')'}. {act}")
+        else:
+            top = max(c["B_all"], key=lambda x: x["imp"]) if d > 0 else None
+            cause = f" One {_AN_FMT_WORD[top['fmt']].lower()} post on {_an_lab(top['d'])} had {top['imp']:,} views." if top and top["imp"] >= 0.3 * tB else ""
+            calm = vg in ("No clear change", "Not ready", "")
+            act = ("Within your normal swings, so no change is needed yet." if calm else
+                   "See the Posts tab for what the best ones share." if d > 0 else "Check possible limits in Health first, then compare your weakest posts.")
+            out.append(f"{head}, mostly from views per post ({int(mA):,} to {int(mB):,} on average) with {nB:,} posts vs {nA:,}.{cause} {act}")
+    elif nB == 0 and nA:
+        out.append(f"{head}. No posts with views in this period: a posting gap explains it. Post again and it fills in.")
+    else:
+        out.append(f"{head}. The data can't split this into posts vs views per post yet; the one fact needed: per-post views for the earlier period (a Content export for that range).")
+    gaps = sorted({x["d"] for x in c["B_all"]})
+    if len(gaps) >= 2:
+        big = max((b - a).days for a, b in zip(gaps, gaps[1:]))
+        if big >= 7:
+            out.append(f"The longest gap between posts was {big} days in this period; reach usually dips during gaps.")
+    return out
+
+
+def _an_guess(x, items, B, pill_label, usual_er):
+    """One standout (top 20% of your own history) with the secondary-metric guard. Returns None when the guard fails."""
+    er = _an_er(x)
+    if usual_er is not None and er is not None and er < usual_er * 0.9:
+        return {"win": False, "why": f"High views but engagement rate {er:.1f}% was below your usual {usual_er:.1f}%, so it doesn't count as a win."}
+    overall = _an_median([i["imp"] for i in items]) or 1
+    fv = [i["imp"] for i in items if i["fmt"] == x["fmt"]]
+    bv = [i["imp"] for i in items if _an_block(i["h"]) == _an_block(x["h"])]
+    rate = lambda rows, ks: (sum(sum((r.get(k) or 0) for k in ks) for r in rows) / max(1, sum(r["imp"] for r in rows)))
+    cands = []
+    if len(fv) >= 5:
+        r = _an_median(fv) / overall
+        if r >= 1.2:
+            fw = _AN_FMT_WORD[x['fmt']].lower()
+            cands.append((r, "format", f"being {'an' if fw[0] in 'aeiou' else 'a'} {fw} post", f"your {_AN_FMT_WORD[x['fmt']].lower()} posts have a typical {int(_an_median(fv)):,} views vs {int(overall):,} overall ({len(fv)} posts)",
+                          f"your next 3 {_AN_FMT_WORD[x['fmt']].lower()} posts land under your usual",
+                          f"post 3 {_AN_FMT_WORD[x['fmt']].lower()} posts in 2 weeks, nothing else changed; success = typical views at least 1.2× your usual; minimum 3 posts; stop after 2 weeks"))
+    if len(bv) >= 5:
+        r = _an_median(bv) / overall
+        if r >= 1.2:
+            cands.append((r, "time", f"the time it went out (around {_an_block(x['h'])})", f"posts around {_an_block(x['h'])} have a typical {int(_an_median(bv)):,} views ({len(bv)} posts)",
+                          f"3 posts around {_an_block(x['h'])} land under your usual",
+                          f"post at {_an_block(x['h'])} for 2 weeks, same kind of posts; success = typical views at least 1.2× your usual; minimum 3 posts; stop after 2 weeks"))
+    base_s = rate(items, ("sh", "bm"))
+    if x["imp"] and base_s and x.get("sh") is not None and x.get("bm") is not None:
+        s = (x["sh"] + x["bm"]) / x["imp"]
+        if s >= 2 * base_s and x["sh"] + x["bm"] >= 2:
+            cands.append((s / base_s, "shares", "being worth saving or sending", f"{x['sh'] + x['bm']} shares and bookmarks, {s / base_s:.1f}× your usual rate",
+                          "similar posts get shares at your usual rate", "make 2 posts built to be saved (a list, a how-to); success = shares and bookmarks per 1,000 views at least 2× your usual; minimum 2 posts; stop after 2 weeks"))
+    base_r = rate(items, ("rep",))
+    if x["imp"] and base_r and x.get("rep") is not None:
+        rr = x["rep"] / x["imp"]
+        if rr >= 2 * base_r and x["rep"] >= 2:
+            cands.append((rr / base_r, "replies", "starting a conversation", f"{x['rep']} replies, {rr / base_r:.1f}× your usual rate",
+                          "similar posts get replies at your usual rate", "end 3 posts with one clear question; success = replies per 1,000 views at least 2× your usual; minimum 3 posts; stop after 2 weeks"))
+    if not cands:
+        return {"win": True, "why": "", "guess": None}
+    r, kind, mech, ev, dis, nxt = max(cands, key=lambda t: t[0])
+    usual = _an_usual(items, x["d"])
+    sig = f"Views {x['imp']:,}, {x['imp'] / max(1, usual):.1f}× your usual {int(usual):,} (prior 8 weeks), 1 post, {_an_lab(x['d'])}, {AN_SRC[x['src']]}"
+    return {"win": True, "guess": {"signal": sig, "guess": f"A guess: {mech} may have helped.", "evidence": ev[0].upper() + ev[1:] + ".",
+                                   "disprove": "It's wrong if " + dis + ".", "next": nxt[0].upper() + nxt[1:] + "."}}
+
+
+def an_explain(items, B, allv, pill_label):
+    """Top and low posts in the later period vs your usual, with percentile of your own history (needs AN_PCT_MIN posts).
+    Top-20% posts that pass the guard get a labeled guess (signal, guess, evidence, what would disprove it, next test)."""
+    import bisect
+    if not B:
+        return [], []
+    ers = [e for e in (_an_er(i) for i in items) if e is not None]
+    usual_er = _an_median(ers) if len(ers) >= 5 else None
+    srt = sorted(allv or [])
+    ucache, out = {}, []
+    for x in B:
+        if x["d"] not in ucache:
+            ucache[x["d"]] = _an_usual(items, x["d"])
+        usual = ucache[x["d"]]
+        if not usual:
+            continue
+        pc = round(100 * bisect.bisect_left(srt, x["imp"]) / len(srt)) if len(srt) >= AN_PCT_MIN else None
+        out.append({"id": x["id"], "d": x["d"], "h": x["h"], "fmt": x["fmt"], "v": x["imp"], "x": round(x["imp"] / usual, 1), "pct": pc,
+                    "win": None, "guess": None, "guard": "", "early": x["early"]["imp"] if x.get("early") else None, "_x": x})
+    top = sorted(out, key=lambda o: -o["x"])[:3]
+    ids = {o["id"] for o in top}
+    low = sorted([o for o in out if o["id"] not in ids], key=lambda o: o["x"])[:3]
+    for o in top + low:
+        x = o.pop("_x")
+        g = _an_guess(x, items, B, pill_label, usual_er) if o["pct"] is not None and o["pct"] >= 80 else None
+        if g is not None:
+            o["win"], o["guess"], o["guard"] = g["win"], g.get("guess"), "" if g["win"] else g["why"]
+    return top, low
+
+
+def an_formats(items, A, B, today):
+    """× your usual by format in each period, pulled toward 1 when a format has few posts (early under 5). Fading: the lead
+    over your usual shrank across the last 2+ finished months."""
+    overall = _an_median([x["imp"] for x in items]) or 1
+    sh = lambda v: None if not v else round(math.exp(len(v) / (len(v) + 5) * math.log(max(1e-9, _an_median(v) / overall))), 2)
+    mons = []
+    m = _an_mon(today)
+    for _ in range(3):
+        m = _an_mon(m - timedelta(1))
+        mons.insert(0, m)
+    out = []
+    for f in ("text", "image", "video", "link", "reply"):
+        fa = [x["imp"] for x in A if x["fmt"] == f]
+        fb = [x["imp"] for x in B if x["fmt"] == f]
+        if not fa and not fb:
+            continue
+        trail = [sh([x["imp"] for x in items if x["fmt"] == f and mm <= x["d"] < _an_next_mon(mm)]) for mm in mons]
+        fading = all(t is not None for t in trail) and trail[0] >= 1.15 and trail[0] > trail[1] > trail[2]
+        out.append([_AN_FMT_WORD[f], sh(fa), len(fa), sh(fb), len(fb), fading])
+    out.sort(key=lambda r: -(r[3] or r[1] or 0))
+    return out
+
+
+def an_heat(st, items):
+    """168 cells (Mon..Sun x 0..23). Audience active times from X analytics first; else when your posts got engagement."""
+    a = st.get("audience") or {}
+    cells = [0.0] * 168
+    if a.get("active"):
+        for x in a["active"]:
+            try:
+                wd, h, v = int(x[0]) % 7, int(x[1]) % 24, float(x[2])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.isfinite(v) and v > 0:
+                cells[wd * 24 + h] += v
+        src, title = AN_SRC["dash"], "When your followers are active (X analytics, Audience tab)"
+    elif len([x for x in items if x["eng"] is not None]) >= 20:
+        for x in items:
+            if x["eng"] is not None:
+                cells[x["wd"] * 24 + x["h"]] += x["eng"]
+        src, title = AN_SRC[items[-1]["src"]], "When your posts got engagement (from your posts' times)"
+    else:
+        return None
+    mx = max(cells)
+    if not (mx > 0):
+        return None
+    return {"src": src, "title": title, "cells": [round(c / mx * 9) for c in cells]}
+
+
+def an_flow(daily, today, weeks=12):
+    start = today - timedelta(today.weekday()) - timedelta(7 * (weeks - 1))
+    out = []
+    for i in range(weeks):
+        ws = start + timedelta(7 * i)
+        vs = [v for d, v in daily.items() if ws.isoformat() <= d < (ws + timedelta(7)).isoformat()]
+        f, u = _an_sum(vs, "fol"), _an_sum(vs, "unf")
+        if vs and f is not None and u is not None:
+            out.append([_an_lab(ws), f, u])
+    return out
+
+
+def an_size(st, items):
+    a = st.get("audience") or {}
+    f = a.get("followers")
+    if isinstance(f, (int, float)) and not isinstance(f, bool):
+        return ("small" if f < 10000 else "large" if f >= 100000 else "medium"), int(f)
+    med = _an_median([x["imp"] for x in items]) or 0
+    return ("small" if med < 1000 else "large" if med >= 20000 else "medium"), None
+
+
+def an_alert(settings, items, today):
+    """Reach-drop alert: needs a schedule the owner turned on; fires after 2 finished weeks below the low end of the usual range."""
+    if (settings or {}).get("reading") != "schedule":
+        return {"state": "needs_schedule", "text": "The reach-drop alert needs a schedule, because the bot reads your X analytics only when you ask. Say Turn on analytics schedule and pick a day and time. Nothing is set up until you say yes."}
+    done = [w for w in _an_weeks(items, today, weeks=11)[:-1] if w[1] is not None]
+    if len(done) < 10:
+        return {"state": "warming", "text": f"Schedule on. The alert starts once 10 finished weeks have views ({len(done)} so far)."}
+    lo = _an_pct([w[1] for w in done[-10:-2]], 0.10)
+    last2 = [w[1] for w in done[-2:]]
+    if all(v < lo for v in last2):
+        return {"state": "fired", "text": f"Typical post views were below your usual range two weeks in a row ({last2[0]:,} and {last2[1]:,}; usual low end {int(lo):,})."}
+    return {"state": "ok", "text": f"Schedule on ({(settings.get('schedule') or {}).get('what', '')}). Weekly reach is inside your usual range."}
+
+
+def an_tryit(exps, items, now, tau):
+    """Try-it mode: one change for 2 weeks; tagged posts vs the 8 weeks before. A lead is called (Likely or Clear) only when
+    it holds in both weekly checks."""
+    out = []
+    today = now.astimezone(TZ).date()
+    med = lambda r: _an_median([x["imp"] for x in r])
+    for e in exps or []:
+        try:
+            s = date.fromisoformat(e["start"])
+        except (KeyError, ValueError, TypeError):
+            continue
+        end = s + timedelta(14)
+        ids = set(e.get("posts") or [])
+        test = [x for x in items if (x["id"] in ids if ids else s <= x["d"] < end) and x["age"] >= AN_EARLY_AGE_D]
+        base = [x for x in items if s - timedelta(56) <= x["d"] < s and x["age"] >= AN_EARLY_AGE_D]
+        g = an_grade(base, test, med, tau=tau.get("views", 0.35), seed=7)
+        weeks = [[x for x in test if s + timedelta(7 * i) <= x["d"] < s + timedelta(7 * (i + 1))] for i in range(2)]
+        wk = [med(w) for w in weeks if w]
+        bm = med(base) if base else None
+        held = bm is not None and len(wk) == 2 and all((v > bm) == (g.get("chg", 0) > 0) for v in wk)
+        if g["grade"] in _AN_REAL and not held:
+            g["grade"] = "Early sign"
+        left = (end - today).days
+        if g["grade"] == "Not ready":
+            line = f"{len(test)} test post{'s' if len(test) != 1 else ''} so far; 3 make a first read." + (f" {left} days left." if left > 0 else " Extend it 2 weeks, or say Add post to test.")
+        else:
+            line = (f"Views per post {_an_chg(g)} vs the 8 weeks before (range {_an_rng(g)}). {g['grade']}"
+                    + ("." if held else "; it has to hold in both weekly checks to be called.") + (f" About {g['more']} more posts would firm it up." if g.get("more") else ""))
+        out.append({"change": _ov_detail(e.get("change"), 80), "state": "running" if left > 0 else "done", "line": line, "grade": g["grade"],
+                    "start": _an_lab(s), "end": _an_lab(end - timedelta(1))})
+    return out
+
+
+def an_dupes(arch, today, days=60, within_h=72):
+    """Posts that share media, or quote or repost the same post, close together (archive). X's ranker keeps only the
+    higher-scored copy in a feed, so these may compete for the same slot in some feeds."""
+    seen, out = {}, []
+    for p in sorted((arch or {}).values(), key=lambda p: int(p.get("id") or 0)):
+        t = _an_id_time(p.get("id"))
+        if not t or (today - t.astimezone(TZ).date()).days > days:
+            continue
+        keys = [("m", str(m)) for m in (p.get("media_ids") or [])] + [("h", str(h)) for h in (p.get("media_hashes") or [])]
+        keys += [("p", str(p[k])) for k in ("quoted_id", "retweeted_id", "repost_of_id") if p.get(k)]
+        if p.get("type") == "repost" and str(p.get("text") or "").startswith("RT @"):
+            keys.append(("p", re.sub(r"\s+", " ", str(p["text"]))[:100]))
+        for k in keys:
+            prev = seen.get(k)
+            if prev and (t - prev[1]).total_seconds() <= within_h * 3600:
+                out.append({"a": prev[0], "b": str(p.get("id")), "why": "share media" if k[0] in ("m", "h") else "quote or repost the same post", "date": _an_lab(t.astimezone(TZ).date())})
+            seen[k] = (str(p.get("id")), t)
+    return out[-5:]
+
+
+def an_limits(outside, res):
+    """Possible limits, never a verdict: reach to strangers down while responses hold, sensitive-media warnings and search misses
+    from the outside view, each graded."""
+    lines = []
+    v, e = res.get("views") or {}, res.get("er") or {}
+    if v.get("grade") in _AN_REAL and v.get("chg", 0) < 0 and not (e.get("grade") in _AN_REAL and e.get("chg", 0) < 0):
+        lines.append(["Reach down while responses held", v["grade"], "Fewer people were shown your posts but the ones who saw them responded as before."])
+    last = outside[-1] if outside else None
+    if last:
+        if last.get("media_warn"):
+            lines.append(["Sensitive-media warning seen", "Likely", f"The outside account saw a warning on {last['media_warn']} of your media posts."])
+        if last.get("search_missing"):
+            lines.append(["Missing from search", "Early sign", f"{last['search_missing']} search check{'s' if last['search_missing'] != 1 else ''} didn't find your post from the outside account."])
+        if last.get("notice"):
+            lines.append(["Profile notice", "Clear", "The outside account saw a notice on your profile."])
+    return {"lines": lines, "uth": AN_UTH_URL, "cite": list(AN_LABELS_CITE), "outside": bool(outside),
+            "note": AN_LABELS_NOTE}
+
+
+def an_creator(st, daily, today):
+    """The creator tools guide shows only when the account is near X's thresholds (at least half of every requirement X shows)."""
+    a = st.get("audience") or {}
+    have = {k: a.get(k) for k in ("verified_followers", "verified_imp_90d", "organic_imp_90d")}
+    if have["organic_imp_90d"] is None:
+        d90 = [v.get("imp") for d, v in daily.items() if d >= (today - timedelta(90)).isoformat()]
+        if len(d90) >= 85 and all(x is not None for x in d90):
+            have["organic_imp_90d"] = sum(d90)
+    out = []
+    for prog in AN_CREATOR:
+        rows, near, known = [], True, 0
+        for k, need, what in prog["needs"]:
+            h = have.get(k)
+            if isinstance(h, (int, float)) and not isinstance(h, bool):
+                known += 1
+                rows.append([what, f"{int(h):,} of {need:,}", h >= need])
+                near = near and h >= need / 2
+            else:
+                rows.append([what, f"not shown yet (need {need:,})", None])
+        if known and near:
+            out.append({"name": prog["name"], "url": prog["url"], "rows": rows, "cost": prog["cost"]})
+    return out
+
+
+def an_coverage(st, items, outside, has_dash):
+    """Which days and sources we have, and what's missing; stated before any numbers."""
+    days = sorted(st["daily"])
+    pd = sorted(x["d"] for x in items)
+    parts = []
+    if days:
+        parts.append(f"daily totals {_an_lab(date.fromisoformat(days[0]))}–{_an_lab(date.fromisoformat(days[-1]))}, {len(days)} days")
+    if pd:
+        parts.append(f"{len(pd):,} posts with views {_an_lab(pd[0])}–{_an_lab(pd[-1])}")
+    srcs = sorted({AN_SRC[p.get('src', 'csv')] for p in st["posts"].values()} | {AN_SRC[v.get('src', 'csv')] for v in st["daily"].values()})
+    miss = []
+    if days:
+        d0, d1 = date.fromisoformat(days[0]), date.fromisoformat(days[-1])
+        n_miss = (d1 - d0).days + 1 - len(days)
+        if n_miss > 0:
+            miss.append(f"{n_miss} missing days of daily totals")
+    if not (st.get("audience") or {}).get("active"):
+        miss.append("audience active times")
+    if not st.get("video"):
+        miss.append("video numbers")
+    if not outside:
+        miss.append("outside view")
+    if not has_dash:
+        miss.append("a dashboard read (up to 1 year)")
+    head = ("Covers " + "; ".join(parts) + " from " + ", ".join(srcs) + ".") if parts else "No X analytics numbers yet."
+    return head, miss
+
+
+def an_history_append(store, card):
+    """Append this read's period figures to state/analytics/history.jsonl (one line per pill and read; never rewrites old lines)."""
+    path = os.path.join(store, "history.jsonl")
+    have = set()
+    for r in _read_jsonl(path) if os.path.exists(path) else []:
+        have.add((r.get("pill"), r.get("A"), r.get("B"), r.get("read")))
+    n = 0
+    with open(path, "a", encoding="utf-8") as f:
+        for p in card.get("pills") or []:
+            key = (p["id"], p["A"], p["B"], card.get("read"))
+            if key in have:
+                continue
+            f.write(json.dumps({"pill": p["id"], "A": p["A"], "B": p["B"], "read": card.get("read"),
+                                "rows": [[r["k"], r["a"], r["b"], r["grade"]] for r in p["rows"]]}, ensure_ascii=False) + "\n")
+            n += 1
+    return n
+
+
+def an_compute(store, arch_posts=None, outside_rows=None, run_log=None, now=None, handle=None):
+    """Everything the Analytics tab shows: global parts plus one block per pill. Local only."""
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(TZ).date()
+    st = _an_load(store)
+    arch = {str(p.get("id")): p for p in (arch_posts or []) if p.get("id")}
+    items = _an_items(st, arch, now)
+    has_dash = any(p.get("src") == "dash" for p in st["posts"].values()) or any(v.get("src") == "dash" for v in st["daily"].values())
+    by_m = {}
+    for x in items:
+        if x["age"] >= AN_EARLY_AGE_D:
+            by_m.setdefault(x["d"].strftime("%Y-%m"), []).append(x)
+    tau = {m[0]: _an_tau(by_m, m[2], m[3], m[4]) for m in _AN_METRICS}
+    arch_items = []
+    for p in arch.values():
+        if p.get("type") == "repost" or str(p.get("text") or "").startswith("RT @") or p.get("favorite_count") is None:
+            continue
+        t = _an_id_time(p.get("id"))
+        if t:
+            arch_items.append({"d": t.astimezone(TZ).date(), "age": (now - t).total_seconds() / 86400, "likes": p.get("favorite_count") or 0})
+    ab = {}
+    for x in arch_items:
+        ab.setdefault(x["d"].strftime("%Y-%m"), []).append(x)
+    tau["alikes"] = _an_tau(ab, lambda r: _an_median([x["likes"] for x in r]))
+    firsts = [x["d"] for x in items] + [date.fromisoformat(d) for d in st["daily"]] + [x["d"] for x in arch_items]
+    first = min(firsts) if firsts else None
+    cleanups = an_cleanup_runs(run_log or [])
+    outside = []
+    for r in outside_rows or []:
+        if not isinstance(r, dict):
+            continue
+        th = [t.get("result") for t in (r.get("threads") or []) if isinstance(t, dict) and t.get("result") in ("main", "show_more", "spam_fold")]
+        sea = [s for s in ((r.get("search") or {}).get("phrases") or []) if isinstance(s, dict)]
+        outside.append({"date": str(r.get("date") or r.get("at") or "")[:10], "threads": th,
+                        "media_warn": sum(1 for m in (r.get("media") or []) if isinstance(m, dict) and m.get("warning")),
+                        "search_missing": sum(1 for s in sea if s.get("result") == "not_found"),
+                        "notice": bool((r.get("profile") or {}).get("notice"))})
+    pills = an_pills(today, first, cleanups=cleanups, custom=st["settings"].get("custom"))
+    size, followers = an_size(st, items)
+    allv = [x["imp"] for x in items]
+    blocks = []
+    for p in pills:
+        c = an_compare(p, items, st, now, tau, has_dash, outside=outside or None, arch_items=arch_items)
+        kind, diag = an_diagnose(c["res"], c["step"], bool(outside))
+        top, low = an_explain(items, c["B"], allv, p["label"])
+        blocks.append({"p": p, "c": c, "kind": kind, "diag": diag, "top": top, "low": low, "fmt": an_formats(items, c["A"], c["B"], today),
+                       "comm": an_commentary(p["label"], c)})
+    cov, miss = an_coverage(st, items, outside, has_dash)
+    return {"now": now, "today": today, "st": st, "items": items, "has_dash": has_dash, "size": size, "followers": followers,
+            "blocks": blocks, "weeks": _an_weeks(items, today), "heat": an_heat(st, items), "flow": an_flow(st["daily"], today),
+            "alert": an_alert(st["settings"], items, today), "tryit": an_tryit(st["experiments"], items, now, tau),
+            "creator": an_creator(st, st["daily"], today), "dupes": an_dupes(arch, today), "outside": outside,
+            "tau": tau, "handle": handle, "cleanups": cleanups, "coverage": cov, "missing": miss}
+
+
+_AN_CARD_KEYS = {"small": ("views", "er", "rep_k", "fol_k"), "medium": ("views", "er", "sh_k", "fol_k"), "large": ("views", "er", "sh_k", "net")}
+
+
+def _an_take(g, name, prior):
+    gr = g.get("grade")
+    if g.get("na"):
+        return g.get("why") or "Not available."
+    if gr == "Not ready":
+        return (g.get("why") or "Not ready yet.").split(". ")[0].rstrip(".") + "."
+    if gr == "No clear change":
+        return f"Within your normal swings (likely range {_an_rng(g)})."
+    word = "up" if g.get("chg", 0) > 0 else "down"
+    return f"{name.split(' (')[0]} {word} {_an_chg(g).lstrip('+−')} vs {prior}. {gr}{' (an early read)' if gr == 'Early sign' else ''}."
+
+
+def _an_tries(b, res):
+    """What to try next, from the owner's own numbers, each with a grade."""
+    tries = []
+    for f in b["fmt"]:
+        if f[3] is not None and f[4] >= 3 and f[3] >= 1.3 and not f[5]:
+            tries.append([f"Lean into {f[0].lower()} posts", f"{f[0]} posts did {f[3]:.1f}× your usual in this period ({f[4]} posts).", "Likely" if f[4] >= 8 else "Early sign"])
+            break
+    lk = [f for f in b["fmt"] if f[0] == "Link" and f[3] is not None and f[4] >= 3]
+    if lk and lk[0][3] < 0.8:
+        tries.append(["Test the link in a reply", f"Your link posts did {lk[0][3]:.1f}× your usual here ({lk[0][4]} posts). Try the link in a reply for 2 weeks in Experiments and compare.", "Likely" if lk[0][4] >= 8 else "Early sign"])
+    if b["kind"] == "distribution":
+        tries.append(["Rule out possible limits first", "Run the Outside view check (Health tab) before changing what you write.", res["views"]["grade"]])
+    if b["kind"] == "content":
+        tries.append(["Repeat what your best posts share", "Compare your top and weakest posts in the Posts tab.", res["views"]["grade"]])
+    rk = res.get("rep_k") or {}
+    if rk.get("grade") in _AN_REAL and rk.get("chg", 0) < 0:
+        tries.append(["Invite replies", "Replies per 1,000 views fell. End posts with one clear question for 2 weeks.", rk["grade"]])
+    g = next((t["guess"] for t in b["top"] if t.get("guess")), None)
+    if g:
+        tries.append(["Test a standout", g["next"], "Early sign"])
+    return tries[:4]
+
+
+def an_card(comp):
+    """LOADED_ANALYTICS for the Page's Analytics tab (compact; no post text)."""
+    today, items, st, size = comp["today"], comp["items"], comp["st"], comp["size"]
+    metrics = {m[0]: m for m in _AN_METRICS}
+    pills, sparks = [], {}
+    for b in comp["blocks"]:
+        p, c = b["p"], b["c"]
+        res = c["res"]
+        prior = "the 28 days before" if p["id"] == "28d" else "the earlier period"
+        cards = []
+        al = res.get("alikes") or {}
+        keys = (["alikes"] if al.get("grade") not in (None, "Not ready") else []) + list(_AN_CARD_KEYS[size]) + (["fold"] if "fold" in res else [])
+        for k in keys[:5]:
+            g = res.get(k)
+            if not g:
+                continue
+            if k == "alikes":
+                name, good, val, spark = "Likes per post or reply (archive)", 1, _an_fmtv(g.get("b"), "n"), []
+            elif k in metrics:
+                _, name, stat, _, _, good, unit, _ = metrics[k]
+                val, spark = _an_fmtv(g.get("b"), unit), _an_spark(items, stat, today)
+            elif k == "net":
+                name, good, val, spark = "Net follows per day", 1, "—" if g.get("b") is None else f"{g['b']:.1f}", []
+            else:
+                name, good, val, spark = "Replies outsiders see", 1, _an_fmtv(g.get("b"), "pct"), []
+            row = next((r for r in c["rows"] if r["k"] == k), None)
+            sparks[k] = spark
+            cards.append({"k": k, "label": name.split(" (")[0], "value": AN_NA if g.get("na") else val, "delta": g.get("chg"), "unit": "pts" if k in ("fold", "net") else "pct",
+                          "good": 0 if g.get("chg") is None or g["grade"] not in _AN_REAL else (1 if g["chg"] * good > 0 else -1),
+                          "grade": "Not available" if g.get("na") else g["grade"], "take": _an_take(g, name, prior),
+                          "src": row["src"] if row else AN_SRC["dash"], "inp": row["inB"] if row else ""})
+        ers = [e for e in (_an_er(x) for x in items) if e is not None]
+        er_b = (res.get("er") or {}).get("b")
+        badge = None
+        if len(ers) >= 5 and er_b is not None:
+            u = _an_median(ers)
+            badge = "Above your usual" if er_b > u * 1.1 else "Below your usual" if er_b < u * 0.9 else "About your usual"
+        tries = _an_tries(b, res)
+        movers = sorted([r for r in c["rows"] if r["grade"] in ("Clear", "Likely", "Early sign") and r["chg"] not in ("—",)],
+                        key=lambda r: -abs(float(re.sub(r"[^0-9.]", "", r["chg"]) or 0)))[:5]
+        tot = _an_sum(c["dB"], "imp")
+        if tot is None:
+            tot = sum(x["imp"] for x in c["B_all"]) if c["B_all"] else None
+        head = (f"{p['label']}: {tot:,} impressions" if tot is not None else f"{p['label']}: impressions not available") + \
+               (f"; biggest mover: {movers[0]['name'].split(' (')[0]} {movers[0]['chg']} ({movers[0]['grade']})." if movers else "; nothing moved beyond your normal swings.")
+        v = res.get("views") or {}
+        if v.get("grade") in ("Clear", "Likely", "Early sign", "No clear change"):
+            s1 = (f"Your typical post got {_an_fmtv(v.get('b'), 'n')} views vs {_an_fmtv(v.get('a'), 'n')} in {prior}"
+                  + (f" ({_an_chg(v)})." if v.get("chg") else "."))
+            s2 = {"Clear": "That change is clear.", "Likely": "That change is likely real.", "Early sign": "It's an early sign, not settled yet.",
+                  "No clear change": "That's within your normal swings, so it isn't a clear change yet."}[v["grade"]]
+            summary = " ".join([s1, s2] + (["One thing to try: " + tries[0][0].lower() + "."] if tries else []))
+        else:
+            al = res.get("alikes") or {}
+            if al.get("grade") in ("Clear", "Likely", "Early sign", "No clear change"):
+                gw = {"Clear": "a clear change", "Likely": "likely a real change", "Early sign": "an early sign", "No clear change": "within your normal swings"}[al["grade"]]
+                summary = (f"From your archive (likes only, no views; reposts left out): typical likes per post or reply went from {_an_fmtv(al.get('a'), 'n')} to "
+                           f"{_an_fmtv(al.get('b'), 'n')} ({_an_chg(al)}), {gw}, on {al['nA']} vs {al['nB']} posts and replies. Likes aren't reach. "
+                           "Views need X analytics for both periods: say Read my X analytics (it reads up to a year).")
+            else:
+                summary = v.get("why") or "Not ready yet."
+        gaps = list(comp["missing"]) + [r["name"].split(" (")[0] + ": " + (r["why"] or "not available") for r in c["rows"] if r["grade"] in ("Not available",)]
+        post = lambda o: {"d": _an_lab(o["d"]), "h": o["h"], "f": _AN_FMT_WORD[o["fmt"]], "v": o["v"], "x": o["x"], "pct": o["pct"], "win": o["win"],
+                          "guess": o["guess"], "guard": o["guard"], "early": o["early"], "id": o["id"]}
+        pills.append({"o": len(pills), "id": p["id"], "label": p["label"], "A": f"{_an_lab(p['A'][0])}–{_an_lab(p['A'][1] - timedelta(1))}",
+                      "B": f"{_an_lab(p['B'][0])}–{_an_lab(min(p['B'][1], today + timedelta(1)) - timedelta(1))}", "soFar": p["soFar"], "event": p.get("event") or "",
+                      "from": p["A"][0].isoformat(), "split": p["B"][0].isoformat(), "to": p["B"][1].isoformat(),
+                      "nA": len(c["A"]), "nB": len(c["B"]), "nAall": len(c["A_all"]), "nBall": len(c["B_all"]), "early": c["early"], "pooled": c["pooled"], "head": head, "summary": summary, "cards": cards, "badge": badge,
+                      "rows": c["rows"], "movers": [[r["name"].split(" (")[0], r["chg"], r["grade"]] for r in movers], "comm": b["comm"] + b["diag"],
+                      "step": (c["step"] or {}).get("date", "") if (c["step"] or {}).get("sudden") else "", "gaps": gaps[:6],
+                      "tries": tries, "fmt": b["fmt"], "top": [post(o) for o in b["top"]], "low": [post(o) for o in b["low"]]})
+    fol = comp["followers"]
+    cold = None
+    if (fol is not None and fol <= AN_COLD["followers"]) or (fol is None and size == "small"):
+        cold = {"text": AN_COLD["advice"], "cite": AN_COLD["cite"], "url": AN_COLD["url"]}
+    vid = st.get("video") or None
+    aud = st.get("audience") or {}
+    funnel = None
+    b0 = comp["blocks"][0]["c"] if comp["blocks"] else None
+    if b0 and b0["B_all"]:
+        rows = [x for x in b0["B_all"] if x.get("pv") is not None and x.get("fol") is not None]
+        if rows:
+            funnel = [sum(x["imp"] for x in rows), sum(x["pv"] for x in rows), sum(x["fol"] for x in rows), len(rows)]
+    marks = [[d, n] for d, n in AN_X_UPDATES] + [[c["start"].isoformat(), f"cleanup of {c['n']:,} posts"] for c in comp["cleanups"]]
+    reads = [str(p.get("as_of") or "") for p in st["posts"].values()] + [str(v.get("as_of") or "") for v in st["daily"].values()]
+    api_on = bool((st["settings"].get("api") or {}).get("on"))
+    return {"v": AN_VERSION, "read": (max(reads) if reads else "")[:10], "handle": comp["handle"] or "", "size": size, "def": "28d", "sparks": sparks,
+            "coverage": comp["coverage"], "missing": comp["missing"], "pills": pills, "weeks": comp["weeks"][-26:], "marks": marks,
+            "heat": comp["heat"], "flow": comp["flow"], "funnel": funnel,
+            "aud": ({k: _an_fin(aud.get(k), pct=k.endswith("_pct")) for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")} if aud else None) if any(_an_fin(aud.get(k)) is not None for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")) else None,
+            "video": None if not vid or all(_an_fin(vid.get(k)) is None for k in _AN_VID_NUM) else {k: _an_fin(vid.get(k), pct=k.endswith("_pct")) for k in _AN_VID_NUM},
+            "alert": comp["alert"], "tryit": comp["tryit"], "cleanups": [[c["start"].isoformat(), c["end"].isoformat(), c["n"]] for c in comp["cleanups"]],
+            "creator": comp["creator"], "cold": cold, "rank": [AN_RANK_NOTE, AN_RANK_CITE[0], AN_RANK_CITE[1]],
+            "dupes": comp["dupes"], "dedup": list(AN_DEDUP_CITE) + [AN_DEDUP_ADVICE], "vnote": AN_VIDEO_ADVICE, "facts_date": AN_FACTS_DATE,
+            "limits": an_limits(comp["outside"], comp["blocks"][0]["c"]["res"] if comp["blocks"] else {}),
+            "settings": {"reading": st["settings"].get("reading", "ask"), "schedule": (st["settings"].get("schedule") or {}).get("what", ""), "api": api_on},
+            "sources": [AN_SRC["dash"] + " (read-only, up to 1 year)", AN_SRC["csv"], AN_SRC["archive"], AN_SRC["outside"]] + ([AN_SRC["api"] + " (on, stops at your limit)"] if api_on else [])}
+
+
+AN_MORE_CONSTS = ("LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5")
+
+
+def page_analytics_edits(card, src=None, bundle_dir=BUNDLE_DIR):
+    """1.2.48: EditCanvas edits for the Analytics tab, each under the 20 KB cap. LOADED_ANALYTICS holds everything plus the
+    default pill; the other pills go into LOADED_AN_MORE1..5 (only the slots this canvas declares). The default pill is never
+    dropped: if it can't ride with LOADED_ANALYTICS it takes the first MORE slot. When replacing a filled slot would make one
+    edit too big (old + new text), the slot is reset to null/[] first, then set (two small edits; apply them in order).
+    Other pills that don't fit are left out, oldest X-update and month pills first."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    card = json.loads(json.dumps(card, ensure_ascii=False))
+    cap = PAGE_POOL_MAX - 200
+    size = lambda e: len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    dumps = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    if _const_decl(src, "LOADED_ANALYTICS") is None:
+        raise ValueError("LOADED_ANALYTICS declaration not found in this canvas")
+    slots = [n for n in AN_MORE_CONSTS if _const_decl(src, n) is not None]
+    blank = lambda n: "null" if n == "LOADED_ANALYTICS" else "[]"
+    src0 = src
+    for n in ["LOADED_ANALYTICS"] + slots:
+        e = _const_edit(src0, n, blank(n))
+        src0 = src0.replace(e["old_string"], e["new_string"], 1)
+    fits = lambda n, v: size(_const_edit(src0, n, dumps(v))) < cap
+    first, rest = card["pills"][:1], card["pills"][1:]
+    rank = lambda p: (0 if p["id"] == "custom" else 1 if p["id"][0] == "c" else 2 if p["id"][0] == "m" else 3, -int(re.sub(r"\D", "", p["id"]) or 0))
+    rest.sort(key=rank)
+    def trim(m):
+        for k in ("weeks", "flow", "dupes", "tryit", "marks"):
+            if len(m.get(k) or []) > 2:
+                m[k] = m[k][len(m[k]) // 2:]
+                return True
+        return False
+    main = dict(card, pills=first)
+    while not fits("LOADED_ANALYTICS", main) and trim(main):
+        pass
+    if not fits("LOADED_ANALYTICS", main):
+        main = dict(main, pills=[])
+        while not fits("LOADED_ANALYTICS", main) and trim(main):
+            pass
+        if not fits("LOADED_ANALYTICS", main):
+            raise ValueError("LOADED_ANALYTICS edit too big even without pills")
+        rest = first + rest
+    bins = [[] for _ in slots]
+    for p in rest:
+        for i, name in enumerate(slots):
+            if fits(name, bins[i] + [p]):
+                bins[i].append(p)
+                break
+        else:
+            if p is (first[0] if first else None) and not main["pills"]:
+                raise ValueError("default pill does not fit any slot")
+    order = {p["id"]: i for i, p in enumerate(card["pills"])}
+    edits, cur = [], src
+    for name, val in [("LOADED_ANALYTICS", main)] + [(n, sorted(b, key=lambda p: order[p["id"]])) for n, b in zip(slots, bins)]:
+        e = _const_edit(cur, name, dumps(val))
+        if e["old_string"] == e["new_string"]:
+            continue
+        if size(e) >= cap:
+            r = _const_edit(cur, name, blank(name))
+            edits.append(r)
+            cur = cur.replace(r["old_string"], r["new_string"], 1)
+            e = _const_edit(cur, name, dumps(val))
+        assert size(e) < cap, name
+        edits.append(e)
+        cur = cur.replace(e["old_string"], e["new_string"], 1)
+    return edits
+
+
+_AN_BANNED = ("typefully", "tweet hunter", "tweethunter", "metricool", "buffer.com", "hootsuite", "sprout social", "circleboom", "climbx", "superx",
+              "tweetdelete", "tweetdeleter", "tweeteraser", "semiphemeral", "redact.dev", "xdoctor", "postmoderno", "sinyaltren", "levoshin", "postbase",
+              "notpeople", "select creators", "grok", "shadowban")
+
+
+AN_DEDUP_ADVICE = "Since Dec 9, X's ranker shows only the highest-scoring copy of the same post, quote or media in a feed, so space repeats out."
+AN_VIDEO_ADVICE = "X's ranking code counts video watching far more than a like, so completion is worth watching."
+AN_LABELS_NOTE = "Possible limits, not a verdict. In X's published code, some account labels hide posts from recommendations to people who don't follow you, while followers still see them. X's Under the Hood report (a pilot, not open to every account yet) lists labels on your account and posts."
+AN_FACTS_DATE = "2026-12-14"
+AN_COLD["advice"] = "Your first 2 hours and early likes matter most."
+
+
+def _an_cite(f):
+    return f"xai-org/x-algorithm {f['repo_path']} {f['lines']} (commit {f['commit']}, checked {f['verified']})"
+
+
+def _an_ok_text(v):
+    """Plain advice only: a non-empty string with no raw decimal weights and no banned names."""
+    return isinstance(v, str) and 0 < len(v) <= 600 and not re.search(r"\d\.\d", v) and not an_banned_names(v)
+
+
+def an_apply_signals(doc=None):
+    """1.2.48: every algorithm fact the analytics uses comes from data/algo_signals.json "analytics" (data-only updates).
+    Each section is checked on its own; a missing, partial or broken one keeps the built-in values. Returns the sections used."""
+    global AN_RANK_NOTE, AN_RANK_CITE, AN_DEDUP_CITE, AN_DEDUP_ADVICE, AN_LABELS_CITE, AN_LABELS_NOTE, AN_UTH_URL, AN_VIDEO_ADVICE, AN_X_UPDATES, AN_CREATOR, _AN_HDR, AN_FACTS_DATE
+    try:
+        d = doc if doc is not None else load_algo_signals()
+    except (OSError, ValueError, TypeError):
+        return []
+    a = d.get("analytics") if isinstance(d, dict) else None
+    if not isinstance(a, dict):
+        return []
+    fx = a.get("facts") if isinstance(a.get("facts"), dict) else {}
+    used = []
+    def sec(name, fn):
+        try:
+            if fn() is not False:
+                used.append(name)
+        except (KeyError, TypeError, ValueError, AttributeError, IndexError):
+            pass
+    def cold():
+        cs = fx["cold_start"]
+        if not _an_ok_text(cs["advice"]):
+            return False
+        n = int(cs["limits"]["follower_cap"])
+        if n <= 0:
+            return False
+        AN_COLD.update({"followers": n, "url": str(cs["url"]), "advice": cs["advice"],
+                        "cite": _an_cite(cs) + "".join(f"; {x['repo_path']} {x['lines']}" for x in cs.get("also") or [])})
+    def simple(key):
+        def f():
+            e = fx[key]
+            if not _an_ok_text(e["advice"]):
+                return False
+            cite = (_an_cite(e), str(e["url"]))
+            global AN_RANK_NOTE, AN_RANK_CITE, AN_DEDUP_CITE, AN_DEDUP_ADVICE, AN_LABELS_CITE, AN_LABELS_NOTE, AN_UTH_URL, AN_VIDEO_ADVICE
+            if key == "ranking":
+                AN_RANK_NOTE, AN_RANK_CITE = e["advice"], cite
+            elif key == "dedup":
+                AN_DEDUP_CITE, AN_DEDUP_ADVICE = cite, e["advice"]
+            elif key == "labels":
+                AN_LABELS_CITE, AN_LABELS_NOTE = cite, e["advice"]
+                AN_UTH_URL = e.get("report_url") or AN_UTH_URL
+            elif key == "video":
+                AN_VIDEO_ADVICE = e["advice"]
+        return f
+    def upd():
+        global AN_X_UPDATES
+        v = tuple((date.fromisoformat(u["date"]).isoformat(), str(u["label"])) for u in a["x_updates"])
+        if not v or any(an_banned_names(l) for _, l in v):
+            return False
+        AN_X_UPDATES = v
+    def creator():
+        global AN_CREATOR
+        v = tuple({"name": str(c["name"]), "url": str(c["url"]), "needs": tuple((str(n[0]), float(n[1])) + tuple(n[2:]) for n in c["needs"]), "cost": c["cost"], "checked": c.get("checked")} for c in a["creator_programs"])
+        if not v:
+            return False
+        AN_CREATOR = v
+    def hdr():
+        global _AN_HDR
+        m = a["csv_headers"]["map"]
+        _AN_HDR = {k: tuple(dict.fromkeys(tuple(_an_key(x) for x in m.get(k, ())) + _AN_HDR_BASE[k])) for k in _AN_HDR_BASE}
+    sec("cold_start", cold)
+    for k in ("ranking", "dedup", "labels", "video"):
+        sec(k, simple(k))
+    sec("x_updates", upd)
+    sec("creator_programs", creator)
+    sec("csv_headers", hdr)
+    if isinstance(a.get("verified"), str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", a["verified"]):
+        AN_FACTS_DATE = a["verified"]
+    return used
+
+
+
+
+def an_banned_names(text):
+    t = str(text or "").lower()
+    return [b for b in _AN_BANNED if b in t]
+
+
+an_apply_signals()
+
+
+def an_csv_export(card, pill_id):
+    """The same CSV the Page's Download CSV builds, for chat use."""
+    p = next((x for x in card["pills"] if x["id"] == pill_id), None)
+    if not p:
+        raise ValueError("no such pill")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Metric", p["A"], p["B"], "Change", "95% range", "Posts or days", "Grade", "Source", "Inputs (later period)"])
+    for r in p["rows"]:
+        w.writerow([r["name"], r["a"], r["b"], r["chg"], r["rng"], r["n"], r["grade"], r["src"], r["inB"]])
+    return buf.getvalue()
+
+
 # ---------------------------------------------------------------- 1.2.45 Fast-lane pacing (reads X's headers and error fields; sends nothing)
 FAST_REQUEST_HEADERS = ("Authorization",)  # 1.2.45: never x-api-minor-version (since Dec 4, 2026 an invalid value fails with 400)
 _SPEND_CAP_KINDS = ("spend-capped", "spending-capped", "spend-cap-exceeded", "spending-limit-exceeded", "spend-limit-exceeded")
@@ -7263,6 +8836,281 @@ def lists_leave_proof(items, observed) -> dict:
             "cant_tell": sum(r["result"] == "cant_tell" for r in rows), "rows": rows,
             "text": (f"{len(rows) - len(bad)} of {len(rows)} list owners unblocked." + (f" {len(bad)} still blocked or can't tell: finishing unblocks." if bad else ""))}
 
+
+def _run_1248_redteam_selftests():
+    """1.2.48 red-team regressions: speed on busy accounts, tiny-sample percentiles, junk/NaN from the dashboard, wrong-shaped
+    state files, broken algo_signals.json sections, localized CSV headers, partial first month, 9/10/11 cleanup deletes."""
+    import tempfile, shutil, time as _t, random as _r
+    _now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+
+    def _sid(days_ago, k):
+        return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+    rnd = _r.Random(5)
+    # busy account: bootstrap stays fast and still sees a real 50% change
+    A = [{"imp": rnd.randint(500, 1500), "eng": rnd.randint(5, 20), "likes": 1} for _ in range(3000)]
+    B = [{"imp": int(r["imp"] * 1.5), "eng": r["eng"], "likes": 1} for r in A]
+    t0 = _t.time()
+    g = an_grade(A, B, _an_med_views)
+    g2 = an_grade(A, B, _an_pool(("eng",)))
+    assert _t.time() - t0 < 5 and g["grade"] == "Clear" and 45 <= g["chg"] <= 55 and g2["grade"] in ("Clear", "Likely"), (g, g2, _t.time() - t0)
+    # small samples are unchanged by the cap
+    sm = an_grade([1, 2, 3, 4], [2, 3, 4, 5], _an_median)
+    assert sm["nA"] == 4 and sm["grade"] in ("No clear change", "Early sign"), sm
+    # percentile badges need 10+ posts of history
+    items = [{"id": str(i), "d": date(2026, 12, 1) + timedelta(i % 10), "h": 9, "wd": 1, "fmt": "text", "imp": 100 + i, "eng": 1,
+              "likes": 1, "rep": 0, "sh": 0, "bm": 0, "fol": 0, "pv": 0, "early": None, "age": 5, "src": "csv"} for i in range(12)]
+    top, _ = an_explain(items[:3], items[:3], [x["imp"] for x in items[:3]], "x")
+    assert all(o["pct"] is None and o["guess"] is None for o in top), top
+    top, _ = an_explain(items, items, [x["imp"] for x in items], "x")
+    assert top and top[0]["pct"] is not None and "_x" not in top[0], top
+    # junk, NaN and Infinity from a dashboard read never reach the Page; all-zero heat shows nothing
+    store = tempfile.mkdtemp(prefix="xpc-rt-")
+    try:
+        an_dashboard_record(store, {"audience": {"active": [[0, 1, float("nan")], [1, 2, float("inf")], [2, 3, -4], [3, 4, "7"]],
+                                                 "followers": "lots", "nonfollower_pct": 140, "verified_followers": "1,200"},
+                                    "video": {"views": "12k", "completion_pct": float("nan"), "retention_pct": "45%"}}, now=_now)
+        st = _an_load(store)
+        assert st["audience"]["followers"] is None and st["audience"]["verified_followers"] == 1200 and st["audience"]["nonfollower_pct"] is None
+        assert st["audience"]["active"] == [[3, 4, 7.0]] and st["video"]["views"] is None and st["video"]["retention_pct"] == 45, st
+        c = an_card(an_compute(store, now=_now))
+        json.dumps(c, allow_nan=False)
+        assert max(c["heat"]["cells"]) == 9 and c["video"]["completion_pct"] is None
+        assert an_heat({"audience": {"active": [[d, h, 0] for d in range(7) for h in range(24)]}}, []) is None
+        assert an_heat({"audience": {"active": [[0, 0, float("nan")]]}}, []) is None
+        an_dashboard_record(store, {"audience": {"followers": "n/a"}, "video": {"views": None}}, now=_now)
+        c = an_card(an_compute(store, now=_now))
+        assert c["aud"] is None and c["video"] is None, (c["aud"], c["video"])
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    # wrong-shaped state files (hand edits, older builds) fall back to empty instead of crashing
+    store = tempfile.mkdtemp(prefix="xpc-rt-")
+    try:
+        for n, v in (("settings.json", "[1,2]"), ("posts.json", '"x"'), ("daily.json", '{"2026-12-01": 5}'), ("experiments.json", '{"a":1}'),
+                     ("audience.json", "[]"), ("video.json", "3"), ("history.jsonl", "{bad\n")):
+            open(os.path.join(store, n), "w").write(v)
+        st = _an_load(store)
+        assert st["posts"] == {} and st["daily"] == {} and st["settings"] == {} and st["experiments"] == [] and st["audience"] is None
+        c = an_card(an_compute(store, now=_now))
+        an_history_append(store, c)
+        an_settings(store)
+    finally:
+        shutil.rmtree(store, ignore_errors=True)
+    # algo_signals.json: each section checked alone; junk keeps the built-ins; raw weights and names are refused
+    keep = (AN_RANK_NOTE, AN_X_UPDATES, AN_COLD["followers"], dict(_AN_HDR))
+    assert an_apply_signals({"analytics": "junk"}) == [] and an_apply_signals([]) == [] and an_apply_signals({}) == []
+    used = an_apply_signals({"analytics": {"facts": {"ranking": {"advice": "Replies weigh 13.5 times a like", "repo_path": "a", "lines": "1", "sha": "b", "url": "u"},
+                                                      "cold_start": {"advice": "ok"}}, "x_updates": [{"date": "2026-13-40", "label": "bad"}],
+                                        "csv_headers": {"map": {"imp": ["Vistas"]}}, "zzz": 1}})
+    assert used == ["csv_headers"] and AN_RANK_NOTE == keep[0] and AN_X_UPDATES == keep[1] and AN_COLD["followers"] == keep[2], used
+    assert "vistas" in _AN_HDR["imp"] and "impressions" in _AN_HDR["imp"], "json header map must add to, never replace, the built-ins"
+    assert an_apply_signals(), "shipped algo_signals.json must load"
+    assert AN_RANK_NOTE and not re.search(r"\d\.\d", AN_RANK_NOTE)
+    # localized or renamed headers map; a wrong file names what it found
+    assert set(an_header_map(["Id. del post", "Fecha", "Impresiones", "Me gusta"]).values()) == {"id", "date", "imp", "likes"}
+    try:
+        an_parse_csv("Name,Score\na,1\n")
+        raise AssertionError("expected ValueError")
+    except ValueError as e:
+        assert "found: Name, Score" in str(e), e
+    # month pills skip a partial first month
+    ids = [p["id"] for p in an_pills(date(2026, 12, 14), date(2026, 8, 20), markers=())]
+    assert ids == ["28d", "m202610", "m202611"], ids
+    assert [p["id"] for p in an_pills(date(2026, 12, 14), date(2026, 9, 1), markers=())] == ["28d", "m202610", "m202611"]
+    # cleanup pill: 9 deletes no, 10 and 11 yes
+    assert [len(an_cleanup_runs([{"result": "deleted", "at": "2026-11-01T10:00:00Z"}] * n)) for n in (9, 10, 11)] == [0, 1, 1]
+    # repost-only archive: no likes fallback from reposts
+    arch = [{"id": _sid(40 - i, i), "type": "repost", "text": "RT @a: x", "favorite_count": 999} for i in range(30)]
+    c = an_card(an_compute(tempfile.mkdtemp(prefix="xpc-rt-"), arch_posts=arch, now=_now))
+    assert all(r["k"] != "alikes" for p in c["pills"] for r in p["rows"])
+    # health report survives a broken signals document
+    assert isinstance(health_report({}, {"signals": "junk"}), dict)
+    # 1.2.48 fix round 2: refresh always fits (reset-then-set), default pill never dropped, second pass is a no-op
+    _pm = open(_page_paths(BUNDLE_DIR)[0], encoding="utf-8").read()
+    assert all(_const_decl(_pm, n) is not None for n in AN_MORE_CONSTS) and len(AN_MORE_CONSTS) == 5
+    _big = {"v": AN_VERSION, "pills": [{"id": "28d", "o": 0, "label": "Last 28 days vs the 28 before", "rows": [], "pad": "x" * 9000}] +
+            [{"id": "m2026%02d" % m, "o": m, "label": "m", "rows": [], "pad": "y" * 7000} for m in range(1, 12)],
+            "weeks": [[str(i), 1, 1] for i in range(400)], "flow": [], "dupes": [], "tryit": [], "marks": []}
+    _s = _pm
+    for _pass in range(3):
+        _eds = page_analytics_edits(_big, src=_s)
+        assert all(len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX for e in _eds)
+        for e in _eds:
+            assert _s.count(e["old_string"]) == 1
+            _s = _s.replace(e["old_string"], e["new_string"], 1)
+        assert '"id":"28d"' in _s, "default pill must never be dropped"
+        if _pass == 2:
+            assert _eds == [], "refresh with the same card must be a no-op"
+        if _pass == 0:
+            _big["pills"][0]["pad"] = "z" * 9500  # a changed, bigger refresh over filled slots needs reset-then-set
+    # month pills crossing a year show the years
+    _labs = [p["label"] for p in an_pills(date(2027, 2, 10), date(2026, 9, 1), markers=())]
+    assert "Dec 2026 → Jan 2027" in _labs and "Oct → Nov" in _labs, _labs
+    # Page: every sub-tab has its own empty state with a chat phrase; Reach names the selected period
+    for _k in ("summary", "reach", "posts", "audience", "video", "experiments"):
+        assert re.search(_k + r':\s*\["No ', _pm), _k
+    assert "Start a 2-week test: [the change]" in _pm and re.search(r'"Volume vs rate: "\s*\+\s*p\.label', _pm)
+    print("1.2.48 red-team selftests: ok")
+
+
+def _run_1248_selftests():
+    """1.2.48: Account analytics (read-only): CSV mapping, merge, grades, pills, guards, commentary, standouts, Fading,
+    try-it, settings gates, creator guide, card and Page. Fixtures only; no X calls."""
+    import tempfile, shutil, random as _r
+    _now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)  # Dec 14 in every zone from UTC-11 to UTC+11
+    _today = _now.astimezone(TZ).date()
+
+    def _sid(days_ago, k):
+        return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+
+    # header map tolerates case, spacing and older names; blank cells stay None
+    hm = an_header_map(["Tweet id", "Tweet permalink", "Tweet text", "time", "IMPRESSIONS", "Retweets", "User profile clicks", "Replies", "Likes"])
+    assert hm == {0: "id", 1: "link", 2: "text", 3: "date", 4: "imp", 5: "rt", 6: "pv", 7: "rep", 8: "likes"}, hm
+    hdr = "Post id,Date,Post text,Post Link,Impressions,Likes,Engagements,Bookmarks,Shares,New follows,Replies,Reposts,Profile visits\n"
+    rows = []
+    rnd = _r.Random(3)
+    for i in range(70):  # 70 posts over 70 days; the last 28 days get half the views
+        da = 70 - i + 0.5
+        imp = int(rnd.lognormvariate(math.log(400 if da > 28 else 200), 0.5))
+        rows.append(f"{_sid(da, i)},x,\"hello {i}\",,{imp},{imp // 40},{imp // 25},1,{1 if i % 3 else ''},0,{imp // 200},0,{imp // 100}")
+    p = an_parse_csv("\ufeff" + hdr + "\n".join(rows))
+    assert p["kind"] == "content" and len(p["rows"]) == 70 and p["unknown"] == ["Post Link"] or p["unknown"] == [], p["unknown"]
+    assert p["rows"][0]["sh"] is None and p["rows"][1]["sh"] == 1, "blank stays None"
+    ov = an_parse_csv("Date,Impressions,Likes,Engagements,New follows,Unfollows\n\"Tue, Dec 15, 2026\",1200,3,40,2,1\n\"Mon, Dec 14, 2026\",\"1,000\",2,30,1,0\n")
+    assert ov["kind"] == "overview" and [r["date"] for r in ov["rows"]] == ["2026-12-15", "2026-12-14"] and ov["rows"][1]["imp"] == 1000
+    for bad in ("", "a,b\n1,2"):
+        try:
+            an_parse_csv(bad)
+            raise AssertionError("bad CSV accepted")
+        except ValueError:
+            pass
+    td = tempfile.mkdtemp(prefix="xpc-an-")
+    try:
+        store = os.path.join(td, "analytics")
+        r1 = an_import(store, [p, ov], src="csv", as_of="2026-12-14T20:00:00-08:00")
+        assert r1["posts_total"] == 70 and r1["days_total"] == 2
+        pid = p["rows"][5]["id"]
+        an_import(store, [{"kind": "content", "rows": [{"id": pid, "imp": 1}]}], src="csv", as_of="2026-12-01T00:00:00-08:00")
+        assert _an_load(store)["posts"][pid]["imp"] == p["rows"][5]["imp"], "an older read never replaces a newer one"
+        an_import(store, [{"kind": "content", "rows": [{"id": pid, "imp": 999}]}], src="dash", as_of="2026-12-01T00:00:00-08:00")
+        assert _an_load(store)["posts"][pid]["imp"] == 999 and _an_load(store)["posts"][pid]["src"] == "dash", "X's dashboard wins over an export"
+        an_import(store, [{"kind": "content", "rows": [{"id": pid, "imp": 5}]}], src="csv", as_of="2026-12-20T00:00:00-08:00")
+        assert _an_load(store)["posts"][pid]["imp"] == 999, "a lower source never replaces a higher one"
+        dr = an_dashboard_record(store, {"early": {pid: {"age_min": 30, "imp": 12}, _sid(1, 900): {"age_min": 300, "imp": 50}}, "audience": {"active": [[0, 9, 5], [7, 25, 2]], "followers": 900}}, now=_now)
+        assert dr["early_kept"] == 1 and dr["audience"] == 2, dr
+        assert _an_load(store)["audience"]["active"][1][:2] == [0, 1]
+        # settings gates
+        for kw in ({"reading": "schedule", "schedule": "weekly Mon 9:00"}, {"api": True, "owner_yes": True}, {"api": True, "owner_yes": True, "fast_key_ok": True}):
+            try:
+                an_settings(store, **kw)
+                raise AssertionError("gate let it through: %r" % kw)
+            except ValueError:
+                pass
+        assert an_settings(store)["reading"] == "ask" and not an_settings(store)["api"]["on"], "off by default"
+        assert an_settings(store, reading="schedule", schedule="weekly Mon 9:00", owner_yes=True)["schedule"]["what"] == "weekly Mon 9:00"
+        assert an_settings(store, api=True, owner_yes=True, fast_key_ok=True, api_limit="2")["api"]["limit"] == 2
+        an_settings(store, api=False, reading="ask")
+        assert an_api_estimate(120)["reads"] == 120 and "$0.12" in an_api_estimate(120)["text"]
+        # pills: default 28 days, completed months only, X updates and cleanups inside the data range
+        pl = an_pills(_today, date(2026, 7, 3), cleanups=[{"start": date(2026, 11, 10), "end": date(2026, 11, 12), "n": 300}], custom=["2026-10-01", "2026-10-15", "2026-11-01", "2026-11-15"])
+        ids = [x["id"] for x in pl]
+        assert ids[0] == "28d" and pl[0]["A"] == (date(2026, 10, 20), date(2026, 11, 17)) and pl[0]["B"] == (date(2026, 11, 17), date(2026, 12, 15)) and not pl[0]["soFar"]
+        assert "m202612" not in ids and "m202611" in ids and "m202609" in ids and "m202608" not in ids, ids  # July starts on the 3rd: partial, skipped
+        assert "x20261209" in ids and "x20260813" in ids and "c20261110" in ids and ids[-1] == "custom", ids
+        assert next(x for x in pl if x["id"] == "x20261209")["soFar"]
+        assert [x["id"] for x in an_pills(_today, date(2026, 12, 1))] == ["28d", "x20261209"], "no month pills without a finished pair"
+        runs = an_cleanup_runs([{"result": "deleted", "at": f"2026-11-{d:02d}T10:00:00Z"} for d in (1, 1, 2) for _ in range(5)] + [{"result": "already_gone", "at": "2026-11-20T10:00:00Z"}] * 3)
+        assert runs == [{"start": date(2026, 11, 1), "end": date(2026, 11, 2), "n": 15}], runs
+        # grades: no change stays calm; a big real drop on a large account is Clear; fewer than 3 is Not ready
+        g0 = an_grade([100, 120, 90, 110, 105, 95] * 5, [102, 118, 92, 108, 104, 97] * 5, _an_median)
+        assert g0["grade"] == "No clear change", g0
+        big_a = [rnd.lognormvariate(math.log(1000), 0.6) for _ in range(150)]
+        big_b = [rnd.lognormvariate(math.log(600), 0.6) for _ in range(150)]
+        assert an_grade(big_a, big_b, _an_median)["grade"] == "Clear"
+        assert an_grade([1, 2], [3, 4, 5], _an_median)["grade"] == "Not ready"
+        assert an_grade(big_a, big_b, _an_median, early=True)["grade"] == "Early sign"
+        # full compute on the fixture: 28-day pill is graded (no false Not ready), every derived number shows inputs
+        comp = an_compute(store, now=_now, handle="Owner_1")
+        card = an_card(comp)
+        p28 = card["pills"][0]
+        assert p28["id"] == "28d" and p28["nA"] >= 3 and p28["nB"] >= 3, (p28["nA"], p28["nB"])
+        vr = next(r for r in p28["rows"] if r["k"] == "views")
+        assert vr["grade"] in ("Clear", "Likely", "Early sign") and vr["chg"].startswith("−"), vr
+        sr = next(r for r in p28["rows"] if r["k"] == "sh_k")
+        assert "shares + bookmarks" in sr["inB"] and "÷ views" in sr["inB"], sr["inB"]
+        assert all(r["inA"] and r["inB"] for r in p28["rows"]), "every row shows its inputs"
+        assert p28["summary"] and "views" in p28["summary"] and p28["head"].startswith("Last 28 days vs the 28 before")
+        assert not any("algorithm" in t.lower() or "season" in t.lower() for t in p28["comm"]), p28["comm"]
+        s = json.dumps(card, ensure_ascii=False)
+        assert an_banned_names(s) == [], an_banned_names(s)
+        assert "0.708" not in s and "-234" not in s, "no raw ranking weights"
+        assert card["alert"]["state"] == "needs_schedule" and card["settings"]["reading"] == "ask"
+        sig = load_algo_signals()["analytics"]
+        assert card["cold"] and card["cold"]["text"] == sig["facts"]["cold_start"]["advice"] and "50,000 followers" in card["cold"]["text"]
+        assert card["rank"][0] == sig["facts"]["ranking"]["advice"] and card["dedup"][2] == sig["facts"]["dedup"]["advice"] and card["limits"]["note"] == sig["facts"]["labels"]["advice"]
+        assert "613091d" in card["rank"][1] and "26cc435" in card["dedup"][0] and card["facts_date"] == sig["verified"]
+        for fk, fv in sig["facts"].items():
+            assert all(fv.get(k) for k in ("repo_path", "lines", "commit", "verified", "advice")), fk
+        assert [c["name"] for c in sig["creator_programs"]] == ["Original Content Rewards", "Creator Subscriptions"] and all(c["url"] and c["checked"] for c in sig["creator_programs"])
+        assert set(sig["csv_headers"]["map"]) >= {"id", "imp", "likes", "rep"} and "Impressions" in sig["csv_headers"]["overview"]
+        # not available, never 0: an export without a Replies column
+        st2 = os.path.join(td, "an2")
+        an_import(st2, [an_parse_csv("Post id,Impressions,Likes,Engagements\n" + "\n".join(f"{_sid(40 - i, i)},{300 + i},{5},{9}" for i in range(30)))])
+        c2 = an_card(an_compute(st2, now=_now))
+        rk = next(r for r in c2["pills"][0]["rows"] if r["k"] == "rep_k")
+        assert rk["grade"] == "Not available" and rk["a"] == AN_NA and rk["b"] == AN_NA and "replies" in rk["why"], rk
+        # commentary splits volume vs rate: 3 posts instead of 9 with the same views each
+        items = [{"id": _sid(50 - i * 3, i), "d": (_now - timedelta(days=50 - i * 3)).astimezone(TZ).date(), "imp": 300, "fmt": "text", "eng": 9, "age": 50 - i * 3} for i in range(9)]
+        items_b = [{"id": _sid(20 - i * 6, 50 + i), "d": (_now - timedelta(days=20 - i * 6)).astimezone(TZ).date(), "imp": 300, "fmt": "text", "eng": 9, "age": 20 - i * 6} for i in range(3)]
+        cm = an_commentary("Last 28 days vs the 28 before", {"dA": [], "dB": [], "A_all": items, "B_all": items_b, "res": {"views": {"grade": "No clear change"}}})
+        assert "mostly from fewer posts, 3 instead of 9" in cm[0] and "held" in cm[0] and "(−66.7%)" in cm[0], cm
+        # secondary-metric guard and labeled guess
+        hist = [{"id": str(i), "d": _today - timedelta(days=60 - i), "h": 10, "fmt": "image" if i % 2 else "text", "imp": 900 if i % 2 else 300, "eng": 30 if i % 2 else 9,
+                 "sh": 1, "bm": 0, "rep": 1, "src": "dash", "early": None} for i in range(40)]
+        lowq = dict(hist[-1], id="x1", imp=5000, eng=10)
+        assert _an_guess(lowq, hist, [], "", 3.0)["win"] is False
+        good = dict(hist[-1], id="x2", imp=5000, eng=200)
+        gg = _an_guess(good, hist, [], "", 3.0)
+        assert gg["win"] and gg["guess"]["guess"].startswith("A guess:") and all(gg["guess"][k] for k in ("signal", "evidence", "disprove", "next")), gg
+        assert "minimum" in gg["guess"]["next"] and "stop" in gg["guess"]["next"]
+        # Fading: a format whose lead shrank each of the last 3 finished months
+        fit = []
+        for mi, mult in ((3, 3.0), (2, 2.0), (1, 1.4)):
+            m0 = _an_mon(_today)
+            for _ in range(mi):
+                m0 = _an_mon(m0 - timedelta(1))
+            for k in range(6):
+                fit.append({"d": m0 + timedelta(k), "fmt": "video", "imp": int(300 * mult)})
+                fit.append({"d": m0 + timedelta(k), "fmt": "text", "imp": 300})
+        fr = an_formats(fit, fit, fit, _today)
+        assert next(r for r in fr if r[0] == "Video")[5] is True and next(r for r in fr if r[0] == "Text")[5] is False, fr
+        # try-it: the lead has to hold in both weekly checks
+        base = [{"id": "b%d" % i, "d": _today - timedelta(days=30 + i), "imp": 300 + (i % 5) * 10, "age": 30 + i} for i in range(30)]
+        st_ = _today - timedelta(days=15)
+        tst = [{"id": "t%d" % i, "d": st_ + timedelta(days=i % 7), "imp": 2000, "age": 15 - i % 7} for i in range(8)] + [{"id": "u%d" % i, "d": st_ + timedelta(days=7 + i), "imp": 200, "age": 8 - i} for i in range(3)]
+        ti = an_tryit([{"start": st_.isoformat(), "change": "link in a reply"}], base + tst, _now, {})
+        assert ti[0]["grade"] == "Early sign" and "both weekly checks" in ti[0]["line"], ti
+        # creator guide only near the thresholds
+        assert an_creator({"audience": {"verified_followers": 20, "verified_imp_90d": 1000}}, {}, _today) == []
+        near = an_creator({"audience": {"verified_followers": 400, "verified_imp_90d": 300000}}, {}, _today)
+        assert [c["name"] for c in near] == ["Original Content Rewards"], near
+        # history file: append-only, one line per pill and read
+        n1 = an_history_append(store, card)
+        assert n1 == len(card["pills"]) and an_history_append(store, card) == 0
+        assert an_csv_export(card, "28d").startswith("Metric,")
+        # Page: one edit under the cap; page-verify ignores it; tab, sub-tabs and empty states are in the page
+        ed = page_analytics_edits(card)
+        assert 1 <= len(ed) <= 4 and all(len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX for e in ed), [len(e["new_string"]) for e in ed]
+        assert "LOADED_ANALYTICS" in ed[0]["old_string"]
+        pm = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
+        after = pm
+        for e in ed:
+            assert e["old_string"] in after
+            after = after.replace(e["old_string"], e["new_string"], 1)
+        assert normalize_page_boot(after) == normalize_page_boot(pm), "page-verify ignores LOADED_ANALYTICS and LOADED_AN_MORE*"
+        for t in ("AnalyticsTab", "LOADED_ANALYTICS", "Possible limits", "No summary yet", "Experiments", "Reach-drop alert", "Fading"):
+            assert t in pm, t
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
 
 def _run_1247_selftests():
     """1.2.47: Outside view check (opt-in second account the owner made): plan, record, summary, score, breakdowns, trend,
@@ -9363,6 +11211,24 @@ def _cli(argv=None):
     ovw.add_argument("--last", default="", help="ISO time or epoch seconds of the last page open"); ovw.add_argument("--sleep", action="store_true")
     ovc = sub.add_parser("page-outside", help="1.2.47: EditCanvas edit for LOADED_OUTSIDE (the Health tab's Outside view card)")
     ovc.add_argument("--log", required=True); ovc.add_argument("--setup"); ovc.add_argument("--notes"); ovc.add_argument("--canvas")
+    ai_ = sub.add_parser("an-import", help="1.2.48 Analytics: stack X analytics CSV exports (Content and/or Overview) into state/analytics; local only")
+    ai_.add_argument("--store", required=True, help="state/analytics"); ai_.add_argument("--csv", nargs="+", required=True)
+    ai_.add_argument("--src", default="csv", choices=("csv", "api"))
+    ad_ = sub.add_parser("an-dashboard", help="1.2.48 Analytics: record what the browser read on x.com/i/account_analytics (read-only)")
+    ad_.add_argument("--store", required=True); ad_.add_argument("--result", required=True, help="json {overview_csv, content_csv, audience, video, early}")
+    as_ = sub.add_parser("an-settings", help="1.2.48 Analytics: reading (ask or schedule), paid API backup, custom range; shows settings")
+    as_.add_argument("--store", required=True); as_.add_argument("--reading", choices=("ask", "schedule")); as_.add_argument("--schedule")
+    as_.add_argument("--owner-yes", action="store_true"); as_.add_argument("--api", choices=("on", "off")); as_.add_argument("--api-limit")
+    as_.add_argument("--fast-key-ok", action="store_true", help="oauth key-check passed this turn"); as_.add_argument("--custom", help="A start,A end,B start,B end or clear")
+    ae_ = sub.add_parser("an-api-estimate", help="1.2.48 Analytics: cost of the paid X API backup before it's turned on")
+    ae_.add_argument("--posts-30d", type=int, required=True); ae_.add_argument("--refreshes", type=int, default=1)
+    at_ = sub.add_parser("an-test", help="1.2.48 Analytics: start a 2-week test (one change) in state/analytics/experiments.json")
+    at_.add_argument("--store", required=True); at_.add_argument("--change", required=True); at_.add_argument("--start", help="YYYY-MM-DD, default today")
+    at_.add_argument("--posts", nargs="*", help="post ids tagged for the test (default: every post in the 2 weeks)")
+    pa_ = sub.add_parser("page-analytics", help="1.2.48: compute analytics and print the EditCanvas edit for LOADED_ANALYTICS (the Analytics tab)")
+    pa_.add_argument("--store", required=True); pa_.add_argument("--posts", help="archive posts.jsonl"); pa_.add_argument("--outside", help="state/outside_view.jsonl")
+    pa_.add_argument("--run-log", help="run_log.jsonl (cleanup pills)"); pa_.add_argument("--handle"); pa_.add_argument("--canvas")
+    pa_.add_argument("--card-out", help="also write the card json here (chat summary)"); pa_.add_argument("--csv-pill", help="print this pill's CSV instead of the edit")
     dm_ = sub.add_parser("health-deep-merge", help="1.2.44 deep scan: merge a new probe into the cumulative one (mode deep)")
     dm_.add_argument("prev", help="cumulative probe json (missing file = first run)"); dm_.add_argument("new"); dm_.add_argument("--out", required=True)
     ds_ = sub.add_parser("health-deep-stop", help="1.2.44 deep scan: should the daily routine stop? (settled 2 runs in a row, or 7 days)")
@@ -10168,6 +12034,50 @@ def _cli(argv=None):
         su = json.load(open(a.setup, encoding="utf-8")) if a.setup and os.path.exists(a.setup) else None
         card = outside_view_card(_read_jsonl(a.log), su, notes=_read_jsonl(a.notes) if a.notes else [])
         print(json.dumps(page_outside_edits(card, src=src), ensure_ascii=False)); return 0
+    if a.cmd == "an-import":
+        try:
+            parsed = [an_parse_csv(open(f, encoding="utf-8-sig", errors="replace").read()) for f in a.csv]
+        except (OSError, ValueError) as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+        out = an_import(a.store, parsed, src=a.src)
+        out["files"] = [{"kind": p["kind"], "rows": len(p["rows"]), "unknown": p["unknown"][:8]} for p in parsed]
+        print(json.dumps(out, ensure_ascii=False)); return 0
+    if a.cmd == "an-dashboard":
+        try:
+            print(json.dumps(an_dashboard_record(a.store, json.load(open(a.result, encoding="utf-8"))), ensure_ascii=False)); return 0
+        except (OSError, ValueError) as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+    if a.cmd == "an-settings":
+        try:
+            st_ = an_settings(a.store, reading=a.reading, schedule=a.schedule, owner_yes=a.owner_yes, api=None if a.api is None else a.api == "on",
+                              api_limit=a.api_limit, fast_key_ok=a.fast_key_ok, custom=a.custom)
+        except ValueError as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+        print(json.dumps({"ok": True, **st_}, ensure_ascii=False)); return 0
+    if a.cmd == "an-api-estimate":
+        print(json.dumps(an_api_estimate(a.posts_30d, a.refreshes), ensure_ascii=False)); return 0
+    if a.cmd == "an-test":
+        st_ = _an_load(a.store)
+        sd = _an_date(a.start) if a.start else datetime.now(TZ).date().isoformat()
+        if not sd or not a.change.strip():
+            print(json.dumps({"ok": False, "error": "--change text and --start YYYY-MM-DD"})); return 1
+        st_["experiments"].append({"start": sd, "change": _ov_detail(a.change, 80), "posts": [x for x in (a.posts or []) if re.fullmatch(r"\d{5,25}", x)]})
+        _an_save(a.store, "experiments.json", st_["experiments"][-12:])
+        print(json.dumps({"ok": True, "tests": len(st_["experiments"][-12:])})); return 0
+    if a.cmd == "page-analytics":
+        comp = an_compute(a.store, arch_posts=_read_jsonl(a.posts) if a.posts else None, outside_rows=_read_jsonl(a.outside) if a.outside and os.path.exists(a.outside) else None,
+                          run_log=_read_jsonl(a.run_log) if a.run_log and os.path.exists(a.run_log) else None, handle=a.handle)
+        card = an_card(comp)
+        an_history_append(a.store, card)
+        if a.card_out:
+            open(a.card_out, "w", encoding="utf-8").write(json.dumps(card, ensure_ascii=False, indent=1) + "\n")
+        if a.csv_pill:
+            try:
+                print(an_csv_export(card, a.csv_pill), end=""); return 0
+            except ValueError as e:
+                print(json.dumps({"ok": False, "error": str(e)})); return 1
+        src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+        print(json.dumps(page_analytics_edits(card, src=src), ensure_ascii=False)); return 0
     if a.cmd == "health-deep-merge":
         prev = json.load(open(a.prev, encoding="utf-8")) if os.path.exists(a.prev) else None
         m = health_merge_probes(prev, json.load(open(a.new, encoding="utf-8")))
@@ -10573,7 +12483,7 @@ def _cli(argv=None):
                 assert _want == _got, (_case, _want, _got)
         assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
         assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
-        assert 'if(id==="archive"||id==="health")returntrue;' in tight
+        assert 'if(id==="archive"||id==="health"||id==="analytics")returntrue;' in tight
         assert 'step==="archive")returnSIGNED_IN_HANDLE!==""?{label:"Next:Accounthealth→"' in tight, "Next: Account health only after sign-in"
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
         assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
@@ -10584,7 +12494,7 @@ def _cli(argv=None):
         _top = tight[tight.index('id="xpc-top-status"'):tight.index('className="xpc-stepper"')]
         assert 'role="progressbar"' not in _top, "no second progress bar at the top"
         assert tight.count('aria-label="Loadingyourarchive"') == 1
-        assert '(["archive","health","pick","review","run"]asStep[])' in tight and "Skipped" in tight and "Youskippedthis.Say<strong>Runhealthcheck</strong>inchat." in tight
+        assert '(["archive","health","analytics","pick","review","run"]asStep[])' in tight and "Skipped" in tight and "Youskippedthis.Say<strong>Runhealthcheck</strong>inchat." in tight
         # 1.2.27 (owner's rule): counts are exact or —, never stale numbers that contradict the selection
         assert "lastGoodRef" not in tight and "COUNT_INDEX.media" in tight and "constshownTotals:LoadedTotals|null=wholeTotals;" in tight, "counts are exact or —, never the last numbers"
         for lab in ("Posts", "Replies", "Reposts", "Quoteposts", "Photos", "Videos", "GIFs", "Textonly", "Communityposts"):
@@ -10855,7 +12765,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 6  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 23  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -10963,6 +12873,8 @@ def _cli(argv=None):
         _run_1245_selftests()
         _run_1246_selftests()
         _run_1247_selftests()
+        _run_1248_selftests()
+        _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()

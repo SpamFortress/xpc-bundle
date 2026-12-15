@@ -1,6 +1,6 @@
 {
  "version": 1,
- "updated": "2026-12-13",
+ "updated": "2026-12-14",
  "refresh_playbook": "playbooks/algo-signals-refresh.md",
  "code_repo": "https://github.com/xai-org/x-algorithm",
  "sources": {
@@ -412,5 +412,325 @@
    },
    "fix": "Under the Hood can't show this one. If your replies trail other replies in the same threads, write fewer, more specific replies that add something to the post; X's reply-spam flow scores each reply (grox/flows/reply_spam)."
   }
- ]
+ ],
+ "analytics": {
+  "version": 1,
+  "repo": "https://github.com/xai-org/x-algorithm",
+  "verified": "2026-12-14",
+  "rules": "Read by the 1.2.48 analytics (an_facts). Advice strings are shown on the Page with their date and source; numbers here are for the bot's checks and are never shown raw. Update by data only: change an entry, keep repo_path, lines, commit and verified current.",
+  "facts": {
+   "cold_start": {
+    "repo_path": "home-mixer/params/param.rs",
+    "lines": "L768-806",
+    "commit": "613091d",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs",
+    "advice": "Your first 2 hours and early likes matter most. In X's published ranking code, an original post (not a reply or repost) from an account with 50,000 followers or fewer, under 2 hours old and with fewer than 200 Home views, can be lifted to about the 16th spot in a viewer's For You feed. Early like rate helps pick which one, at most one per feed load, for viewers who read the post's language. X widened this on Sep 29, 2026 (before: 1,000 followers, 48 hours, 1,000 views).",
+    "also": [
+     {
+      "repo_path": "home-mixer/scorers/author_cold_start.rs",
+      "lines": "L95-130, L240-245, L268-277, L351-362",
+      "commit": "613091d"
+     }
+    ],
+    "limits": {
+     "follower_cap": 50000,
+     "max_age_s": 7200,
+     "home_views_below": 200,
+     "slot": 16,
+     "one_per_request": true,
+     "viewer_language": true
+    },
+    "widened": {
+     "commit": "77d431a",
+     "date": "2026-09-29",
+     "before": {
+      "follower_cap": 1000,
+      "max_age_s": 172800,
+      "home_views_below": 1000
+     }
+    }
+   },
+   "ranking": {
+    "repo_path": "home-mixer/params/param.rs",
+    "lines": "L468-626",
+    "commit": "613091d",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs",
+    "advice": "X's published ranking code currently counts shares (most of all copied links), replies (more when you and the replier follow each other), quotes, follows and video far more than likes, and pushes a post down hard when people mute, block, report or tap Not interested. It scales each viewer's predicted chance of acting, not raw counts, and it changes often.",
+    "weights_for_advice": {
+     "like": 0.708,
+     "reply": 5,
+     "mutual_follow_reply_boost": 15,
+     "repost": 1,
+     "share": 2.118,
+     "share_dm": 5,
+     "share_copy_link": 20,
+     "quote": 7,
+     "follow": 4,
+     "video": 25,
+     "report": -234,
+     "not_interested": -61.8,
+     "mute": -58.8,
+     "block": -31.2
+    },
+    "note": "weights multiply predicted probabilities (comment L468-495); never shown raw"
+   },
+   "video": {
+    "repo_path": "home-mixer/params/param.rs",
+    "lines": "L498-626",
+    "commit": "613091d",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs",
+    "advice": "X's ranking code counts video watching far more than a like, so completion is worth watching."
+   },
+   "dedup": {
+    "repo_path": "vm-ranker/scoring/content_dedup.rs",
+    "lines": "L14-79",
+    "commit": "26cc435",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/vm-ranker/scoring/content_dedup.rs",
+    "advice": "Since Dec 9, X's ranker shows only the highest-scoring copy of the same post, quote or media in a feed, so space repeats out.",
+    "keys": [
+     "post_id",
+     "quoted_post_id",
+     "source_post_id",
+     "media_id",
+     "media_md5"
+    ],
+    "on_since": "2026-12-09",
+    "also": [
+     {
+      "repo_path": "vm-ranker/params.rs",
+      "lines": "L352-363",
+      "commit": "26cc435"
+     },
+     {
+      "repo_path": "home-mixer/filters/retweet_deduplication_filter.rs",
+      "lines": "L14-16",
+      "commit": "613091d"
+     }
+    ]
+   },
+   "labels": {
+    "repo_path": "under-the-hood/strato/lib/underTheHoodLabels.strato",
+    "lines": "L141-206",
+    "commit": "c0101e4",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/under-the-hood/strato/lib/underTheHoodLabels.strato",
+    "advice": "Possible limits, not a verdict. In X's published code, some account labels hide posts from recommendations to people who don't follow you, while followers still see them. X's Under the Hood report (a pilot, not open to every account yet) lists labels on your account and posts.",
+    "names_hidden_from_non_followers": [
+     "SpamHighRecall",
+     "NsfwHighRecall",
+     "NsfwHighPrecision",
+     "DoNotAmplify"
+    ],
+    "post_label_effects": [
+     "shown behind content warning"
+    ],
+    "report_url": "https://x.com/i/jf/under_the_hood"
+   },
+   "links": {
+    "repo_path": "home-mixer/params/param.rs",
+    "lines": "L468-626",
+    "commit": "613091d",
+    "verified": "2026-12-14",
+    "url": "https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs",
+    "advice": "Judge links from your own link posts against your usual, not from a general rule."
+   }
+  },
+  "x_updates": [
+   {
+    "date": "2026-08-13",
+    "label": "X published its ranking weights"
+   },
+   {
+    "date": "2026-09-29",
+    "label": "small-account boost widened",
+    "commit": "77d431a"
+   },
+   {
+    "date": "2026-10-08",
+    "label": "ranking predicts time spent"
+   },
+   {
+    "date": "2026-10-13",
+    "label": "retrieval trained on read-through"
+   },
+   {
+    "date": "2026-12-09",
+    "label": "repeat posts and media collapse",
+    "commit": "26cc435"
+   }
+  ],
+  "csv_headers": {
+   "source": "X analytics exports (x.com/i/account_analytics, Overview and Content Download CSV), checked live",
+   "verified": "2026-12-14",
+   "overview": [
+    "Date",
+    "Impressions",
+    "Likes",
+    "Engagements",
+    "Bookmarks",
+    "Shares",
+    "New follows",
+    "Unfollows",
+    "Replies",
+    "Reposts",
+    "Profile visits",
+    "Create Post",
+    "Video views",
+    "Media views"
+   ],
+   "map": {
+    "id": [
+     "postid",
+     "tweetid",
+     "id"
+    ],
+    "date": [
+     "date",
+     "day",
+     "time",
+     "posttime",
+     "createdat",
+     "postdate"
+    ],
+    "text": [
+     "posttext",
+     "tweettext",
+     "text"
+    ],
+    "link": [
+     "postlink",
+     "tweetpermalink"
+    ],
+    "imp": [
+     "impressions",
+     "views",
+     "postimpressions"
+    ],
+    "likes": [
+     "likes",
+     "favorites"
+    ],
+    "eng": [
+     "engagements"
+    ],
+    "er": [
+     "engagementrate"
+    ],
+    "bm": [
+     "bookmarks"
+    ],
+    "sh": [
+     "shares"
+    ],
+    "fol": [
+     "newfollows",
+     "follows",
+     "followsgained"
+    ],
+    "unf": [
+     "unfollows"
+    ],
+    "rep": [
+     "replies"
+    ],
+    "rt": [
+     "reposts",
+     "retweets"
+    ],
+    "pv": [
+     "profilevisits",
+     "userprofileclicks",
+     "profileclicks"
+    ],
+    "posts": [
+     "createpost",
+     "posts",
+     "postscreated"
+    ],
+    "dx": [
+     "detailexpands"
+    ],
+    "url": [
+     "urlclicks",
+     "linkclicks"
+    ],
+    "ht": [
+     "hashtagclicks"
+    ],
+    "pl": [
+     "permalinkclicks"
+    ],
+    "mv": [
+     "mediaviews",
+     "mediaengagements"
+    ],
+    "vv": [
+     "videoviews"
+    ]
+   },
+   "content": [
+    "Post id",
+    "Date",
+    "Post text",
+    "Post Link",
+    "Impressions",
+    "Likes",
+    "Engagements",
+    "Bookmarks",
+    "Shares",
+    "New follows",
+    "Replies",
+    "Reposts",
+    "Profile visits",
+    "Detail Expands",
+    "URL Clicks",
+    "Hashtag Clicks",
+    "Permalink Clicks",
+    "Media views",
+    "Video views"
+   ]
+  },
+  "creator_programs": [
+   {
+    "name": "Original Content Rewards",
+    "url": "https://help.x.com/en/using-x/original-content-rewards",
+    "checked": "2026-12-14",
+    "needs": [
+     [
+      "verified_followers",
+      500,
+      "verified followers"
+     ],
+     [
+      "verified_imp_90d",
+      500000,
+      "Home Timeline impressions from verified users in 90 days (replies excluded)"
+     ]
+    ],
+    "cost": "Needs an active Premium ($8 a month on web), Premium+ or Premium Business plan; Basic ($3) doesn't qualify. Also 18+, a supported country and good standing. Payouts every two weeks, $30 minimum; not guaranteed."
+   },
+   {
+    "name": "Creator Subscriptions",
+    "url": "https://help.x.com/en/using-x/subscriptions-creator",
+    "checked": "2026-12-14",
+    "needs": [
+     [
+      "verified_followers",
+      2000,
+      "verified followers"
+     ],
+     [
+      "organic_imp_90d",
+      5000000,
+      "organic impressions in the last 3 months"
+     ]
+    ],
+    "cost": "Needs the Premium tier or higher, 18+ and activity in the last 30 days. You set a price from $0.99 to $399.99 a month; creators keep up to about 97%; $50 minimum payout."
+   }
+  ]
+ }
 }
