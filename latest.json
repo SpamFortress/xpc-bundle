@@ -1,6 +1,6 @@
 {
-  "version": "1.2.46",
-  "tag": "xpc-v1.2.46",
-  "manifest_sha256": "7c151acf3bd793fec9044a99b4f2f927cc25e6f2fe861c93b41c3994293601bb",
-  "notes": "Page fixes (version label, Review after a run, overdue re-checks, even cards, mention rows, one sample count, archive copy, health labels, size-ranked pies), flag-only Risky old posts, link-only replies labeled by their parent."
+  "version": "1.2.47",
+  "tag": "xpc-v1.2.47",
+  "manifest_sha256": "a7b21f915f579d7735fdfa24bab751a3af398fd4d48f8397383c42fae9b401be",
+  "notes": "Outside view check (opt-in): a second account the owner made reads reply folds, search, notices and media warnings as others see them; score, breakdowns and trend, always seen from one outside account."
 }

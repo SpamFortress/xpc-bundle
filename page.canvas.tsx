@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.46";
+const XPC_VERSION: string = "1.2.47";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -1578,6 +1578,167 @@ function selectText(id: string): void {
   } catch (e) {
     return;
   }
+}
+
+// 1.2.47: Outside view check (opt-in, off by default). A second X account the owner made reads the account the way other people
+// see it. Written by page-outside (counts, short lines and thread links only, never post text). Always "seen from one outside account".
+type OutsideCounts = { main: number; show_more: number; spam_fold: number; not_found: number; unavailable: number };
+type OutsideData = {
+  status: string;
+  since?: string;
+  stopped?: string;
+  ranToday: boolean;
+  latest?: { date: string; summary: string; complete: boolean; counts: OutsideCounts; score: number | null; formula: string; rows: [string, string][]; compare: [string, string, string, number][]; differ: number; breakdowns: string[]; checks: string[]; skew: string };
+  trend: [string, number | null, number | null][];
+  notes: [string, string][];
+  delta: string;
+  beforeAfter: string;
+};
+const LOADED_OUTSIDE: OutsideData | null = null;
+// 1.2.47: the Health tab's Outside view card: off (what it adds + how to set it up), setting up, ready, results, stopped.
+const OUTSIDE_ADDS: string[] = [
+  "Reply folding: whether your replies sit in the main list or behind Show more replies or Show probably spam, and where they land in the list.",
+  "Search as other people see it: Latest, Top, exact phrases from your posts, a hashtag you used, and People search.",
+  "Search suggestions (typeahead): whether your handle comes up while someone types it.",
+  "Notices: a temporarily restricted or caution notice on your profile, and sensitive-media warnings on your media posts.",
+  "Percentages you can track over time, such as how many of the checked replies were folded, broken down by link, mention, length, age and the size of the account you replied to.",
+];
+const OUTSIDE_SETUP_STEPS: string[] = [
+  "On your phone or computer, open X's own sign-up (x.com/i/flow/signup) and make a new account with a different email from your main one. If X asks for a phone number or a code, that's X's own check.",
+  "Give it a plain name. It doesn't need posts, a bio, a photo or a banner.",
+  "Don't follow anyone, especially not your main account. X ranks replies higher for people who follow you, so a follow would make your replies look less hidden than they are. Skip X's suggested follows.",
+  "Say Set up outside view in chat. A sign-in window opens in a separate browser profile just for this account. Sign in to the new account there and tap Done. Your main account stays signed in and untouched.",
+  "That's it. The bot keeps the new account signed in there and uses it only when you ask. Your password is never shown to the bot or saved in chat or files.",
+];
+
+function OutsideCard() {
+  const theme = useXpcTheme();
+  const o = LOADED_OUTSIDE;
+  const [open, setOpen] = useState<boolean>(false);
+  const st = o ? o.status : "off";
+  const L = o && o.latest ? o.latest : null;
+  const box: CSSProperties = { borderRadius: 16, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: 20, display: "flex", flexDirection: "column", gap: 10 };
+  const small: CSSProperties = { fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 };
+  const body: CSSProperties = { fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.5 };
+  const h2: CSSProperties = { fontSize: 14.5, fontWeight: 650, color: theme.text.primary, marginTop: 6 };
+  const chip: [string, string, string] = st === "ready" ? [theme.text.success, theme.fill.successSubtle, "Ready"] : st === "setting_up" ? [theme.text.warning, theme.fill.warningSubtle, "Setting up"] : st === "stopped" ? [theme.text.danger, theme.fill.dangerSubtle, "Stopped"] : [theme.text.tertiary, theme.fill.secondary, "Off"];
+  const n = L ? L.counts.main + L.counts.show_more + L.counts.spam_fold + L.counts.not_found : 0;
+  const seg: [string, number, string][] = L ? [["Main list", L.counts.main, theme.text.success], ["Show more replies", L.counts.show_more, theme.text.warning], ["Show probably spam", L.counts.spam_fold, theme.text.danger], ["Not found", L.counts.not_found, theme.text.tertiary]] : [];
+  const showSetup = st === "off" || st === "setting_up" || open;
+  return (
+    <div id="outside-view" style={box}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Outside view check (optional)</span>
+        <span className="xpc-hchip" style={{ color: chip[0], background: chip[1] }}>{chip[2]}</span>
+      </div>
+      <div style={body}>When you're signed in as yourself, X always shows you your own replies, so nothing ever looks hidden to you. A separate account you make gives a better, though still not definitive, read on whether your replies or search results are being hidden from other people.</div>
+      {st === "stopped" && <div role="status" style={{ ...body, color: theme.text.danger }}>{"Stopped: " + (o && o.stopped ? o.stopped : "the checker account needs you") + ". Nothing else was touched. Check the checker account on X yourself, then say Resume outside view."}</div>}
+      {st === "setting_up" && <div style={body}>Waiting for the checker account to sign in, in its own browser window. Tap Done there once it's signed in.</div>}
+      {st === "ready" && !L && <div style={body}>{"Ready" + (o && o.since ? " since " + o.since : "") + ". Say "}<strong>Run outside view</strong>{" in chat, ideally right after a health check. It takes about 15 to 25 minutes. One run a day."}</div>}
+      {st === "ready" && L && <div style={body}>{o && o.ranToday ? "Ran today. One run a day, so the next one can run tomorrow." : "Say "}{o && o.ranToday ? null : <strong>Run outside view</strong>}{o && o.ranToday ? null : " in chat to run it again. One run a day."}</div>}
+      {L && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary, lineHeight: 1.45 }}>{L.summary}</div>
+          <div style={small}>{"Last run " + L.date + (L.complete ? "" : " · stopped early, so these are partial results")}</div>
+          {L.score !== null && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontSize: 26, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{L.score}</span>
+                <span style={{ fontSize: 13.5, color: theme.text.secondary }}>Outside visibility score (0 to 100). A measure, not a verdict.</span>
+              </div>
+              <div style={small}>{L.formula}</div>
+            </div>
+          )}
+          {n > 0 && (
+            <div className="xpc-hbar" style={{ display: "flex", background: theme.fill.secondary }}>
+              {seg.filter((s) => s[1] > 0).map((s) => <div key={s[0]} title={s[0]} style={{ width: (100 * s[1]) / n + "%", background: s[2], borderRadius: 0 }} />)}
+            </div>
+          )}
+          {n > 0 && (
+            <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12.5, color: theme.text.secondary }}>
+              {seg.map((s) => <span key={s[0]}><span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, background: s[2], marginRight: 4 }} />{s[0] + " " + s[1]}</span>)}
+            </div>
+          )}
+          {L.compare.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={h2}>Your view vs outside view</div>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr) auto", gap: "4px 10px", fontSize: 13, color: theme.text.secondary, overflowWrap: "anywhere" }}>
+                <span style={{ fontWeight: 600, color: theme.text.primary }}>Check</span>
+                <span style={{ fontWeight: 600, color: theme.text.primary }}>Your view</span>
+                <span style={{ fontWeight: 600, color: theme.text.primary }}>Outside view</span>
+                <span style={{ fontWeight: 600, color: theme.text.primary }}>Differs</span>
+                {L.compare.map((r) => [
+                  <span key={r[0] + "-c"}>{r[0]}</span>,
+                  <span key={r[0] + "-y"}>{r[1]}</span>,
+                  <span key={r[0] + "-o"}>{r[2]}</span>,
+                  <span key={r[0] + "-d"} style={{ textAlign: "right", fontVariantNumeric: "tabular-nums", fontWeight: r[3] > 0 ? 650 : 400, color: r[3] > 0 ? theme.text.warning : theme.text.tertiary }}>{String(r[3])}</span>,
+                ])}
+              </div>
+              <div style={small}>{L.differ + (L.differ === 1 ? " item differs" : " items differ") + " between the two views. From your own account X shows you your own posts and replies, so your view counts them as shown."}</div>
+            </div>
+          )}
+          {L.checks.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={h2}>Search and profile, seen from outside</div>
+              {L.checks.map((c) => <div key={c} style={body}>{c}</div>)}
+            </div>
+          )}
+          {L.breakdowns.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={h2}>Which replies get folded</div>
+              {L.breakdowns.map((c) => <div key={c} style={body}>{c}</div>)}
+              <div style={small}>Folded means behind Show more replies or Show probably spam. Only groups with at least 5 checked replies show.</div>
+            </div>
+          )}
+          {L.rows.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <div style={h2}>Replies checked</div>
+              {L.rows.map((r, i) => <div key={i} style={body}>{r[1] !== "" ? <TextLink href={r[1]}>{r[0] + " ↗"}</TextLink> : r[0]}</div>)}
+            </div>
+          )}
+          {L.skew !== "" && <div style={{ ...body, color: theme.text.warning }}>{"Heads up: " + L.skew + "."}</div>}
+        </div>
+      )}
+      {o && o.trend.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={h2}>Trend</div>
+          <div style={{ display: "flex", alignItems: "flex-end", gap: 6, height: 96, overflowX: "auto" }}>
+            {o.trend.map((p, i) => {
+              const v = p[1] !== null ? p[1] : p[2];
+              const marks = o.notes.filter((x) => x[0] <= p[0] && (i === 0 || x[0] > o.trend[i - 1][0]));
+              return (
+                <div key={p[0] + "-" + i} style={{ display: "flex", alignItems: "flex-end", gap: 6, height: "100%" }}>
+                  {marks.map((m) => <div key={m[0] + m[1]} title={m[0] + ": " + m[1]} style={{ width: 2, height: "100%", background: theme.text.warning }} />)}
+                  <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "flex-end", height: "100%", width: 36 }}>
+                    <span style={{ fontSize: 11, color: theme.text.secondary }}>{v === null ? "–" : String(v)}</span>
+                    <div style={{ width: 22, height: Math.max(2, Math.round(((v === null ? 0 : v) / 100) * 60)), background: theme.text.success, borderRadius: 3 }} />
+                    <span style={{ fontSize: 10.5, color: theme.text.tertiary }}>{p[0].slice(5)}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {o.notes.length > 0 && <div style={small}>{"Your notes: " + o.notes.map((x) => x[0] + " " + x[1]).join(" · ") + ". A thin line in the chart marks each note."}</div>}
+          {o.delta !== "" && <div style={body}>{o.delta}</div>}
+          {o.beforeAfter !== "" && <div style={body}><strong>Before vs after: </strong>{o.beforeAfter}</div>}
+          <div style={small}>To mark a date, say for example: Note outside view 2026-12-10 X algorithm change.</div>
+        </div>
+      )}
+      {showSetup && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={h2}>What a second account adds</div>
+          <div style={body}>From your own account you can't see the things below, because X shows you your own posts as normal. A second account can, which gives a more accurate picture of your account's health, plus percentages you can track:</div>
+          {OUTSIDE_ADDS.map((t) => <div key={t} style={{ ...body, paddingLeft: 12 }}>{"• " + t}</div>)}
+          <div style={h2}>How to set it up (you do this once)</div>
+          {OUTSIDE_SETUP_STEPS.map((t, i) => <div key={i} style={body}>{i + 1 + ". " + t}</div>)}
+          <div style={small}>The bot never makes X accounts for you: X's rules don't allow accounts made by automation, and it could put your main account at risk. X lets people keep more than one account as long as they aren't used to spam, boost each other or get around its rules; this one only reads.</div>
+          {st === "off" && <div style={body}>When you're ready, say <strong>Set up outside view</strong> in chat. You can turn it off any time with Turn off outside view.</div>}
+        </div>
+      )}
+      {!showSetup && <div><Button label="What a second account adds and how setup works" variant="quiet" onClick={() => setOpen(true)} /></div>}
+      <div style={small}>Seen from one outside account, not a verdict. A new, empty account can see more folding than a typical person would. Read-only: the checker only opens pages, scrolls and expands folds. It never follows, likes, reposts, posts, messages or edits anything, and your main account's session is never touched. One run a day, only when you ask.</div>
+    </div>
+  );
 }
 
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
@@ -3138,6 +3299,7 @@ export default function App() {
                   ) : (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say <strong>Run health check</strong> in chat. It's read-only and never deletes anything.</div>
                   )}
+                  <OutsideCard />
               </div>
             )}
 
