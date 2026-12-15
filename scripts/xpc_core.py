@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.46"
+__version__ = "1.2.47"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1688,7 +1688,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -6238,6 +6238,596 @@ def page_extras_edits(social=None, feed=None, like_years=None, src=None, bundle_
     return out
 
 
+# ---------------------------------------------------------------- 1.2.47 Outside view check (opt-in; a second account the owner made; read-only)
+# The owner creates the checker account on X themselves and signs it in once in a SEPARATE browser profile. The bot never
+# creates accounts, never sees the password, and the checker only navigates, scrolls and expands folds. Nothing here talks to X:
+# these helpers plan the run, check and record what the browser saw, and build the Page card. Always "seen from one outside
+# account", never a verdict.
+OUTSIDE_THREAD_KINDS = ("main", "show_more", "spam_fold", "not_found", "unavailable")
+OUTSIDE_WORDS = {"main": "in the main list", "show_more": "behind Show more replies", "spam_fold": "behind Show probably spam",
+                 "not_found": "not found", "unavailable": "thread unavailable"}
+OUTSIDE_LABEL = "Seen from one outside account"
+OUTSIDE_MIN_THREADS, OUTSIDE_MAX_THREADS, OUTSIDE_DEFAULT_THREADS = 10, 20, 15
+OUTSIDE_WAIT_S = (20, 45)  # random wait between two page opens, timed by the bot (outside-gap), never by the helper
+OUTSIDE_PER_DAY = 1
+OUTSIDE_STOP_KINDS = ("lock", "verify", "captcha", "warning", "rate_limit", "login_wall", "signed_out", "wrong_account", "error")
+OUTSIDE_SETUP_STATES = ("off", "setting_up", "ready", "stopped")
+OUTSIDE_BIG_PARENT = 10000
+OUTSIDE_GROUP_MIN = 5
+OUTSIDE_SCORE_WEIGHTS = (("replies", 50, "replies in the main list"), ("search", 30, "search checks found"), ("profile", 20, "profile checks clean"))
+OUTSIDE_SAME_POINTS = 15
+_OV_URL = re.compile(r"https?://\S+")
+_OV_FOUND = ("found", "not_found", "cant_tell")
+
+
+def _ov_handle(h):
+    h = str(h or "").strip().lstrip("@")
+    if not re.fullmatch(r"\w{1,15}", h):
+        raise ValueError("handle must be an X handle (letters, digits and _, up to 15)")
+    return h
+
+
+def _ov_detail(s, cap=120):
+    return mask_ssn(re.sub(r"\s+", " ", str(s or "")).strip())[:cap]
+
+
+def _ov_post_dt(p):
+    for k in ("created_at_dt", "created_at"):
+        v = p.get(k)
+        if isinstance(v, datetime):
+            return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+        if isinstance(v, str) and v:
+            try:
+                d = datetime.fromisoformat(v.replace("Z", "+00:00"))
+                return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+    try:
+        return datetime.fromtimestamp(((int(p.get("id")) >> 22) + SNOWFLAKE_EPOCH_MS) / 1000, tz=timezone.utc)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _ov_body(text):
+    return _OV_URL.sub("", LEADING_NAMES_RE.sub("", str(text or ""), count=1)).strip()
+
+
+def _ov_traits(p, now, followers):
+    text = str(p.get("text") or "")
+    n = len(_ov_body(text))
+    dt = _ov_post_dt(p)
+    days = (now - dt).total_seconds() / 86400 if dt else None
+    f = (followers or {}).get(str(p.get("in_reply_to_screen_name") or "").lower())
+    return {
+        "link": bool(p.get("urls")) if "urls" in p else bool(_OV_URL.search(text)),
+        "mention": bool(p.get("typed_mentions")),
+        "length": "short" if n < 50 else ("medium" if n <= 140 else "long"),
+        "age": None if days is None else ("1d" if days < 1 else "7d" if days < 7 else "30d" if days < 30 else "older"),
+        "parent": None if not isinstance(f, int) or isinstance(f, bool) or f < 0 else ("big" if f >= OUTSIDE_BIG_PARENT else "small"),
+    }
+
+
+def _ov_phrase(text, lo=5, hi=8):
+    """The first run of 5 to 8 plain words (no links, @names, #tags) for an exact-phrase search, else None."""
+    run = []
+    for tok in _ov_body(text).split():
+        w = tok.strip(".,!?;:\"“”()[]…")
+        if w and re.fullmatch(r"[^\W\d_][\w'’-]*|\d[\w'’-]*", w) and not tok.startswith(("@", "#")):
+            run.append(w)
+            if len(run) >= hi:
+                break
+            if tok[-1:] in ".!?…" and len(run) >= lo:
+                break
+        else:
+            if len(run) >= lo:
+                break
+            run = []
+    return " ".join(run) if len(run) >= lo else None
+
+
+def _ov_ordinal(n):
+    n = int(n)
+    suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"{n}{suf}"
+
+
+def _ov_search_url(q, live=True):
+    from urllib.parse import quote
+    return "https://x.com/search?q=" + quote(q, safe="") + ("&f=live" if live else "&src=typed_query")
+
+
+def _ov_ids(rows):
+    out = set()
+    for r in rows or []:
+        v = r.get("id") if isinstance(r, dict) else r
+        if v is not None and str(v).strip():
+            out.add(str(v).strip())
+    return out
+
+
+def outside_view_plan(posts, handle, n=OUTSIDE_DEFAULT_THREADS, followers=None, gone_ids=None, now=None, max_age_days=60):
+    """1.2.47: what the checker account opens, in order. Local only. Threads: the owner's newest replies to other people
+    (one per thread, at least 1 hour old, last 60 days first, 10 to 20), each with traits for the fold breakdowns. Also the
+    search, people, typeahead and profile pages, 2 to 3 exact-phrase searches, one hashtag search and up to 3 recent media posts."""
+    h = _ov_handle(handle)
+    now = now or datetime.now(timezone.utc)
+    n = max(OUTSIDE_MIN_THREADS, min(OUTSIDE_MAX_THREADS, int(n)))
+    gone = _ov_ids(gone_ids)
+    fl = {}
+    for k, v in (followers or {}).items():
+        fl[str(k).lower().lstrip("@")] = v
+
+    def _key(p):
+        try:
+            return int(p.get("id"))
+        except (TypeError, ValueError):
+            return 0
+
+    def _age_h(p):
+        dt = _ov_post_dt(p)
+        return None if dt is None else (now - dt).total_seconds() / 3600
+
+    live = sorted([p for p in posts if isinstance(p, dict) and ID_RE.match(str(p.get("id") or "")) and str(p.get("id")) not in gone
+                   and p.get("type") != "repost"], key=_key, reverse=True)
+    reps, seen_par = [], set()
+    for wide in (False, True):
+        for p in live:
+            if len(reps) >= n:
+                break
+            par = str(p.get("in_reply_to") or "")
+            if p.get("type") != "reply" or not par or not p.get("in_reply_to_screen_name") or p.get("community") or par in seen_par:
+                continue
+            a = _age_h(p)
+            if a is None or a < 1 or (not wide and a > max_age_days * 24):
+                continue
+            seen_par.add(par)
+            reps.append(p)
+        if len(reps) >= OUTSIDE_MIN_THREADS:
+            break
+    threads = [{"reply_id": str(p["id"]), "parent_id": str(p["in_reply_to"]), "parent_author": str(p["in_reply_to_screen_name"]).lstrip("@"),
+                "thread_url": f"https://x.com/{str(p['in_reply_to_screen_name']).lstrip('@')}/status/{p['in_reply_to']}",
+                "reply_url": f"https://x.com/{h}/status/{p['id']}", "traits": _ov_traits(p, now, fl)} for p in reps]
+    recent = [p for p in live if (_age_h(p) or 0) >= 1 and (_age_h(p) or 1e9) <= 14 * 24][:5]
+    month = [p for p in live if (_age_h(p) or 0) >= 1 and (_age_h(p) or 1e9) <= 30 * 24]
+    phrases = []
+    for kinds in (("post", "quote", "self_reply"), ("reply",)):
+        for p in month:
+            if len(phrases) >= 3:
+                break
+            if p.get("type") in kinds and p["id"] not in [x["id"] for x in phrases]:
+                ph = _ov_phrase(p.get("text"))
+                if ph:
+                    phrases.append({"id": str(p["id"]), "phrase": ph, "url": _ov_search_url('"' + ph + '"')})
+    hashtag = None
+    for p in month:
+        m = re.search(r"(?<![\w#])#([^\W\d_]\w{1,49})", _ov_body(p.get("text")))
+        if m:
+            tag = m.group(1)
+            ids = [str(q["id"]) for q in month if re.search(r"(?<![\w#])#" + re.escape(tag) + r"\b", str(q.get("text") or ""), re.I)][:5]
+            hashtag = {"tag": tag, "ids": ids, "url": _ov_search_url("#" + tag)}
+            break
+    media = [{"id": str(p["id"]), "url": f"https://x.com/{h}/status/{p['id']}"} for p in live
+             if p.get("type") in ("post", "quote") and p.get("media_kinds") and (_age_h(p) or 1e9) <= 90 * 24][:3]
+    steps = 6 + len(phrases) + (1 if hashtag else 0) + len(media) + len(threads)
+    plan = {"version": __version__, "handle": h, "made": now.astimezone(TZ).isoformat(timespec="seconds"), "label": OUTSIDE_LABEL,
+            "search": {"latest_url": _ov_search_url("from:" + h), "top_url": _ov_search_url("from:" + h, live=False),
+                       "people_url": "https://x.com/search?q=" + h + "&f=user", "typeahead": h, "expected_ids": [str(p["id"]) for p in recent]},
+            "profile": {"url": f"https://x.com/{h}", "replies_url": f"https://x.com/{h}/with_replies"},
+            "phrases": phrases, "hashtag": hashtag, "media": media, "threads": threads,
+            "wait_s": list(OUTSIDE_WAIT_S), "steps": steps, "eta_min": max(1, round(steps * (sum(OUTSIDE_WAIT_S) / 2 + 15) / 60))}
+    if len(threads) < OUTSIDE_MIN_THREADS:
+        plan["note"] = f"Only {len(threads)} recent replies to other people's posts, so the reply results will be thin."
+    return plan
+
+
+def _ov_seen(d, top=False):
+    """(status, seen, of) from {"seen": k, "of": n} (or a status word)."""
+    if isinstance(d, str):
+        return (d if d in ("found", "partial", "not_found", "cant_tell") else "cant_tell", None, None)
+    if not isinstance(d, dict):
+        return ("cant_tell", None, None)
+    k, n = _whole(d.get("seen")), _whole(d.get("of"))
+    if k is None or not n:
+        return ("cant_tell", None, None)
+    k = min(k, n)
+    if top:
+        return ("found" if k > 0 else "not_found", k, n)
+    return ("found" if k == n else "partial" if k > 0 else "not_found", k, n)
+
+
+def _ov_pick(v, allowed, default="cant_tell"):
+    return v if v in allowed else default
+
+
+def outside_view_record(plan, result, main_handle=None, now=None):
+    """1.2.47: check what the checker browser saw against the plan and build one state/outside_view.jsonl row.
+    Unknown ids, bad result words and duplicates are dropped and counted. Refuses a run signed in as the main account."""
+    if not isinstance(plan, dict) or not isinstance(result, dict):
+        raise ValueError("plan and result must be json objects")
+    h = _ov_handle(plan.get("handle") or main_handle)
+    sa = str(result.get("signed_in_as") or "").strip().lstrip("@")
+    if sa and sa.lower() == h.lower():
+        raise ValueError("wrong account: the checker browser is signed in as the main account; nothing recorded")
+    now = now or datetime.now(TZ)
+    bad = 0
+    pt = {str(t.get("reply_id")): t for t in plan.get("threads") or [] if isinstance(t, dict)}
+    seen, threads = set(), []
+    for r in result.get("threads") or []:
+        rid = str(r.get("reply_id") or "") if isinstance(r, dict) else ""
+        res = r.get("result") if isinstance(r, dict) else None
+        if rid not in pt or rid in seen or res not in OUTSIDE_THREAD_KINDS:
+            bad += 1
+            continue
+        seen.add(rid)
+        pos, of = _whole(r.get("position")), _whole(r.get("of"))
+        if pos is None or of is None or pos < 1 or pos > of or res in ("not_found", "unavailable"):
+            pos = of = None
+        t = pt[rid]
+        threads.append({"reply_id": rid, "parent_id": t.get("parent_id"), "thread_url": t.get("thread_url"), "result": res,
+                        "position": pos, "of": of, "traits": t.get("traits") or {}})
+    counts = {k: sum(1 for t in threads if t["result"] == k) for k in OUTSIDE_THREAD_KINDS}
+    s = result.get("search") if isinstance(result.get("search"), dict) else {}
+    lt, top = _ov_seen(s.get("latest")), _ov_seen(s.get("top"), top=True)
+    search = {"latest": {"status": lt[0], "seen": lt[1], "of": lt[2]}, "top": {"status": top[0], "seen": top[1], "of": top[2]},
+              "people": _ov_pick(s.get("people"), _OV_FOUND), "typeahead": _ov_pick(s.get("typeahead"), _OV_FOUND)}
+    pids = {str(x.get("id")) for x in plan.get("phrases") or [] if isinstance(x, dict)}
+    phr, pseen = [], set()
+    for r in result.get("phrases") or []:
+        i = str(r.get("id") or "") if isinstance(r, dict) else ""
+        if i not in pids or i in pseen or r.get("result") not in _OV_FOUND:
+            bad += 1
+            continue
+        pseen.add(i)
+        phr.append({"id": i, "result": r["result"]})
+    hashtag = None
+    if isinstance(plan.get("hashtag"), dict):
+        hr = result.get("hashtag") if isinstance(result.get("hashtag"), dict) else {}
+        hashtag = {"tag": plan["hashtag"].get("tag"), "result": _ov_pick(hr.get("result"), _OV_FOUND)}
+    pr = result.get("profile") if isinstance(result.get("profile"), dict) else {}
+    profile = {"profile": _ov_pick(pr.get("profile"), ("visible", "not_visible", "cant_tell")),
+               "replies_tab": _ov_pick(pr.get("replies_tab"), ("visible", "not_visible", "cant_tell")),
+               "notice": _ov_pick(pr.get("notice"), ("none", "restricted", "caution", "cant_tell"))}
+    if profile["notice"] in ("restricted", "caution") and pr.get("notice_text"):
+        profile["notice_text"] = _ov_detail(pr.get("notice_text"), 160)
+    mids = {str(x.get("id")) for x in plan.get("media") or [] if isinstance(x, dict)}
+    media, mseen = [], set()
+    for r in result.get("media") or []:
+        i = str(r.get("id") or "") if isinstance(r, dict) else ""
+        if i not in mids or i in mseen or r.get("result") not in ("no_warning", "warning", "unavailable", "cant_tell"):
+            bad += 1
+            continue
+        mseen.add(i)
+        media.append({"id": i, "result": r["result"]})
+    st = result.get("stopped")
+    stopped = None
+    if isinstance(st, dict) and st.get("kind"):
+        stopped = {"kind": st["kind"] if st["kind"] in OUTSIDE_STOP_KINDS else "error", "detail": _ov_detail(st.get("detail"))}
+    elif st:
+        stopped = {"kind": "error", "detail": _ov_detail(st)}
+    skew = []
+    if result.get("follows_main") is True:
+        skew.append("the checker account follows you, so your replies may rank higher for it than for strangers")
+    cf = _whole(result.get("checker_following"))
+    if cf:
+        skew.append(f"the checker account follows {cf} account{'s' if cf != 1 else ''}, so its view is less neutral")
+    own = result.get("own_view") if isinstance(result.get("own_view"), dict) else {}
+    row = {"version": __version__, "date": now.astimezone(TZ).date().isoformat(), "at": now.astimezone(TZ).isoformat(timespec="seconds"),
+           "label": OUTSIDE_LABEL, "handle": h, "planned": len(pt), "complete": stopped is None, "stopped": stopped,
+           "counts": counts, "threads": threads, "search": search, "phrases": {"rows": phr, "of": len(pids)}, "hashtag": hashtag,
+           "profile": profile, "media": {"rows": media, "of": len(mids)}, "skew": skew, "dropped": bad}
+    if own.get("notice") in ("none", "restricted", "caution"):
+        row["own_notice"] = own["notice"]
+    row["compare"] = outside_view_compare(row)
+    row["score"] = outside_view_score(row)
+    row["breakdowns"] = outside_view_breakdowns(row)
+    row["summary"] = outside_view_summary(row)
+    return row
+
+
+def _ov_checked(row):
+    c = row.get("counts") or {}
+    return sum(int(c.get(k) or 0) for k in ("main", "show_more", "spam_fold", "not_found"))
+
+
+def _ov_search_word(row):
+    lt = ((row.get("search") or {}).get("latest") or {})
+    st = lt.get("status")
+    if st == "found":
+        return "found"
+    if st == "partial":
+        return f"partly found ({lt.get('seen')} of {lt.get('of')} recent posts)"
+    if st == "not_found":
+        return "not found"
+    return "can't tell"
+
+
+def outside_view_summary(row):
+    """One line: "Seen from one outside account: 14 of 18 replies in the main list, 3 behind Show more replies, 1 not found; search: found"."""
+    c = row.get("counts") or {}
+    n = _ov_checked(row)
+    if n:
+        parts = [f"{c.get('main', 0)} of {n} replies in the main list"]
+        for k in ("show_more", "spam_fold", "not_found"):
+            if c.get(k):
+                parts.append(f"{c[k]} {OUTSIDE_WORDS[k]}")
+        s = OUTSIDE_LABEL + ": " + ", ".join(parts)
+    else:
+        s = OUTSIDE_LABEL + ": no reply threads checked"
+    s += "; search: " + _ov_search_word(row)
+    if c.get("unavailable"):
+        s += f" ({c['unavailable']} thread{'s' if c['unavailable'] != 1 else ''} unavailable)"
+    if row.get("stopped"):
+        s += f" (stopped early: {row['stopped'].get('kind', 'error').replace('_', ' ')})"
+    return s
+
+
+def outside_view_compare(row):
+    """Your view vs outside view: [check, your view, outside view, items that differ]. From your own account X shows you your
+    own posts and replies, so "your view" is shown for everything unless the bot recorded otherwise."""
+    out = []
+    c = row.get("counts") or {}
+    n = _ov_checked(row)
+    if n:
+        out.append(["Your replies in the main list", f"{n} of {n} (X shows you your own)", f"{c.get('main', 0)} of {n}", n - int(c.get("main", 0))])
+    s = row.get("search") or {}
+    lt = s.get("latest") or {}
+    if lt.get("of"):
+        out.append(["Search Latest (recent posts)", f"{lt['of']} of {lt['of']}", f"{lt['seen']} of {lt['of']}", lt["of"] - lt["seen"]])
+    tp = s.get("top") or {}
+    if tp.get("status") in ("found", "not_found"):
+        out.append(["Search Top", "found", tp["status"].replace("_", " "), 1 if tp["status"] == "not_found" else 0])
+    ph = [r for r in (row.get("phrases") or {}).get("rows") or [] if r.get("result") != "cant_tell"]
+    if ph:
+        f = sum(1 for r in ph if r["result"] == "found")
+        out.append(["Exact-phrase search", f"{len(ph)} of {len(ph)}", f"{f} of {len(ph)}", len(ph) - f])
+    ht = row.get("hashtag") or {}
+    if ht.get("result") in ("found", "not_found"):
+        out.append(["Hashtag #" + str(ht.get("tag")), "found", ht["result"].replace("_", " "), 1 if ht["result"] == "not_found" else 0])
+    for k, lab in (("people", "People search"), ("typeahead", "Search suggestions (typeahead)")):
+        if s.get(k) in ("found", "not_found"):
+            out.append([lab, "shown", "shown" if s[k] == "found" else "not shown", 1 if s[k] == "not_found" else 0])
+    pr = row.get("profile") or {}
+    if pr.get("notice") in ("none", "restricted", "caution"):
+        mine = row.get("own_notice") or "none"
+        out.append(["Profile notice", "none" if mine == "none" else mine, pr["notice"], 0 if pr["notice"] == mine else 1])
+    md = [r for r in (row.get("media") or {}).get("rows") or [] if r.get("result") in ("no_warning", "warning")]
+    if md:
+        w = sum(1 for r in md if r["result"] == "warning")
+        out.append(["Sensitive-media warnings", f"0 of {len(md)}", f"{w} of {len(md)}", w])
+    return out
+
+
+def outside_view_score(row):
+    """Outside visibility score 0-100, a measure, not a verdict: 100 x (50 x replies in the main list + 30 x search checks found
+    + 20 x profile checks clean) / the weights that have data."""
+    c = row.get("counts") or {}
+    n = _ov_checked(row)
+    s = row.get("search") or {}
+    parts = {}
+    if n:
+        parts["replies"] = (int(c.get("main", 0)), n)
+    fa, fb = 0, 0
+    lt = s.get("latest") or {}
+    if lt.get("of"):
+        fa += lt["seen"]; fb += lt["of"]
+    for v in ((s.get("top") or {}).get("status"), s.get("people"), s.get("typeahead"), (row.get("hashtag") or {}).get("result")):
+        if v in ("found", "not_found"):
+            fa += v == "found"; fb += 1
+    for r in (row.get("phrases") or {}).get("rows") or []:
+        if r.get("result") in ("found", "not_found"):
+            fa += r["result"] == "found"; fb += 1
+    if fb:
+        parts["search"] = (fa, fb)
+    pr = row.get("profile") or {}
+    ca, cb = 0, 0
+    for v, good in ((pr.get("profile"), "visible"), (pr.get("replies_tab"), "visible"), (pr.get("notice"), "none")):
+        if v not in (None, "cant_tell"):
+            ca += v == good; cb += 1
+    for r in (row.get("media") or {}).get("rows") or []:
+        if r.get("result") in ("no_warning", "warning"):
+            ca += r["result"] == "no_warning"; cb += 1
+    if cb:
+        parts["profile"] = (ca, cb)
+    use = [(k, w, lab) for k, w, lab in OUTSIDE_SCORE_WEIGHTS if k in parts]
+    if not use:
+        return {"value": None, "formula": "No checks with data, so no score.", "parts": {}}
+    tw = sum(w for _k, w, _l in use)
+    val = round(100 * sum(w * parts[k][0] / parts[k][1] for k, w, _l in use) / tw)
+    terms = " + ".join(f"{w} × {parts[k][0]}/{parts[k][1]} {lab}" for k, w, lab in use)
+    return {"value": val, "parts": {k: list(parts[k]) for k, _w, _l in use},
+            "formula": f"Score = 100 × ({terms}) ÷ {tw} = {val}. A measure from one outside account, not a verdict."}
+
+
+_OV_TRAIT_LABELS = (
+    ("link", True, "With a link"), ("link", False, "No link"),
+    ("mention", True, "With an @mention you typed"), ("mention", False, "No typed @mention"),
+    ("length", "short", "Short (under 50 characters)"), ("length", "medium", "Medium (50 to 140 characters)"), ("length", "long", "Long (over 140 characters)"),
+    ("age", "1d", "Under 1 day old"), ("age", "7d", "1 to 7 days old"), ("age", "30d", "7 to 30 days old"), ("age", "older", "Over 30 days old"),
+    ("parent", "big", "Replying to a big account (10k+ followers)"), ("parent", "small", "Replying to a smaller account (under 10k)"),
+)
+
+
+def outside_view_breakdowns(row, min_n=OUTSIDE_GROUP_MIN):
+    """Which replies got folded (Show more replies or Show probably spam), by trait: "With a link: folded 3 of 7 (43%)".
+    Only groups of at least 5 checked replies; unavailable threads are left out."""
+    th = [t for t in row.get("threads") or [] if t.get("result") in ("main", "show_more", "spam_fold", "not_found")]
+    out = []
+    for key, val, lab in _OV_TRAIT_LABELS:
+        g = [t for t in th if (t.get("traits") or {}).get(key) == val and (t.get("traits") or {}).get(key) is not None]
+        if len(g) >= min_n:
+            x = sum(1 for t in g if t["result"] in ("show_more", "spam_fold"))
+            out.append(f"{lab}: folded {x} of {len(g)} ({round(100 * x / len(g))}%)")
+    return out
+
+
+def _ov_runs(rows):
+    return [r for r in rows or [] if isinstance(r, dict) and r.get("label") == OUTSIDE_LABEL and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("date") or ""))]
+
+
+def _ov_main_pct(r):
+    n = _ov_checked(r)
+    return round(100 * int((r.get("counts") or {}).get("main", 0)) / n) if n else None
+
+
+def _ov_val(r):
+    v = (r.get("score") or {}).get("value")
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else _ov_main_pct(r)
+
+
+def outside_view_trend(rows, notes=None, k=8):
+    """Trend over runs (score per run, newest last), owner notes such as "X algorithm change" on a date, the change since the
+    last run, and before vs after the newest note. Small samples swing, so under 15 points reads as about the same."""
+    runs = _ov_runs(rows)
+    pts = [[r["date"], (r.get("score") or {}).get("value"), _ov_main_pct(r)] for r in runs][-k:]
+    nts = []
+    for x in notes or []:
+        if isinstance(x, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(x.get("date") or "")) and str(x.get("text") or "").strip():
+            nts.append([x["date"], _ov_detail(x["text"], 60)])
+    nts = sorted(nts)[-6:]
+    delta = ""
+    vals = [(r["date"], _ov_val(r)) for r in runs if _ov_val(r) is not None]
+    if len(vals) == 1:
+        delta = "First run. Run it again later, for example after X changes something, to compare."
+    elif len(vals) >= 2:
+        (d0, a), (_d1, b) = vals[-2], vals[-1]
+        diff = b - a
+        if abs(diff) < OUTSIDE_SAME_POINTS:
+            delta = f"About the same as {d0} ({b} vs {a}). Small samples swing by a thread or two."
+        elif diff > 0:
+            delta = f"Higher than {d0}: {b} vs {a}."
+        else:
+            delta = f"Lower than {d0}: {b} vs {a}. Worth checking again in a few days before reading much into it."
+    ba = ""
+    if nts and vals:
+        nd, nt = nts[-1]
+        bef = [v for d, v in vals if d < nd]
+        aft = [v for d, v in vals if d >= nd]
+        if bef and aft:
+            b_, a_ = round(sum(bef) / len(bef)), round(sum(aft) / len(aft))
+            ba = (f'Before "{nt}" ({nd}): average {b_} over {len(bef)} run{"s" if len(bef) != 1 else ""}. '
+                  f'After: {a_} over {len(aft)} run{"s" if len(aft) != 1 else ""}.')
+            ba += " About the same; small samples swing." if abs(a_ - b_) < OUTSIDE_SAME_POINTS else ""
+        else:
+            ba = f'Note "{nt}" ({nd}): run the check on both sides of that date to compare before and after.'
+    return {"points": pts, "notes": nts, "delta": delta, "before_after": ba}
+
+
+def outside_view_gate(rows, setup=None, today=None, per_day=OUTSIDE_PER_DAY):
+    """May the check run now? Needs setup status ready (not stopped) and fewer than per_day runs today (default 1)."""
+    st = (setup or {}).get("status") or "off"
+    if st == "stopped":
+        return {"ok": False, "why": "stopped: " + str((setup or {}).get("stopped_reason") or "the checker account needs the owner") +
+                ". The owner checks the checker account on X first, then says Resume outside view."}
+    if st != "ready":
+        return {"ok": False, "why": "not set up yet (say Set up outside view)"}
+    today = today or datetime.now(TZ).date().isoformat()
+    n = sum(1 for r in _ov_runs(rows) if r["date"] == today)
+    if n >= max(1, int(per_day)):
+        return {"ok": False, "why": f"already ran today ({n} of {per_day}); next run tomorrow"}
+    return {"ok": True, "runs_today": n, "per_day": per_day, "wait_s": list(OUTSIDE_WAIT_S)}
+
+
+def outside_view_setup(prev, status, main_handle=None, checker_handle=None, profile_dir=None, reason=None, follows_main=None, today=None):
+    """state/outside_view_setup.json. ready needs the checker's handle (read from the checker browser after sign-in, never the
+    main account) and its own browser profile folder; a checker that follows the main account is refused until the owner unfollows."""
+    if status not in OUTSIDE_SETUP_STATES:
+        raise ValueError("status must be one of " + ", ".join(OUTSIDE_SETUP_STATES))
+    d = dict(prev or {})
+    today = today or datetime.now(TZ).date().isoformat()
+    if main_handle:
+        d["main_handle"] = _ov_handle(main_handle)
+    if checker_handle:
+        c = _ov_handle(checker_handle)
+        if d.get("main_handle") and c.lower() == d["main_handle"].lower():
+            raise ValueError("the checker must be a different account from the main one")
+        d["checker_handle"] = c
+    if profile_dir:
+        p = os.path.abspath(str(profile_dir))
+        if os.path.basename(p.rstrip("/")) in ("", "/") or p in ("/", os.path.expanduser("~")):
+            raise ValueError("profile_dir must be the checker's own browser profile folder")
+        d["profile_dir"] = p
+    if status == "ready":
+        if not d.get("checker_handle"):
+            raise ValueError("ready needs --checker-handle (read from the checker browser after sign-in)")
+        if not d.get("profile_dir"):
+            raise ValueError("ready needs --profile-dir (the checker's own browser profile folder, never the main one)")
+        if follows_main is True:
+            raise ValueError("the checker account follows the main account; the owner unfollows it on X first (followers see replies ranked higher)")
+        d.setdefault("since", today)
+    if status == "stopped":
+        d["stopped_reason"] = _ov_detail(reason or "the checker account needs the owner")
+        d["stopped_on"] = today
+    else:
+        d.pop("stopped_reason", None)
+        d.pop("stopped_on", None)
+    d["status"] = status
+    return d
+
+
+def outside_view_card(rows, setup=None, notes=None, today=None):
+    """LOADED_OUTSIDE for the Health tab card (compact; counts, short lines and thread links only, no post text)."""
+    st = (setup or {}).get("status") or "off"
+    today = today or datetime.now(TZ).date().isoformat()
+    runs = _ov_runs(rows)
+    card = {"status": st if st in OUTSIDE_SETUP_STATES else "off"}
+    if (setup or {}).get("since"):
+        card["since"] = setup["since"]
+    if st == "stopped":
+        card["stopped"] = _ov_detail((setup or {}).get("stopped_reason") or "the checker account needs you")
+    card["ranToday"] = any(r["date"] == today for r in runs)
+    last = runs[-1] if runs else None
+    if last:
+        rows_ = []
+        for i, t in enumerate(last.get("threads") or [], 1):
+            w = OUTSIDE_WORDS.get(t.get("result"), "")
+            lab = f"Reply {i}: " + (f"{_ov_ordinal(t['position'])} of {t['of']} · " if t.get("position") and t.get("of") else "") + w
+            rows_.append([lab, t.get("thread_url") or ""])
+        checks = []
+        s = last.get("search") or {}
+        lt, tp = s.get("latest") or {}, s.get("top") or {}
+        if lt.get("of"):
+            checks.append(f"Search Latest: {lt['seen']} of {lt['of']} recent posts found")
+        if tp.get("status") in ("found", "not_found"):
+            checks.append("Search Top: " + ("found" if tp["status"] == "found" else "not found"))
+        ph = [r for r in (last.get("phrases") or {}).get("rows") or [] if r.get("result") != "cant_tell"]
+        if ph:
+            checks.append(f"Exact-phrase search: {sum(1 for r in ph if r['result'] == 'found')} of {len(ph)} posts found")
+        ht = last.get("hashtag") or {}
+        if ht.get("result") in ("found", "not_found"):
+            checks.append(f"Hashtag #{ht.get('tag')}: " + ("your post showed" if ht["result"] == "found" else "your post didn't show"))
+        for k, lab in (("people", "People search"), ("typeahead", "Search suggestions")):
+            if s.get(k) in ("found", "not_found"):
+                checks.append(f"{lab}: " + ("you showed" if s[k] == "found" else "you didn't show"))
+        pr = last.get("profile") or {}
+        if pr.get("profile") in ("visible", "not_visible"):
+            checks.append("Profile: " + pr["profile"].replace("_", " ") + (" · Replies tab: " + pr["replies_tab"].replace("_", " ") if pr.get("replies_tab") in ("visible", "not_visible") else ""))
+        if pr.get("notice") == "none":
+            checks.append("Profile notice: none")
+        elif pr.get("notice") in ("restricted", "caution"):
+            checks.append("Profile notice: " + ("a temporarily restricted notice showed" if pr["notice"] == "restricted" else "a caution notice showed") + (f' ("{pr["notice_text"]}")' if pr.get("notice_text") else ""))
+        md = [r for r in (last.get("media") or {}).get("rows") or [] if r.get("result") in ("no_warning", "warning")]
+        if md:
+            checks.append(f"Sensitive-media warnings: {sum(1 for r in md if r['result'] == 'warning')} of {len(md)} recent media posts")
+        sc = last.get("score") or {}
+        card["latest"] = {"date": last["date"], "summary": last.get("summary") or outside_view_summary(last), "complete": bool(last.get("complete")),
+                          "counts": {k: int((last.get("counts") or {}).get(k, 0)) for k in OUTSIDE_THREAD_KINDS},
+                          "score": sc.get("value"), "formula": sc.get("formula") or "", "rows": rows_[:OUTSIDE_MAX_THREADS],
+                          "compare": last.get("compare") or [], "differ": sum(int(x[3]) for x in last.get("compare") or []),
+                          "breakdowns": last.get("breakdowns") or [], "checks": checks, "skew": "; ".join(last.get("skew") or [])}
+    tr = outside_view_trend(runs, notes)
+    card.update(trend=tr["points"], notes=tr["notes"], delta=tr["delta"], beforeAfter=tr["before_after"])
+    return card
+
+
+def page_outside_edits(card, src=None, bundle_dir=BUNDLE_DIR) -> list:
+    """1.2.47: one EditCanvas edit for LOADED_OUTSIDE (the Health tab's Outside view card)."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    e = _const_edit(src, "LOADED_OUTSIDE", json.dumps(card, ensure_ascii=False))
+    if len((e["old_string"] + e["new_string"]).encode("utf-8")) >= PAGE_POOL_MAX:
+        raise ValueError("LOADED_OUTSIDE edit too big")
+    return [e]
+
+
 # ---------------------------------------------------------------- 1.2.45 Fast-lane pacing (reads X's headers and error fields; sends nothing)
 FAST_REQUEST_HEADERS = ("Authorization",)  # 1.2.45: never x-api-minor-version (since Dec 4, 2026 an invalid value fails with 400)
 _SPEND_CAP_KINDS = ("spend-capped", "spending-capped", "spend-cap-exceeded", "spending-limit-exceeded", "spend-limit-exceeded")
@@ -6672,6 +7262,161 @@ def lists_leave_proof(items, observed) -> dict:
     return {"ok": True, "checked": len(rows), "unblocked": len(rows) - len(bad), "still_blocked": sum(r["result"] == "still_blocked" for r in rows),
             "cant_tell": sum(r["result"] == "cant_tell" for r in rows), "rows": rows,
             "text": (f"{len(rows) - len(bad)} of {len(rows)} list owners unblocked." + (f" {len(bad)} still blocked or can't tell: finishing unblocks." if bad else ""))}
+
+
+def _run_1247_selftests():
+    """1.2.47: Outside view check (opt-in second account the owner made): plan, record, summary, score, breakdowns, trend,
+    gate, setup, card and Page. Fixtures only; no X calls."""
+    _now = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
+
+    def _sid(hours_ago, k):
+        return str((int((_now - timedelta(hours=hours_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+
+    def _iso(hours_ago):
+        return (_now - timedelta(hours=hours_ago)).isoformat()
+    posts = []
+    for i in range(24):  # replies, newest first: i hours * 20 old (0.5 h for i == 0)
+        ha = 0.5 if i == 0 else i * 20
+        posts.append({"id": _sid(ha, i), "created_at": _iso(ha), "type": "reply", "in_reply_to": _sid(1000, 900 + (i if i != 5 else 4)),
+                      "in_reply_to_screen_name": "big_acct" if i % 2 else "small_acct", "text": ("@p " + "word " * (i * 3)) + ("https://t.co/x" if i % 3 == 0 else ""),
+                      "urls": ["https://example.com"] if i % 3 == 0 else [], "typed_mentions": ["q"] if i % 4 == 0 else []})
+    posts.append({"id": _sid(30, 500), "created_at": _iso(30), "type": "post", "text": "Fixing the old fence today with my dad. #fencework https://t.co/z", "urls": [], "media_kinds": ["photo"]})
+    posts.append({"id": _sid(40, 501), "created_at": _iso(40), "type": "post", "text": "@a @b Great game last night, what a finish!", "media_kinds": []})
+    posts.append({"id": _sid(41, 502), "created_at": _iso(41), "type": "repost", "text": "RT @c: something long enough to be a phrase here"})
+    posts.append({"id": _sid(42, 503), "created_at": _iso(42), "type": "reply", "community": True, "in_reply_to": _sid(50, 1), "in_reply_to_screen_name": "z", "text": "@z hi"})
+    pl = outside_view_plan(posts, "@Owner_1", n=15, followers={"BIG_ACCT": 250000, "small_acct": 900}, gone_ids=[{"id": _sid(20, 1)}], now=_now)
+    th = pl["threads"]
+    assert len(th) == 15, len(th)
+    ids = [t["reply_id"] for t in th]
+    assert _sid(0.5, 0) not in ids, "replies under 1 hour old are left out"
+    assert _sid(20, 1) not in ids, "deleted replies are left out"
+    assert _sid(100, 5) not in ids and _sid(80, 4) in ids, "one reply per thread"
+    assert all(t["thread_url"].startswith("https://x.com/") and "/status/" in t["thread_url"] for t in th)
+    assert th[0]["traits"]["parent"] in ("big", "small") and {t["traits"]["parent"] for t in th} == {"big", "small"}
+    assert pl["profile"]["replies_url"] == "https://x.com/Owner_1/with_replies" and pl["search"]["latest_url"] == "https://x.com/search?q=from%3AOwner_1&f=live"
+    assert pl["search"]["top_url"].endswith("&src=typed_query") and pl["search"]["people_url"] == "https://x.com/search?q=Owner_1&f=user"
+    assert 2 <= len(pl["phrases"]) <= 3 and pl["phrases"][0]["phrase"] == "Fixing the old fence today with my dad", pl["phrases"]
+    assert pl["phrases"][1]["phrase"] == "Great game last night, what a finish".replace(",", ""), pl["phrases"][1]
+    assert pl["hashtag"]["tag"] == "fencework" and pl["hashtag"]["url"].endswith("%23fencework&f=live")
+    assert [m["id"] for m in pl["media"]] == [_sid(30, 500)]
+    assert pl["steps"] == 6 + len(pl["phrases"]) + 1 + 1 + 15 and 10 <= pl["eta_min"] <= 30
+    assert outside_view_plan(posts, "Owner_1", n=99, now=_now)["threads"].__len__() == 20
+    assert len(outside_view_plan(posts[:4], "Owner_1", n=1, now=_now)["threads"]) == 3 and "note" in outside_view_plan(posts[:4], "Owner_1", now=_now)
+    assert _ov_phrase("@x https://t.co/a") is None and _ov_phrase("one two #three four five six") is None
+    assert _ov_phrase("one two #three four five six seven eight") == "four five six seven eight"
+    for n_, w in ((1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th"), (12, "12th"), (13, "13th"), (21, "21st"), (22, "22nd"), (111, "111th"), (40, "40th")):
+        assert _ov_ordinal(n_) == w, (n_, _ov_ordinal(n_))
+    # record: the spec's example line
+    res = ["main"] * 14 + ["show_more"] * 3 + ["not_found"]
+    raw = {"signed_in_as": "checker_9", "follows_main": False, "checker_following": 0,
+           "search": {"latest": {"seen": 5, "of": 5}, "top": {"seen": 2, "of": 5}, "people": "found", "typeahead": "not_found"},
+           "phrases": [{"id": pl["phrases"][0]["id"], "result": "found"}, {"id": pl["phrases"][1]["id"], "result": "not_found"}, {"id": "999", "result": "found"}],
+           "hashtag": {"result": "found"}, "profile": {"profile": "visible", "replies_tab": "visible", "notice": "none"},
+           "media": [{"id": pl["media"][0]["id"], "result": "no_warning"}],
+           "threads": [{"reply_id": t["reply_id"], "result": r, "position": 7 if r == "main" else 31, "of": 40} for t, r in zip(th, res)] +
+                      [{"reply_id": th[0]["reply_id"], "result": "main"}, {"reply_id": "1", "result": "main"}, {"reply_id": th[14]["reply_id"], "result": "hidden"}]}
+    big = dict(pl, threads=th + [dict(th[0], reply_id=str(int(th[0]["reply_id"]) + k)) for k in range(1, 4)])
+    raw["threads"] = [{"reply_id": t["reply_id"], "result": r, "position": 7 if r == "main" else 31, "of": 40} for t, r in zip(big["threads"], res)] + raw["threads"][-3:]
+    row = outside_view_record(big, raw, now=_now)
+    assert row["summary"] == "Seen from one outside account: 14 of 18 replies in the main list, 3 behind Show more replies, 1 not found; search: found", row["summary"]
+    assert row["dropped"] == 4 and row["complete"] and row["counts"]["main"] == 14 and row["label"] == OUTSIDE_LABEL
+    nf = [t for t in row["threads"] if t["result"] == "not_found"][0]
+    assert nf["position"] is None and row["threads"][0]["position"] == 7 and row["threads"][0]["of"] == 40
+    sc = row["score"]
+    # replies 14/18, search: latest 5/5 + top found + people found + typeahead not + hashtag found + phrases 1/2 = 9/11, profile 4/4
+    assert sc["parts"] == {"replies": [14, 18], "search": [9, 11], "profile": [4, 4]}, sc["parts"]
+    assert sc["value"] == round(100 * (50 * 14 / 18 + 30 * 9 / 11 + 20 * 1) / 100) == 83, sc
+    assert sc["formula"].startswith("Score = 100 × (50 × 14/18 replies in the main list + 30 × 9/11 search checks found + 20 × 4/4 profile checks clean) ÷ 100 = 83")
+    assert "not a verdict" in sc["formula"]
+    cmp_ = {r[0]: r for r in row["compare"]}
+    assert cmp_["Your replies in the main list"][1:] == ["18 of 18 (X shows you your own)", "14 of 18", 4]
+    assert cmp_["Exact-phrase search"][3] == 1 and cmp_["Search suggestions (typeahead)"][2:] == ["not shown", 1] and cmp_["Profile notice"][3] == 0
+    assert sum(r[3] for r in row["compare"]) == 6, row["compare"]
+    try:
+        outside_view_record(pl, dict(raw, signed_in_as="@owner_1"), now=_now); raise AssertionError("main account must be refused")
+    except ValueError as e:
+        assert "wrong account" in str(e)
+    st = outside_view_record(pl, {"threads": raw["threads"][:3], "stopped": {"kind": "captcha", "detail": "Verify you are human\n now"},
+                                  "follows_main": True, "checker_following": 3, "profile": {"notice": "restricted", "notice_text": "This account is temporarily restricted"}}, now=_now)
+    assert not st["complete"] and st["stopped"] == {"kind": "captcha", "detail": "Verify you are human now"} and len(st["skew"]) == 2
+    assert st["summary"].endswith("; search: can't tell (stopped early: captcha)"), st["summary"]
+    assert outside_view_record(pl, {"stopped": {"kind": "weird"}}, now=_now)["stopped"]["kind"] == "error"
+    assert outside_view_summary({"counts": {}, "search": {}}) == "Seen from one outside account: no reply threads checked; search: can't tell"
+    assert outside_view_score({"counts": {}})["value"] is None
+    # breakdowns: groups of 5+ only
+    bd = outside_view_breakdowns(row)
+    assert all(re.fullmatch(r"[^:]+: folded \d+ of \d+ \(\d+%\)", x) for x in bd) and bd, bd
+    assert all(int(re.search(r"of (\d+)", x).group(1)) >= 5 for x in bd)
+    tiny = {"threads": [{"result": "show_more", "traits": {"link": True}}] * 4}
+    assert outside_view_breakdowns(tiny) == []
+    five = {"threads": [{"result": "show_more", "traits": {"link": True}}] * 2 + [{"result": "main", "traits": {"link": True}}] * 3 + [{"result": "unavailable", "traits": {"link": True}}]}
+    assert outside_view_breakdowns(five) == ["With a link: folded 2 of 5 (40%)"]
+    # trend, notes, before/after
+    def _r(d, v):
+        return {"label": OUTSIDE_LABEL, "date": d, "score": {"value": v}, "counts": {"main": 1, "show_more": 1}}
+    tr = outside_view_trend([_r("2026-12-01", 80), _r("2026-12-05", 84), _r("2026-12-12", 60), {"date": "bad"}],
+                            notes=[{"date": "2026-12-10", "text": "X algorithm change"}, {"date": "x", "text": "y"}])
+    assert [p[0] for p in tr["points"]] == ["2026-12-01", "2026-12-05", "2026-12-12"] and tr["points"][0][2] == 50
+    assert tr["notes"] == [["2026-12-10", "X algorithm change"]]
+    assert tr["delta"] == "Lower than 2026-12-05: 60 vs 84. Worth checking again in a few days before reading much into it.", tr["delta"]
+    assert tr["before_after"] == 'Before "X algorithm change" (2026-12-10): average 82 over 2 runs. After: 60 over 1 run.', tr["before_after"]
+    assert outside_view_trend([_r("2026-12-01", 80), _r("2026-12-02", 90)])["delta"].startswith("About the same as 2026-12-01 (90 vs 80)")
+    assert outside_view_trend([_r("2026-12-01", 60), _r("2026-12-02", 90)])["delta"] == "Higher than 2026-12-01: 90 vs 60."
+    assert outside_view_trend([_r("2026-12-01", 60)])["delta"].startswith("First run.")
+    assert "run the check on both sides" in outside_view_trend([_r("2026-12-01", 60)], [{"date": "2026-12-05", "text": "n"}])["before_after"]
+    # gate: off, stopped, once a day
+    assert not outside_view_gate([], None)["ok"] and "not set up" in outside_view_gate([], {"status": "setting_up"})["why"]
+    g = outside_view_gate([], {"status": "stopped", "stopped_reason": "lock"})
+    assert not g["ok"] and g["why"].startswith("stopped: lock")
+    assert outside_view_gate([_r("2026-12-13", 1)], {"status": "ready"}, today="2026-12-14")["ok"]
+    assert not outside_view_gate([_r("2026-12-14", 1)], {"status": "ready"}, today="2026-12-14")["ok"]
+    assert outside_view_gate([_r("2026-12-14", 1)], {"status": "ready"}, today="2026-12-14", per_day=2)["ok"]
+    # setup
+    s1 = outside_view_setup(None, "setting_up", main_handle="Owner_1", today="2026-12-14")
+    for bad_, kw in (("different account", {"checker_handle": "@owner_1", "profile_dir": "/tmp/xpc-checker"}),
+                     ("profile", {"checker_handle": "checker_9"}),
+                     ("follows the main", {"checker_handle": "checker_9", "profile_dir": "/tmp/xpc-checker", "follows_main": True})):
+        try:
+            outside_view_setup(s1, "ready", **kw); raise AssertionError(bad_)
+        except ValueError as e:
+            assert bad_ in str(e), (bad_, str(e))
+    s2 = outside_view_setup(s1, "ready", checker_handle="checker_9", profile_dir="/tmp/xpc-checker", follows_main=False, today="2026-12-14")
+    assert s2["status"] == "ready" and s2["since"] == "2026-12-14" and s2["checker_handle"] == "checker_9"
+    s3 = outside_view_setup(s2, "stopped", reason="X showed a lock on the checker account", today="2026-12-15")
+    assert s3["stopped_reason"].startswith("X showed a lock") and outside_view_setup(s3, "ready")["status"] == "ready"
+    assert "stopped_reason" not in outside_view_setup(s3, "ready")
+    # card + Page edit
+    card = outside_view_card([row], s2, notes=[{"date": "2026-12-10", "text": "X algorithm change"}], today=row["date"])
+    lt = card["latest"]
+    assert card["status"] == "ready" and card["ranToday"] and lt["score"] == 83 and lt["differ"] == 6
+    assert lt["rows"][0][0] == "Reply 1: 7th of 40 · in the main list" and lt["rows"][0][1].startswith("https://x.com/")
+    assert any(x.startswith("Reply ") and x.endswith(": not found") for x, _u in lt["rows"])
+    assert "Search Latest: 5 of 5 recent posts found" in lt["checks"] and "Sensitive-media warnings: 0 of 1 recent media posts" in lt["checks"]
+    assert "Hashtag #fencework: your post showed" in lt["checks"] and "Profile notice: none" in lt["checks"]
+    stc = outside_view_card([st], dict(s2, status="stopped", stopped_reason="captcha on the checker account"))
+    assert stc["stopped"] == "captcha on the checker account" and any("temporarily restricted" in x for x in stc["latest"]["checks"])
+    assert outside_view_card([], None) == {"status": "off", "ranToday": False, "trend": [], "notes": [], "delta": "", "beforeAfter": ""}
+    blob = json.dumps(card).lower()
+    assert "shadowban" not in blob and "post_text" not in blob
+    pm = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
+    pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+    e = page_outside_edits(card, src=pm)
+    assert len(e) == 1 and len((e[0]["old_string"] + e[0]["new_string"]).encode()) < PAGE_POOL_MAX and pm.count(e[0]["old_string"]) == 1
+    after = apply_const_edits(pm, e)
+    assert normalize_page_boot(after) == normalize_page_boot(pm), "page-verify ignores LOADED_OUTSIDE"
+    big_card = outside_view_card([dict(row, threads=row["threads"] * 2)] * 12, s2, notes=[{"date": "2026-12-0%d" % k, "text": "n" * 80} for k in range(1, 9)])
+    assert len(page_outside_edits(big_card, src=pm)[0]["new_string"].encode()) < PAGE_POOL_MAX and len(big_card["latest"]["rows"]) == 20
+    for t in ("Outside view check (optional)", "What a second account adds", "LOADED_OUTSIDE", "Seen from one outside account",
+              "A new, empty account can see more folding than a typical person would", "Set up outside view", "Run outside view",
+              "Don't follow anyone, especially not your main account", "not a verdict", "Your view vs outside view", "function OutsideCard",
+              "Before vs after", "One run a day"):
+        assert t in pg, t
+    i = pg.index("function OutsideCard")
+    assert "shadowban" not in pg[i:pg.index("\n}\n", i)].lower()
+    g2 = pace_gap(None, lo=OUTSIDE_WAIT_S[0], hi=OUTSIDE_WAIT_S[1])
+    assert 20 <= g2["target_s"] <= 45 and g2["wait_s"] == 0
+    g3 = pace_gap(_now.timestamp() - 5, now=_now.timestamp(), lo=20, hi=45)
+    assert 15 <= g3["wait_s"] <= 40
 
 
 def _run_1246_selftests():
@@ -8597,6 +9342,27 @@ def _cli(argv=None):
     sc_.add_argument("input", help="json: following_rows, archive_following_ids, lookups, followers_count, following_count, follower_rows, lists (null = can't tell)")
     pe_ = sub.add_parser("page-extras", help="1.2.44: EditCanvas edits for LOADED_SOCIAL / LOADED_FEED / LOADED_LIKE_YEARS")
     pe_.add_argument("--social"); pe_.add_argument("--likes-insights"); pe_.add_argument("--canvas")
+    ovp = sub.add_parser("outside-plan", help="1.2.47 Outside view: what the checker account opens (threads, searches, profile, media); local only")
+    ovp.add_argument("--posts", required=True); ovp.add_argument("--handle", required=True, help="the MAIN account's handle")
+    ovp.add_argument("--n", type=int, default=OUTSIDE_DEFAULT_THREADS, help="reply threads, 10 to 20 (default 15)")
+    ovp.add_argument("--followers", help="optional json {handle: followers} for the accounts replied to, from one read-only users lookup")
+    ovp.add_argument("--gone", help="state/deleted_ids.jsonl (deleted posts are left out)"); ovp.add_argument("--out", required=True)
+    ovr = sub.add_parser("outside-record", help="1.2.47 Outside view: check what the checker browser saw and append one row to state/outside_view.jsonl")
+    ovr.add_argument("--plan", required=True); ovr.add_argument("--result", required=True); ovr.add_argument("--log", required=True)
+    ovg = sub.add_parser("outside-gate", help="1.2.47 Outside view: may it run now? (set up, not stopped, at most --per-day runs today)")
+    ovg.add_argument("--log", required=True); ovg.add_argument("--setup", required=True); ovg.add_argument("--today")
+    ovg.add_argument("--per-day", type=int, default=OUTSIDE_PER_DAY)
+    ovs = sub.add_parser("outside-setup", help="1.2.47 Outside view: write state/outside_view_setup.json (off, setting_up, ready, stopped)")
+    ovs.add_argument("--setup", required=True); ovs.add_argument("--status", required=True, choices=list(OUTSIDE_SETUP_STATES))
+    ovs.add_argument("--main-handle"); ovs.add_argument("--checker-handle", help="read from the checker browser after sign-in")
+    ovs.add_argument("--profile-dir", help="the checker's own browser profile folder (never the main browser's)"); ovs.add_argument("--reason")
+    ovs.add_argument("--follows-main", choices=("yes", "no"), help="does the checker follow the main account? yes is refused")
+    ovn = sub.add_parser("outside-note", help="1.2.47 Outside view: the owner's note on a date (e.g. X algorithm change) for the trend")
+    ovn.add_argument("--notes", required=True); ovn.add_argument("--date", required=True); ovn.add_argument("--text", required=True)
+    ovw = sub.add_parser("outside-gap", help="1.2.47 Outside view: seconds still to wait before the next page open (random 20-45 s)")
+    ovw.add_argument("--last", default="", help="ISO time or epoch seconds of the last page open"); ovw.add_argument("--sleep", action="store_true")
+    ovc = sub.add_parser("page-outside", help="1.2.47: EditCanvas edit for LOADED_OUTSIDE (the Health tab's Outside view card)")
+    ovc.add_argument("--log", required=True); ovc.add_argument("--setup"); ovc.add_argument("--notes"); ovc.add_argument("--canvas")
     dm_ = sub.add_parser("health-deep-merge", help="1.2.44 deep scan: merge a new probe into the cumulative one (mode deep)")
     dm_.add_argument("prev", help="cumulative probe json (missing file = first run)"); dm_.add_argument("new"); dm_.add_argument("--out", required=True)
     ds_ = sub.add_parser("health-deep-stop", help="1.2.44 deep scan: should the daily routine stop? (settled 2 runs in a row, or 7 days)")
@@ -9349,6 +10115,59 @@ def _cli(argv=None):
         lk = json.load(open(a.likes_insights, encoding="utf-8")) if a.likes_insights else None
         print(json.dumps(page_extras_edits(so, lk["card"] if lk else None, lk.get("like_years") if lk else None, src=src), ensure_ascii=False))
         return 0
+    if a.cmd == "outside-plan":
+        fol = json.load(open(a.followers, encoding="utf-8")) if a.followers else None
+        plan = outside_view_plan(_read_jsonl(a.posts), a.handle, n=a.n, followers=fol, gone_ids=_read_jsonl(a.gone) if a.gone else [])
+        os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+        open(a.out, "w", encoding="utf-8").write(json.dumps(plan, ensure_ascii=False, indent=1) + "\n")
+        print(json.dumps({"ok": True, "threads": len(plan["threads"]), "phrases": len(plan["phrases"]), "hashtag": bool(plan["hashtag"]),
+                          "media": len(plan["media"]), "steps": plan["steps"], "eta_min": plan["eta_min"], **({"note": plan["note"]} if plan.get("note") else {})}))
+        return 0
+    if a.cmd == "outside-record":
+        try:
+            row = outside_view_record(json.load(open(a.plan, encoding="utf-8")), json.load(open(a.result, encoding="utf-8")))
+        except (ValueError, json.JSONDecodeError) as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+        os.makedirs(os.path.dirname(os.path.abspath(a.log)), exist_ok=True)
+        with open(a.log, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        kind = (row.get("stopped") or {}).get("kind")
+        nxt = "" if not kind else ("stop this run; no retry today" if kind == "rate_limit" else "outside-setup --status stopped --reason <what X showed>; tell the owner")
+        print(json.dumps({"ok": True, "summary": row["summary"], "score": row["score"]["value"], "complete": row["complete"], "stopped": row["stopped"],
+                          "dropped": row["dropped"], **({"next": nxt} if nxt else {})}, ensure_ascii=False))
+        return 0
+    if a.cmd == "outside-gate":
+        su = json.load(open(a.setup, encoding="utf-8")) if os.path.exists(a.setup) else None
+        g = outside_view_gate(_read_jsonl(a.log), su, today=a.today, per_day=a.per_day)
+        print(json.dumps(g, ensure_ascii=False)); return 0 if g["ok"] else 3
+    if a.cmd == "outside-setup":
+        prev = json.load(open(a.setup, encoding="utf-8")) if os.path.exists(a.setup) else None
+        try:
+            d = outside_view_setup(prev, a.status, main_handle=a.main_handle, checker_handle=a.checker_handle, profile_dir=a.profile_dir,
+                                   reason=a.reason, follows_main=None if a.follows_main is None else a.follows_main == "yes")
+        except ValueError as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
+        os.makedirs(os.path.dirname(os.path.abspath(a.setup)), exist_ok=True)
+        open(a.setup, "w", encoding="utf-8").write(json.dumps(d, ensure_ascii=False) + "\n")
+        print(json.dumps({"ok": True, **d}, ensure_ascii=False)); return 0
+    if a.cmd == "outside-note":
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.date) or not a.text.strip():
+            print(json.dumps({"ok": False, "error": "--date YYYY-MM-DD and a short --text"})); return 1
+        os.makedirs(os.path.dirname(os.path.abspath(a.notes)), exist_ok=True)
+        with open(a.notes, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"date": a.date, "text": _ov_detail(a.text, 60)}, ensure_ascii=False) + "\n")
+        print(json.dumps({"ok": True})); return 0
+    if a.cmd == "outside-gap":
+        g = pace_gap(a.last or None, lo=OUTSIDE_WAIT_S[0], hi=OUTSIDE_WAIT_S[1])
+        if a.sleep and g["wait_s"] > 0:
+            import time as _time
+            _time.sleep(g["wait_s"])
+        print(json.dumps({"ok": True, **g})); return 0
+    if a.cmd == "page-outside":
+        src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+        su = json.load(open(a.setup, encoding="utf-8")) if a.setup and os.path.exists(a.setup) else None
+        card = outside_view_card(_read_jsonl(a.log), su, notes=_read_jsonl(a.notes) if a.notes else [])
+        print(json.dumps(page_outside_edits(card, src=src), ensure_ascii=False)); return 0
     if a.cmd == "health-deep-merge":
         prev = json.load(open(a.prev, encoding="utf-8")) if os.path.exists(a.prev) else None
         m = health_merge_probes(prev, json.load(open(a.new, encoding="utf-8")))
@@ -10036,7 +10855,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 5  # 1.2.37: + HandleSearch
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 6  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -10143,6 +10962,7 @@ def _cli(argv=None):
         _run_1244_selftests()
         _run_1245_selftests()
         _run_1246_selftests()
+        _run_1247_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
