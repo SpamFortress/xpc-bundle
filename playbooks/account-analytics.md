@@ -44,3 +44,10 @@ Coverage first (days and sources, what's missing). Headline (period, total, bigg
 - Repeat posts and media: vm-ranker/scoring/content_dedup.rs (on since Dec 9, 2026, commit 26cc435): the highest-scoring copy of the same post, quote, media or file hash is kept in a feed.
 - Labels: under-the-hood/strato/lib/underTheHoodLabels.strato L141-206: some account labels hide posts from recommendations to non-followers. Under the Hood (x.com/i/jf/under_the_hood) is a pilot. Say "possible limits", never a verdict or "shadowban".
 - Links: judge from the owner's own link posts vs their usual, not a general rule.
+
+## Chat phrases the Page shows (each must work)
+- "Read my X analytics": run the read-only dashboard read (an-dashboard), then page-analytics.
+- "Turn on analytics schedule": ask for day and time, get the owner's yes, then an-settings --reading schedule --schedule "<day time>" --owner-yes; create the routine only after that yes.
+- "Analytics API cost": an-api-estimate with the owner's posts in the last 30 days; show the text, change nothing.
+- "Start a 2-week test: <the change>": record the test in state/analytics/experiments.json (one variable, success metric, minimum sample, stop rule); it is called only when the lead holds across 2 consecutive checks.
+- "Run health check" and "Set up outside view": see playbooks/account-health.md and playbooks/outside-view.md.
