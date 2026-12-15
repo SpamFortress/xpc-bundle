@@ -1,6 +1,6 @@
 {
-  "version": "1.2.44",
-  "tag": "xpc-v1.2.44",
-  "manifest_sha256": "d7caa49c11ec076f2078efe539cd867b0d98ee0d21a000b8b17453e0701ec726",
-  "notes": "Health tab extras (counts on suggestions, following checkup, spam-looking followers, lists you're on, feed lean, likes by year), profile-mix pies on Review, opt-in deep scan. All read-only."
+  "version": "1.2.45",
+  "tag": "xpc-v1.2.45",
+  "manifest_sha256": "455aee143748377759bf47504df7aae9b1d7105357568c910cb415d26157e58a",
+  "notes": "Smarter Fast-lane pacing (fast-pace) and opt-in Remove me from unwanted lists (review, per-owner blocking effects, own Approve)."
 }
