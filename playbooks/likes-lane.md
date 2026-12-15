@@ -28,3 +28,4 @@ Proof check now / 2d / 7d (the Proof pass section of XPC paced delete) on a samp
 
 ## Never
 API/MCP unlike without its own Approve (a 403 drops back to Free) · raise the budget to go faster · touch posts in this lane · click a filled-heart toggle without reading its state
+- 1.2.49: likes-topic-preview skips likes on contest and giveaway posts (protected_skipped); never unlike them.

@@ -2589,6 +2589,66 @@ function AnFeed() {
     </div>
   );
 }
+
+// 1.2.49 Projected outcome: recomputed from the counts this Page shows on every rule, Keep or goal change (same as the bot's project).
+const PROJ_CAUSES: Array<[string, string]> = [["limits", "Possible limits"], ["self", "Competing with itself"], ["goal", "Your goal"]];
+const PROJ_NOTE = "Estimates of what changes on your account: posts deleted or kept, which suggestions your picks cover, and the finish date. Not a reach or impressions forecast.";
+type ProjSnap = { del: number; keep: number; prot: number; days: number; cover: Record<string, [number, number]> };
+function projSnap(del: number, keep: number, prot: number, days: number, items: GoalItem[], r: Rules, pins: string[]): ProjSnap {
+  const cover: Record<string, [number, number]> = {};
+  PROJ_CAUSES.forEach(([c]) => {
+    const its = items.filter((i) => i.cause === c && (i.kind === "delete" || i.kind === "keep"));
+    if (its.length) cover[c] = [its.filter((i) => goalFollowed(i, r, pins)).length, its.length];
+  });
+  return { del, keep, prot, days, cover };
+}
+function projDelta(a: ProjSnap | null, b: ProjSnap): string[] {
+  if (!a) return [];
+  const out: string[] = [];
+  const sg = (n: number) => (n > 0 ? "+" : "\u2212") + Math.abs(n).toLocaleString("en-US");
+  const nums: Array<["del" | "keep" | "prot", string]> = [["del", "Delete"], ["keep", "Keep"], ["prot", "Protected"]];
+  nums.forEach(([k, label]) => { if (a[k] >= 0 && b[k] >= 0 && a[k] !== b[k]) out.push(label + " " + sg(b[k] - a[k])); });
+  if (a.days !== b.days) out.push("finish " + (b.days > a.days ? pl(b.days - a.days, "day", "days") + " later" : pl(a.days - b.days, "day", "days") + " sooner"));
+  PROJ_CAUSES.forEach(([c, label]) => {
+    const x = a.cover[c];
+    const y = b.cover[c];
+    if (x && y && x[0] !== y[0]) out.push(label + ": " + (y[0] > x[0] ? pl(y[0] - x[0], "more suggestion", "more suggestions") + " covered" : pl(x[0] - y[0], "suggestion", "suggestions") + " no longer covered"));
+  });
+  return out;
+}
+function ProjectedPanel(props: { id: string; snap: ProjSnap; delta: string[]; fmt: (n: number) => string; finish: string; exact: boolean }) {
+  const theme = useXpcTheme();
+  const s = props.snap;
+  const num = (n: number) => (n < 0 ? "—" : props.fmt(n));
+  return (
+    <div id={props.id} style={{ borderRadius: 12, padding: "12px 16px", background: theme.fill.secondary, display: "flex", flexDirection: "column", gap: 6, fontSize: 14, lineHeight: 1.5 }}>
+      <div style={{ fontWeight: 600 }}>Projected outcome <span style={{ fontWeight: 400, color: theme.text.secondary }}>(estimate)</span></div>
+      <div>Delete {num(s.del)} · Keep {num(s.keep)} · Protected {num(s.prot)} · {s.del < 0 ? "Finish date after Done picking" : s.days === 0 ? "Nothing to delete" : "Finish " + props.finish + " (" + pl(s.days, "day", "days") + ")"}</div>
+      {PROJ_CAUSES.filter(([c]) => s.cover[c]).map(([c, label]) => (
+        <div key={c} style={{ color: theme.text.secondary }}>{label}: {s.cover[c][0]} of {pl(s.cover[c][1], "suggestion", "suggestions")} in your picks</div>
+      ))}
+      <div aria-live="polite" style={{ color: props.delta.length ? theme.text.primary : theme.text.secondary }}>{props.delta.length ? "Since your last change: " + props.delta.join(", ") : "No change since your last edit."}</div>
+      {!props.exact && <div style={{ color: theme.text.secondary }}>Some counts update after Done picking.</div>}
+      <div style={{ fontSize: 12, color: theme.text.secondary }}>{PROJ_NOTE}</div>
+    </div>
+  );
+}
+
+// 1.2.49 integration fix: undoing a goal puts back the cleanup scope from before it, but keeps every keep edit and Keep pick made since.
+function goalUndoApply(prev: { rules: Rules; pins: string[] }, cur: Rules, curPins: string[], items: GoalItem[], ids: string[]): { rules: Rules; pins: string[] } {
+  const used = items.filter((i) => ids.includes(i.id));
+  const gw = new Set<string>();
+  const gp = new Set<string>();
+  used.forEach((i) => {
+    (i.patch.keepWords || []).forEach((w) => { if (!prev.rules.keepWords.includes(w)) gw.add(w); });
+    i.pins.forEach((x) => { if (!prev.pins.includes(x)) gp.add(x); });
+  });
+  const keep: Record<string, unknown> = {};
+  GOAL_KEEP_FIELDS.forEach((f) => { keep[f] = cur[f]; });
+  const out: Rules = { ...BASE, ...prev.rules, ...(keep as Partial<Rules>) };
+  return { rules: { ...out, keepWords: cur.keepWords.filter((w) => !gw.has(w)) }, pins: curPins.filter((x) => !gp.has(x)) };
+}
+
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
@@ -2940,6 +3000,22 @@ export default function App() {
   const followingTotal = LOADED_FOLLOWING;
   const unfollowDays = (bookmarksOn ? bookmarkDays : likesOn ? likesDays : days) + Math.ceil(Math.max(0, followingTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
+  // 1.2.49 Projected outcome (estimates): recomputed on every rule, Keep or goal change; "since your last change" compares with the snap before the latest edit.
+  const projItems = useMemo(() => [...(LOADED_GOAL ? LOADED_GOAL.items : []), ...goalItems.filter((i) => !(LOADED_GOAL && LOADED_GOAL.items.some((j) => j.id === i.id)))], [goalItems]);
+  const projNow = useMemo(() => projSnap(counting || !countsExact ? -1 : matched, counting || !countsExact ? -1 : kept, counting ? -1 : protectedCount, days, projItems, rules, pins), [counting, countsExact, matched, kept, protectedCount, days, projItems, rules, pins]);
+  const projKey = JSON.stringify(projNow);
+  // "Since your last change" compares with the settled snap from just before the latest edit, so an edit that changes nothing says so (never an older change).
+  const projEdit = JSON.stringify([rules, pins, projItems.map((i) => i.id)]);
+  const projLast = useRef(projKey);
+  const [projBase, setProjBase] = useState<{ edit: string; base: string }>({ edit: projEdit, base: projKey });
+  useEffect(() => {
+    if (projEdit !== projBase.edit) setProjBase({ edit: projEdit, base: projLast.current });
+  }, [projEdit]);
+  useEffect(() => {
+    if (!counting) projLast.current = projKey;
+  }, [projKey, counting]);
+  const projDeltaNow = useMemo(() => (projBase.edit === projEdit ? projDelta(JSON.parse(projBase.base) as ProjSnap, projNow) : []), [projBase, projEdit, projKey]);
+  const projEl = (id: string) => (phase === "ready" ? <ProjectedPanel id={id} snap={projNow} delta={projDeltaNow} fmt={fmt} finish={finishDate(days)} exact={countsExact && !counting} /> : null);
 
   // 1.2.41: a built-in word's count is the whole-archive count the bot wrote (COUNT_INDEX.wordCounts, full text, long posts too);
   // any other word, or a Page the bot has not written that count to yet, counts the loaded sample.
@@ -3048,8 +3124,9 @@ export default function App() {
     return "XPC1." + toB64(JSON.stringify({ v: 1, h: handleOf(SIGNED_IN_HANDLE), q: "", r: diff, k: a.pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: 0, n: -1, x: 0, g: [d, ...k].filter(Boolean) }));
   };
   const goalUndo = () => {
-    setRules(goalPrev ? goalPrev.rules : BASE);
-    setPins(goalPrev ? goalPrev.pins : LOADED_KEPT);
+    const u = goalUndoApply(goalPrev || { rules: BASE, pins: LOADED_KEPT }, rules, pins, goalItems, goalIds);
+    setRules(u.rules);
+    setPins(u.pins);
     setGoalIds([]);
     setGoalPrev(null);
   };
@@ -4185,10 +4262,16 @@ export default function App() {
                   )}
                   <OutsideCard />
                   <AnLimits toAnalytics={() => goStep("analytics")} />
+                  {projEl("proj-health")}
               </div>
             )}
 
-            {step === "analytics" && <AnalyticsTab toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />}
+            {step === "analytics" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                {projEl("proj-analytics")}
+                <AnalyticsTab toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />
+              </div>
+            )}
 
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
@@ -4231,6 +4314,7 @@ export default function App() {
                   </div>
                 )}
                 <GoalPickBanner items={goalItems} ids={goalIds} rules={rules} pins={pins} onUndo={goalUndo} toGoals={toGoals} />
+                {projEl("proj-pick")}
 
                 <div id="pick-quick">
                   <div style={subhead}>Quick cleanup</div>
@@ -4764,6 +4848,7 @@ export default function App() {
                 {recentOnly && (
                   <div style={{ ...panel, padding: 16, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Recent only · not your full history. This list is only about the last 3,200 posts, not your full archive.</div>
                 )}
+                {projEl("proj-review")}
                 <GoalReviewCard items={goalItems} ids={goalIds} rules={rules} pins={pins} toGoals={toGoals} />
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>

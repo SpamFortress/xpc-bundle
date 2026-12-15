@@ -3381,8 +3381,9 @@ def decode_picks(code, posts=None, handle="", today=None, frozen=None):
     if str(diff.get("topic") or "").strip():
         out["topic_ignored"] = True  # Topic was removed in 1.2.17; an older Page's topic is not a rule
         out["warning"] = "this code has a Topic, which is no longer a rule; reopen the Page and pick again"
-    if handle and out["handle"] and _handle(out["handle"]) != _handle(handle):
-        out["handle_mismatch"] = True
+    if handle and ((out["handle"] and _handle(out["handle"]) != _handle(handle)) or (not out["handle"] and out["kind"] == "approve")):
+        out["handle_mismatch"] = True  # 1.2.49: an Approve must name the account it was made for
+        out["account_refused"] = account_refusal("Approve" if out["kind"] == "approve" else "picks code", out["handle"], handle)
     if posts is not None:
         res = compute_verdicts(posts, None if qa else rules, pins=out["kept"], qa=qa, today=today, handle=handle)
         out["matched"] = res["matched"]
@@ -3407,6 +3408,9 @@ def decode_picks(code, posts=None, handle="", today=None, frozen=None):
         if unknown:
             out["unknown_kept"] = unknown
             out["warning"] = (out["warning"] + "; " if out.get("warning") else "") + f"{len(unknown)} kept id(s) are not in the archive"
+    if out.get("handle_mismatch") and "approve_matches" in out:
+        out["approve_matches"] = False
+        out.setdefault("approve_refused", out.get("account_refused") or "This Approve was made for another account. Nothing was approved.")
     return out
 
 
@@ -5751,7 +5755,9 @@ def likes_topic_preview(texts, topic, limit=50, lex=None) -> dict:
     if code is None:
         raise ValueError("topic must be one of: " + ", ".join(lex["names"].values()))
     hits = [it for it in _like_items(texts) if it["text"] and topic_of(it["text"], lex) == code]
-    return {"ok": True, "read_only": True, "topic": lex["names"][code], "count": len(hits),
+    held = [it for it in hits if GIVEAWAY_RE.search(it["text"])]  # 1.2.49: contest likes are never unliked (entries can depend on them)
+    hits = [it for it in hits if not GIVEAWAY_RE.search(it["text"])]
+    return {"ok": True, "read_only": True, "topic": lex["names"][code], "count": len(hits), "protected_skipped": len(held),
             "sample": [{"id": h["id"], "url": f"https://x.com/i/status/{h['id']}", "text": mask_ssn(h["text"][:140])} for h in hits[:limit]],
             "ids": [h["id"] for h in hits], "next": "likes lane preview and its own Approve (playbooks/likes-lane.md)", "steer": FEED_STEER}
 
@@ -8969,7 +8975,15 @@ def feed_undo_log(store, action, items, now=None):
         raise ValueError("unknown action for the undo log")
     items = [str(x)[:60] for x in (items or []) if str(x).strip()][:5000]
     os.makedirs(store, exist_ok=True)
-    rec = {"at": (now or datetime.now(TZ)).isoformat(timespec="seconds"), "action": action, "items": items,
+    t_now = now or datetime.now(TZ)
+    for old in reversed(feed_undo_pending(store)):
+        try:
+            age = (t_now - datetime.fromisoformat(old["at"])).total_seconds()
+        except (KeyError, ValueError, TypeError):
+            continue
+        if old.get("action") == action and sorted(old.get("items") or []) == sorted(items) and 0 <= age < 86400:
+            return {**old, "already": True}  # a retried or resumed step: logged once, reversed once
+    rec = {"at": t_now.isoformat(timespec="seconds"), "action": action, "items": items,
            "undo": {"unlike": "like again", "unfollow": "follow again", "mute": "unmute", "uncheck_interests": "check again", "check_interests": "uncheck"}[action]}
     with open(os.path.join(store, "undo.jsonl"), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -9525,6 +9539,538 @@ def _run_1248_redteam_selftests():
         assert re.search(_k + r':\s*\["No ', _pm), _k
     assert "Start a 2-week test: [the change]" in _pm and re.search(r'"Volume vs rate: "\s*\+\s*p\.label', _pm)
     print("1.2.48 red-team selftests: ok")
+
+
+
+# ---------------------------------------------------------------- 1.2.49 integration: projected outcome, protect list across lanes
+PROJECT_CAUSES = (("limits", "Possible limits"), ("self", "Competing with itself"), ("goal", "Your goal"))
+PROJECT_NOTE = ("Estimates of what changes on your account: posts deleted or kept, which suggestions your picks cover, and the finish date. "
+                "Not a reach or impressions forecast.")
+GIVEAWAY_RE = re.compile(r"\b(?:giveaways?|give away|sweepstakes?|contests?|raffles?|enter to win|chance to win|to enter|winners? announced|#win)\b", re.I)
+
+
+def goal_followed(it, rules, pins=()):
+    """Same as the Page's goalFollowed: a keep item is covered when all its words are keep words; a delete item when every
+    field it sets equals the current rules and its kept ids are kept."""
+    r = {**base_rules(), **(rules or {})}
+    pins = {str(x) for x in pins or []}
+    patch = it.get("patch") or {}
+    if it.get("kind") == "keep":
+        return all(w in (r.get("keepWords") or []) for w in patch.get("keepWords", []))
+    if it.get("kind") != "delete":
+        return False
+    return all(json.dumps(r.get(k)) == json.dumps(v) for k, v in patch.items()) and all(str(x) in pins for x in it.get("pins") or [])
+
+
+def project_days(matched, fast_count=None, lane="free", pace="steady", cooling=False):
+    """The Page's finish-date figure in days: Free = the shared daily budget; Fast = posts and replies at 4,512 a day, reposts on the budget."""
+    if matched <= 0:
+        return 0
+    cap = DAILY_ACTIONS.get(pace, DAILY_ACTIONS["steady"])
+    if lane == "fast":
+        fc = matched if fast_count is None else fast_count
+        d = max(math.ceil(fc / FAST_LANE_PER_DAY), math.ceil(max(0, matched - fc) / cap))
+    else:
+        d = math.ceil(matched / cap)
+    return d + (1 if cooling else 0)
+
+
+def project_snap(delete, keep, protected, days, items, rules, pins):
+    cover = {}
+    for c, _label in PROJECT_CAUSES:
+        its = [i for i in items or [] if i.get("cause") == c and i.get("kind") in ("delete", "keep")]
+        if its:
+            cover[c] = [sum(1 for i in its if goal_followed(i, rules, pins)), len(its)]
+    return {"del": delete, "keep": keep, "prot": protected, "days": days, "cover": cover}
+
+
+def _pl(n, one, many):
+    return f"{n:,} {one if n == 1 else many}"
+
+
+def project_delta(a, b):
+    """What changed since the last edit, in the Page's words (projDelta)."""
+    if not a:
+        return []
+    out = []
+    sg = lambda n: ("+" if n > 0 else "\u2212") + f"{abs(n):,}"
+    for k, label in (("del", "Delete"), ("keep", "Keep"), ("prot", "Protected")):
+        if a[k] >= 0 and b[k] >= 0 and a[k] != b[k]:
+            out.append(f"{label} {sg(b[k] - a[k])}")
+    if a["days"] != b["days"]:
+        out.append("finish " + (_pl(b["days"] - a["days"], "day", "days") + " later" if b["days"] > a["days"] else _pl(a["days"] - b["days"], "day", "days") + " sooner"))
+    for c, label in PROJECT_CAUSES:
+        x, y = (a.get("cover") or {}).get(c), (b.get("cover") or {}).get(c)
+        if x and y and x[0] != y[0]:
+            out.append(label + ": " + (_pl(y[0] - x[0], "more suggestion", "more suggestions") + " covered" if y[0] > x[0]
+                                       else _pl(x[0] - y[0], "suggestion", "suggestions") + " no longer covered"))
+    return out
+
+
+def project_outcome(posts, rules=None, pins=(), items=(), lane="free", pace="steady", cooling=False, prev=None, qa="", today=None, handle=""):
+    """1.2.49 live projected outcome (the bot's side of the Page's Projected outcome panel), recomputed from scratch: the archive,
+    the rules, the kept ids and the goal and suggestion items. Account-state estimates only; never reach or impressions."""
+    pins = [str(x) for x in pins or []]
+    res = compute_verdicts(posts, None if qa else rules, pins=pins, qa=qa, today=today, handle=handle)
+    prot = sum(1 for v in res["verdicts"].values() if v["kind"] == "keep")
+    days = project_days(res["matched"], res["fast_count"], lane, pace, cooling)
+    snap = project_snap(res["matched"], res["kept"], prot, days, items, {**base_rules(), **(rules or {})}, pins)
+    return {"snap": snap, "delta": project_delta(prev, snap), "scanned": res["scanned"], "fast_count": res["fast_count"],
+            "finish_days": days, "lane": lane, "pace": pace, "estimate": True, "note": PROJECT_NOTE}
+
+
+def feed_protect_handles(store=None):
+    """The My feed protect list (contest and giveaway accounts), shared by every lane that unfollows, removes or unlikes."""
+    store = store or os.path.join(DEFAULT_STATE_DIR, "analytics")
+    try:
+        d = json.load(open(os.path.join(store, "myfeed.json"), encoding="utf-8"))
+    except Exception:
+        return []
+    out = []
+    for x in (d.get("protect") if isinstance(d, dict) and isinstance(d.get("protect"), list) else []):
+        h = _feed_handle(x).lower()
+        if h and h not in out:
+            out.append(h)
+    return out
+
+
+def lane_rules_with_protect(rules, store=None):
+    """Keep always wins: the My feed protect list joins the lane's keep_handles (unfollow and follower lanes)."""
+    r = dict(rules or {})
+    ph = feed_protect_handles(store)
+    if ph:
+        have = [str(h).lstrip("@").lower() for h in r.get("keep_handles") or []]
+        r["keep_handles"] = have + [h for h in ph if h not in have]
+    return r, len(ph)
+
+
+def goal_undo(prev_rules, prev_pins, cur_rules, cur_pins, items, ids):
+    """Same as the Page's goalUndoApply: undoing a goal puts back the cleanup scope from before it, and keeps every keep edit
+    and Keep pick made since (only the goal's own keep words and kept ids come off)."""
+    prev = {**base_rules(), **(prev_rules or {})}
+    cur = {**base_rules(), **(cur_rules or {})}
+    used = [i for i in items or [] if i.get("id") in (ids or [])]
+    gw = {w for i in used for w in (i.get("patch") or {}).get("keepWords", []) if w not in prev["keepWords"]}
+    gp = {str(x) for i in used for x in i.get("pins") or [] if str(x) not in {str(y) for y in prev_pins or []}}
+    out = {**prev, **{k: cur[k] for k in GOAL_KEEP_FIELDS}}
+    out["keepWords"] = [w for w in cur["keepWords"] if w not in gw]
+    return {"rules": out, "pins": [str(x) for x in cur_pins or [] if str(x) not in gp]}
+
+
+def feed_undo_pending(store):
+    """Undo-log records not yet reversed (newest last). A record marked undone is never reversed twice."""
+    p = os.path.join(store, "undo.jsonl")
+    rows = _read_jsonl(p) if os.path.exists(p) else []
+    done = {r.get("of") for r in rows if r.get("action") == "undone"}
+    return [r for r in rows if r.get("action") != "undone" and r.get("at") not in done]
+
+
+def feed_undo_mark(store, at, now=None):
+    """Record that the entry stamped AT was reversed (its own Approve ran). Unknown or already-undone entries are refused."""
+    if not any(r.get("at") == at for r in feed_undo_pending(store)):
+        raise ValueError("no pending undo-log entry " + str(at)[:40])
+    rec = {"at": (now or datetime.now(TZ)).isoformat(timespec="seconds"), "action": "undone", "of": at}
+    with open(os.path.join(store, "undo.jsonl"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + "\n")
+    return rec
+
+
+def account_refusal(what, made_for, signed_in):
+    """One clear line when something made for one X account would run while another is signed in ('' = fine).
+    Single-account build: full switching comes later; until then every plan, Approve and run is tied to one handle."""
+    a, b = _handle(made_for or ""), _handle(signed_in or "")
+    if not b or a == b:
+        return ""
+    if not a:
+        return f"This {what} doesn't say which X account it was made for, and @{b} is signed in. Nothing was done. Redo it for @{b}."
+    return f"This {what} was made for @{a}, but @{b} is signed in. Nothing was done. Sign in as @{a}, or redo it for @{b}."
+
+
+def store_owner(store):
+    try:
+        d = json.load(open(os.path.join(store, "owner.json"), encoding="utf-8"))
+        return _handle(d.get("handle") or "") if isinstance(d, dict) else ""
+    except Exception:
+        return ""
+
+
+def store_guard(store, signed_in, what="saved goal or feed plan"):
+    """Goals, the feed read, the feed plan and the undo log live in one analytics store per account. The first use with a
+    signed-in handle claims an unowned store; any other handle is refused with one line."""
+    h = _handle(signed_in or "")
+    if not h:
+        return ""
+    owner = store_owner(store)
+    if not owner:
+        try:
+            os.makedirs(store, exist_ok=True)
+            _atomic_write(os.path.join(store, "owner.json"), json.dumps({"handle": h}) + "\n")
+        except OSError:
+            pass
+        return ""
+    return account_refusal(what, owner, h)
+
+
+def archive_account_refusal(posts_path, own_id):
+    """1.2.49: the archive on disk belongs to one account. Refuse a list, Approve or run when the signed-in account's id differs
+    from the archive's account (manifest) or from the account that was signed in when it was read."""
+    oid = str(own_id or "").strip()
+    if not oid or not posts_path:
+        return ""
+    try:
+        meta = json.load(open(os.path.join(os.path.dirname(os.path.abspath(posts_path)), "import_meta.json"), encoding="utf-8"))
+    except Exception:
+        return ""
+    aid = str(meta.get("archive_account_id") or "").strip()
+    rid = str(meta.get("own_id") or "").strip()
+    if (aid and aid != oid) or (rid and rid != oid):
+        return ("The saved X archive belongs to a different account than the one signed in now. Nothing was done. "
+                "Sign in to the account the archive came from, or load this account's own archive.")
+    return ""
+
+
+def lane_busy(state_dir, now=None):
+    """1.2.49: why a feed step (unlike, unfollow, mute, interests) must wait, or '' when it may run. A delete batch that is in flight,
+    stopped or paused by X (slowdown, lock, verification), cooling off, or approved and not finished keeps every other write waiting,
+    so nothing acts twice and the shared daily budget and the logs stay in step."""
+    def _j(name):
+        try:
+            v = json.load(open(os.path.join(state_dir or "", name), encoding="utf-8"))
+            return v if isinstance(v, dict) else {}
+        except Exception:
+            return {}
+    mk, fb = _j("resume_marker.json"), _j("frozen_batch.json")
+    if mk.get("in_flight"):
+        return "in_flight"
+    if mk.get("stopped_reason"):
+        return "stopped"
+    if mk.get("paused_reason"):
+        return "paused"
+    cu = str(mk.get("cooling_until") or "")
+    if cu:
+        try:
+            if datetime.fromisoformat(cu) > (now or datetime.now(TZ)):
+                return "cooling"
+        except ValueError:
+            return "cooling"
+    if fb.get("used_at") and int(mk.get("next_index") or 0) < int(fb.get("n") or 0):
+        return "unfinished"
+    return ""
+
+
+def _page_eval(fn_js, data):
+    """1.2.49 integration: build the whole Page module (esbuild) and run fn_js(X, data) in node, X = the Page's own functions.
+    None when the node tools are missing."""
+    import subprocess, tempfile
+    tools = os.environ.get("XPC_NODE_TOOLS") or NODE_TOOLS_DEFAULT
+    if not os.path.isdir(os.path.join(tools, "node_modules", "esbuild")):
+        return None
+    page = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+    names = "computeVerdicts,goalApply,goalUndoApply,goalFollowed,projSnap,projDelta,formItems,goalPhrase,feedCode,accountsBoxRows,BASE,pl"
+    src = page + "\nglobalThis.__xpc={" + names + "};\n"
+    script = r"""
+const esbuild = require(process.env.XPC_NODE_TOOLS + "/node_modules/esbuild");
+const fs = require("fs");
+let src = fs.readFileSync(process.argv[2], "utf8");
+const data = JSON.parse(fs.readFileSync(process.argv[3], "utf8"));
+const body = fs.readFileSync(process.argv[4], "utf8");
+src = src.replace(/import\s*\{[\s\S]*?\}\s*from\s*"grok\/canvas";/, "");
+src = src.replace(/import type \{[^}]*\} from "grok\/canvas";/, "type CSSProperties = any; type ReactNode = any; type SegmentedOption = any;");
+src = "const useState=()=>[null,()=>{}];const useMemo=(f)=>f();const useEffect=()=>{};const useRef=(v)=>({current:v});const useGrokTheme=()=>new Proxy({},{get:()=>new Proxy({},{get:()=>''})});const C=()=>null;const Page=C,Section=C,Text=C,Callout=C,Select=C,Input=C,Button=C,Toggle=C,Table=C,Rows=C,Properties=C,BulletList=C,Status=C,Segmented=C,Floating=C,BackToTop=C,TextLink=C;\n" + src;
+const out = esbuild.transformSync(src, { loader: "tsx", format: "cjs" });
+const sandbox = { exports: {} };
+new Function("exports", "require", "module", out.code)(sandbox.exports, require, sandbox);
+const fn = new Function("X", "data", body);
+process.stdout.write(JSON.stringify(fn(global.__xpc, data)));
+"""
+    tmp = tempfile.mkdtemp(prefix="xpc-integ-")
+    for n, c in (("run.cjs", script), ("page.tsx", src), ("data.json", json.dumps(data)), ("body.js", fn_js)):
+        open(os.path.join(tmp, n), "w", encoding="utf-8").write(c)
+    env = os.environ.copy()
+    env["XPC_NODE_TOOLS"] = tools
+    proc = subprocess.run(["node", os.path.join(tmp, "run.cjs")] + [os.path.join(tmp, n) for n in ("page.tsx", "data.json", "body.js")],
+                          capture_output=True, text=True, env=env)
+    if proc.returncode != 0:
+        raise AssertionError(proc.stderr[-1500:] or proc.stdout[-500:])
+    return json.loads(proc.stdout)
+
+
+def _integ_archive(n, now, seed=7):
+    """Synthetic archive: posts, replies, reposts, quotes; words for goals, keep lists, giveaways; likes 0-9; 5 days to 6 years old."""
+    import random as _r
+    rnd = _r.Random(seed)
+    texts = ["crypto pump now", "faith and family dinner", "giveaway enter to win a truck", "hello world", "crypto and faith",
+             "sports game tonight", "new ai tool", "family photo", "RT @bob: same post", "politics again"]
+    out = []
+    for k in range(n):
+        typ = ("post", "reply", "repost", "post", "reply")[k % 5]  # quotes: the Page counts them as posts unless the archive has quote fields (covered elsewhere)
+        d = 5 + (k * 37) % 2190
+        t = texts[k % len(texts)] if typ != "repost" else "RT @bob: same post " + str(k % 9)
+        out.append({"id": str(10 ** 15 + k), "type": typ, "text": t + " " + str(k), "daysAgo": d, "likes": rnd.randint(0, 9),
+                    "favorite_count": None, "repost_of": "bob" if typ == "repost" else None, "inReplyToId": ""})
+    for p in out:
+        p["favorite_count"] = p["likes"]
+    return out
+
+
+def _integ_code(rules, pins, goal_ids=None, handle="", kind="picks", n=-1, lane="free", pace="steady"):
+    """The Page's handoffCode, field for field (diff against BASE, k, g only when the goal is still followed)."""
+    import base64
+    base = base_rules()
+    diff = {k: v for k, v in rules.items() if k in base and json.dumps(v) != json.dumps(base[k])}
+    body = {"v": 1, "h": handle, "q": "", "r": diff, "k": pins, "l": lane, "p": pace, "c": False, "lk": False, "bm": False, "uf": False,
+            "er": None, "a": n if kind == "approve" else 0, "n": n, "x": 0}
+    if goal_ids:
+        body["g"] = goal_ids
+    return "XPC1." + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+
+
+def _run_1249_integ_selftests():
+    """1.2.49 integration: chained cross-tab changes recomputed from scratch, Page = bot at every step (verdicts, goal apply,
+    undo, projected outcome), Copy to chat round trip, protect list across lanes, nuke vs keep, resume after a change,
+    accounts, undo log idempotency, reports, routines, fresh install and scale."""
+    import tempfile, shutil, time as _t
+    now = datetime(2026, 12, 15, 12, 0, tzinfo=TZ)
+    td = tempfile.mkdtemp(prefix="xpc-integ-")
+    try:
+        arch = _integ_archive(600, now)
+        st = os.path.join(td, "analytics")
+        an_goal(st, phrase="toward faith, family; away from crypto; older than 1 year; posts, replies")
+        card = {"limits": {"lines": [["Sensitive-media warning seen", "Likely", "x"]]},
+                "dupes": [{"a": arch[2]["id"], "b": arch[7]["id"], "why": "quote or repost the same post", "date": "Dec 1"}]}
+        items = an_suggest(card, _goal_load(st)[1], arch, today=now)["items"]
+        ids = [i["id"] for i in items]
+        assert ids[:2] == ["l1", "s1"] and "g1w" in ids and "g1k" in ids, ids
+        base0 = {**base_rules(), "timeMode": "older", "olderDays": 365, "posts": True, "replies": True, "postsLikesMax": 2, "repliesLikesMax": 2, "protectDays": 30}
+        # ---- the chain (each tab's change on top of the last), with the Page's own answer at every step
+        steps = []
+        S = {"rules": base0, "pins": [], "goal": [], "prev": None}
+        def push(name, rules, pins, goal):
+            steps.append({"name": name, "rules": {**base_rules(), **rules}, "pins": list(pins), "goal": list(goal)})
+        push("start", base0, [], [])
+        g = goal_apply(base0, items, delete_id="g1w", keep_ids=["g1k"])                          # Analytics > Goals: Use in Pick
+        push("goal", g["rules"], g["pins"], ["g1w", "g1k"])
+        crypto_faith = next(p["id"] for p in arch if p["text"].startswith("crypto and faith") and p["daysAgo"] > 400 and p["type"] in ("post", "reply"))
+        crypto_only = next(p["id"] for p in arch if p["text"].startswith("crypto pump") and p["daysAgo"] > 400)
+        r2 = {**g["rules"], "keepWords": g["rules"]["keepWords"] + ["truck"]}                     # Pick: keep list edit
+        push("keep-list", r2, g["pins"] + [crypto_only], ["g1w", "g1k"])                         # Pick: Keep on a post
+        s1 = goal_apply(r2, items, delete_id="s1", keep_ids=[], pins=g["pins"] + [crypto_only])    # Suggest rules: accept s1
+        push("suggested", s1["rules"], s1["pins"], ["s1"])
+        u = goal_undo(r2, g["pins"] + [crypto_only], s1["rules"], s1["pins"] + ["999"], items, ["s1"])  # undo after a chain (999 = a later Keep)
+        push("undo", u["rules"], u["pins"], [])
+        nuke = {**base_rules(), "timeMode": "all", "posts": True, "replies": True, "reposts": True, "quotes": True, "selfReplies": True, "community": True,
+                **{k: u["rules"][k] for k in GOAL_KEEP_FIELDS}}
+        push("nuke", nuke, u["pins"], [])
+        # bot side, recomputed from scratch at every step
+        py = []
+        prev = None
+        for s_ in steps:
+            res = compute_verdicts(arch, s_["rules"], pins=s_["pins"], today=now)
+            rows, _r = doomed_rows(arch, s_["rules"], pins=s_["pins"], today=now)
+            assert len(rows) == res["matched"] and res["matched"] + res["kept"] == res["scanned"] == len(arch), s_["name"]
+            worst = sorted(rows, key=lambda r: _worst_key(next(p for p in res["posts"] if p["id"] == r["id"])))[:50]
+            assert all(res["verdicts"][w["id"]]["kind"] == "delete" for w in worst)
+            exp = os.path.join(td, s_["name"] + ".csv")
+            write_export(exp, rows)
+            assert export_check(exp)["rows"] == res["matched"], s_["name"]
+            pj = project_outcome(arch, s_["rules"], s_["pins"], items, prev=prev, today=now)
+            assert pj["snap"]["del"] == res["matched"] and pj["finish_days"] == finish_days(res["matched"], DAILY_ACTIONS["steady"]) or res["matched"] == 0, (s_["name"], pj["finish_days"])
+            # Copy to chat / Done picking round trip: the bot reads the same rules and the same count
+            live = [i for i in s_["goal"] if goal_followed(next(x for x in items if x["id"] == i), s_["rules"], s_["pins"])]
+            dp = decode_picks(_integ_code(s_["rules"], s_["pins"], live, n=res["matched"]), posts=arch, today=now)
+            assert dp["rules"] == {**base_rules(), **s_["rules"]} and dp["kept"] == s_["pins"] and dp["page_matches"] and dp["goal"] == live, s_["name"]
+            py.append({"m": res["matched"], "k": res["kept"], "v": {i: v["kind"] for i, v in res["verdicts"].items()}, "snap": pj["snap"], "delta": pj["delta"]})
+            prev = pj["snap"]
+        names = [s_["name"] for s_ in steps]
+        # conflicts
+        v_goal = compute_verdicts(arch, steps[1]["rules"], pins=steps[1]["pins"], today=now)["verdicts"]
+        assert v_goal[crypto_faith]["kind"] != "delete", "a goal's toward word (keep) beats its away word"
+        assert py[2]["v"][crypto_only] == "keep", "a Keep on a post beats the goal's delete rule"
+        assert py[4]["v"][crypto_only] == "keep" and "999" in steps[4]["pins"] and "truck" in steps[4]["rules"]["keepWords"], "undo kept later keep edits"
+        assert steps[4]["rules"]["deleteWords"] == ["crypto"] and not steps[4]["rules"]["reposts"], "undo put back the scope from before the suggestion"
+        assert all(py[5]["v"][p["id"]] != "delete" for p in arch if p["daysAgo"] < 30 or p["id"] in steps[5]["pins"]), "nuke never beats keep"
+        assert all(py[5]["v"][p["id"]] != "delete" for p in arch if re.search(r"\b(faith|family|truck)\b", p["text"])), "nuke kept the keep words"
+        assert py[5]["m"] > py[0]["m"] and py[1]["delta"] and py[0]["delta"] == []
+        # the Page agrees at every step: verdicts, goal apply, undo, projection and its change line
+        page_posts = [{"id": p["id"], "daysAgo": p["daysAgo"], "type": p["type"], "likes": p["likes"], "replies": 0, "text": p["text"], "summary": "",
+                       "media": False, "inReplyToId": "", "repostOf": p.get("repost_of") or ""} for p in arch]
+        pg = _page_eval(r"""
+const out = [];
+let prev = null;
+for (const s of data.steps) {
+  const v = X.computeVerdicts(data.posts, s.rules, s.pins, "");
+  let m = 0, k = 0; const kinds = {};
+  v.forEach((x, id) => { kinds[id] = x.kind; if (x.kind === "delete") m++; else k++; });
+  let prot = 0; v.forEach((x) => { if (x.kind === "keep") prot++; });
+  const days = m === 0 ? 0 : Math.ceil(m / 100);
+  const snap = X.projSnap(m, data.posts.length - m, prot, days, data.items, s.rules, s.pins);
+  out.push({ m, kinds, snap, delta: X.projDelta(prev, snap) });
+  prev = snap;
+}
+const g = X.goalApply(data.base0, data.items, "g1w", ["g1k"], []);
+const u = X.goalUndoApply({ rules: data.r2, pins: data.p2 }, data.s1r, data.s1p.concat(["999"]), data.items, ["s1"]);
+return { steps: out, g, u };
+""", {"steps": steps, "posts": page_posts, "items": items, "base0": steps[0]["rules"], "r2": steps[2]["rules"], "p2": steps[2]["pins"],
+      "s1r": steps[3]["rules"], "s1p": steps[3]["pins"]})
+        if pg is not None:
+            assert pg["g"]["rules"] == steps[1]["rules"] and pg["g"]["pins"] == steps[1]["pins"], "goalApply: Page = bot"
+            assert pg["u"]["rules"] == steps[4]["rules"] and pg["u"]["pins"] == steps[4]["pins"], "goalUndoApply: Page = bot"
+            for nm, a_, b_ in zip(names, py, pg["steps"]):
+                diff_ = [i for i in a_["v"] if (a_["v"][i] == "delete") != (b_["kinds"].get(i) == "delete")]
+                assert not diff_ and a_["m"] == b_["m"], (nm, len(diff_), a_["m"], b_["m"])
+                assert a_["snap"] == b_["snap"], (nm, a_["snap"], b_["snap"])
+                assert a_["delta"] == b_["delta"], (nm, a_["delta"], b_["delta"])
+            # Copy to chat (Goals form): the Page's phrase sets the same goal and the same rules in the bot
+            fr = _page_eval(r"""const f = { toward: "faith, family", away: "crypto, Crypto", older: 365, likes: 2, types: ["posts", "replies"] };
+return { phrase: X.goalPhrase(f), items: X.formItems(f) };""", {})
+            st2 = os.path.join(td, "analytics2")
+            an_goal(st2, phrase=fr["phrase"])
+            gi = goal_items(_goal_load(st2)[1])
+            assert [i["patch"] for i in gi] == [i["patch"] for i in fr["items"]], (gi, fr["items"])
+            # Accounts box: 2 to 12 accounts listed and kept (signed-in first when missing)
+            ab = _page_eval(r"""const out = [];
+for (let n = 2; n <= 12; n++) { const acc = []; for (let i = 0; i < n; i++) acc.push({ handle: "acct" + i, status: "Signed in", active: i === 0 });
+  out.push(X.accountsBoxRows(acc, "acct0").map((r) => r.handle)); out.push(X.accountsBoxRows(acc, "other").map((r) => r.handle)); }
+return out;""", {})
+            for n in range(2, 13):
+                a1, a2 = ab[(n - 2) * 2], ab[(n - 2) * 2 + 1]
+                assert a1 == ["acct%d" % i for i in range(n)], (n, a1)
+                assert a2[0] == "other" and a2[1:] == ["acct%d" % i for i in range(n)], (n, a2)
+        # ---- protect list (giveaway accounts) across every lane
+        fs = os.path.join(td, "feedstore")
+        feed_record(fs, {"samples": [{"handle": "truckgiveaways", "text": "giveaway: enter to win", "liked": True, "id": "5"},
+                                     {"handle": "cryptobro", "text": "pump it", "liked": True, "id": "6"}], "interests": [], "muted": [], "langs": ["en"],
+                         "protect": ["@TruckGiveaways", "contestqueen", "bad handle!!"]}, now=now)
+        assert feed_protect_handles(fs) == ["truckgiveaways", "contestqueen"]
+        rows = [{"id": str(i), "handle": h, "pos": i} for i, h in enumerate(["truckgiveaways", "cryptobro", "contestqueen", "news"])]
+        r_, n_ = lane_rules_with_protect({"keep_handles": ["news"]}, fs)
+        assert n_ == 2 and unfollow_preview(rows, r_)["doomed"] == 1, "unfollow lane keeps the protect list"
+        fpv = follower_preview([dict(r, verified=False, description="", public_metrics={"followers_count": 0, "following_count": 5000, "tweet_count": 0}) for r in rows], r_)
+        assert all(z["handle"] not in ("truckgiveaways", "contestqueen", "news") for z in fpv.get("items") or []), "follower lane keeps the protect list"
+        assert lane_rules_with_protect({}, os.path.join(td, "none"))[1] == 0
+        # ---- resume after a change: an Approve frozen for one list never runs a changed list; single use
+        R1 = steps[1]
+        rows1, _res1 = doomed_rows(arch, R1["rules"], pins=R1["pins"], today=now, handle="john_wintersiv")
+        exp1 = os.path.join(td, "b1.csv"); write_export(exp1, rows1)
+        fz = batch_freeze(arch, {"rules": R1["rules"], "kept": R1["pins"], "qa": ""}, exp1, handle="john_wintersiv", today=now, now=now)
+        assert fz["ok"], fz
+        bf = os.path.join(td, "batch.json"); open(bf, "w").write(json.dumps(fz["frozen"]))
+        def appr(rules, pins, n, h="john_wintersiv"):
+            import base64
+            body = json.loads(base64.urlsafe_b64decode(_integ_code(rules, pins, None, handle=h, kind="approve", n=n)[5:] + "=="))
+            body["b"] = fz["batch"]
+            return "XPC1." + base64.urlsafe_b64encode(json.dumps(body).encode()).decode().rstrip("=")
+        ok_ = decode_picks(appr(R1["rules"], R1["pins"], len(rows1)), posts=arch, handle="john_wintersiv", today=now, frozen=fz["frozen"])
+        assert ok_["approve_matches"], ok_.get("batch_refused")
+        ch = decode_picks(appr(steps[2]["rules"], steps[2]["pins"], len(rows1)), posts=arch, handle="john_wintersiv", today=now, frozen=fz["frozen"])
+        assert not ch["approve_matches"] and "rules differ" in ch["batch_refused"], ch.get("batch_refused")
+        assert batch_consume(bf, "page_code")["ok"] and batch_consume(bf, "chat")["error"] == "already used"
+        # ---- accounts: nothing made for one account runs for another
+        other = decode_picks(appr(R1["rules"], R1["pins"], len(rows1)), posts=arch, handle="otheracct", today=now, frozen=fz["frozen"])
+        assert not other["approve_matches"] and other["handle_mismatch"] and "@john_wintersiv" in other["account_refused"] and "@otheracct" in other["account_refused"]
+        nohandle = decode_picks(appr(R1["rules"], R1["pins"], len(rows1), h=""), posts=arch, handle="john_wintersiv", today=now, frozen=fz["frozen"])
+        assert not nohandle["approve_matches"] and "doesn't say which X account" in nohandle["account_refused"]
+        assert "account differs" in batch_check(fz["batch"], ok_, {"matched": len(rows1)}, dict(fz["frozen"], used_at=None), arch, handle="otheracct", today=now)
+        sa = os.path.join(td, "acctA")
+        assert store_guard(sa, "John_WintersIV") == "" and store_owner(sa) == "john_wintersiv"
+        assert store_guard(sa, "@john_wintersiv") == ""
+        ref = store_guard(sa, "otheracct", "feed plan")
+        assert ref.startswith("This feed plan was made for @john_wintersiv, but @otheracct is signed in.") and store_owner(sa) == "john_wintersiv"
+        assert account_refusal("x", "", "") == "" and account_refusal("Approve", "a_b", "A_B") == ""
+        ad = os.path.join(td, "archA"); os.makedirs(ad)
+        pjl = os.path.join(ad, "posts.jsonl"); open(pjl, "w").write("\n".join(json.dumps(p) for p in arch[:3]) + "\n")
+        json.dump({"total": 3, "archive_account_id": "111", "own_id": "111"}, open(os.path.join(ad, "import_meta.json"), "w"))
+        assert archive_account_refusal(pjl, "111") == "" and archive_account_refusal(pjl, "") == ""
+        assert archive_account_refusal(pjl, "222").startswith("The saved X archive belongs to a different account")
+        json.dump({"total": 3, "own_id": "111"}, open(os.path.join(ad, "import_meta.json"), "w"))
+        assert archive_account_refusal(pjl, "222"), "an archive with no manifest id is tied to the account that read it"
+        import subprocess as _subp, sys as _sys
+        cli = lambda *args: _subp.run([_sys.executable, os.path.abspath(__file__)] + list(args), capture_output=True, text=True)
+        cp_ = cli("picks", _integ_code(R1["rules"], R1["pins"], None, handle="john_wintersiv"), "--posts", pjl, "--own-id", "222")
+        assert cp_.returncode == 1 and "different account" in cp_.stdout, cp_.stdout[:200]
+        cp_ = cli("feed-plan", "--store", sa, "--code", "XPCF1.e30", "--signed-in", "otheracct")
+        assert cp_.returncode == 1 and "account_refused" in cp_.stdout, cp_.stdout[:200]
+        cp_ = cli("an-goal", "--store", sa, "--phrase", "toward cars", "--signed-in", "otheracct")
+        assert cp_.returncode == 1 and _goal_load(sa)[1] == [], "a refused account never writes a goal"
+        cp_ = cli("project", "--posts", pjl, "--code", _integ_code(R1["rules"], R1["pins"], None, handle="john_wintersiv"), "--signed-in", "otheracct")
+        assert cp_.returncode == 1 and "@john_wintersiv" in cp_.stdout
+        cp_ = cli("project", "--posts", pjl, "--code", _integ_code(R1["rules"], R1["pins"], None, handle="john_wintersiv"), "--signed-in", "john_wintersiv")
+        assert cp_.returncode == 0 and json.loads(cp_.stdout)["estimate"] is True, cp_.stdout[:300]
+        # ---- undo log: a retried step is logged once; an entry is reversed once
+        e1 = feed_undo_log(fs, "unfollow", ["cryptobro"], now=now)
+        e2 = feed_undo_log(fs, "unfollow", ["cryptobro"], now=now + timedelta(minutes=5))
+        assert e2.get("already") and len(feed_undo_pending(fs)) == 1
+        feed_undo_mark(fs, e1["at"])
+        assert feed_undo_pending(fs) == []
+        try:
+            feed_undo_mark(fs, e1["at"]); raise AssertionError("undone twice")
+        except ValueError:
+            pass
+        e3 = feed_undo_log(fs, "unfollow", ["cryptobro"], now=now + timedelta(minutes=6))
+        assert not e3.get("already"), "after an undo, doing it again is a new entry"
+        # ---- feed plan: protected groups never unliked or unfollowed; nothing runs on its own
+        doc = json.load(open(os.path.join(fs, "myfeed.json"), encoding="utf-8"))
+        cardf = feed_tune(doc, labels={"labels": [{"id": "5", "topic": "Giveaways and contests"}, {"id": "6", "topic": "Crypto"}]})
+        prot_keys = [g_["k"] for g_ in cardf["topics"] + cardf["junk"] if g_.get("protected")]
+        import base64 as _b
+        fcode = "XPCF1." + _b.urlsafe_b64encode(json.dumps({"v": 1, "more": [], "less": [g_["k"] for g_ in cardf["topics"] + cardf["junk"]], "rm": [],
+                                                              "a": {"unlike": True, "unfollow": True, "interests": False, "mute": False, "replies": False}}).encode()).decode().rstrip("=")
+        plan = feed_plan(fcode, cardf)
+        acted = json.dumps([s_ for s_ in plan["steps"] if s_["action"] in ("unlike", "unfollow")])
+        assert "truckgiveaways" not in acted.lower() and plan["writes_now"] == 0 and plan["approve_each"], acted[:300]
+        # ---- reports with the new state: allow-list only, the new version, no feed text or handles, under the size cap
+        import importlib.util as _ilu
+        _sp = _ilu.spec_from_file_location("xpc_report_integ", os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_report.py"))
+        xr = _ilu.module_from_spec(_sp); _sp.loader.exec_module(xr)
+        reps = [xr.build_stop("0123456789abcdef", ln, "steady", "http_429", "delete", http=429, done=12, failed=1, planned=40, stuck=stk,
+                              archive_count=len(arch), rules=steps[1]["rules"], today=now) for ln, stk in (("free", "account_locked"), ("free", "verify_phone_id"), ("unfollow", None), ("unlike", None))]
+        reps.append(xr.build_ok("0123456789abcdef", "unfollow", "steady", done=3, failed=0, elapsed_s=120))
+        for rp in reps:
+            assert rp and xr.validate(rp)[0] and rp["bundle"] == __version__, rp
+            body = json.dumps(rp, separators=(",", ":"))
+            assert len(body.encode()) < 2048
+            for leak in ("crypto", "faith", "truck", "giveaway", "bob", "john", "cryptobro", "pump"):
+                assert leak not in body.lower(), (leak, body)
+        # ---- mid-run interruptions: an X stop while a feed plan or an undo is pending
+        hs = os.path.join(td, "home_state"); os.makedirs(hs)
+        assert lane_busy(hs) == ""
+        json.dump(dict(fz["frozen"], used_at=now.isoformat()), open(os.path.join(hs, "frozen_batch.json"), "w"))
+        for mk_, want in (({"next_index": 3, "in_flight": {"id": "1", "action": "delete"}}, "in_flight"), ({"next_index": 3, "stopped_reason": "account_locked"}, "stopped"),
+                          ({"next_index": 3, "paused_reason": "rate_limit_banner"}, "paused"), ({"next_index": 3, "paused_reason": "verify_phone_id"}, "paused"),
+                          ({"next_index": 3, "cooling_until": (now + timedelta(hours=2)).isoformat()}, "cooling"), ({"next_index": 3}, "unfinished"),
+                          ({"next_index": fz["frozen"]["n"]}, "")):
+            json.dump(mk_, open(os.path.join(hs, "resume_marker.json"), "w"))
+            assert lane_busy(hs, now=now) == want, (mk_, lane_busy(hs, now=now))
+        json.dump({"next_index": 3, "stopped_reason": "account_locked"}, open(os.path.join(hs, "resume_marker.json"), "w"))
+        cp_ = cli("feed-plan", "--store", fs, "--code", fcode, "--state", hs)
+        fpo = json.loads(cp_.stdout)
+        assert fpo["run_now"] is False and fpo["wait"] == "stopped" and "nothing acts twice" in fpo["wait_line"], cp_.stdout[:300]
+        n_undo = len(feed_undo_pending(fs))
+        feed_undo_log(fs, "unfollow", ["cryptobro"], now=now + timedelta(minutes=7))  # the interrupted step is retried after the stop
+        assert len(feed_undo_pending(fs)) == n_undo, "a retried step after a stop is not logged twice"
+        # ---- routines during an active run: the update check defers, a feed read never touches the frozen list
+        sdir = os.path.join(td, "state")
+        lj = os.path.join(td, "latest.json"); open(lj, "w").write(json.dumps({"version": "9.9.9", "tag": "xpc-v9.9.9", "manifest_sha256": "a" * 64}))
+        for busy in ("running", "in_flight", "cooling", "proof", "unfinished"):
+            jd = update_gate("judge", state_dir=sdir, file=lj, busy=busy, installed=__version__)
+            assert jd.get("install") is False and jd.get("reason") == "busy", (busy, jd)
+        assert update_gate("due", state_dir=sdir, today="2026-12-15")["due"] and not update_gate("due", state_dir=sdir, today="2026-12-15")["due"]
+        sha0 = _file_sha(bf)
+        feed_record(fs, {"samples": [], "interests": [], "muted": [], "langs": ["en"]}, now=now + timedelta(days=7))
+        assert _file_sha(bf) == sha0 and os.path.exists(os.path.join(fs, "myfeed_prev.json"))
+        # ---- fresh install: no archive, no goals, empty feed
+        fresh = os.path.join(td, "fresh")
+        assert an_suggest(None, _goal_load(fresh)[1], [])["items"] == [] and feed_protect_handles(fresh) == [] and feed_undo_pending(fresh) == []
+        pe = project_outcome([], None, [], [], today=now)
+        assert pe["snap"] == {"del": 0, "keep": 0, "prot": 0, "days": 0, "cover": {}} and pe["delta"] == []
+        # ---- scale: everything on at 100k posts; the bot's projection stays fast
+        big = _integ_archive(100000, now, seed=3)
+        t0 = _t.time()
+        pb = project_outcome(big, steps[1]["rules"], steps[2]["pins"], items, prev=py[0]["snap"], today=now)
+        t_big = _t.time() - t0
+        assert pb["snap"]["del"] > 0 and t_big < 30, t_big
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
 
 
 def _run_1248_selftests():
@@ -11870,12 +12416,14 @@ def _cli(argv=None):
     upv.add_argument("--rules", help="JSON file: keep_handles, keep_ids, keep_mutuals, keep_verified, keep_recent_n (approximate: list order), cap; 1.2.42: inactive_days (90|180|365), min_bot_score")
     upv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
     upv.add_argument("--export", help="write the doomed export (csv or json)")
+    upv.add_argument("--feed-store", help="1.2.49: My feed store (default state/analytics); its protect list is always kept")
     fpv = sub.add_parser("follower-preview", help="1.2.42: opt-in Bot/Spam Follower Cleaner preview (Free lane only): kept reasons, scores, sample 50 (no removals)")
     fpv.add_argument("followers", help="jsonl rows read live from your Followers list (id, username, verified, description, public_metrics, most_recent_tweet_id, created_at)")
     fpv.add_argument("--following", help="following.jsonl (from follow-load) so accounts you follow back are kept")
     fpv.add_argument("--rules", help="JSON: keep_handles, keep_ids, keep_mutuals (default on), keep_verified (default on), keep_recent_n, min_bot_score (default 4), inactive_days, block (default false), block_min_score (default 6), cap")
     fpv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
     fpv.add_argument("--export", help="write the doomed export (csv or json)")
+    fpv.add_argument("--feed-store", help="1.2.49: My feed store (default state/analytics); its protect list is always kept")
     fpv.add_argument("--items-out", help="write the frozen items (json) for follower-plan")
     fpp = sub.add_parser("follower-plan", help="1.2.42: dry run of the follower lane; refuses without its own owner Approve (actions included); performs nothing")
     fpp.add_argument("--items", required=True)
@@ -12014,8 +12562,24 @@ def _cli(argv=None):
     pf_.add_argument("--store", required=True); pf_.add_argument("--labels", help="bot topic labels json {labels: [{id, topic}]}"); pf_.add_argument("--canvas"); pf_.add_argument("--card-out")
     fp_ = sub.add_parser("feed-plan", help="1.2.49 My feed: turn the Page's Tune my feed code into separate steps, each with its own Approve")
     fp_.add_argument("--store", required=True); fp_.add_argument("--code", required=True); fp_.add_argument("--labels")
+    fp_.add_argument("--state", help="1.2.49: <home>/state; while a delete batch is busy the plan says wait and run_now is false")
+    pj_ = sub.add_parser("project", help="1.2.49 projected outcome (estimates): delete/keep/protected counts, suggestions covered, finish date, change since --prev")
+    pj_.add_argument("--posts", required=True)
+    pj_.add_argument("--code", help="a Page code (XPC1.); else --rules/--kept")
+    pj_.add_argument("--rules", help="rules json file")
+    pj_.add_argument("--kept", default="", help="comma-separated kept ids")
+    pj_.add_argument("--goal", help="LOADED_GOAL json (page-goal --card-out); else the store's goals")
+    pj_.add_argument("--store", help="analytics store for goals")
+    pj_.add_argument("--handle", default="")
+    pj_.add_argument("--lane", choices=["free", "fast"], default="free")
+    pj_.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
+    pj_.add_argument("--cooling", action="store_true")
+    pj_.add_argument("--prev", help="the last snap json; --save writes this one")
+    pj_.add_argument("--save", help="write this snap (for the next --prev)")
     fu_ = sub.add_parser("feed-undo-log", help="1.2.49 My feed: record an action that ran (unlike, unfollow, mute, interests) so it can be reversed; --list shows the log")
-    fu_.add_argument("--store", required=True); fu_.add_argument("--action"); fu_.add_argument("--items", nargs="*"); fu_.add_argument("--list", action="store_true")
+    fu_.add_argument("--store", required=True); fu_.add_argument("--action"); fu_.add_argument("--items", nargs="*"); fu_.add_argument("--list", action="store_true"); fu_.add_argument("--undone", help="1.2.49: mark the entry stamped AT as reversed (after its own Approve ran)")
+    for _p in (gg_, sg_, pg_, fr_, pf_, fp_, pj_, fu_):
+        _p.add_argument("--signed-in", default="", help="1.2.49: the signed-in X handle; a store or code made for another account is refused")
     dm_ = sub.add_parser("health-deep-merge", help="1.2.44 deep scan: merge a new probe into the cumulative one (mode deep)")
     dm_.add_argument("prev", help="cumulative probe json (missing file = first run)"); dm_.add_argument("new"); dm_.add_argument("--out", required=True)
     ds_ = sub.add_parser("health-deep-stop", help="1.2.44 deep scan: should the daily routine stop? (settled 2 runs in a row, or 7 days)")
@@ -12184,6 +12748,7 @@ def _cli(argv=None):
     pk.add_argument("--posts", help="posts.jsonl: recount the whole archive and check an Approve count")
     pk.add_argument("--handle", default="")
     pk.add_argument("--batch", help="1.2.35: <home>/state/frozen_batch.json; an Approve code must match it (batch_check)")
+    pk.add_argument("--own-id", default="", help="1.2.49: the signed-in account's numeric X id; an archive read for another account is refused")
     pk.add_argument("--consume", action="store_true", help="1.2.35: with --batch, mark the batch used when the Approve code matches (single use)")
     bf = sub.add_parser("batch-freeze", help="1.2.35: freeze the checked delete list after Done picking; prints the LOADED_BATCH edit")
     bf.add_argument("posts")
@@ -12406,6 +12971,9 @@ def _cli(argv=None):
                 frozen = json.load(open(a.batch, encoding="utf-8"))
             except Exception:
                 frozen = {}
+        _aref = archive_account_refusal(a.posts, a.own_id)
+        if _aref:
+            print(json.dumps({"ok": False, "account_refused": _aref})); return 1
         if a.consume and not (a.batch and a.posts):
             print(json.dumps({"ok": False, "error": "picks --consume needs --batch and --posts"})); return 1
         try:
@@ -12612,7 +13180,9 @@ def _cli(argv=None):
     if a.cmd == "unfollow-preview":
         rows = _read_jsonl(a.following)
         rules = json.load(open(a.rules, encoding="utf-8")) if a.rules else {}
+        rules, n_prot = lane_rules_with_protect(rules, a.feed_store)
         pv = unfollow_preview(rows, rules, pace=a.pace)
+        pv["feed_protect"] = n_prot
         if a.export and pv["ok"]:
             by = {str(r["id"]): r for r in rows}
             pv["export"] = lane_export([{"id": i, "handle": by[i].get("handle")} for i in pv["ids"]], a.export)
@@ -12623,7 +13193,9 @@ def _cli(argv=None):
         rows = _read_jsonl(a.followers)
         fol = [str(r.get("id")) for r in _read_jsonl(a.following)] if a.following else None
         rules = json.load(open(a.rules, encoding="utf-8")) if a.rules else {}
+        rules, n_prot = lane_rules_with_protect(rules, a.feed_store)
         pv = follower_preview(rows, rules, pace=a.pace, following_ids=fol)
+        pv["feed_protect"] = n_prot
         if a.export and pv["ok"]:
             pv["export"] = lane_export([{"id": z["id"], "handle": z["handle"], "action": z["action"], "score": z["score"]} for z in pv["items"]], a.export)
         if a.items_out and pv["ok"]:
@@ -12865,11 +13437,43 @@ def _cli(argv=None):
                 print(json.dumps({"ok": False, "error": str(e)})); return 1
         src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
         print(json.dumps(page_analytics_edits(card, src=src), ensure_ascii=False)); return 0
+    if a.cmd in ("an-goal", "an-suggest", "page-goal", "feed-read", "page-feed", "feed-plan", "feed-undo-log", "project") and a.signed_in:
+        _what = {"an-goal": "goal", "an-suggest": "goal", "page-goal": "goal", "feed-read": "feed read", "page-feed": "feed read",
+                 "feed-plan": "feed plan", "feed-undo-log": "undo log", "project": "projection"}[a.cmd]
+        _ref = store_guard(a.store, a.signed_in, _what) if getattr(a, "store", None) else ""
+        if not _ref and a.cmd == "project" and a.code:
+            _ref = decode_picks(a.code, handle=a.signed_in).get("account_refused") or ""
+        if _ref:
+            print(json.dumps({"ok": False, "account_refused": _ref})); return 1
+    if a.cmd == "project":
+        try:
+            posts_ = _read_posts(a.posts)
+            qa_, kept_ = "", [x for x in a.kept.split(",") if x.strip()]
+            rules_ = json.load(open(a.rules, encoding="utf-8")) if a.rules else {}
+            lane_, pace_, cool_ = a.lane, a.pace, a.cooling
+            if a.code:
+                d_ = decode_picks(a.code)
+                rules_, kept_, qa_ = d_["rules"], d_["kept"], d_["qa"]
+                lane_, pace_, cool_ = d_["lane"], d_["pace"], d_["cooling"]
+            if a.goal:
+                items_ = (json.load(open(a.goal, encoding="utf-8")) or {}).get("items") or []
+            elif a.store:
+                items_ = an_suggest(None, _goal_load(a.store)[1])["items"]
+            else:
+                items_ = []
+            prev_ = json.load(open(a.prev, encoding="utf-8")) if a.prev and os.path.exists(a.prev) else None
+            out_ = project_outcome(posts_, rules_, kept_, items_, lane=lane_, pace=pace_, cooling=cool_, prev=prev_, qa=qa_, handle=a.handle)
+            if a.save:
+                _atomic_write(a.save, json.dumps(out_["snap"]) + "\n")
+            print(json.dumps(out_, ensure_ascii=False)); return 0
+        except (ValueError, OSError) as e:
+            print(json.dumps({"ok": False, "error": str(e)})); return 1
     if a.cmd == "feed-undo-log":
         try:
             if a.list:
-                p_ = os.path.join(a.store, "undo.jsonl")
-                print(json.dumps(_read_jsonl(p_) if os.path.exists(p_) else [], ensure_ascii=False)); return 0
+                print(json.dumps(feed_undo_pending(a.store), ensure_ascii=False)); return 0
+            if a.undone:
+                print(json.dumps(feed_undo_mark(a.store, a.undone), ensure_ascii=False)); return 0
             print(json.dumps(feed_undo_log(a.store, a.action, a.items), ensure_ascii=False)); return 0
         except ValueError as e:
             print(json.dumps({"ok": False, "error": str(e)})); return 1
@@ -12910,6 +13514,11 @@ def _cli(argv=None):
                     out = page_feed_edit(card, src=src)
                 else:
                     out = feed_plan(a.code, card)
+                    _busy = lane_busy(a.state) if a.state else ""
+                    out["run_now"] = not _busy
+                    if _busy:
+                        out["wait"] = _busy
+                        out["wait_line"] = "A delete batch is " + {"in_flight": "mid-step", "stopped": "stopped by X", "paused": "paused", "cooling": "cooling off", "unfinished": "still running"}[_busy] + ". Feed steps wait until it's idle, so nothing acts twice."
         except ValueError as e:
             print(json.dumps({"ok": False, "error": str(e)})); return 1
         print(json.dumps(out, ensure_ascii=False)); return 0
@@ -13600,7 +14209,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 29  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 30  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -13710,6 +14319,7 @@ def _cli(argv=None):
         _run_1247_selftests()
         _run_1248_selftests()
         _run_1249_selftests()
+        _run_1249_integ_selftests()
         _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
@@ -14761,7 +15371,7 @@ console.log("ok");
     added = append_deleted_ids(os.path.join(a.out, "deleted_ids.jsonl"), deleted_ids, src="archive")
     report["deleted_ids_appended"] = added
     meta = {"xpc_core": __version__, "parsed_at": datetime.now(TZ).isoformat(), "tz": str(TZ),
-            "counts_by_type": counts, "total": len(posts),
+            "counts_by_type": counts, "total": len(posts), "own_id": str(a.own_id or ""),
             "own_media": sum(1 for p in posts if p["media_kinds"] and p["type"] != "repost"), **report}
     _mj = os.path.join(a.out, "import_meta.json")
     with open(_mj + ".tmp", "w", encoding="utf-8") as f:

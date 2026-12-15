@@ -20,3 +20,13 @@ Read-only. Goals and suggestions only pre-fill Pick. Every cleanup still ends at
   decode_picks returns `goal`. Treat it like Done picking: recount, write the picks back, then Review.
   It never approves anything, and lane, pace and stop-at-$ are copied from the Page as they are.
 - Name the goal items in the preview ("From your goal: ...").
+
+## Projected outcome (estimates)
+- The Page shows a Projected outcome panel on Health, Analytics, Pick and Review. It recomputes on every rule, Keep or goal change: delete, keep and protected counts, which suggestions (Possible limits, Competing with itself, Your goal) the picks cover, and the finish date, plus "Since your last change: ..." (compared with just before the latest edit; an edit that changes no count says "No change since your last edit."). Counts for text, word and thread rules show "—" until Done picking, and the finish line says "Finish date after Done picking".
+- Bot side, same numbers from scratch: `project --posts state/posts.jsonl --code "<XPC1 code>" [--goal goal.json] --prev state/analytics/proj.json --save state/analytics/proj.json`.
+- Say "estimate". It shows account-state changes only. Never promise reach or impressions.
+
+## Undo and accounts
+- Undo on the Pick banner puts back the cleanup scope from before the goal and keeps every keep word and Keep added since (goal_undo).
+- One analytics store per X account. Pass `--signed-in <handle>` to an-goal, an-suggest, page-goal, feed-read, page-feed, feed-plan, feed-undo-log and project. The first use claims the store (owner.json); another handle is refused with one line, and nothing runs.
+- An Approve code must name the account it was made for (field h). A code for another account, or with no account, is refused.

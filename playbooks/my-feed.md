@@ -28,3 +28,12 @@ Reading is read-only. Every write is opt-in and shown first, then waits for its 
 ## Guidance only (no automation)
 - Ad interests and personalized ads: x.com/settings/your_twitter_data/twitter_interests and Privacy and safety > Ads preferences. Explain them; the owner changes them.
 - Sensitive content and language settings: Privacy and safety > Content you see, and Accessibility, display and languages > Languages. Explain each setting plainly.
+
+## Protect list in every lane
+- The protect list also joins the unfollow and follower lanes' keep list: `unfollow-preview ... --feed-store state/analytics` and the same for follower-preview (they report feed_protect).
+- likes-topic-preview skips likes on contest and giveaway posts (protected_skipped). Entries can depend on them.
+
+## Undo log and interruptions
+- `feed-undo-log --list` shows entries not yet reversed. After a reversal's own Approve ran, mark it: `--undone <at>`. An entry is never reversed twice.
+- A retried or resumed step with the same action and items within 24 hours is logged once ("already": true).
+- A feed step never starts while a delete batch is running, in flight, cooling off or in a proof check (the same busy list as updates). A slowdown, lock or verification stop pauses every lane. Log only what actually ran.
