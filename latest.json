@@ -1,6 +1,6 @@
 {
   "version": "1.2.49",
   "tag": "xpc-v1.2.49",
-  "manifest_sha256": "87b89abff769184d40fc3858e284abdbf4a34ec2e6ec4f2509f22c1cb38a28f5",
+  "manifest_sha256": "909f2358fe8033c1d1a8c5be58f3d1ec6f7af9d1f18e70b11f42cd342ab852d1",
   "notes": "Goals carry into Pick and Review; Suggest rules from real causes only; My feed (read-only For You sample, opt-in cleanups, each with its own Approve)."
 }

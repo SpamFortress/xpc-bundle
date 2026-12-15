@@ -2287,9 +2287,9 @@ function goalWords(s: string): string[] {
 }
 
 function spanWords(d: number): string {
-  if (d % 365 === 0) return pl(d / 365, "1 year", d / 365 + " years");
-  if (d % 30 === 0) return pl(d / 30, "1 month", d / 30 + " months");
-  return pl(d, "1 day", d + " days");
+  if (d % 365 === 0) return pl(d / 365, "year", "years");
+  if (d % 30 === 0) return pl(d / 30, "month", "months");
+  return pl(d, "day", "days");
 }
 
 function goalTypePatch(types: string[]): Partial<Rules> {
@@ -2427,7 +2427,7 @@ function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => 
             <label key={i.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", borderTop: "1px solid " + theme.border.default, padding: "7px 0", cursor: i.kind === "info" ? "default" : "pointer" }}>
               {ctl}
               <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-                <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}><span>{i.title}</span><GoalChip cause={i.cause} />{i.kind !== "info" && <span style={s.small}>{i.n >= 0 ? pl(i.n, "1 post", i.n.toLocaleString("en-US") + " posts") : "count after Done picking"}</span>}</span>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}><span>{i.title}</span><GoalChip cause={i.cause} />{i.kind !== "info" && <span style={s.small}>{i.n >= 0 ? pl(i.n, "post", "posts") : "count after Done picking"}</span>}</span>
                 <span style={s.small}>{i.why}</span>
               </span>
             </label>
@@ -2506,7 +2506,7 @@ function AnFeed() {
   const nInt = new Set(cut.flatMap((g) => g.interests)).size;
   const nMute = new Set(cut.flatMap((g) => g.mute).filter((w) => !f.muted.includes(w))).size;
   const nRep = cut.filter((g) => g.k.charAt(0) === "t").reduce((a, g) => a + g.mute.length, 0);
-  const counts: Record<string, string> = { unlike: pl(nLike, "1 like", nLike + " likes") + " in the sample", unfollow: pl(nFol, "1 account", nFol + " accounts"), interests: pl(nInt, "1 interest", nInt + " interests"), mute: pl(nMute, "1 word", nMute + " words") };
+  const counts: Record<string, string> = { unlike: pl(nLike, "like", "likes") + " in the sample", unfollow: pl(nFol, "account", "accounts"), interests: pl(nInt, "interest", "interests"), mute: pl(nMute, "word", "words") };
   const anyPick = more.length + less.length + rm.length + packs.length > 0;
   const on = (a: string) => acts[a] === true;
   const doing = FEED_ACT.filter(([a]) => on(a)).map(([a]) => a + " (" + counts[a] + ")");
@@ -2537,7 +2537,7 @@ function AnFeed() {
                 </span>}
               </div>
               {bar(g)}
-              <div style={s.small}>{pl(g.n, "1 post", g.n + " posts") + (g.liked ? " · you liked " + g.liked : "") + (g.follows.length ? " · " + pl(g.follows.length, "1 account you follow", g.follows.length + " accounts you follow") : "") + (g.interests.length ? " · Interests: " + g.interests.join(", ") : "")}</div>
+              <div style={s.small}>{pl(g.n, "post", "posts") + (g.liked ? " · you liked " + g.liked : "") + (g.follows.length ? " · " + pl(g.follows.length, "account you follow", "accounts you follow") : "") + (g.interests.length ? " · Interests: " + g.interests.join(", ") : "")}</div>
               {g.ex.length > 0 && <button type="button" aria-expanded={ex} onClick={() => setOpen(ex ? open.filter((x) => x !== g.k) : [...open, g.k])} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 12.5, fontFamily: theme.font.family }}>{ex ? "Hide examples" : "Show examples"}</button>}
               {ex && exList(g)}
             </div>
@@ -2555,7 +2555,7 @@ function AnFeed() {
               <div style={s.small}>Examples first:</div>
               {exList(g)}
               <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-                <span style={{ fontSize: 13.5, color: theme.text.primary }}>{"These look like: " + g.name + " · " + g.share + "% (" + pl(g.n, "1 post", g.n + " posts") + ")"}</span>
+                <span style={{ fontSize: 13.5, color: theme.text.primary }}>{"These look like: " + g.name + " · " + g.share + "% (" + pl(g.n, "post", "posts") + ")"}</span>
                 <button type="button" aria-pressed={r} onClick={() => setRm(r ? rm.filter((x) => x !== g.k) : [...rm, g.k])} style={pill(r)}>{r ? "Remove ✓" : "Remove"}</button>
               </div>
               {bar(g)}
@@ -2574,7 +2574,7 @@ function AnFeed() {
         ))}
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: theme.text.primary, cursor: "pointer", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
           <input type="checkbox" checked={on("replies")} onChange={() => setActs({ ...acts, replies: !on("replies") })} style={{ marginTop: 3 }} />
-          <span>Also delete my replies about the Less topics (separate opt-in; goes through Pick, the Review preview and Approve)<span style={s.small}>{anyPick ? " · " + pl(nRep, "1 word", nRep + " words") + " to match" : ""}</span></span>
+          <span>Also delete my replies about the Less topics (separate opt-in; goes through Pick, the Review preview and Approve)<span style={s.small}>{anyPick ? " · " + pl(nRep, "word", "words") + " to match" : ""}</span></span>
         </label>
         <div role="group" aria-label="Muted-word packs" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
           <span style={s.small}>Muted-word packs:</span>
@@ -2582,7 +2582,7 @@ function AnFeed() {
           <select aria-label="Mute for" value={dur} onChange={(e: { target: { value: string } }) => setDur(e.target.value === "30d" ? "30d" : "forever")} style={{ fontSize: 12.5, borderRadius: 8, padding: "3px 6px", background: theme.bg.base, color: theme.text.primary, border: "1px solid " + theme.border.default, fontFamily: theme.font.family }}><option value="forever">Forever</option><option value="30d">30 days</option></select>
         </div>
         <div style={s.small}>Every unlike, unfollow and mute that runs goes in an undo log, so you can say Undo my last feed cleanup.</div>
-        {f.interests.length > 0 && <div style={s.small}>{"Your X Interests (checked): " + f.interests.filter((i) => i[1]).map((i) => i[0]).slice(0, 12).join(", ") + (f.muted.length ? " · " + pl(f.muted.length, "1 muted word", f.muted.length + " muted words") : "")}</div>}
+        {f.interests.length > 0 && <div style={s.small}>{"Your X Interests (checked): " + f.interests.filter((i) => i[1]).map((i) => i[0]).slice(0, 12).join(", ") + (f.muted.length ? " · " + pl(f.muted.length, "muted word", "muted words") : "")}</div>}
         <CopyBox id="feed-copy" text={say} label="Copy to chat" />
         <div style={s.small}>{anyPick ? "Paste it in chat. The bot shows each step and waits for its own Approve; nothing runs on its own." : "Pick More, Less or Remove above to build the chat text."}</div>
       </div>
