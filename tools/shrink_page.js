@@ -2,13 +2,14 @@
 // Keeps TypeScript types (the canvas type-checks in strict mode). Only drops comments and insignificant
 // whitespace, rewrites JSX text to its exact rendered form, minifies the CSS block, and dedupes repeated
 // theme-only inline style objects. Requires: npm i typescript esbuild (dev only; bots never run this).
-// Usage: node tools/shrink_page.js page.canvas.tsx page.min.tsx
+// Usage: node tools/shrink_page.js page.canvas.tsx page.min.tsx [previous-release page.min.tsx]
 const path = require("path");
 const fs = require("fs");
 const req = (m) => { try { return require(m); } catch { return require(path.join(process.env.XPC_NODE_TOOLS || "/workspace/x-post-cleaner/node-tools", "node_modules", m)); } };
 const ts = req("typescript");
 const esbuild = req("esbuild");
-const [, , inp, out] = process.argv;
+const [, , inp, out, prevPath] = process.argv;
+const prev = prevPath && fs.existsSync(prevPath) ? fs.readFileSync(prevPath, "utf8") : "";
 const src = fs.readFileSync(inp, "utf8");
 
 function jsxClean(value) {
@@ -94,14 +95,26 @@ function dedupe(s) {
     if (ok) counts.set(inner, (counts.get(inner) || 0) + 1);
   }
   const picks = [...counts.entries()].filter(([k, n]) => n >= 2 && (n - 1) * (k.length + 4) > k.length + 24).sort((x, y) => y[1] * y[0].length - x[1] * x[0].length);
+  // 1.2.46: optional previous page.min.tsx (4th argument): style objects it already named keep their _sN names and order,
+  // new ones get the next free numbers, so a release's live-Page rollout edits stay small and each one stays type-valid.
+  const prevNames = new Map();
+  if (prev) for (const m of prev.matchAll(/const (_s\d+):CSSProperties=\{([^{}]*)\};/g)) prevNames.set(m[2], m[1]);
+  if (prevNames.size) {
+    let next = Math.max(-1, ...[...prevNames.values()].map((n) => Number(n.slice(2)))) + 1;
+    const named = picks.map(([k, n]) => [k, n, prevNames.has(k) ? prevNames.get(k) : `_s${next++}`]);
+    named.sort((x, y) => Number(x[2].slice(2)) - Number(y[2].slice(2)));
+    picks.length = 0;
+    for (const p of named) picks.push(p);
+  }
+  const nameOf = (i) => (picks[i].length > 2 ? picks[i][2] : `_s${i}`);
   let defs = "", b2 = body;
   picks.forEach(([inner], i) => {
-    const name = `_s${i}`;
+    const name = nameOf(i);
     if (new RegExp(`\\b${name}\\b`).test(s)) throw new Error("name clash " + name);
     defs += `const ${name}:CSSProperties={${inner}};`;
     b2 = b2.split(`style={{${inner}}}`).join(`style={${name}}`);
   });
-  return { text: head + defs + b2, picks: picks.map(([k, n], i) => ({ name: `_s${i}`, uses: n, style: k })) };
+  return { text: head + defs + b2, picks: picks.map(([k, n], i) => ({ name: nameOf(i), uses: n, style: k })) };
 }
 function undedupe(s, picks) {
   for (const p of picks) {

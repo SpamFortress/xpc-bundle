@@ -1,6 +1,6 @@
 {
-  "version": "1.2.45",
-  "tag": "xpc-v1.2.45",
-  "manifest_sha256": "455aee143748377759bf47504df7aae9b1d7105357568c910cb415d26157e58a",
-  "notes": "Smarter Fast-lane pacing (fast-pace) and opt-in Remove me from unwanted lists (review, per-owner blocking effects, own Approve)."
+  "version": "1.2.46",
+  "tag": "xpc-v1.2.46",
+  "manifest_sha256": "7c151acf3bd793fec9044a99b4f2f927cc25e6f2fe861c93b41c3994293601bb",
+  "notes": "Page fixes (version label, Review after a run, overdue re-checks, even cards, mention rows, one sample count, archive copy, health labels, size-ranked pies), flag-only Risky old posts, link-only replies labeled by their parent."
 }

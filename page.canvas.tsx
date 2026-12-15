@@ -47,6 +47,8 @@ const PAGE_ID: string = "000000000000";
 const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
+// 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
+const XPC_VERSION: string = "1.2.46";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -642,7 +644,7 @@ type StrangerSample = { id: string; text: string };
 type StrangerCategory = { count: number; samples: StrangerSample[] };
 type StrangerReport = { label: string; scanned: number; flagged: number; flagged_with_political?: number; include_political?: boolean; suggested: string; old_media_days?: number; political?: StrangerCategory; categories: { leak: StrangerCategory; job_hunt: StrangerCategory; fighty: StrangerCategory; old_media: StrangerCategory; giveaway: StrangerCategory; political?: StrangerCategory } };
 const LOADED_TOTALS: LoadedTotals | null = null;
-const LOADED_PROOF: { recheck: string; final: string } | null = null;
+const LOADED_PROOF: { recheck: string; final: string; recheckResult?: string; finalResult?: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
 // 1.2.44 Health tab extras (read-only), written by page-extras.
 const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number | null; suspended: number | null; notFound: number | null; inactive: number | null; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
@@ -1467,6 +1469,29 @@ function snippetParts(raw: string, media: boolean): { full: string; short: strin
 function openOnXUrl(id: string): string {
   return /^\d{5,25}$/.test(id) ? `https://x.com/i/web/status/${id}` : "";
 }
+// 1.2.46: "Mostly replies" shows one fraction: the percent and the "A of B" are the same posts (last 30 days, reposts not counted).
+// Older reports stored a percent of replies + posts; the row's own "A of your B" sentence is the source of truth.
+function healthRow(c: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }) {
+  const m = /^(\d+) of your (\d+) posts (?:and replies )?in the last 30 days were replies/.exec(c.r);
+  if (c.t !== "Mostly replies" || !m || Number(m[2]) <= 0) return c;
+  const a = Math.min(Number(m[1]), Number(m[2])), b = Number(m[2]);
+  return { ...c, v: a / b, vl: Math.round((100 * a) / b) + "% replies · " + a + " of " + b, r: a + " of your " + b + " posts and replies in the last 30 days were replies (reposts not counted)." };
+}
+// 1.2.46: a proof re-check row. A result means Done; a past date with no result is overdue (it runs at the bot's next check).
+function proofCell(date: string, result?: string): string {
+  if (result !== undefined && result.trim() !== "") return "Done · " + result;
+  const d = new Date();
+  const today = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && date < today) return "Overdue, will run next time the bot checks";
+  return "Scheduled";
+}
+// 1.2.46: a run of 3+ @mentions at the start of a post shows on its own line, cut with an ellipsis.
+function leadMentions(text: string): { names: string[]; rest: string } {
+  const m = /^((?:@\w{1,15}\s+)+)/.exec(text || "");
+  if (!m) return { names: [], rest: text };
+  const names = m[1].trim().split(/\s+/);
+  return names.length >= 3 ? { names, rest: text.slice(m[1].length) } : { names: [], rest: text };
+}
 function SnippetText(props: { text: string; media: boolean; linkColor: string; render: (shown: string) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const { full, short } = snippetParts(maskSsn(props.text), props.media);
@@ -1615,6 +1640,8 @@ export default function App() {
   // 1.2.41: words the owner typed under "Add your own words or hashtags", so each one shows as a chip right below the box, built-in or not.
   const [typedDeleteWords, setTypedDeleteWords] = useState<string[]>([]);
   const [riskyTime, setRiskyTime] = useState(false);
+  // 1.2.46: Risky old posts is flag-only. This view switch shows the flagged posts; it never changes the rules.
+  const [riskyFlagRaw, setRiskyFlag] = useState(false);
   const [wipeConfirm, setWipeConfirm] = useState("");
   const [showFoundSwears, setShowFoundSwears] = useState(false);
   const [exportFmt, setExportFmt] = useState("csv");
@@ -1762,6 +1789,7 @@ export default function App() {
     upd({ deleteSlurs: true, deleteWords: next });
   };
 
+  // 1.2.46: riskyOn is the separate opt-in "Also put flagged posts on the delete list" (off by default).
   // 1.2.42: Risky old posts. On adds the preset words (never twice) and, only when no time is set, Older than 1 year; off takes out the
   // preset words the owner did not type (and that time, if this toggle set it).
   const riskyOn = RISKY_WORDS.every((w) => rules.deleteWords.some((x) => x.toLowerCase() === w));
@@ -1778,6 +1806,11 @@ export default function App() {
     const setTime = rules.timeMode === "none";
     upd({ deleteWords: next, ...(setTime ? { timeMode: "older" as TimeMode, olderDays: 365, olderDate: "" } : {}) });
     setRiskyTime(setTime);
+  };
+  const riskyFlag = riskyFlagRaw || riskyOn;
+  const toggleRiskyFlag = (on: boolean) => {
+    setRiskyFlag(on);
+    if (!on && riskyOn) toggleRiskyPreset(false);
   };
 
   const datedDays = pool.filter((p) => p.daysAgo >= 0).map((p) => p.daysAgo);
@@ -1990,6 +2023,8 @@ export default function App() {
   const picksLoaded = LOADED_RULES !== null || LOADED_QA !== "" || LOADED_KEPT.length > 0;
   const picksChanged = picksLoaded && !(rulesEqual(rules, LOADED_RULES || BASE) && (activeQA === LOADED_QA || (qaUnchanged ? activeQA : "") === LOADED_QA) && sameIds(pins, LOADED_KEPT));
   const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;
+  // 1.2.46: once a run started or finished, Review says so; Approve comes back only with a fresh, saved and checked list.
+  const ranAlready = runPhase !== "idle" && !batchReady;
   // One copy pattern for every Copy button: try the clipboard; if the frame blocks it, select the shown text instead.
   const doCopy = (id: string, text: string) =>
     copyText(text, (ok: boolean) => {
@@ -2313,11 +2348,39 @@ export default function App() {
       </div>
     ));
   };
-  const pieCols = [theme.text.success, theme.text.warning, theme.text.danger, theme.text.secondary, theme.text.tertiary, theme.text.primary];
-  const pie = (vals: number[]) => {
-    const t = vals.reduce((x, y) => x + y, 0) || 1;
+  // 1.2.46: pie colors by size, colorblind-safe (Okabe-Ito). The two largest types get calm light tones, the smaller ones bright,
+  // high-contrast colors (smallest first), so a tiny slice stands out. One color per type in both pies and the legend.
+  const PIE_CALM = ["#C9D6E3", "#E6D9B5"];
+  const pieCols = ["#D55E00", "#0072B2", "#CC79A7", "#009E73"];
+  const pieColors = (sizes: number[]) => {
+    const order = sizes.map((v, k) => k).sort((a, b) => sizes[b] - sizes[a] || a - b);
+    const out: string[] = sizes.map(() => PIE_CALM[0]);
+    order.slice(0, 2).forEach((k, i) => { out[k] = PIE_CALM[i]; });
+    order.slice(2).reverse().forEach((k, i) => { out[k] = pieCols[i % pieCols.length]; });
+    return out;
+  };
+  // Every slice above zero gets at least 8 degrees, with a thin gap between slices, so 4 of 1,970 is still visible.
+  const pie = (vals: number[], cols: string[] = pieColors(vals)) => {
+    const t = vals.reduce((x, y) => x + y, 0);
+    if (t <= 0) return theme.fill.secondary;
+    const live = vals.filter((v) => v > 0).length;
+    const MIN = live > 1 ? 8 : 0;
+    const raw = vals.map((v) => (360 * v) / t);
+    const nSmall = raw.filter((a) => a > 0 && a < MIN).length;
+    const bigSum = raw.filter((a) => a >= MIN).reduce((x, y) => x + y, 0) || 1;
+    const room = 360 - MIN * nSmall;
+    const ang = raw.map((a) => (a <= 0 ? 0 : a < MIN ? MIN : (a * room) / bigSum));
+    const gap = live > 1 ? 1.2 : 0;
     let acc = 0;
-    return "conic-gradient(" + vals.map((v, k) => { const a0 = acc; acc += (360 * v) / t; return pieCols[k % 6] + " " + a0 + "deg " + acc + "deg"; }).join(", ") + ")";
+    const stops: string[] = [];
+    ang.forEach((a, k) => {
+      if (a <= 0) return;
+      const a0 = acc;
+      acc += a;
+      stops.push(cols[k] + " " + a0 + "deg " + Math.max(a0, acc - gap) + "deg");
+      if (gap > 0) stops.push(theme.bg.elevated + " " + Math.max(a0, acc - gap) + "deg " + acc + "deg");
+    });
+    return "conic-gradient(" + stops.join(", ") + ")";
   };
   const panel: CSSProperties = {
     borderRadius: 16,
@@ -2398,8 +2461,16 @@ export default function App() {
     <>
       <div style={subhead}>What to expect</div>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
-        <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
-        <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+        {archiveReady ? (
+          <li style={{ marginBottom: 6 }}>{`Your archive is loaded, so there's nothing left to wait for here.${ARCHIVE_SIZE_LABEL !== "" ? ` It was ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+        ) : unpacking ? (
+          <li style={{ marginBottom: 6 }}>{`The bot is loading your archive now. The progress bar above shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+        ) : (
+          <>
+            <li style={{ marginBottom: 6 }}>X usually takes a few hours to a couple of days to get your archive ready.</li>
+            <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
+          </>
+        )}
         <li style={{ marginBottom: 6 }}>Likes and bookmarks: optional cleanup, off until you turn it on. They run in the slower browser lane, not the Fast API lane.</li>
         <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
         <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
@@ -2583,6 +2654,8 @@ export default function App() {
     const mediaLabel = p.gif && !p.media ? "GIF" : p.gif ? "photo/video/GIF" : p.media ? "photo/video" : "";
     const meta = [`${ageLabel(p.daysAgo)} (${monthYear(p.daysAgo)})`, typeLabel, p.replyTo ? `to @${p.replyTo}` : "", p.repostOf ? `of @${p.repostOf}` : "", mediaLabel, pl(p.likes, "like", "likes"), ARCHIVE_CAPS.hasReplyCount ? pl(p.replies, "reply", "replies") : "", ARCHIVE_CAPS.hasPinFlag && p.profilePin ? "pinned on profile" : ""].filter(Boolean).join("  ·  ");
     const foundHere = rules.deleteWords.filter((w) => wordHit(matchText(p), w));
+    const lead = leadMentions(p.text);
+    const metaParts = meta.split("  ·  ");
     return (
       <div key={p.id} className="xpc-row" style={{ borderTop: i === 0 ? "none" : `1px solid ${theme.border.subtle}`, background: pinned ? theme.fill.successSubtle : "transparent" }}>
         <button
@@ -2601,8 +2674,11 @@ export default function App() {
           <span>{pinned ? "Kept" : "Keep"}</span>
         </button>
         <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+          {lead.names.length > 0 && (
+            <div className="xpc-mentions" title={lead.names.join(" ")} style={{ color: theme.text.secondary }}>{lead.names.length > 3 ? lead.names.slice(0, 3).join(" ") + " +" + (lead.names.length - 3) + " more" : lead.names.join(" ")}</div>
+          )}
           <div className="xpc-text" style={{ color: theme.text.primary }}>
-            <SnippetText text={p.text} media={Boolean(p.media || p.gif)} linkColor={theme.text.accent} render={(shown) => <HighlightedText text={shown} words={foundHere} markStyle={markStyle} />} />
+            <SnippetText text={lead.rest} media={Boolean(p.media || p.gif)} linkColor={theme.text.accent} render={(shown) => <HighlightedText text={shown} words={foundHere} markStyle={markStyle} />} />
           </div>
           {foundHere.length > 0 && (
             <div style={{ fontSize: 12.5, color: theme.text.secondary, marginTop: 4, lineHeight: 1.4 }}>{`Found in this post: ${foundHere.map((w) => maskSsn(w)).join(", ")}`}</div>
@@ -2614,7 +2690,7 @@ export default function App() {
             </div>
           )}
           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: 6, lineHeight: 1.45 }}>
-            {meta}
+            {metaParts.map((m, k) => <span key={k} style={{ whiteSpace: "nowrap" }}>{(k > 0 ? "  ·  " : "") + m}</span>)}
             <OpenOnX id={p.id} />
           </div>
         </div>
@@ -2728,6 +2804,9 @@ export default function App() {
   const loadLeftLabel = loadEtaPassed ? "Almost there" : loadLeftMin >= 90 ? `About ${loadLeftHours} hours left` : `About ${loadLeftMin} min left`;
   const lastCheckedText = lastCheckedLabel(LAST_CHECKED_MS);
   const privacyLine = "Post content never leaves this computer. Nothing is deleted without your Approve.";
+  // 1.2.46: an ok status ("Updated to 1.2.46.") shows in the top card. An "Updated to" line for another release is stale and stays hidden.
+  const okUpdated = !!PAGE_STATUS && PAGE_STATUS.tone === "ok" && /^Updated to /.test(PAGE_STATUS.lead);
+  const updatedLine = PAGE_STATUS && PAGE_STATUS.tone === "ok" && (!okUpdated || PAGE_STATUS.lead.replace(/^Updated to |\.$/g, "") === XPC_VERSION) ? [PAGE_STATUS.lead, PAGE_STATUS.text].filter((x) => x !== "").join(" ") : "";
   const statusLine = SIGNED_IN_HANDLE === ""
     ? "Status: not signed in yet."
     : `Signed in as @${SIGNED_IN_HANDLE.replace(/^@/, "")}`;
@@ -2791,10 +2870,12 @@ export default function App() {
         <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
           <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
+          {updatedLine !== "" && <div style={{ fontSize: 13.5, fontWeight: 600, color: theme.text.success }}>{updatedLine}</div>}
           {!BUILD_DONE && (
             <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page. Archive and Account health are ready to read now." : `Still building the later steps (about ${buildLeftMin} min left). Archive and Account health are ready to read now.`}</div>
           )}
           <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
+          <div className="xpc-version" style={{ fontSize: 12, color: theme.text.tertiary }}>{"Version " + XPC_VERSION}</div>
         </div>
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
           {(["archive", "health", "pick", "review", "run"] as Step[]).map((id, i) => {
@@ -2982,7 +3063,8 @@ export default function App() {
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
                       {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, whiteSpace: "pre-line" }}>{LOADED_HEALTH.basis}</div>}
-                      {LOADED_HEALTH.checks.map((c) => (
+                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>These numbers cover your recent activity on X, as each line says. Review's totals cover your whole archive, where Posts means original posts only.</div>
+                      {LOADED_HEALTH.checks.map(healthRow).map((c) => (
                         <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                           <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
                             <span style={{ fontWeight: 600 }}>{c.t}</span>
@@ -3062,7 +3144,10 @@ export default function App() {
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
                 <style>{`
-                  .xpc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+                  .xpc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: auto; gap: 12px; align-items: stretch; }
+                  .xpc-quick > div { min-width: 0; overflow-wrap: anywhere; box-sizing: border-box; }
+                  .xpc-era { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 4px; }
+                  .xpc-mentions { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 2px; }
                   .xpc-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
                   .xpc-groups-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
                   .xpc-likes-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
@@ -3141,7 +3226,7 @@ export default function App() {
                           {q.id === "era" && (
                             <div
                               onClick={(e: { stopPropagation: () => void }) => e.stopPropagation()}
-                              style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}
+                              className="xpc-era"
                             >
                               <Select
                                 label="From"
@@ -3155,7 +3240,7 @@ export default function App() {
                                 onChange={(v: string) => setEraYear(on ? rules.yearFrom : oldestYear, Number(v))}
                                 options={eraYears}
                               />
-                              <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, flex: "1 1 100%" }}>The years run from your first post to your most recent post, so years with no posts before or after that don't show.</div>
+                              {on && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, gridColumn: "1 / -1" }}>The years run from your first post to your most recent post, so years with no posts before or after that don't show.</div>}
                             </div>
                           )}
 
@@ -3346,7 +3431,7 @@ export default function App() {
                           <Toggle label="Profanity and slurs" value={rules.deleteSlurs} onChange={toggleSlurPreset} />
                           <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, marginBottom: 10 }}>Also catches word endings and disguised spellings. Only the ones found in your posts are shown below.</div>
                           <div id="pick-risky" style={{ borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, padding: "10px 14px", marginBottom: 12 }}>
-                            <Toggle label="Risky old posts" value={riskyOn} onChange={toggleRiskyPreset} />
+                            <Toggle label="Risky old posts" value={riskyFlag} onChange={toggleRiskyFlag} />
                             <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Finds posts older than 1 year that could come back to bite you if someone likes or quotes them. It looks for:</div>
                             <ul style={{ margin: "6px 0", paddingLeft: 20, fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.5 }}>
                               <li>Work or job venting and partying, like "my boss", "hate my job", "called in sick", "hungover", "so drunk"</li>
@@ -3354,11 +3439,17 @@ export default function App() {
                               <li>Heated ALL-CAPS rants (most of a post in capital letters)</li>
                               <li>Personal info like a phone number or email address you posted by accident</li>
                             </ul>
-                            <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Turning it on adds the work, partying and insult words to your delete words and, if you haven't set a time, sets When it was posted to Older than 1 year. Pick Posts or Replies under What kind of post too. ALL-CAPS rants and personal info are flagged below for you to look at. They're only deleted if another rule you picked covers them. If a post matches a keep rule or you tap Keep, it stays.</div>
+                            <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Turning it on only flags these posts below for you to look at. It doesn't add anything to your delete list. If a post matches a keep rule or you tap Keep, it stays.</div>
+                            {riskyFlag && (
+                              <div style={{ marginTop: 8 }}>
+                                <Toggle label="Also put flagged posts on the delete list" value={riskyOn} onChange={toggleRiskyPreset} />
+                                <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>Off by default. On adds the work, partying and insult words to your delete words and, if you haven't set a time, sets When it was posted to Older than 1 year. Pick Posts or Replies under What kind of post too. ALL-CAPS rants and personal info stay flag-only; they're deleted only if another rule you picked covers them. Nothing is deleted without your Approve.</div>
+                              </div>
+                            )}
                             {archiveReady && riskyIdx && (
                               <div style={{ fontSize: 12.5, color: theme.text.primary, lineHeight: 1.45, marginTop: 6 }}>{`Whole archive: ${pl(riskyIdx.total || 0, "post", "posts")} older than 1 year flagged. ${riskyIdx.work || 0} work or partying · ${riskyIdx.insult || 0} profanity or insults · ${riskyIdx.caps || 0} ALL-CAPS · ${riskyIdx.personal || 0} personal info. A post can have more than one reason.`}</div>
                             )}
-                            {archiveReady && riskyOn && riskyRows.length > 0 && (
+                            {archiveReady && riskyFlag && riskyRows.length > 0 && (
                               <div style={{ marginTop: 6 }}>
                                 {riskyRows.map(({ p, why }, i) => {
                                   const pinned = pins.includes(p.id);
@@ -3572,7 +3663,7 @@ export default function App() {
                 {archiveReady && (
                   <div id="pick-posts">
                     <div style={subhead}>Your posts</div>
-                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` The list is showing ${Math.min(listShown, visiblePosts.length).toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} (a sample); the tab counts cover the whole archive.` : ""}`}</div>
+                    <div style={subhint}>{`Only posts that match your rules are marked for deletion.${LOADED_TOTALS && pool.length < scanned ? ` This list is a sample of ${pl(pool.length, "post", "posts")} from your ${scanned.toLocaleString("en-US")}, the ones most worth a look first; the tab counts cover the whole archive.` : ""}`}</div>
                     <div style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "flex-end", marginBottom: 12 }}>
                       <div style={{ flex: "1 1 280px", minWidth: 0 }}>
                         <Input label="Search posts" value={search} onChange={setSearch} placeholder="Type a word or @name" />
@@ -3597,6 +3688,7 @@ export default function App() {
                       {visiblePosts.slice(0, listShown).map((p, i) => renderRow(p, i))}
                       {visiblePosts.length > listShown && (
                         <div style={{ padding: 12, textAlign: "center" }}>
+                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginBottom: 6 }}>{`Showing ${listShown.toLocaleString("en-US")} of ${visiblePosts.length.toLocaleString("en-US")}`}</div>
                           <Button label="Show more" variant="quiet" onClick={() => setListShown(listShown + 20)} />
                         </div>
                       )}
@@ -3644,10 +3736,11 @@ export default function App() {
                     const rs = totalsRows.filter((r) => r[0] !== "Total" && /^\d+$/.test(r[1]) && /^\d+$/.test(r[2]));
                     if (!rs.length) return null;
                     const now = rs.map((r) => Number(r[1]) + Number(r[2])), after = rs.map((r) => Number(r[2]));
+                    const cols = pieColors(now);
                     return (
                       <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "center", margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
-                        {[["Now", now], ["After cleanup", after]].map(([l, v]) => <div key={l as string} style={{ textAlign: "center" }}><div style={{ width: 72, height: 72, borderRadius: "50%", background: pie(v as number[]) }} />{l as string}</div>)}
-                        <div>{rs.map((r, k) => <div key={r[0]}><span style={{ color: pieCols[k % 6] }}>■</span>{" " + r[0] + ": " + now[k] + " → " + after[k]}</div>)}</div>
+                        {[["Now", now], ["After cleanup", after]].map(([l, v]) => <div key={l as string} style={{ textAlign: "center" }}><div style={{ width: 72, height: 72, borderRadius: "50%", background: pie(v as number[], cols), boxShadow: `0 0 0 1px ${theme.border.default}`, margin: "0 auto 4px" }} />{l as string}</div>)}
+                        <div>{rs.map((r, k) => <div key={r[0]} style={{ display: "flex", alignItems: "center", gap: 6 }}><span aria-hidden="true" style={{ width: 11, height: 11, borderRadius: 3, background: cols[k], boxShadow: `0 0 0 1px ${theme.border.default}`, flex: "0 0 auto" }} />{r[0] + ": " + now[k].toLocaleString("en-US") + " → " + after[k].toLocaleString("en-US")}</div>)}</div>
                       </div>
                     );
                   })()}
@@ -3819,7 +3912,7 @@ export default function App() {
                 <div id="rev-sample">
                   <div style={subhead}>Summary</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary }}>
-                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Pick shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
+                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${ranAlready ? `This cleanup already ran (see Done). With your current picks, ${matched.toLocaleString("en-US")} would be deleted and ${kept.toLocaleString("en-US")} would stay.` : `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.`}${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Pick shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
                   </div>
                   {archiveReady && matched > 0 && (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
@@ -3890,13 +3983,22 @@ export default function App() {
                 </div>
 
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
-                  {!approveAsk && handoff !== "approve" && (
+                  {ranAlready && (
+                    <div style={{ ...panel, padding: 14, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
+                      <div style={{ fontWeight: 650, color: theme.text.primary }}>{runPhase === "running" ? "This cleanup is running now." : "This cleanup already ran."}</div>
+                      {(runPhase === "running" ? "See Run for progress. " : "See Done for what was verified. ") + "To clean up more, change your picks in Pick and tap Done picking. Approve turns on again only for a new list the bot has saved and checked."}
+                      <div style={{ marginTop: 8 }}>
+                        <Button label={runPhase === "running" ? "Open Run" : "Open Done"} variant="quiet" onClick={() => goStep("run")} />
+                      </div>
+                    </div>
+                  )}
+                  {!approveAsk && handoff !== "approve" && !ranAlready && (
                     <div>
                       <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks || !batchReady} onClick={() => setApproveAsk(true)} />
                     </div>
                   )}
                   {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Pick first, so the bot can recount your whole archive.</div>}
-                  {countsExact && matched > 0 && !batchReady && <div style={{ fontSize: 13, color: theme.text.secondary }}>{picksChanged ? "You changed picks since Done picking. Tap Done picking again." : "Approve turns on once the bot has saved and checked your delete list."}</div>}
+                  {countsExact && matched > 0 && !batchReady && !ranAlready && <div style={{ fontSize: 13, color: theme.text.secondary }}>{picksChanged ? "You changed picks since Done picking. Tap Done picking again." : "Approve turns on once the bot has saved and checked your delete list."}</div>}
                   {stopBlocks && <div style={{ fontSize: 13, color: theme.text.warning }}>Fix the Stop at $ amount in the Fast lane first.</div>}
                   {approveAsk && (
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
@@ -3978,8 +4080,8 @@ export default function App() {
                       columns={["Check", "When", "Result"]}
                       rows={[
                         ["Right after the run", "Today", `Verified gone: ${verifiedGone}. Still live: ${failedCount}. Couldn't check: ${uncheckedCount}.`],
-                        ["Re-check", LOADED_PROOF ? LOADED_PROOF.recheck : "Scheduled", "Scheduled"],
-                        ["Final re-check", LOADED_PROOF ? LOADED_PROOF.final : "Scheduled", "Scheduled"],
+                        ["Re-check", LOADED_PROOF ? LOADED_PROOF.recheck : "Scheduled", proofCell(LOADED_PROOF ? LOADED_PROOF.recheck : "", LOADED_PROOF ? LOADED_PROOF.recheckResult : undefined)],
+                        ["Final re-check", LOADED_PROOF ? LOADED_PROOF.final : "Scheduled", proofCell(LOADED_PROOF ? LOADED_PROOF.final : "", LOADED_PROOF ? LOADED_PROOF.finalResult : undefined)],
                       ]}
                     />
                   </div>
