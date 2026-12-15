@@ -19,6 +19,7 @@ CLI (all local, read-only on the archive; oauth builds URLs and bodies only, no 
   python3 xpc_core.py bookmark-filter rows.jsonl [--older-days N] [--include W] [--keep W] [--dead-only] --out F   # 1.2.42
   python3 xpc_core.py lists-on rows.jsonl      # 1.2.42 read-only Lists you're on summary + guidance
   python3 xpc_core.py account-health posts.jsonl [--log run_log.jsonl ...] [--gone deleted_ids.jsonl]   # 1.2.42 read-only signals
+  python3 xpc_core.py health-report probe.json [--baseline earlier_report.json]   # 1.2.43 read-only investigator report
   python3 xpc_core.py lane-plan --lane L --mode free|fast --items FILE --approval FILE   # dry run; refuses without that lane's own Approve
   python3 xpc_core.py unrepost-resolve --items F --lookup rows.jsonl --out F2 [--log unrepost_log.jsonl]   # original ids by read; not found = skipped and logged
   python3 xpc_core.py lane-info [--lane L]   # endpoints, scopes, prices and limits for the opt-in lanes
@@ -52,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.42"
+__version__ = "1.2.43"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -405,7 +406,7 @@ def normalize_records(items, src, own_id, seen, report, today):
 def manifest_info(src):
     """Counts and file names from manifest.js. Real archives list every tweets part under
     dataTypes.tweets.files[] with a count each (the count is text); older ones had dataTypes.tweets.count."""
-    info = {"tweets_count": None, "tweet_files": [], "community_count": None, "community_files": [], "like_count": None, "bookmark_count": None}
+    info = {"tweets_count": None, "tweet_files": [], "community_count": None, "community_files": [], "like_count": None, "bookmark_count": None, "account_id": None}
     if "manifest.js" not in src:
         return info
     try:
@@ -415,6 +416,8 @@ def manifest_info(src):
         m = man[0] if man and isinstance(man[0], dict) else {}
     except Exception:
         return info
+    aid = str(((m.get("userInfo") or {}) if isinstance(m.get("userInfo"), dict) else {}).get("accountId") or "")
+    info["account_id"] = aid if aid.isdigit() else None
     dt = m.get("dataTypes") or {}
 
     def total(key):
@@ -495,7 +498,27 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["expected_tweet_files"] = minfo["tweet_files"]
     report["missing_files"] = [n for n in minfo["tweet_files"] + minfo["community_files"] if n not in src]
     report["missing_parts"] = tweet_part_gaps(names)
+    # An archive whose manifest names another account is never ready: replies would be misread as self-replies.
+    report["archive_account_id"] = minfo.get("account_id")
+    report["account_mismatch"] = bool(minfo.get("account_id") and str(own_id or "").strip() and minfo["account_id"] != str(own_id).strip())
+    # No account id in the archive (e.g. tweets.js only, no manifest.js): can't confirm whose archive it is.
+    if report["account_mismatch"]:
+        report["account_check"] = "mismatch"
+    elif minfo.get("account_id"):
+        report["account_check"] = "match" if str(own_id or "").strip() else "unverified"
+    else:
+        report["account_check"] = "unverified"
+    notes_owner = []
+    if report["account_check"] == "unverified" and not minfo.get("account_id"):
+        notes_owner.append("Can't confirm this archive belongs to @HANDLE (no account file). Check it's yours before deleting.")
+    elif report["account_check"] == "mismatch":
+        notes_owner.append("This archive belongs to a different X account. Download your own archive and try again.")
     report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
+    bad_files = list(dict.fromkeys(list(report["partial"]) + list(report["missing_files"])))
+    if bad_files:
+        names_txt = ", ".join(f"{n} was cut off" if n in report["partial"] else f"{n} is missing" for n in bad_files[:3])
+        notes_owner.append(f"Your archive looks incomplete ({names_txt}). Re-download it from X and try again.")
+    report["owner_notes"] = notes_owner
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
     report["parsed_tweets"] = n_tweets
@@ -511,7 +534,7 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     report["accounted_with_community"] = all_accounted
     # Tweets-only and tweets-plus-community are both a like-for-like match.
     report["count_mismatch"] = manifest_count is not None and manifest_count not in (tweet_accounted, all_accounted)
-    report["ready_for_review"] = (not report["partial"] and not report["count_mismatch"] and bool(names)
+    report["ready_for_review"] = (not report["partial"] and not report["count_mismatch"] and bool(names) and not report["account_mismatch"]
                                   and not report["missing_files"] and len(posts) > 0)
     if progress:
         progress({"stage": "done" if report["ready_for_review"] else "check", "files_done": len(names), "files_total": len(names), "posts_read": len(posts)})
@@ -1148,7 +1171,7 @@ def stranger_report(posts, today=None, samples=STRANGER_SAMPLE_N, old_media_days
 # ---------------------------------------------------------------- Page build in stages
 # The canvas holds page.min.tsx (page.canvas.tsx with comments and spare whitespace removed;
 # see tools/shrink_page.js). It is built in three stages so the owner sees a working page fast:
-#   step 1      WriteCanvas: the FIRST page (page/01-first.tsx). Sign in, Get your archive, and the
+#   step 1      WriteCanvas: the FIRST page (page/01-first.tsx). Get your archive, and the
 #               shared header, stepper and styles. Pick, Review and Run show as locked steps.
 #               Each left-out part is a stub plus a marker line, chosen by tools/stage_plan.js
 #               (page/regions.json), never by hand.
@@ -1392,16 +1415,16 @@ def _page_landing_cases(page_src):
     base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
             "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
     cases = [
-        ("signin", {}, "before sign-in"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "waiting"}, "signed in, archive requested"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, "signed in, archive loading"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, "new start: archive ready, no picks"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "pick"}, "new start ignores OPEN_STEP pick"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "archive"}, "new start ignores OPEN_STEP archive"),
+        ("archive", {}, "before sign-in"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "waiting"}, "signed in, archive requested"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, "signed in, archive loading"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, "new start: archive ready, no picks"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "pick"}, "new start ignores OPEN_STEP pick"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "OPEN_STEP": "archive"}, "new start ignores OPEN_STEP archive"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, "return: quick card picked"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_RULES": {"posts": True}}, "return: own rules picked"),
         ("review", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, "return: kept posts loaded"),
-        ("signin", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing", "LOADED_QA": "oldest"}, "pick saved before the archive is in"),
+        ("archive", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing", "LOADED_QA": "oldest"}, "pick saved before the archive is in"),
         ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest", "START_RUN": "running"}, "return: run started"),
         ("run", {"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, "return: run done"),
     ]
@@ -1665,7 +1688,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -1836,9 +1859,9 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if load_eta_sec is not None:
         edits.append(_const_edit(src, "LOAD_ETA_SEC", str(int(load_eta_sec))))
     if open_step is not None:
-        step = "" if open_step in ("", "clear") else open_step
-        if step not in ("", "signin", "archive", "pick", "review", "run"):
-            raise ValueError("open_step must be signin, archive, pick, review, run, or clear")
+        step = "" if open_step in ("", "clear") else ("archive" if open_step == "signin" else open_step)  # 1.2.43: no Sign in tab
+        if step not in ("", "archive", "health", "pick", "review", "run"):
+            raise ValueError("open_step must be archive, health, pick, review, run, or clear")
         edits.append(_const_edit(src, "OPEN_STEP", '""' if step == "" else '"' + step + '"'))
     if last_checked_ms is not None:
         edits.append(_const_edit(src, "LAST_CHECKED_MS", str(int(last_checked_ms))))
@@ -4960,6 +4983,700 @@ def account_health(posts, logs=(), gone_ids=(), today=None) -> dict:
             "note": HEALTH_NOTE}
 
 
+
+# ---------------------------------------------------------------- 1.2.43 Account health investigator (read-only, signals never a verdict)
+HEALTH_REPORT_NOTE = ("Signals to review, never a verdict. Outside checks use public read tools, not your login. "
+                      "Only X's own Under the Hood report is X's word, and it covers only the previous month.")
+HEALTH_CONF = ("confirmed_by_x", "strong", "weak", "cant_tell")
+HEALTH_BANNED = ("shadowban", "shadow ban", "you are limited", "you're limited", "account is limited", "you are safe", "you're safe", "account is safe")
+UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_MENTION": "label_duplicate_mention",
+                    "DOWNRANK_SPAM_REPLY": "label_downrank_spam_reply", "DOWNRANKSPAMREPLY": "label_downrank_spam_reply",
+                    "ENGAGEMENT_SPAMMER": "label_engagement_spammer", "ENGAGEMENTSPAMMER": "label_engagement_spammer",
+                    "SPAM_HIGH_RECALL": "label_spam_high_recall_oon", "SPAMHIGHRECALL": "label_spam_high_recall_oon",
+                    "UNTRUSTED_URL": "label_untrusted_url", "NSFW_AVATAR_IMAGE": "label_nsfw_avatar_banner", "NSFWAVATARIMAGE": "label_nsfw_avatar_banner",
+                    "NSFW_BANNER_IMAGE": "label_nsfw_avatar_banner", "NSFWBANNERIMAGE": "label_nsfw_avatar_banner",
+                    "PROMOTES_REPLIES": "label_promotes_replies", "PROMOTES_SHARES": "label_promotes_replies", "PROMOTES_CLICKS": "label_promotes_replies",
+                    "SOFT_NSFW": "label_soft_nsfw", "SPAMHIGHRECALL_": "label_spam_high_recall_oon"}
+UTH_MONTHLY = ("X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report. "
+               "It needs 10+ posts last month and an account at least 1 year old.")
+UTH_MONTHLY_CARD = "Under the Hood: X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report."
+UTH_REPLY_LABELS = ("Reply-related labels it can show: SPAM_HIGH_RECALL (post) and SpamHighRecall (account), which keep posts and replies from people who "
+                    "don't follow you, and PROMOTES_REPLIES, which stops predicted replies from counting. RiskyHighVizReply, the reply-spam label, is not in the report.")
+F4F_RE = re.compile(r"\b(follow ?back|follow4follow|follow for follow|f4f|ifb|followback|follow me back|gain ?train)\b", re.I)
+
+
+def load_algo_signals(path=None) -> dict:
+    path = path or os.path.join(DATA_DIR, "algo_signals.json")
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _hfix(sigs, sid):
+    """A fix only from a confirmed signal (code or official X post), always with its source."""
+    s = sigs.get(sid)
+    if not s or s.get("confidence") not in ("confirmed_code", "confirmed_official") or not s.get("fix"):
+        return None
+    src = s.get("source") or {}
+    if not src.get("url"):
+        return None
+    return {"signal": sid, "text": s["fix"], "source": src.get("ref"), "url": src["url"], "confidence": s["confidence"]}
+
+
+def _htip(sigs, sid):
+    """Independent claims: only an 'unconfirmed tip', never an instruction."""
+    s = sigs.get(sid)
+    if not s or s.get("confidence") != "unconfirmed" or not s.get("tip"):
+        return None
+    return {"signal": sid, "text": "Unconfirmed tip: " + s["tip"], "source": (s.get("source") or {}).get("ref"), "url": (s.get("source") or {}).get("url")}
+
+
+def _hmed(vals):
+    s = sorted(vals)
+    return s[len(s) // 2] if s else None
+
+
+def _hratio_runs(runs, key_found, key_total, min_total, floor):
+    """Each run -> (found, total, flag). A check whose flag flips between runs is unreliable and is not shown as a signal."""
+    out = []
+    for r in runs or []:
+        f, t = int(r.get(key_found) or 0), int(r.get(key_total) or 0)
+        out.append({"found": f, "total": t, "flag": bool(t >= min_total and f < floor * t), "at": r.get("at")})
+    flags = {o["flag"] for o in out}
+    return out, (len(flags) > 1)
+
+
+def _hcheck(code, title, status, confidence, text, numbers=None, fixes=None, tips=None):
+    assert confidence in HEALTH_CONF and status in ("ok", "signal", "context", "not_checked", "unreliable")
+    return {"code": code, "title": title, "status": status, "confidence": confidence, "text": text,
+            "numbers": numbers or {}, "fixes": [f for f in (fixes or []) if f], "tips": [t for t in (tips or []) if t]}
+
+
+REPLY_REACH_MIN_THREADS = 20   # fewer usable threads -> "not enough data"
+REPLY_REACH_MIN_PEERS = 5      # other replies needed in a thread
+REPLY_REACH_FLAG_PCT = 0.15    # validation 2026-12-13: healthy controls with 20+ threads had medians 0.44 (vincenzo_naked), 0.69 (denogrowth), 1.0 (kcoleman); about a third of the lowest
+REPLY_REACH_LIKED_SHARE = 0.4  # the user's replies must get likes (40%+ of usable replies with 1+ like) and still trail
+REPLY_REACH_LIKE_PCT = 0.25    # like-matched percentile must also trail when 10+ like-matched threads exist
+
+
+def _pct_rank(me, vals):
+    lo = sum(1 for v in vals if v < me); eq = sum(1 for v in vals if v == me)
+    return (lo + 0.5 * eq) / len(vals) if vals else None
+
+
+def reply_reach(threads, now_ms=None) -> dict:
+    """1.2.43 Reply reach vs other replies (read-only). Each thread: reply{id, created_at, impressions, likes}, peers[{created_at, impressions, likes}]
+    (other people's replies in the same conversation, the post author's left out), answered_by_author, excluded. Leaves out excluded threads
+    (parent deleted / protected, own thread), threads the post author answered, replies under 1 hour old and peers under 1 hour old."""
+    now_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+    bucket = lambda n: 0 if not n else (1 if n <= 2 else (2 if n <= 9 else 3))
+    rows, skipped = [], {}
+    for t in threads or []:
+        why = t.get("excluded") or ("answered_by_author" if t.get("answered_by_author") else None)
+        r = t.get("reply") or {}
+        ms = _iso_ms(r.get("created_at")) if r.get("created_at") else None
+        if not why and (ms is None or now_ms - ms < 3600000):
+            why = "too_new"
+        peers = [q for q in t.get("peers") or [] if q.get("impressions") is not None and q.get("created_at") and now_ms - (_iso_ms(q["created_at"]) or now_ms) >= 3600000]
+        if not why and (r.get("impressions") is None or len(peers) < REPLY_REACH_MIN_PEERS):
+            why = "few_peers"
+        if why:
+            skipped[why] = skipped.get(why, 0) + 1
+            continue
+        me = r["impressions"]
+        vals = [q["impressions"] for q in peers]
+        same = [q["impressions"] for q in peers if bucket(q.get("likes")) == bucket(r.get("likes"))]
+        med = _hmed(vals)
+        rows.append({"id": r.get("id"), "views": me, "likes": r.get("likes") or 0, "peers": len(vals), "pct": round(_pct_rank(me, vals), 3),
+                     "like_pct": round(_pct_rank(me, same), 3) if len(same) >= 3 else None, "ratio": round(me / med, 2) if med else None})
+    n = len(rows)
+    out = {"usable": n, "skipped": skipped, "rows": rows}
+    if n < REPLY_REACH_MIN_THREADS:
+        out.update(status="not_enough_data")
+        return out
+    mp = _hmed([x["pct"] for x in rows]); lp = [x["like_pct"] for x in rows if x["like_pct"] is not None]
+    liked = sum(1 for x in rows if x["likes"] > 0) / n
+    mlp = _hmed(lp) if len(lp) >= 10 else None
+    flag = mp < REPLY_REACH_FLAG_PCT and liked >= REPLY_REACH_LIKED_SHARE and (mlp is None or mlp < REPLY_REACH_LIKE_PCT)
+    out.update(status="signal" if flag else "ok", median_pct=mp, median_like_pct=mlp, like_matched=len(lp), liked_share=round(liked, 2),
+               median_ratio=_hmed([x["ratio"] for x in rows if x["ratio"] is not None]))
+    return out
+
+
+def _hnum(v, lo=0.0, hi=None):
+    """A finite number within [lo, hi], else None (malformed probe fields never crash the report)."""
+    if isinstance(v, bool) or v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f or f in (float("inf"), float("-inf")) or f < lo or (hi is not None and f > hi):
+        return None
+    return int(f) if f.is_integer() else f
+
+
+def health_sanitize_probe(probe) -> dict:
+    """Copy of a probe with malformed parts dropped or marked unreadable, so bad fields give 'can't tell', never a crash
+    or a made-up reading. Runs need whole found/total with 0 <= found <= total and total > 0."""
+    p = dict(probe) if isinstance(probe, dict) else {}
+    posts = p.get("posts")
+    clean = []
+    for x in posts if isinstance(posts, list) else []:
+        if not isinstance(x, dict):
+            continue
+        x = dict(x)
+        if x.get("impressions") is not None:
+            x["impressions"] = _hnum(x.get("impressions"))
+        if x.get("created_at") is not None and _iso_ms(x.get("created_at")) is None:
+            x["created_at"] = None
+        clean.append(x)
+    p["posts"] = clean
+    for key in ("search_runs", "reply_runs"):
+        runs = p.get(key)
+        out = []
+        for r in runs if isinstance(runs, list) else []:
+            if not isinstance(r, dict):
+                continue
+            f, t = _hnum(r.get("found")), _hnum(r.get("total"))
+            if f is None or t is None or t <= 0 or f > t:
+                continue
+            out.append(dict(r, found=int(f), total=int(t)))
+        p[key] = out
+        if isinstance(runs, list) and runs and not out:
+            p[key + "_unreadable"] = True
+    rp = p.get("reply_peers")
+    if rp is not None:
+        th = []
+        for t in rp if isinstance(rp, list) else []:
+            if not isinstance(t, dict) or not isinstance(t.get("reply") or {}, dict):
+                continue
+            t = dict(t)
+            r = dict(t.get("reply") or {})
+            for k in ("impressions", "likes"):
+                if r.get(k) is not None:
+                    r[k] = _hnum(r.get(k))
+            t["reply"] = r
+            peers = []
+            for q in t.get("peers") if isinstance(t.get("peers"), list) else []:
+                if isinstance(q, dict):
+                    q = dict(q)
+                    for k in ("impressions", "likes"):
+                        if q.get(k) is not None:
+                            q[k] = _hnum(q.get(k))
+                    peers.append(q)
+            t["peers"] = peers
+            th.append(t)
+        p["reply_peers"] = th
+    br = p.get("browser") if isinstance(p.get("browser"), dict) else {}
+    uth = br.get("under_the_hood")
+    if uth is not None and not isinstance(uth, dict):
+        uth = None
+    if isinstance(uth, dict):
+        uth = dict(uth)
+        lb = uth.get("labels")
+        if lb is not None and not isinstance(lb, list):
+            uth["checked"] = False  # unreadable labels: never read as "no labels"
+        elif isinstance(lb, list):
+            uth["labels"] = [x if isinstance(x, dict) else {"name": str(x)} for x in lb]
+        br = dict(br, under_the_hood=uth)
+    p["browser"] = br
+    p["account"] = p.get("account") if isinstance(p.get("account"), dict) else {}
+    if p.get("x_reads") is not None:
+        v = _hnum(p.get("x_reads"))
+        p["x_reads"] = int(v) if v is not None else None
+    return p
+
+
+PROTECTED_HEADSUP = ("Your account is protected, so the outside-view checks (search, reply threads, reply reach) "
+                     "will show Can't tell. Everything else still works.")
+
+
+def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
+    """1.2.43 read-only per-user investigator report from a probe gathered with public read tools (+ optional browser readings).
+    Each check carries a confidence: confirmed_by_x / strong / weak / cant_tell. Fixes cite a code path or a confirmed X post;
+    independent claims appear only as unconfirmed tips. Nothing found -> 'No problems found' with no advice."""
+    today = today or datetime.now(TZ)
+    sd = signals_doc if signals_doc is not None else load_algo_signals()
+    sigs = {s["id"]: s for s in sd.get("signals", [])}
+    p = health_sanitize_probe(probe)
+    checks = []
+    br = p.get("browser") or {}
+    protected = bool((p.get("account") or {}).get("protected"))
+    PROTECTED_TEXT = "Can't tell from outside: this account is protected, so people who don't follow it can't see its posts or replies."
+    # Account status: x.com/settings/account_status no longer exists (2026-12-13); Under the Hood is X's own answer.
+    # 1/4a. Under the Hood labels (browser lane, owner signed in, read-only): previous month only
+    uth = br.get("under_the_hood") or {}
+    if uth.get("checked"):
+        labels = uth.get("labels") or []
+        per = f" for {uth['period']}" if uth.get("period") else ""
+        per += f" ({uth['posts']} posts)" if uth.get("posts") is not None else ""
+        fixes, seen = [], set()
+        for lb in labels:
+            sid = UTH_LABEL_SIGNAL.get(re.sub(r"[^A-Z_]", "", str(lb.get("name") or "").upper()))
+            if sid and sid not in seen:
+                seen.add(sid); fixes.append(_hfix(sigs, sid))
+        if labels:
+            fixes += [_hfix(sigs, "sensitive_label_overreach_fixed")] if any("NSFW" in str(lb.get("name") or "").upper() or "SENSITIVE" in str(lb.get("name") or "").upper() for lb in labels) else []
+            names = ", ".join(f"{lb.get('name')} ({lb.get('scope') or 'post'}{', ' + str(lb.get('count')) if lb.get('count') is not None else ''})" for lb in labels)
+            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "signal", "confirmed_by_x",
+                                  f"Under the Hood{per} shows: {names}. A small share of labeled posts is often a false positive (X, @kcoleman); appeals are rolling out for some labels. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS,
+                                  {"labels": len(labels), "posts_listed": len(uth.get("post_ids") or []), "period": uth.get("period")}, fixes))
+        else:
+            checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. " + UTH_MONTHLY + " " + UTH_REPLY_LABELS, {"labels": 0, "period": uth.get("period")}))
+    else:
+        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). " + UTH_MONTHLY))
+    # 2. Outsider search (public read tools, not the owner's login)
+    runs, flip = _hratio_runs(p.get("search_runs"), "found", "total", 10, 0.8)
+    if protected:
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif p.get("search_runs_unreadable"):
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", "Not checked: the search results were unreadable."))
+    elif not runs:
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "not_checked", "cant_tell", "Not checked."))
+    elif flip:
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
+    else:
+        last = runs[-1]
+        checks.append(_hcheck("outsider_search", "Found in outsider search", "signal" if last["flag"] else "ok", "weak",
+                              f"{last['found']} of {last['total']} recent posts and replies came back in an outsider from: search ({len(runs)} {'run' if len(runs) == 1 else 'runs'})."
+                              + (" Some posts are missing from search; check Under the Hood for labels." if last["flag"] else ""),
+                              {"runs": runs, "ratio": round(last["found"] / max(1, last["total"]), 3)}))
+    # 3. Reply visibility in each reply's own thread
+    runs, flip = _hratio_runs(p.get("reply_runs"), "found", "total", 10, 0.8)
+    col = p.get("replies_collapsed") or []  # kept for old probes; never a signal
+    if protected:
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif p.get("reply_runs_unreadable"):
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked: the reply search results were unreadable."))
+    elif not runs:
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "not_checked", "cant_tell", "Not checked."))
+    elif flip:
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "unreliable", "cant_tell", "Results changed between runs, so this isn't shown as a signal.", {"runs": runs}))
+    else:
+        last = runs[-1]
+        checks.append(_hcheck("reply_threads", "Replies show in their threads", "signal" if last["flag"] else "ok", "weak",
+                              f"{last['found']} of {last['total']} recent replies came back when their conversation was searched from outside. "
+                              "This shows the reply is attached to its thread; it can't show X's in-app reply order.",
+                              {"runs": runs}, [_hfix(sigs, "label_downrank_spam_reply")] if last["flag"] else []))
+    # Signed-out collapse can't be seen: X shows only the top 2-3 replies, then a login wall (checked 2026-12-13).
+    checks.append(_hcheck("reply_collapse", "Replies collapsed (Show more replies / probable spam)", "not_checked", "cant_tell",
+                          "Can't tell from outside: signed out, X shows only the top few replies, then asks you to log in.",
+                          {"readings": len(col)} if col else {}))
+    pl = p.get("reply_permalinks") or []
+    if pl:
+        ok_n = sum(1 for c in pl if c.get("loads"))
+        checks.append(_hcheck("reply_permalinks", "Reply links open signed out", "context", "weak",
+                              f"{ok_n} of {len(pl)} reply links open for someone who isn't logged in. This only shows a direct link works, not reach.",
+                              {"loads": ok_n, "checked": len(pl)}))
+    rr = reply_reach(p.get("reply_peers"), now_ms=int(today.timestamp() * 1000)) if p.get("reply_peers") is not None else None
+    if protected:
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell", PROTECTED_TEXT))
+    elif rr is None:
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell", "Not checked."))
+    elif rr["status"] == "not_enough_data":
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "not_checked", "cant_tell",
+                              f"Not enough data: {rr['usable']} usable threads (needs {REPLY_REACH_MIN_THREADS}).", {"usable": rr["usable"], "skipped": rr["skipped"]}))
+    else:
+        sig_ = rr["status"] == "signal"
+        checks.append(_hcheck("reply_reach", "Reply views vs other replies", "signal" if sig_ else "ok", "weak",
+                              (f"Across {rr['usable']} threads your replies sit at the {round(rr['median_pct'] * 100)}th percentile of views among other replies posted around the same time "
+                               f"(median {rr['median_ratio']}x their views). ")
+                              + ("Your replies get likes yet still trail: a pattern consistent with your replies being pushed down." if sig_ else "No pattern of your replies trailing."),
+                              {k: rr.get(k) for k in ("usable", "median_pct", "median_like_pct", "like_matched", "liked_share", "median_ratio", "skipped")},
+                              [_hfix(sigs, "label_risky_high_viz_reply"), _hfix(sigs, "label_spam_high_recall_oon")] if sig_ else []))
+    links = [x for x in p.get("posts") or [] if x.get("type") == "reply" and x.get("id")][:5]
+    if links and p.get("handle"):
+        checks.append(_hcheck("friend_check", "Optional friend check", "context", "cant_tell",
+                              "Optional, never required: if you want certainty, ask a friend who doesn't follow you to open these and see if your reply is in the main list or under Show more: "
+                              + " ".join(f"https://x.com/{p['handle']}/status/{x['id']}" for x in links), {"links": len(links)}))
+    # 4b. API label fields
+    posts = [x for x in p.get("posts") or [] if x.get("type") != "repost"]
+    wh = [x for x in posts if x.get("withheld")]
+    acct = p.get("account") or {}
+    if posts or acct:
+        if wh or acct.get("withheld"):
+            checks.append(_hcheck("api_labels", "Withheld in a country", "signal", "confirmed_by_x",
+                                  f"X marks {len(wh)} {'post' if len(wh) == 1 else 'posts'}{' and the account' if acct.get('withheld') else ''} as withheld in some country. Under the Hood shows which country.",
+                                  {"withheld_posts": len(wh), "account_withheld": bool(acct.get("withheld"))}))
+        else:
+            ps = sum(1 for x in posts if x.get("possibly_sensitive"))
+            checks.append(_hcheck("api_labels", "Withheld or sensitive flags", "ok", "confirmed_by_x",
+                                  f"No post or account is withheld. {ps} of {len(posts)} posts carry X's sensitive-media flag. Visibility labels aren't in the public data; Under the Hood shows those.",
+                                  {"withheld_posts": 0, "possibly_sensitive": ps, "checked": len(posts)}))
+    # 5. Impressions trend (hint, not proof): posts at least 2 days old, medians, recent 2-30 vs 30-65 days
+    def age(x):
+        ms = _iso_ms(x.get("created_at")) if x.get("created_at") else None
+        return (today.timestamp() * 1000 - ms) / 86400000 if ms is not None else None
+    imp = [(age(x), x.get("impressions")) for x in posts if x.get("impressions") is not None and age(x) is not None]
+    rec = [i for d, i in imp if 2 <= d < 30]; old = [i for d, i in imp if 30 <= d < 65]
+    w1 = [i for d, i in imp if 2 <= d < 9]; w2 = [i for d, i in imp if 9 <= d < 16]
+    mr, mo = _hmed(rec), _hmed(old)
+    if len(rec) >= 10 and len(old) >= 10:
+        drop = bool(mo and mr is not None and mr < 0.5 * mo and _hmed(w1) is not None and _hmed(w2) is not None and _hmed(w1) < 0.5 * mo and _hmed(w2) < 0.5 * mo)
+        checks.append(_hcheck("impressions", "Views trend", "signal" if drop else "ok", "weak",
+                              f"Median views per post: {mr} (2-30 days old, {len(rec)} posts) vs {mo} (30-65 days old, {len(old)} posts). "
+                              + ("A sudden drop that lasted two weeks. It's a hint, not proof." if drop else "No lasting drop. Views vary a lot post to post."),
+                              {"recent_median": mr, "earlier_median": mo, "recent_n": len(rec), "earlier_n": len(old), "week1_median": _hmed(w1), "week2_median": _hmed(w2)}))
+    else:
+        checks.append(_hcheck("impressions", "Views trend", "not_checked", "cant_tell", "Not enough posts with views in both windows to compare.", {"recent_n": len(rec), "earlier_n": len(old)}))
+    # Behaviour vs algorithm signals (local, deterministic)
+    last90 = [x for x in posts if (age(x) or 999) <= 90]
+    groups, ment = {}, {}
+    for x in last90:
+        t = _norm_post_text(x.get("text"))
+        if len(t) >= 20:
+            groups[t] = groups.get(t, 0) + 1
+            if "@" in str(x.get("text") or "") and x.get("type") != "reply":
+                ment[t] = ment.get(t, 0) + 1
+    rep = sum(n for n in groups.values() if n >= 3)
+    if rep:
+        checks.append(_hcheck("repeated_text", "Repeated text", "signal", "weak", f"{rep} posts in the last 90 days repeat the same text.", {"posts": rep},
+                              [_hfix(sigs, "label_duplicate_content")]))
+    rm = sum(n for n in ment.values() if n >= 3)
+    if rm:
+        checks.append(_hcheck("repeated_mentions", "Same message to many accounts", "signal", "weak", f"{rm} posts send the same @mention message.", {"posts": rm},
+                              [_hfix(sigs, "label_duplicate_mention")]))
+    f4 = [x for x in last90 if F4F_RE.search(str(x.get("text") or ""))]
+    if f4:
+        checks.append(_hcheck("follow_back", "Follow-for-follow posts", "signal", "strong", f"{len(f4)} posts in the last 90 days ask for follow-backs.", {"posts": len(f4)},
+                              [_hfix(sigs, "follow_for_follow_spam"), _hfix(sigs, "label_engagement_spammer")]))
+    r30 = [x for x in posts if (age(x) or 999) <= 30]
+    reps30 = [x for x in r30 if x.get("type") == "reply"]
+    short = [x for x in reps30 if len(_norm_post_text(x.get("text")).split()) <= 3]
+    if len(reps30) >= 50 and len(short) >= 0.5 * len(reps30):
+        checks.append(_hcheck("short_replies", "Many very short replies", "signal", "weak", f"{len(short)} of {len(reps30)} replies in the last 30 days are 3 words or fewer.",
+                              {"short": len(short), "replies": len(reps30)}, [_hfix(sigs, "label_downrank_spam_reply")]))
+    if len(r30) >= 20 and len(reps30) >= 0.8 * len(r30):
+        checks.append(_hcheck("reply_share", "Mostly replies", "context", "strong",
+                              f"{len(reps30)} of your {len(r30)} posts in the last 30 days were replies. Context, not a problem.",
+                              {"replies": len(reps30), "posts": len(r30)}, [_hfix(sigs, "oon_reply_repost_filter")]))
+    problems = [c for c in checks if c["status"] == "signal"]
+    rep_out = {"ok": True, "read_only": True, "handle": p.get("handle"), "checked_at": p.get("checked_at") or today.isoformat(),
+               "signals_updated": sd.get("updated"), "checks": checks,
+               "verdict": health_verdict(checks),
+               "signals_to_review": len(problems),
+               "not_checked": [c["code"] for c in checks if c["status"] == "not_checked"], "note": HEALTH_REPORT_NOTE}
+    rep_out["summary"] = rep_out["verdict"]
+    rep_out["basis"] = health_basis(p, checks, rep_out["checked_at"])
+    rep_out["protected"] = bool((p.get("account") or {}).get("protected"))
+    rep_out["basis_line"] = health_basis_line(rep_out["basis"])
+    rep_out["baseline"] = {c["code"]: {k: v for k, v in c["numbers"].items() if k != "runs"} | ({"last_run": c["numbers"]["runs"][-1]} if c["numbers"].get("runs") else {}) for c in checks}
+    if baseline:
+        old_b = baseline.get("baseline") or {}
+        cmp = {}
+        for code_, nums in rep_out["baseline"].items():
+            ob = old_b.get(code_) or {}
+            for k, v in nums.items():
+                if isinstance(v, (int, float)) and isinstance(ob.get(k), (int, float)):
+                    cmp[f"{code_}.{k}"] = {"before": ob[k], "now": v}
+                elif k == "last_run" and isinstance(ob.get(k), dict):
+                    cmp[f"{code_}.found"] = {"before": f"{ob[k].get('found')}/{ob[k].get('total')}", "now": f"{v.get('found')}/{v.get('total')}"}
+        rep_out["compare"] = {"baseline_at": baseline.get("checked_at"), "changes": cmp, "note": HEALTH_COMPARE_NOTE,
+                              "verdict_before": baseline.get("verdict") or baseline.get("summary")}
+    blob = json.dumps(rep_out, ensure_ascii=False).lower()
+    assert not any(b in blob for b in HEALTH_BANNED), "health report must never give a verdict"
+    return rep_out
+
+
+HEALTH_CONF_LABEL = {"confirmed_by_x": "Confirmed by X", "strong": "Strong", "weak": "Weak", "cant_tell": "Can't tell from outside"}
+HEALTH_STATUS_LABEL = {"ok": "No problem", "signal": "Worth a look", "context": "Context", "not_checked": "Not checked", "unreliable": "Unreliable"}
+HEALTH_CORE_CHECKS = ("outsider_search", "reply_threads", "impressions", "reply_reach", "under_the_hood")
+HEALTH_COMPARE_NOTE = ("Correlation, not proof: reach also changes with what you post, the news, your followers and X's own changes. "
+                       "Compare these numbers as a hint only.")
+
+
+HEALTH_MODES = {"quick": "Quick check", "deep": "Deep scan"}  # deep: reserved for a future bigger scan, not built
+
+
+def health_basis(probe, checks, checked_at) -> dict:
+    """The real data the report rests on: posts read, usable reply threads, X reads spent, date, mode."""
+    by = {c["code"]: c for c in checks}
+    rr = (by.get("reply_reach") or {}).get("numbers") or {}
+    try:
+        day = datetime.fromisoformat(str(checked_at).replace("Z", "+00:00")).astimezone(TZ).date().isoformat()
+    except ValueError:
+        day = ""
+    reads = probe.get("x_reads")
+    return {"mode": probe.get("mode") if probe.get("mode") in HEALTH_MODES else "quick",
+            "posts": sum(1 for x in (probe.get("posts") or []) if isinstance(x, dict) and x.get("type") != "repost"), "reply_threads": int(rr.get("usable") or 0),
+            "x_reads": int(reads) if isinstance(reads, (int, float)) else None, "date": day}
+
+
+def health_basis_line(b) -> str:
+    """'Quick check: based on 58 posts and 25 reply threads (61 X reads), checked Dec 13.' Every number from the report."""
+    try:
+        d = datetime.fromisoformat(b["date"])
+        when = f"{d.strftime('%b')} {d.day}"
+    except (ValueError, TypeError):
+        when = str(b.get("date") or "")
+    parts = f"{b['posts']} post{'' if b['posts'] == 1 else 's'}"
+    if b.get("reply_threads"):
+        parts += f" and {b['reply_threads']} reply thread{'' if b['reply_threads'] == 1 else 's'}"
+    reads = f" ({b['x_reads']} X reads)" if b.get("x_reads") is not None else ""
+    tail = f"checked {when}" if when else "checked date unknown"
+    return f"{HEALTH_MODES.get(b.get('mode'), 'Quick check')}: based on {parts}{reads}, {tail}."
+
+
+def health_verdict(checks) -> str:
+    """One line for the top of the report. Worth a look only when a strong or confirmed check flags something,
+    or two or more weak checks flag together. Never a shadowban claim."""
+    sig = [c for c in checks if c["status"] == "signal"]
+    hard = [c for c in sig if c["confidence"] in ("strong", "confirmed_by_x")]
+    weak = [c for c in sig if c["confidence"] == "weak"]
+    if hard:
+        return "Worth a look: " + hard[0]["title"]
+    if len(weak) >= 2:
+        return "Worth a look: " + weak[0]["title"] + f" (and {len(weak) - 1} more)"
+    ran = [c for c in checks if c["code"] in HEALTH_CORE_CHECKS and c["status"] in ("ok", "signal")]
+    if len(ran) < 2:
+        return "Not enough data yet"
+    return "No problems found"
+
+
+def _hcard_value(c):
+    """(fraction 0..1 or None, label) from a check's own measured numbers. No composite score."""
+    n, code = c.get("numbers") or {}, c["code"]
+    if c["status"] == "not_checked":
+        return None, "Not checked"
+    if code == "under_the_hood":
+        k = int(_hnum(n.get("labels")) or 0)
+        return None, f"{k} label{'' if k == 1 else 's'}"
+    if code in ("outsider_search", "reply_threads") and n.get("runs"):
+        f, t, k = _hnum(n["runs"][-1].get("found")) or 0, _hnum(n["runs"][-1].get("total")) or 0, len(n["runs"])
+        f = min(f, t)
+        unit = "posts" if code == "outsider_search" else "threads"
+        return (f / t if t else None), f"{f}/{t} {unit}" + (f" · {k} runs" if k > 1 else "")
+    if code == "reply_reach" and n.get("median_pct") is not None:
+        mp = _hnum(n["median_pct"], 0.0, 1.0)
+        if mp is None:
+            return None, "Not checked"
+        return float(mp), f"{round(mp * 100)}th percentile · n={int(_hnum(n.get('usable')) or 0)}"
+    if code == "reply_permalinks" and n.get("checked"):
+        ck = _hnum(n.get("checked"))
+        if not ck:
+            return None, "Not checked"
+        ld = min(ck, _hnum(n.get("loads")) or 0)
+        return ld / ck, f"{int(ld)}/{int(ck)} loaded"
+    if code == "api_labels" and _hnum(n.get("checked")):
+        n = dict(n, checked=int(_hnum(n.get("checked"))))
+        bad = min(n["checked"], int(_hnum(n.get("withheld_posts")) or 0) + int(_hnum(n.get("possibly_sensitive")) or 0))
+        return (n["checked"] - bad) / n["checked"], f"{n['checked'] - bad}/{n['checked']} unflagged"
+    if code == "reply_share" and (_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0):
+        rp_, t = int(_hnum(n.get("replies")) or 0), int((_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0))
+        rp_ = min(rp_, t)
+        return rp_ / t, f"{round(100 * rp_ / t)}% replies · n={t}"
+    if code == "impressions" and n.get("recent_median") is not None:
+        a_, b_ = _hnum(n.get("recent_median")), _hnum(n.get("earlier_median"))
+        if a_ is None or b_ is None:
+            return None, "Not checked"
+        return None, f"{a_} vs {b_} median views · n={int(_hnum(n.get('recent_n')) or 0)}+{int(_hnum(n.get('earlier_n')) or 0)}"
+    return None, HEALTH_STATUS_LABEL.get(c["status"], c["status"])
+
+
+HEALTH_TIP_TEXT = {
+    "under_the_hood": "Under the Hood shows labels on some posts: add those posts to your delete list?",
+    "api_labels": "{n} posts carry withheld or sensitive flags: add them to your delete list?",
+    "repeated_text": "Some posts repeat the same text: add the copies to your delete list?",
+    "repeated_mentions": "The same @mention message repeats: add those posts to your delete list?",
+    "follow_back": "Follow-for-follow posts found: add them to your delete list?",
+    "short_replies": "Many very short replies: consider a rule for short replies?",
+    "reply_share": "Mostly replies: consider keeping your original posts.",
+}
+
+
+def _hcard_tone(c):
+    if c["status"] == "ok":
+        return "green"
+    if c["status"] == "signal":
+        return "red" if c["confidence"] == "confirmed_by_x" else "yellow"
+    return "gray"
+
+
+def health_card(report) -> dict:
+    """LOADED_HEALTH for the Page's Account health tab (tab 2, before the rules; one small EditCanvas)."""
+    day = str(report.get("checked_at") or "")[:10]
+    rows, tips, links = [], [], []
+    checks = report.get("checks") or []
+    for c in checks:
+        if c["code"] == "friend_check":
+            links = re.findall(r"https://x\.com/\S+/status/\d+", c["text"])[:5]
+            continue
+        txt = re.split(r"(?<=[.!?])\s", c["text"].strip(), maxsplit=1)[0]
+        if len(txt) > 150:
+            txt = txt[:147].rstrip() + "…"
+        when = c["numbers"].get("period") if c["code"] == "under_the_hood" and c["numbers"].get("period") else day
+        v, vl = _hcard_value(c)
+        rows.append({"t": c["title"], "r": txt, "c": HEALTH_CONF_LABEL[c["confidence"]], "d": str(when or ""),
+                     "k": _hcard_tone(c), "v": None if v is None else round(max(0.0, min(1.0, v)), 3), "vl": vl})
+        fix = next((f for f in (c.get("fixes") or []) if f and f.get("url")), None)
+        if c["status"] == "signal" and fix and c["code"] in HEALTH_TIP_TEXT:
+            n = c["numbers"]
+            tips.append({"text": HEALTH_TIP_TEXT[c["code"]].format(n=int(_hnum(n.get("withheld_posts")) or 0) + int(_hnum(n.get("possibly_sensitive")) or 0)),
+                         "src": fix["url"]})
+    verdict = report.get("verdict") or ""
+    if checks and not (verdict in ("No problems found", "Not enough data yet") or verdict.startswith("Worth a look: ")):
+        verdict = health_verdict(checks)  # unknown badge text (tampered or garbled report): use the verdict the checks give
+    sig = [c for c in checks if c["status"] == "signal"]
+    tone = ("green" if verdict == "No problems found" else "gray" if verdict.startswith("Not enough") else
+            "red" if any(c["confidence"] == "confirmed_by_x" for c in sig) else "yellow")
+    basis_txt = report.get("basis_line") or ""
+    if report.get("protected"):
+        basis_txt = (basis_txt + "\n" if basis_txt else "") + PROTECTED_HEADSUP
+    return {"verdict": verdict, "tone": tone, "basis": basis_txt, "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
+            "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
+
+
+def page_health_checking_edits(done, total, step="", src=None, bundle_dir=BUNDLE_DIR) -> list:
+    """Health tab shows 'Checking…' (text only; the Page keeps one progress bar) while the quick check runs."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    try:
+        done, total = max(0, int(done)), max(1, int(total))
+    except (TypeError, ValueError):
+        raise ValueError("--checking needs DONE/TOTAL as whole numbers, e.g. 20/53")
+    return [_const_edit(src, "HEALTH_CHECKING", json.dumps({"done": min(done, total), "total": total, "step": str(step)[:80]}, ensure_ascii=False))]
+
+
+def page_health_skipped_edits(src=None, bundle_dir=BUNDLE_DIR) -> list:
+    """The owner skipped or declined the health offer: the Account health tab (tab 2) turns gray with a Skipped chip."""
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    return [_const_edit(src, "HEALTH_SKIPPED", "true")]
+
+
+def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR) -> list:
+    src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
+    card = health_card(report)
+    e = _const_edit(src, "LOADED_HEALTH", json.dumps(card, ensure_ascii=False))
+    n = len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    if n >= PAGE_POOL_MAX:
+        raise ValueError(f"LOADED_HEALTH edit is {n} bytes (limit {PAGE_POOL_MAX})")
+    return [e]
+
+
+def _run_1243_selftests():
+    """1.2.43: fixtures only; no X calls."""
+    sd = load_algo_signals()
+    ids = [s["id"] for s in sd["signals"]]
+    assert len(ids) == len(set(ids)) and "starl3xx" not in json.dumps(sd["sources"]["confirmed"] + sd["sources"]["independent"])
+    for s in sd["signals"]:
+        assert s["confidence"] in ("confirmed_code", "confirmed_official", "unconfirmed") and (s.get("source") or {}).get("url"), s["id"]
+        if s["confidence"] == "unconfirmed":
+            assert s.get("checked"), s["id"]
+    today = datetime(2026, 12, 14, 12, 0, tzinfo=TZ)
+    def iso(days):
+        return (today - timedelta(days=days)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    posts = [{"id": str(i), "type": "reply" if i % 2 else "post", "created_at": iso(3 + i), "text": f"distinct reply number {i} about the weather today",
+              "impressions": 300 + i, "possibly_sensitive": False} for i in range(50)]
+    healthy = {"handle": "fixture", "account": {"withheld": False}, "posts": posts,
+               "search_runs": [{"found": 25, "total": 25}, {"found": 25, "total": 25}, {"found": 25, "total": 25}],
+               "reply_runs": [{"found": 12, "total": 12}] * 3}
+    r = health_report(healthy, sd, today=today)
+    assert r["verdict"] == "No problems found" and all(c["status"] != "signal" for c in r["checks"]), r["summary"]
+    assert set(r["not_checked"]) == {"under_the_hood", "reply_collapse", "reply_reach"} and all(not c["fixes"] for c in r["checks"])
+    assert {c["code"]: c for c in r["checks"]}["reply_collapse"]["confidence"] == "cant_tell" and "account_status" not in json.dumps(r)
+    by = {c["code"]: c for c in r["checks"]}
+    assert by["outsider_search"]["confidence"] == "weak" and by["impressions"]["confidence"] == "weak" and by["api_labels"]["confidence"] == "confirmed_by_x"
+    flip = dict(healthy, search_runs=[{"found": 25, "total": 25}, {"found": 5, "total": 25}, {"found": 25, "total": 25}])
+    assert {c["code"]: c for c in health_report(flip, sd, today=today)["checks"]}["outsider_search"]["status"] == "unreliable"
+    bad = dict(healthy, posts=posts + [{"id": f"f{i}", "type": "post", "created_at": iso(4), "text": "follow me back! f4f gain train go go go", "impressions": 10} for i in range(3)],
+               browser={"under_the_hood": {"checked": True, "labels": [{"name": "DUPLICATE_CONTENT", "scope": "post", "count": 3}]},
+                        }, reply_permalinks=[{"id": "1", "loads": True}, {"id": "3", "loads": False}],
+               replies_collapsed=[{"id": "1", "state": "probable_spam"}] * 5)
+    rb = health_report(bad, sd, today=today)
+    byb = {c["code"]: c for c in rb["checks"]}
+    assert byb["follow_back"]["status"] == "signal" and byb["repeated_text"]["status"] == "signal" and byb["under_the_hood"]["confidence"] == "confirmed_by_x"
+    assert byb["reply_permalinks"]["status"] == "context" and byb["reply_collapse"]["status"] == "not_checked"
+    clean = health_report(dict(healthy, browser={"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026 UTC", "posts": 128, "labels": []}}), sd, today=today)
+    assert clean["verdict"] == "No problems found" and "last month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
+    for c in rb["checks"]:
+        for f in c["fixes"]:
+            assert f["url"].startswith("https://") and f["confidence"] in ("confirmed_code", "confirmed_official")
+            assert not f["text"].lower().startswith("unconfirmed")
+    assert _hfix({s["id"]: s for s in sd["signals"]}, "dec5_code_changes") is None and _htip({s["id"]: s for s in sd["signals"]}, "dec5_code_changes")["text"].startswith("Unconfirmed tip:")
+    drop_posts = [dict(x, impressions=(20 if _iso_ms(x["created_at"]) > (today.timestamp() - 30 * 86400) * 1000 else 1000)) for x in
+                  [{"id": str(i), "type": "post", "created_at": iso(2.5 + i * 1.2), "text": f"post {i} words here today", "impressions": 0} for i in range(52)]]
+    rd = health_report(dict(healthy, posts=drop_posts), sd, today=today)
+    assert {c["code"]: c for c in rd["checks"]}["impressions"]["status"] == "signal"
+    def th(i, me, likes, peers_views):
+        return {"cid": str(i), "reply": {"id": f"r{i}", "created_at": iso(3), "impressions": me, "likes": likes},
+                "peers": [{"created_at": iso(3), "impressions": v, "likes": 0} for v in peers_views]}
+    low = [th(i, 5, 2, [50, 60, 70, 80, 90, 100]) for i in range(22)]
+    rr = reply_reach(low, now_ms=int(today.timestamp() * 1000))
+    assert rr["status"] == "signal" and rr["median_pct"] == 0, rr
+    assert reply_reach(low[:19], now_ms=int(today.timestamp() * 1000))["status"] == "not_enough_data"
+    assert reply_reach([dict(t, reply=dict(t["reply"], likes=0)) for t in low], now_ms=int(today.timestamp() * 1000))["status"] == "ok"  # no likes -> no flag
+    mid = [th(i, 75, 1, [50, 60, 70, 80, 90, 100]) for i in range(22)]
+    assert reply_reach(mid, now_ms=int(today.timestamp() * 1000))["status"] == "ok"
+    ex = low[:3] + [dict(t, answered_by_author=True) for t in low[3:]]
+    assert reply_reach(ex, now_ms=int(today.timestamp() * 1000))["skipped"]["answered_by_author"] == 19
+    new = [dict(t, reply=dict(t["reply"], created_at=iso(0.01))) for t in low]
+    assert reply_reach(new, now_ms=int(today.timestamp() * 1000))["skipped"]["too_new"] == 22
+    rl = health_report(dict(healthy, reply_peers=low), sd, today=today)
+    c_rr = {c["code"]: c for c in rl["checks"]}["reply_reach"]
+    assert c_rr["status"] == "signal" and "pushed down" in c_rr["text"] and "hidden" not in c_rr["text"].lower() and c_rr["fixes"] and all(f["url"] for f in c_rr["fixes"])
+    assert "friend_check" in {c["code"] for c in rl["checks"]} and "once a month" in {c["code"]: c for c in clean["checks"]}["under_the_hood"]["text"]
+    # verdict outcomes
+    W = lambda code, conf, st="signal": {"code": code, "title": code, "status": st, "confidence": conf}
+    ok2 = [W("outsider_search", "weak", "ok"), W("impressions", "weak", "ok")]
+    assert health_verdict(ok2) == "No problems found"
+    assert health_verdict(ok2 + [W("repeated_text", "weak")]) == "No problems found"  # one weak signal alone
+    assert health_verdict(ok2 + [W("repeated_text", "weak"), W("short_replies", "weak")]).startswith("Worth a look: repeated_text (and 1 more)")
+    assert health_verdict(ok2 + [W("follow_back", "strong")]) == "Worth a look: follow_back"
+    assert health_verdict([W("under_the_hood", "confirmed_by_x")]) == "Worth a look: under_the_hood"
+    assert health_verdict([W("outsider_search", "weak", "ok")]) == "Not enough data yet"
+    assert health_verdict([W("reply_reach", "cant_tell", "not_checked")]) == "Not enough data yet"
+    for v_ in (health_verdict(ok2), rb["verdict"], rl["verdict"]):
+        assert "shadow" not in v_.lower() and "limited" not in v_.lower()
+    assert rb["verdict"].startswith("Worth a look: ")
+    # Page card from a report: small, fills LOADED_HEALTH, and verify still matches
+    edits = page_health_edits(rl)
+    assert len(edits) == 1 and len((edits[0]["old_string"] + edits[0]["new_string"]).encode()) < PAGE_POOL_MAX and "once a month" in edits[0]["new_string"]
+    page_src = open(_page_paths()[0], encoding="utf-8").read()
+    filled = apply_const_edits(page_src, edits)
+    assert normalize_page_boot(filled).rstrip() == normalize_page_boot(page_src).rstrip()
+    # basis line: every number comes from the report, never hardcoded
+    b1 = health_report(dict(healthy, x_reads=37, mode="quick"), sd, today=today)
+    assert b1["basis"]["posts"] == len(healthy["posts"]) and b1["basis"]["x_reads"] == 37
+    assert b1["basis_line"] == f"Quick check: based on {len(healthy['posts'])} posts (37 X reads), checked {today.strftime('%b')} {today.day}.", b1["basis_line"]
+    b2 = health_report(dict(healthy, posts=healthy["posts"][:7], x_reads=91, reply_peers=low), sd, today=today)
+    assert "7 posts" in b2["basis_line"] and "91 X reads" in b2["basis_line"] and f"{b2['basis']['reply_threads']} reply threads" in b2["basis_line"] and b2["basis"]["reply_threads"] > 0
+    assert health_basis_line(dict(b2["basis"], mode="deep")).startswith("Deep scan: ")
+    assert health_card(b2)["basis"] == b2["basis_line"] and health_card(b2)["mode"] == "quick"
+    _pg_min = open(_page_paths()[0], encoding="utf-8").read()
+    assert "based on" not in _pg_min and "X reads)" not in _pg_min, "basis line comes from LOADED_HEALTH, never hardcoded"
+    assert all(("n=" in r_["vl"]) or ("/" in r_["vl"]) or r_["vl"] in ("Not checked",) or r_["vl"].endswith("labels") or r_["vl"].endswith("label") or r_["v"] is None for r_ in health_card(b2)["checks"])
+    ck = page_health_checking_edits(24, 53, "Reply views vs other replies")
+    assert '"done": 24' in ck[0]["new_string"] and normalize_page_boot(apply_const_edits(page_src, ck)).rstrip() == normalize_page_boot(page_src).rstrip()
+    sk = page_health_skipped_edits()
+    assert sk[0]["new_string"].endswith("=true;") and normalize_page_boot(apply_const_edits(page_src, sk)).rstrip() == normalize_page_boot(page_src).rstrip()
+    assert health_card(rl)["links"] and health_card(rl)["verdict"] == rl["verdict"]
+    hc = health_card(rl)
+    assert {r_["t"]: r_ for r_ in hc["checks"]}[c_rr["title"]]["k"] == ("yellow" if c_rr["status"] == "signal" else "green") and all(r_["k"] in ("green", "yellow", "red", "gray") for r_ in hc["checks"])
+    assert {r_["t"]: r_ for r_ in health_card(r)["checks"]}  # healthy fixture renders
+    assert health_card(r)["tone"] == "green" and all(r_["v"] is None or 0 <= r_["v"] <= 1 for r_ in health_card(r)["checks"])
+    assert "score" not in json.dumps(hc).lower()
+    hb = health_card(rb)
+    assert hb["tone"] == "red" and hb["tips"] and all(t_["src"].startswith("http") for t_ in hb["tips"])  # red only for X's own labels
+    assert {r_["t"]: r_ for r_ in hb["checks"]}[byb["under_the_hood"]["title"]]["k"] == "red"
+    hy = health_card(health_report(dict(bad, browser={}), sd, today=today))
+    assert hy["tone"] == "yellow" and hy["verdict"].startswith("Worth a look: "), hy["verdict"]
+    assert not any("fix" in t_["text"].lower() and "reach" in t_["text"].lower() for t_ in hb["tips"])
+    assert health_card(dict(rb, verdict="Not enough data yet"))["tone"] == "gray"
+    cmp_full = health_report(healthy, sd, baseline=r, today=today)["compare"]
+    assert "Correlation, not proof" in cmp_full["note"] and cmp_full["verdict_before"] == "No problems found"
+    cmp = health_report(healthy, sd, baseline=r, today=today)["compare"]["changes"]
+    assert cmp["outsider_search.found"] == {"before": "25/25", "now": "25/25"} and "impressions.recent_median" in cmp
+    try:
+        _hcheck("x", "x", "ok", "certain", "x"); raise RuntimeError("bad confidence accepted")
+    except AssertionError:
+        pass
+
+
+    # A: protected heads-up line
+    _hp = {"handle": "fixture", "account": {"protected": True}, "posts": [], "checked_at": "2026-12-13"}
+    assert PROTECTED_HEADSUP in health_card(health_report(_hp))["basis"]
+    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_hp, account={"protected": False})))["basis"]
+
+
 def risky_reasons(p) -> list:
     """1.2.42 Risky old posts: why a post may be worth a second look (plain reasons, shown with the post). Keep always wins elsewhere."""
     text = str(p.get("text") or "")
@@ -5073,6 +5790,53 @@ def lane_export(rows, path) -> dict:
             for r in rows:
                 w.writerow({k: ("" if r.get(k) is None else r.get(k)) for k in cols})
     return {"rows": len(rows), "sha256": hashlib.sha256(open(path, "rb").read()).hexdigest()}
+    # adversarial pass (2026-12-13): malformed probes, protected accounts, bad card numbers, wrong-account archive
+    jb = {"handle": "fixture", "account": {"withheld": False}, "posts": posts, "x_reads": 53,
+          "search_runs": [{"found": 25, "total": 25}], "reply_runs": [{"found": 12, "total": 12}]}
+    for bad_p in (dict(jb, search_runs=[{"found": "abc", "total": 46}]), dict(jb, posts="oops"), dict(jb, posts=[None, 5, {"id": "1"}]),
+                  dict(jb, reply_peers=[{"cid": "c", "reply": {"created_at": iso(3), "impressions": "x", "likes": 1}, "peers": []}]),
+                  dict(jb, browser={"under_the_hood": {"checked": True, "labels": "SPAM"}}), dict(jb, x_reads="53"), "not a dict"):
+        rb_ = health_report(bad_p, sd, today=today)
+        health_card(rb_)
+    byu = {c["code"]: c for c in health_report(dict(jb, search_runs=[{"found": 20}]), sd, today=today)["checks"]}
+    assert byu["outsider_search"]["status"] == "not_checked" and "20 of 0" not in byu["outsider_search"]["text"]
+    byu = {c["code"]: c for c in health_report(dict(jb, search_runs=[{"found": 60, "total": 46}]), sd, today=today)["checks"]}
+    assert byu["outsider_search"]["status"] == "not_checked"
+    prot = health_report(dict(jb, account={"protected": True}, search_runs=[{"found": 0, "total": 46}], reply_runs=[{"found": 0, "total": 12}]), sd, today=today)
+    byp = {c["code"]: c for c in prot["checks"]}
+    assert all(byp[k]["status"] == "not_checked" for k in ("outsider_search", "reply_threads", "reply_reach")) and prot["verdict"] != "Worth a look: Found in outsider search (and 1 more)"
+    assert health_report(dict(jb, checked_at="not a date"), sd, today=today)["basis_line"].endswith("checked date unknown.")
+    allrt = health_report(dict(jb, posts=[dict(x, type="repost") for x in posts]), sd, today=today)
+    assert allrt["basis"]["posts"] == 0
+    nanrep = json.loads(json.dumps(health_report(jb, sd, today=today)))
+    for c in nanrep["checks"]:
+        for k, v in list(c["numbers"].items()):
+            if isinstance(v, (int, float)) and not isinstance(v, bool):
+                c["numbers"][k] = float("nan")
+        for rr in c["numbers"].get("runs") or []:
+            rr["found"] = rr["total"] = -5
+    cardn = health_card(nanrep)
+    assert all(c["v"] is None or 0 <= c["v"] <= 1 for c in cardn["checks"]) and not any("-" in c["vl"] for c in cardn["checks"])
+    tampered = dict(health_report(jb, sd, today=today), verdict="<script>alert(1)</script>")
+    assert health_card(tampered)["verdict"] in ("No problems found", "Not enough data yet") or health_card(tampered)["verdict"].startswith("Worth a look")
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        open(os.path.join(td, "tweets.js"), "w").write('window.YTD.tweets.part0 = [{"tweet": {"id_str": "2000000000000000001", "created_at": "Wed Dec 02 06:00:00 +0000 2026", "full_text": "hello world", "user_id_str": "111"}}]')
+        open(os.path.join(td, "manifest.js"), "w").write('window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}')
+        assert parse_archive([td], "111")[1]["account_mismatch"] is False
+        _pp, rr_ = parse_archive([td], "222")
+        assert rr_["account_mismatch"] is True and rr_["ready_for_review"] is False
+        # tweets.js only (no manifest.js): account can't be confirmed
+        os.remove(os.path.join(td, "manifest.js"))
+        _ru = parse_archive([td], "111")[1]
+        assert _ru["account_check"] == "unverified" and _ru["owner_notes"][0].startswith("Can't confirm this archive belongs to @HANDLE (no account file)."), _ru["owner_notes"]
+        # truncated tweets.js: plain incomplete message
+        open(os.path.join(td, "manifest.js"), "w").write('window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}')
+        _t = open(os.path.join(td, "tweets.js")).read()
+        open(os.path.join(td, "tweets.js"), "w").write(_t[:len(_t) // 2])
+        _rc = parse_archive([td], "111")[1]
+        assert _rc["ready_for_review"] is False and any(n.startswith("Your archive looks incomplete (tweets.js was cut off") for n in _rc["owner_notes"]), _rc["owner_notes"]
+
 
 
 def _read_jsonl(path):
@@ -5807,11 +6571,11 @@ return {
         base = {"START_PHASE": "choose", "START_RUN": "idle", "SIGNED_IN_HANDLE": "", "PICK_BUILT": True, "ALL_BUILT": True,
                 "LOADED_QA": "", "LOADED_RULES": None, "LOADED_KEPT": [], "OPEN_STEP": ""}
         cases = [
-            ({}, False, "signin"), ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, False, "signin"),
-            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, True, "signin"),
+            ({}, False, "archive"), ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "grabbing"}, False, "archive"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready"}, True, "archive"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_QA": "oldest"}, True, "review"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "LOADED_KEPT": ["1"]}, True, "review"),
-            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "ALL_BUILT": False}, False, "signin"),
+            ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "ALL_BUILT": False}, False, "archive"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "running"}, True, "run"),
             ({"SIGNED_IN_HANDLE": "h", "START_PHASE": "ready", "START_RUN": "done"}, True, "run"),
         ]
@@ -6202,6 +6966,17 @@ def _cli(argv=None):
     ah.add_argument("posts")
     ah.add_argument("--log", action="append", default=[], help="run_log.jsonl / unfollow_log.jsonl / followers_log.jsonl (repeat)")
     ah.add_argument("--gone", help="jsonl with id per line (deleted or verified gone)")
+    hr = sub.add_parser("health-report", help="1.2.43: read-only Account health investigator report from a probe json (signals, never a verdict)")
+    hr.add_argument("probe", help="probe json: handle, account, posts, search_runs, reply_runs, optional browser readings")
+    hr.add_argument("--signals", help="algo signals json (default data/algo_signals.json)")
+    hr.add_argument("--baseline", help="an earlier health-report json to compare against")
+    hr.add_argument("--save-baseline", help="also write this report here (before a cleanup: <home>/state/health_baseline.json)")
+    phl = sub.add_parser("page-health", help="1.2.43: EditCanvas edit that fills the Page's Account health card from a health-report json")
+    phl.add_argument("report", nargs="?", help="health-report json (omit with --skipped)")
+    phl.add_argument("--skipped", action="store_true", help="the owner skipped or declined the offer: gray the Account health tab")
+    phl.add_argument("--checking", help="DONE/TOTAL X reads while the quick check runs: the tab shows Checking… (text, no second bar)")
+    phl.add_argument("--step", default="", help="with --checking: what it's doing now, e.g. 'Reply views vs other replies'")
+    phl.add_argument("--canvas", help="saved ReadCanvas result to edit against (default: page.min.tsx)")
     lp = sub.add_parser("lane-plan", help="dry run of an opt-in lane; refuses without that lane's own owner Approve; performs nothing")
     lp.add_argument("--lane", required=True, choices=list(LANE_NAMES))
     lp.add_argument("--mode", required=True, choices=list(LANE_MODES))
@@ -6336,7 +7111,7 @@ def _cli(argv=None):
     pstate.add_argument("--build-started-ms", type=int, help="epoch ms when the first page was written (loading screen)")
     pstate.add_argument("--load-started-ms", type=int, help="epoch ms when archive loading started (progress on the Page)")
     pstate.add_argument("--load-eta-sec", type=int, help="estimated download+unzip duration in seconds, from the archive ZIP size (not post count)")
-    pstate.add_argument("--open-step", choices=["signin", "archive", "pick", "review", "run", "clear"], help="kept for compatibility; the Page opens at the current step and ignores this for landing")
+    pstate.add_argument("--open-step", choices=["signin", "archive", "health", "pick", "review", "run", "clear"], help="kept for compatibility; the Page opens at the current step and ignores this for landing")
     pstate.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate.add_argument("--last-checked-ms", type=int, help="epoch ms of the bot's last real state edit (shown as Last checked on the Page)")
     pstate.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
@@ -6826,6 +7601,34 @@ def _cli(argv=None):
         gone = [str(r.get("id") or r.get("key") or "") for r in _read_jsonl(a.gone)] if a.gone else []
         print(json.dumps(account_health(_read_jsonl(a.posts), logs=logs, gone_ids=gone), ensure_ascii=False))
         return 0
+    if a.cmd == "health-report":
+        pr = json.load(open(a.probe, encoding="utf-8"))
+        sd = load_algo_signals(a.signals) if a.signals else load_algo_signals()
+        bl = json.load(open(a.baseline, encoding="utf-8")) if a.baseline and os.path.exists(a.baseline) else None
+        out = health_report(pr, sd, baseline=bl)
+        if a.save_baseline:
+            d_ = os.path.dirname(a.save_baseline)
+            if d_:
+                os.makedirs(d_, exist_ok=True)
+            open(a.save_baseline, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False) + "\n")
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
+    if a.cmd == "page-health":
+        src = _canvas_source(open(a.canvas, encoding="utf-8").read()) if a.canvas else None
+        if a.skipped:
+            print(json.dumps(page_health_skipped_edits(src=src), ensure_ascii=False))
+            return 0
+        if a.checking:
+            d_, t_ = (a.checking.split("/") + ["1"])[:2]
+            try:
+                print(json.dumps(page_health_checking_edits(d_, t_, a.step, src=src), ensure_ascii=False))
+            except ValueError as e:
+                print(json.dumps({"ok": False, "error": str(e)}))
+                return 1
+            return 0
+        rp = json.load(open(a.report, encoding="utf-8"))
+        print(json.dumps(page_health_edits(rp, src=src), ensure_ascii=False))
+        return 0
     if a.cmd == "lane-plan":
         raw = open(a.items, encoding="utf-8").read().strip()
         items = json.loads(raw) if raw.startswith("[") else [json.loads(x) for x in raw.splitlines() if x.strip()]
@@ -7190,13 +7993,13 @@ def _cli(argv=None):
         assert "const LOAD_ETA_SEC:number=600;" in booted_load
         assert "const LAST_CHECKED_MS:number=1700000001000;" in booted_load
         assert normalize_page_boot(booted_load) == base
-        # Gating: tab 2 locked until signed in; Pick stays locked until the archive is ready (do not weaken).
+        # Gating (1.2.43): Archive (tab 1) and Account health (tab 2) are always open; Pick stays locked until the archive is ready (do not weaken).
         tight = at_f.replace("\n", "").replace(" ", "")
         # 1.2.26: a return opens at the current step (Run > Review with picks); 1.2.30: anything else is a new start and
         # opens on Sign in, even with the archive ready (never on Pick or Archive).
         assert 'useState<Step>(landingStep)' in tight, "Page opens at the current step"
         _ls = tight[tight.index("constlandingStep=()"):tight.index("useState<Step>(landingStep)")]
-        assert '"archive"' not in _ls and 'return"signin"' in _ls and _ls.index('"run"') < _ls.index('"review"') < _ls.index('return"signin"'), "landing never on Archive"
+        assert 'return"archive"' in _ls and '"signin"' not in tight and _ls.index('"run"') < _ls.index('"review"') < _ls.index('return"archive"'), "a new start lands on Archive (tab 1)"
         assert '"pick"' not in _ls, "1.2.30: a new start (archive ready, nothing picked) never lands on Pick"
         _landing_cases = _page_landing_cases(at_f)
         if _landing_cases is not None:
@@ -7204,13 +8007,18 @@ def _cli(argv=None):
                 assert _want == _got, (_case, _want, _got)
         assert 'LOADED_TOTALS.scanned>0&&pool.length===0' not in tight, "postsPending must not hang when POOL is empty"
         assert 'postsPending=phase==="ready"&&!(LOADED_TOTALS&&LOADED_TOTALS.scanned>0)' in tight
-        assert 'id==="archive")returnSIGNED_IN_HANDLE!==""' in tight
-        assert 'step==="signin")returnSIGNED_IN_HANDLE!==""?{label:"Next:Archive→"' in tight, "Next: Archive only after sign-in"
+        assert 'if(id==="archive"||id==="health")returntrue;' in tight
+        assert 'step==="archive")returnSIGNED_IN_HANDLE!==""?{label:"Next:Accounthealth→"' in tight, "Next: Account health only after sign-in"
         assert 'PICK_BUILT&&START_PHASE==="ready"' in tight
         assert 'if(!archiveReady||!PICK_BUILT)return null' in at_f.replace("\n", "")
         # Regression guards (1.2.10+): no blocking overlay, one Next: Archive, counts never turn to dashes, kind toggles never wrap, always tab 1.
         assert "Settingupyourpage" not in tight and 'position:"fixed"' not in tight, "no setup overlay"
-        assert tight.count("Next:Archive→") == 1, "exactly one Next: Archive"
+        assert tight.count("Next:Accounthealth→") == 1 and "Next:Archive→" not in tight, "exactly one Next: Account health"
+        # 1.2.43: one archive progress bar (on the Archive tab), none in the top status box
+        _top = tight[tight.index('id="xpc-top-status"'):tight.index('className="xpc-stepper"')]
+        assert 'role="progressbar"' not in _top, "no second progress bar at the top"
+        assert tight.count('aria-label="Loadingyourarchive"') == 1
+        assert '(["archive","health","pick","review","run"]asStep[])' in tight and "Skipped" in tight and "Youskippedthis.Say<strong>Runhealthcheck</strong>inchat." in tight
         # 1.2.27 (owner's rule): counts are exact or —, never stale numbers that contradict the selection
         assert "lastGoodRef" not in tight and "COUNT_INDEX.media" in tight and "constshownTotals:LoadedTotals|null=wholeTotals;" in tight, "counts are exact or —, never the last numbers"
         for lab in ("Posts", "Replies", "Reposts", "Quoteposts", "Photos", "Videos", "GIFs", "Textonly", "Communityposts"):
@@ -7220,7 +8028,7 @@ def _cli(argv=None):
         assert 'whiteSpace:"nowrap"' in kt and 'flex:"0028px"' in kt and "minWidth:0" in kt, "kind toggle label nowrap, switch fixed"
         assert "repeat(auto-fit,minmax(min(max(168px,calc(50%-10px)),100%),1fr))" in tight, "kind toggles stack when narrow, two columns at most"
         assert "LOADED_TOTALS&&(activeQA!==q.id||qaUnchanged)&&cardRules.keepWords.length===0?LOADED_CARDS[q.id]" in tight, "a modified active card never shows the preset count"
-        assert 'step!=="signin"&&step!=="archive"&&setupItems.some' in tight, "setup banner stays off steps 1 and 2"
+        assert 'step!=="archive"&&setupItems.some' in tight, "setup banner stays off the Archive tab"
         gb = tight[tight.index("id={`rules-${id}`}"):]
         assert "overflow" not in gb[:gb.index("toggleGroup")], "rules card must not clip"
         ci = count_index([{"daysAgo": 5, "type": "post", "likes": 1, "mediaKind": "photo"}, {"daysAgo": 5, "type": "post", "likes": 1}, {"daysAgo": 6, "type": "post", "likes": 0, "gif": True}], "owner")
@@ -7466,7 +8274,7 @@ def _cli(argv=None):
         assert "Waiting to sign in" in at_f and "needs you to sign in again" not in at_f.replace("// Warnings such as", "")
         assert "Sign in to X in the window in the chat. You sign in yourself" not in at_f
         tight15 = at_f.replace("\n", "").replace(" ", "")
-        assert "signInWarn||(step===\"signin\"&&SIGNED_IN_HANDLE===\"\")" in tight15
+        assert "signInWarn||(step===\"archive\"&&SIGNED_IN_HANDLE===\"\")" in tight15
         assert "!staleWait&&!signInWarn&&" in tight15
         # Fix 2, era copy; Fix 7, likes help; Fix 4/3, Page controls; Fix 5, toggle color; Fix 9, readable ink.
         assert "Choose a year range on this card." in at_f and "Starts with your oldest two years" not in at_f
@@ -7584,6 +8392,7 @@ def _cli(argv=None):
         _run_oauth_selftests()
         _run_lane_selftests()
         _run_1242_selftests()
+        _run_1243_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
@@ -8147,10 +8956,10 @@ return {
         assert _rep.index('{ label: "Reports", value: (') < _rep.index("The toggle under this note starts off.") < _rep.index('label="Yes, send error reports"')
         assert _rep.index('label="Yes, send error reports"') < _rep.index("Off by default. Turn it on to send anonymous error reports.") < _rep.index('{ label: "Deletes"')
         assert "The switch under this note" not in _pg_er and "Off unless you turn this on" not in _pg_er
-        _sig = _pg_er[_pg_er.index('id="sig-data"'):_pg_er.index('{step === "archive"')]
-        assert '<Properties items={dataGoesItems.filter((x) => x.label !== "Sign-in")} />' in _sig and _sig.count("<Properties") == 1
+        _sig = _pg_er[_pg_er.index('id="arc-where"'):_pg_er.index('{step === "health"')]
+        assert '<Properties items={dataGoesItems} />' in _sig and _sig.count("<Properties") == 1
         assert "<Toggle" not in _sig
-        assert _pg_er.index("const reportsKey") < _pg_er.index('id="sig-data"')
+        assert _pg_er.index("const reportsKey") < _pg_er.index('id="arc-where"')
         for _call in ('handoffCode("picks")', 'handoffCode("approve")', 'handoffCode("export")'):
             assert _call in _pg_er, _call
         _tight_er = _min_er.replace(" ", "")
@@ -8645,7 +9454,8 @@ console.log("ok");
                       "partial": report["partial"], "count_mismatch": report["count_mismatch"],
                       "skipped": report.get("skipped_counted", 0), "unreadable": report.get("unreadable", 0),
                       "accounted": report.get("accounted"), "manifest_count": report.get("manifest_count"),
-                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", [])}))
+                      "missing_files": report.get("missing_files", []), "missing_parts": report.get("missing_parts", []),
+                      "account_check": report.get("account_check"), "owner_notes": report.get("owner_notes", [])}))
     return 0
 
 
