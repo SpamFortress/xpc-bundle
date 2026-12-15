@@ -1,6 +1,6 @@
 {
-  "version": "1.2.47",
-  "tag": "xpc-v1.2.47",
-  "manifest_sha256": "a7b21f915f579d7735fdfa24bab751a3af398fd4d48f8397383c42fae9b401be",
-  "notes": "Outside view check (opt-in): a second account the owner made reads reply folds, search, notices and media warnings as others see them; score, breakdowns and trend, always seen from one outside account."
+  "version": "1.2.48",
+  "tag": "xpc-v1.2.48",
+  "manifest_sha256": "7fbea189d24dbe8168c0af76f55f4c9be75253940c290292641ef3c2dd54533c",
+  "notes": "Account analytics (read-only, off until asked): its own Analytics tab with Summary, Reach, Posts, Audience, Video, Experiments and Settings, from X's own numbers first."
 }
