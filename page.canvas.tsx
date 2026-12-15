@@ -1769,6 +1769,8 @@ const LOADED_ANALYTICS: AnalyticsData | null = null;
 const LOADED_AN_MORE1: AnPill[] = [];
 const LOADED_AN_MORE2: AnPill[] = [];
 const LOADED_AN_MORE3: AnPill[] = [];
+const LOADED_AN_MORE4: AnPill[] = [];
+const LOADED_AN_MORE5: AnPill[] = [];
 // 1.2.48: the Analytics tab. Sub-tabs (persist in the window memo), each about one screen; colorblind-safe cues (arrows, dots, words).
 type AnSub = "summary" | "reach" | "posts" | "audience" | "video" | "experiments" | "settings";
 const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["settings", "Settings"]];
@@ -1940,7 +1942,8 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
         <div style={s.small}>Bars: typical views per post that week. Dashed line: your usual (the 8 weeks before). Dotted lines: X updates and cleanups.</div>
       </div>
       <div style={s.box}>
-        <div style={s.h}>Volume vs rate</div>
+        <div style={s.h}>{"Volume vs rate: " + p.label}</div>
+        {p.comm.length === 0 && <div style={s.body}>No change to split for this period yet.</div>}
         {p.comm.slice(0, 3).map((t, i) => <div key={i} style={s.body}>{t}</div>)}
         {p.nAall > 0 && p.nBall > 0 && <div style={s.small}>{"Posts: " + p.nAall + " → " + p.nBall + ". Views per post (typical): " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).a) + " → " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).b) + "."}</div>}
         {p.step !== "" && <div style={s.small}>{"A one-step change around " + p.step + "."}</div>}
@@ -2191,10 +2194,19 @@ function AnSettings(props: { a: AnalyticsData | null }) {
   );
 }
 
+const AN_EMPTY: Record<string, [string, string, string]> = {
+  summary: ["No summary yet", "The summary needs views for your posts from X analytics: what changed, how sure we are, and one thing to try.", "Read-only: the bot never posts, likes or changes anything while reading. Off until you ask; you can add a schedule in Settings."],
+  reach: ["No reach numbers yet", "Reach needs X analytics daily totals or per-post views (3+ weeks for the weekly chart) and follows vs unfollows.", "After a read, X updates and cleanups show as markers here."],
+  posts: ["No posts to rank yet", "Posts needs views per post (X analytics Content export or a dashboard read) to show your top posts, formats and why one may have worked.", "Uses your own history only."],
+  audience: ["No audience numbers yet", "Audience needs X analytics' Audience tab: when your followers are active, followers vs non-followers, and the follow funnel.", "The bot reads that tab when you say Read my X analytics."],
+  video: ["No video numbers yet", "Video needs X analytics' Video tab (views, watch time, completion). It fills in only if you post video.", "Nothing to do if you don't post video."],
+  experiments: ["No tests yet", "Experiments needs a first analytics read; then say Start a 2-week test: [the change] in chat. A test is called only after its lead holds for 2 checks in a row.", "Cleanup impact also shows here after a cleanup of 10+ posts."],
+};
+
 function AnalyticsTab(props: { toHealth: () => void }) {
   const theme = useXpcTheme();
   const a0 = LOADED_ANALYTICS;
-  const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3].sort((x, y) => x.o - y.o) } : null;
+  const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3, ...LOADED_AN_MORE4, ...LOADED_AN_MORE5].sort((x, y) => x.o - y.o) } : null;
   const [sub, setSubS] = useState<AnSub>(((): AnSub => { const m = memoGet("xpc-an-sub"); return (AN_SUBS.some((x) => x[0] === m) ? m : "summary") as AnSub; })());
   const [sel, setSelS] = useState<string>(memoGet("xpc-an-pill") || (a ? a.def : "28d"));
   const setSub = (v: AnSub) => { memoSet("xpc-an-sub", v); setSubS(v); };
@@ -2202,7 +2214,10 @@ function AnalyticsTab(props: { toHealth: () => void }) {
   const p = a ? a.pills.find((x) => x.id === sel) || a.pills[0] : null;
   const body = ((): ReactNode => {
     if (sub === "settings") return <AnSettings a={a} />;
-    if (!a || !p) return <AnEmpty title="No analytics yet" text={"Your reach, top posts, best times and what to try next, from X's own numbers. " + AN_GET} how="Read-only: the bot never posts, likes or changes anything while reading. Off until you ask; you can add a schedule in Settings." />;
+    if (!a || !p) {
+      const e = AN_EMPTY[sub] || AN_EMPTY.summary;
+      return <AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} />;
+    }
     if (sub === "reach") return <AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} />;
     if (sub === "posts") return <AnPosts a={a} p={p} sel={p.id} onSel={setSel} />;
     if (sub === "audience") return <AnAudience a={a} p={p} />;

@@ -1688,7 +1688,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -7419,7 +7419,8 @@ def an_pills(today, first, cleanups=(), custom=None, markers=AN_X_UPDATES, month
         mons.append(m)
         m = _an_next_mon(m)
     for a, b in list(zip(mons, mons[1:]))[-months:]:
-        out.append({"id": "m" + b.strftime("%Y%m"), "label": f"{_AN_M[a.month - 1]} → {_AN_M[b.month - 1]}", "A": (a, b), "B": (b, _an_next_mon(b))})
+        lab = f"{_AN_M[a.month - 1]} → {_AN_M[b.month - 1]}" if a.year == b.year else f"{_AN_M[a.month - 1]} {a.year} → {_AN_M[b.month - 1]} {b.year}"
+        out.append({"id": "m" + b.strftime("%Y%m"), "label": lab, "A": (a, b), "B": (b, _an_next_mon(b))})
     for iso, name in markers:
         d = date.fromisoformat(iso)
         if first and first <= d - timedelta(2) and d + timedelta(2) <= today:
@@ -8216,45 +8217,71 @@ def an_card(comp):
             "sources": [AN_SRC["dash"] + " (read-only, up to 1 year)", AN_SRC["csv"], AN_SRC["archive"], AN_SRC["outside"]] + ([AN_SRC["api"] + " (on, stops at your limit)"] if api_on else [])}
 
 
-AN_MORE_CONSTS = ("LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3")
+AN_MORE_CONSTS = ("LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5")
 
 
 def page_analytics_edits(card, src=None, bundle_dir=BUNDLE_DIR):
-    """1.2.48: EditCanvas edits for the Analytics tab, each under the 20 KB cap: LOADED_ANALYTICS (everything plus the default
-    pill), then the other pills packed into LOADED_AN_MORE1..3. Pills that don't fit are left out, oldest X-update and month
-    pills first; the default, custom and cleanup pills are kept first. Unused MORE consts are reset to []."""
+    """1.2.48: EditCanvas edits for the Analytics tab, each under the 20 KB cap. LOADED_ANALYTICS holds everything plus the
+    default pill; the other pills go into LOADED_AN_MORE1..5 (only the slots this canvas declares). The default pill is never
+    dropped: if it can't ride with LOADED_ANALYTICS it takes the first MORE slot. When replacing a filled slot would make one
+    edit too big (old + new text), the slot is reset to null/[] first, then set (two small edits; apply them in order).
+    Other pills that don't fit are left out, oldest X-update and month pills first."""
     src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     card = json.loads(json.dumps(card, ensure_ascii=False))
     cap = PAGE_POOL_MAX - 200
     size = lambda e: len((e["old_string"] + e["new_string"]).encode("utf-8"))
+    dumps = lambda v: json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+    if _const_decl(src, "LOADED_ANALYTICS") is None:
+        raise ValueError("LOADED_ANALYTICS declaration not found in this canvas")
+    slots = [n for n in AN_MORE_CONSTS if _const_decl(src, n) is not None]
+    blank = lambda n: "null" if n == "LOADED_ANALYTICS" else "[]"
+    src0 = src
+    for n in ["LOADED_ANALYTICS"] + slots:
+        e = _const_edit(src0, n, blank(n))
+        src0 = src0.replace(e["old_string"], e["new_string"], 1)
+    fits = lambda n, v: size(_const_edit(src0, n, dumps(v))) < cap
     first, rest = card["pills"][:1], card["pills"][1:]
     rank = lambda p: (0 if p["id"] == "custom" else 1 if p["id"][0] == "c" else 2 if p["id"][0] == "m" else 3, -int(re.sub(r"\D", "", p["id"]) or 0))
     rest.sort(key=rank)
-    main = dict(card, pills=first)
-    while True:
-        e0 = _const_edit(src, "LOADED_ANALYTICS", json.dumps(main, ensure_ascii=False, separators=(",", ":")))
-        if size(e0) < cap:
-            break
+    def trim(m):
         for k in ("weeks", "flow", "dupes", "tryit", "marks"):
-            if len(main.get(k) or []) > 2:
-                main[k] = main[k][len(main[k]) // 2:]
+            if len(m.get(k) or []) > 2:
+                m[k] = m[k][len(m[k]) // 2:]
+                return True
+        return False
+    main = dict(card, pills=first)
+    while not fits("LOADED_ANALYTICS", main) and trim(main):
+        pass
+    if not fits("LOADED_ANALYTICS", main):
+        main = dict(main, pills=[])
+        while not fits("LOADED_ANALYTICS", main) and trim(main):
+            pass
+        if not fits("LOADED_ANALYTICS", main):
+            raise ValueError("LOADED_ANALYTICS edit too big even without pills")
+        rest = first + rest
+    bins = [[] for _ in slots]
+    for p in rest:
+        for i, name in enumerate(slots):
+            if fits(name, bins[i] + [p]):
+                bins[i].append(p)
                 break
         else:
-            raise ValueError("LOADED_ANALYTICS edit too big")
-    edits, bins = [e0], [[] for _ in AN_MORE_CONSTS]
-    for p in rest:
-        for i, name in enumerate(AN_MORE_CONSTS):
-            trial = bins[i] + [p]
-            if size(_const_edit(src, name, json.dumps(trial, ensure_ascii=False, separators=(",", ":")))) < cap:
-                bins[i] = trial
-                break
+            if p is (first[0] if first else None) and not main["pills"]:
+                raise ValueError("default pill does not fit any slot")
     order = {p["id"]: i for i, p in enumerate(card["pills"])}
-    for i, name in enumerate(AN_MORE_CONSTS):
-        bins[i].sort(key=lambda p: order[p["id"]])
-        if _const_decl(src, name) is not None:
-            e = _const_edit(src, name, json.dumps(bins[i], ensure_ascii=False, separators=(",", ":")))
-            if e["old_string"] != e["new_string"]:
-                edits.append(e)
+    edits, cur = [], src
+    for name, val in [("LOADED_ANALYTICS", main)] + [(n, sorted(b, key=lambda p: order[p["id"]])) for n, b in zip(slots, bins)]:
+        e = _const_edit(cur, name, dumps(val))
+        if e["old_string"] == e["new_string"]:
+            continue
+        if size(e) >= cap:
+            r = _const_edit(cur, name, blank(name))
+            edits.append(r)
+            cur = cur.replace(r["old_string"], r["new_string"], 1)
+            e = _const_edit(cur, name, dumps(val))
+        assert size(e) < cap, name
+        edits.append(e)
+        cur = cur.replace(e["old_string"], e["new_string"], 1)
     return edits
 
 
@@ -8897,6 +8924,31 @@ def _run_1248_redteam_selftests():
     assert all(r["k"] != "alikes" for p in c["pills"] for r in p["rows"])
     # health report survives a broken signals document
     assert isinstance(health_report({}, {"signals": "junk"}), dict)
+    # 1.2.48 fix round 2: refresh always fits (reset-then-set), default pill never dropped, second pass is a no-op
+    _pm = open(_page_paths(BUNDLE_DIR)[0], encoding="utf-8").read()
+    assert all(_const_decl(_pm, n) is not None for n in AN_MORE_CONSTS) and len(AN_MORE_CONSTS) == 5
+    _big = {"v": AN_VERSION, "pills": [{"id": "28d", "o": 0, "label": "Last 28 days vs the 28 before", "rows": [], "pad": "x" * 9000}] +
+            [{"id": "m2026%02d" % m, "o": m, "label": "m", "rows": [], "pad": "y" * 7000} for m in range(1, 12)],
+            "weeks": [[str(i), 1, 1] for i in range(400)], "flow": [], "dupes": [], "tryit": [], "marks": []}
+    _s = _pm
+    for _pass in range(3):
+        _eds = page_analytics_edits(_big, src=_s)
+        assert all(len((e["old_string"] + e["new_string"]).encode()) < PAGE_POOL_MAX for e in _eds)
+        for e in _eds:
+            assert _s.count(e["old_string"]) == 1
+            _s = _s.replace(e["old_string"], e["new_string"], 1)
+        assert '"id":"28d"' in _s, "default pill must never be dropped"
+        if _pass == 2:
+            assert _eds == [], "refresh with the same card must be a no-op"
+        if _pass == 0:
+            _big["pills"][0]["pad"] = "z" * 9500  # a changed, bigger refresh over filled slots needs reset-then-set
+    # month pills crossing a year show the years
+    _labs = [p["label"] for p in an_pills(date(2027, 2, 10), date(2026, 9, 1), markers=())]
+    assert "Dec 2026 → Jan 2027" in _labs and "Oct → Nov" in _labs, _labs
+    # Page: every sub-tab has its own empty state with a chat phrase; Reach names the selected period
+    for _k in ("summary", "reach", "posts", "audience", "video", "experiments"):
+        assert re.search(_k + r':\s*\["No ', _pm), _k
+    assert "Start a 2-week test: [the change]" in _pm and re.search(r'"Volume vs rate: "\s*\+\s*p\.label', _pm)
     print("1.2.48 red-team selftests: ok")
 
 
@@ -9055,7 +9107,7 @@ def _run_1248_selftests():
             assert e["old_string"] in after
             after = after.replace(e["old_string"], e["new_string"], 1)
         assert normalize_page_boot(after) == normalize_page_boot(pm), "page-verify ignores LOADED_ANALYTICS and LOADED_AN_MORE*"
-        for t in ("AnalyticsTab", "LOADED_ANALYTICS", "Possible limits", "No analytics yet", "Experiments", "Reach-drop alert", "Fading"):
+        for t in ("AnalyticsTab", "LOADED_ANALYTICS", "Possible limits", "No summary yet", "Experiments", "Reach-drop alert", "Fading"):
             assert t in pm, t
     finally:
         shutil.rmtree(td, ignore_errors=True)
