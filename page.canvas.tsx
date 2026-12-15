@@ -3011,9 +3011,10 @@ export default function App() {
   useEffect(() => {
     if (projEdit !== projBase.edit) setProjBase({ edit: projEdit, base: projLast.current });
   }, [projEdit]);
+  // Runs after the edit effect above, so the base is always the snap from the render before the edit (unknown counts stay "—", never stale).
   useEffect(() => {
-    if (!counting) projLast.current = projKey;
-  }, [projKey, counting]);
+    projLast.current = projKey;
+  }, [projKey]);
   const projDeltaNow = useMemo(() => (projBase.edit === projEdit ? projDelta(JSON.parse(projBase.base) as ProjSnap, projNow) : []), [projBase, projEdit, projKey]);
   const projEl = (id: string) => (phase === "ready" ? <ProjectedPanel id={id} snap={projNow} delta={projDeltaNow} fmt={fmt} finish={finishDate(days)} exact={countsExact && !counting} /> : null);
 
