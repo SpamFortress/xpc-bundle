@@ -53,7 +53,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.45"
+__version__ = "1.2.46"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2246,11 +2246,37 @@ def page_verify(path, after=None, bundle_dir=BUNDLE_DIR):
     if got is None:
         return False, "no canvas source found in file"
     if got == want:
+        pv = page_version(got)
+        if pv != __version__:
+            return False, f"page version {pv or 'missing'}, expected {__version__}"
         return True, hashlib.sha256(want_full.encode()).hexdigest()
     n, m = 0, min(len(got), len(want))
     while n < m and got[n] == want[n]:
         n += 1
     return False, f"first difference at character {n}: expected {want[n:n+60]!r}, canvas has {got[n:n+60]!r}"
+
+
+def page_version(src):
+    """1.2.46: the release named by the Page's XPC_VERSION constant (shown as "Version X" at the top), or None."""
+    m = re.search(r'const XPC_VERSION\s*:\s*string\s*=\s*"([^"]+)"', src or "")
+    return m.group(1) if m else None
+
+
+def proof_results(rows):
+    """1.2.46: LOADED_PROOF results for the Page's Done table from proof_pass.jsonl rows: the 2-day check -> recheckResult,
+    the 7-day check -> finalResult. Last result per post wins. A check with no rows has no key (the Page then shows Scheduled,
+    or Overdue once its date has passed)."""
+    out = {}
+    for check, key in (("2d", "recheckResult"), ("7d", "finalResult")):
+        last = {}
+        for r in rows or []:
+            if isinstance(r, dict) and r.get("check") == check and r.get("id"):
+                last[str(r["id"])] = str(r.get("result") or "")
+        if last:
+            gone = sum(1 for v in last.values() if v == "gone")
+            live = sum(1 for v in last.values() if v in ("live", "still_live"))
+            out[key] = f"Verified gone: {gone}. Still live: {live}. Couldn't check: {len(last) - gone - live}."
+    return out
 
 
 def page_where(path, bundle_dir=BUNDLE_DIR):
@@ -5352,7 +5378,7 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
                               {"short": len(short), "replies": len(reps30)}, [_hfix(sigs, "label_downrank_spam_reply")]))
     if len(r30) >= 20 and len(reps30) >= 0.8 * len(r30):
         checks.append(_hcheck("reply_share", "Mostly replies", "context", "strong",
-                              f"{len(reps30)} of your {len(r30)} posts in the last 30 days were replies. Context, not a problem.",
+                              f"{len(reps30)} of your {len(r30)} posts and replies in the last 30 days were replies (reposts not counted). Context, not a problem.",
                               {"replies": len(reps30), "posts": len(r30)}, [_hfix(sigs, "oon_reply_repost_filter")]))
     # C5: an account that mostly replies or reposts isn't judged on views trend or outsider search
     allp30 = [x for x in (p.get("posts") or []) if isinstance(x, dict) and (age(x) or 999) <= 30]
@@ -5502,9 +5528,11 @@ def _hcard_value(c):
         bad = min(n["checked"], int(_hnum(n.get("withheld_posts")) or 0) + int(_hnum(n.get("possibly_sensitive")) or 0))
         return (n["checked"] - bad) / n["checked"], f"{n['checked'] - bad}/{n['checked']} unflagged"
     if code == "reply_share" and (_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0):
-        rp_, t = int(_hnum(n.get("replies")) or 0), int((_hnum(n.get("replies")) or 0) + (_hnum(n.get("posts")) or 0))
+        # 1.2.46: "posts" is the total (replies included), so the percent and the "A of B" are the same posts
+        rp_, tot = int(_hnum(n.get("replies")) or 0), int(_hnum(n.get("posts")) or 0)
+        t = tot if tot >= rp_ and tot > 0 else rp_ + tot
         rp_ = min(rp_, t)
-        return rp_ / t, f"{round(100 * rp_ / t)}% replies · n={t}"
+        return rp_ / t, f"{round(100 * rp_ / t)}% replies · {rp_} of {t}"
     if code == "impressions" and n.get("recent_median") is not None:
         a_, b_ = _hnum(n.get("recent_median")), _hnum(n.get("earlier_median"))
         if a_ is None or b_ is None:
@@ -5805,16 +5833,63 @@ def _topic_key(name) -> str:
     return re.sub(r"[^a-z]", "", str(name or "").lower().replace("\u2019", "'").replace("can't", "cant"))
 
 
-def topics_export(posts, own_cap=READ_TOPICS_OWN_CAP, other_cap=READ_TOPICS_OTHER_CAP, batch=READ_TOPICS_BATCH) -> dict:
+READ_PARENT_CAP = 100  # 1.2.46: parent posts looked up per topic run: one get_posts_by_ids call (up to 100 ids)
+PARENT_TEXT_MAX = 400
+
+
+def link_only_text(text) -> bool:
+    """1.2.46: True when a post's text is only a link, or @mentions plus a link (nothing to read a topic from)."""
+    t = str(text or "")
+    if not re.search(r"https?://\S+", t):
+        return False
+    rest = re.sub(r"@\w{1,15}", " ", re.sub(r"https?://\S+", " ", t))
+    return not re.search(r"[^\W_]{2,}", rest)
+
+
+def link_only_parent(p):
+    """The in_reply_to id of a link-only reply, else None."""
+    if not isinstance(p, dict) or p.get("type") not in ("reply", "self_reply") or not link_only_text(p.get("text")):
+        return None
+    pid = str(p.get("in_reply_to") or p.get("inReplyToId") or "")
+    return pid if ID_RE.match(pid) else None
+
+
+def load_parent_texts(doc):
+    """{parent id: text} from a parents cache: {"texts": {...}, "unavailable": [...]} or a plain {id: text} map."""
+    m = doc.get("texts") if isinstance(doc, dict) and isinstance(doc.get("texts"), dict) else (doc if isinstance(doc, dict) else {})
+    return {str(k): str(v) for k, v in m.items() if ID_RE.match(str(k)) and isinstance(v, str) and v.strip()}
+
+
+def topics_export(posts, own_cap=READ_TOPICS_OWN_CAP, other_cap=READ_TOPICS_OTHER_CAP, batch=READ_TOPICS_BATCH,
+                  parents=None, parent_cap=READ_PARENT_CAP) -> dict:
     """Rows for the bot to label by reading: the most recent own posts and replies (up to own_cap), plus up to other_cap
-    recent reposts. Local only; the text never leaves this computer."""
+    recent reposts. Local only; the text never leaves this computer.
+    1.2.46: a link-only reply carries parent_id; when the parents cache has that post, parent_text too, and the bot labels the
+    reply from the post it answers (label row "via": "parent"). parent_ids lists the ids still to look up (read-only, at most
+    parent_cap, one batch call); a parent that can't be read stays Can't tell."""
     key = lambda p: int(str(p["id"])) if str(p["id"]).isdigit() else 0
     own = sorted([p for p in posts if p.get("type") != "repost"], key=key, reverse=True)[:own_cap]
     reps = sorted([p for p in posts if p.get("type") == "repost"], key=key, reverse=True)[:other_cap]
-    rows = [{"id": str(p["id"]), "kind": "own", "text": str(p.get("text") or "")} for p in own]
+    ptexts = load_parent_texts(parents) if parents else {}
+    gone = {str(x) for x in ((parents or {}).get("unavailable") or [])} if isinstance(parents, dict) else set()
+    rows, need = [], []
+    for p in own:
+        row = {"id": str(p["id"]), "kind": "own", "text": str(p.get("text") or "")}
+        par = link_only_parent(p)
+        if par:
+            row["parent_id"] = par
+            if par in ptexts:
+                row["parent_text"] = mask_ssn(ptexts[par][:PARENT_TEXT_MAX])
+            elif par not in gone and par not in need:
+                need.append(par)
+        rows.append(row)
     rows += [{"id": str(p["id"]), "kind": "repost", "text": str(p.get("text") or "")} for p in reps]
     return {"ok": True, "topics": READ_TOPICS, "batch_size": batch, "batches": (len(rows) + batch - 1) // batch,
-            "own": len(own), "reposts": len(reps), "rows": rows}
+            "own": len(own), "reposts": len(reps), "rows": rows,
+            "link_only_replies": sum(1 for r in rows if r.get("parent_id")),
+            "with_parent_text": sum(1 for r in rows if r.get("parent_text")),
+            "parent_ids": need[:parent_cap], "parent_reads": (min(len(need), parent_cap) + 99) // 100,
+            "parent_note": "Label a row that has parent_text from the post it answers and mark it via parent; without parent_text it stays Can't tell."}
 
 
 EMERGE_DAYS = 30
@@ -5899,6 +5974,8 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
     like_items = {str(x["id"]): x for x in _like_items(likes or [])} if likes else {}
     raw = labels_doc.get("labels") if isinstance(labels_doc, dict) else labels_doc
     labels, stats = {}, {"rows_in": 0, "bad_row": 0, "unknown_topic": 0, "unknown_id": 0, "duplicate": 0}
+    link_only_ids = {str(p["id"]) for p in posts if link_only_parent(p)}
+    via_parent = set()
     for row in raw if isinstance(raw, list) else []:
         stats["rows_in"] += 1
         if not isinstance(row, dict) or row.get("id") is None:
@@ -5916,6 +5993,8 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
             stats["duplicate"] += 1
             continue
         labels[pid] = tp
+        if str(row.get("via") or "") == "parent" and pid in link_only_ids and tp != "Can't tell":
+            via_parent.add(pid)
     themes = []
     for t in (labels_doc.get("themes") if isinstance(labels_doc, dict) else None) or []:
         if isinstance(t, str) and t.strip():
@@ -5966,6 +6045,9 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
     card["method"] = method
     card["methodLine"] = (f"Sorted by reading {read_total} posts." if method == "reading" else
                           f"Sorted by reading {read_total} posts; the rest by rough keyword sort." if method == "mixed" else "Rough keyword sort.")
+    if via_parent:
+        card["methodLine"] += f" {len(via_parent)} link-only {'reply' if len(via_parent) == 1 else 'replies'} labeled by the post they answer."
+    card["parentN"] = len(via_parent)
     card["themes"] = themes if read_total else []
     how = lambda z: "sorted by reading" if z and z["method"] == "reading" else ("partly by reading, rest rough keyword sort" if z and z["method"] == "mixed" else "rough keyword sort")
     card["postLabel"] = (f"What you post about · your original posts · n={own['n']} · {how(own)} · {_range_txt([a for a, _ in orig_items])}" if own else "")
@@ -5992,7 +6074,7 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
     card["tips"] = FEED_TIPS
     return {"ok": True, "read_only": True, "likes": lx, "own": own, "engagement": eng, "card": card,
             "like_years": lx["by_year"] if lx else None, "labels_used": len(labels), "accepted": len(labels),
-            "ignored": dict(stats, total=stats["rows_in"] - len(labels)), "themes": themes,
+            "ignored": dict(stats, total=stats["rows_in"] - len(labels)), "themes": themes, "via_parent": len(via_parent),
             "reply_accounts": ra}
 
 def feed_card(likes=None, own=None) -> dict:
@@ -6590,6 +6672,63 @@ def lists_leave_proof(items, observed) -> dict:
     return {"ok": True, "checked": len(rows), "unblocked": len(rows) - len(bad), "still_blocked": sum(r["result"] == "still_blocked" for r in rows),
             "cant_tell": sum(r["result"] == "cant_tell" for r in rows), "rows": rows,
             "text": (f"{len(rows) - len(bad)} of {len(rows)} list owners unblocked." + (f" {len(bad)} still blocked or can't tell: finishing unblocks." if bad else ""))}
+
+
+def _run_1246_selftests():
+    """1.2.46: Page fixes (version label, Review after a run, proof re-checks, cards, rows, sample count, archive copy, health
+    labels, pies), flag-only Risky old posts, link-only replies labeled by their parent. Fixtures only; no X calls."""
+    pg = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
+    pm = open(os.path.join(BUNDLE_DIR, "page.min.tsx"), encoding="utf-8").read()
+    assert page_version(pg) == __version__ and page_version(pm) == __version__, (page_version(pg), page_version(pm))
+    assert page_version("const X = 1;") is None
+    _now = datetime.now(TZ)
+
+    def _sid(days_ago, k):
+        return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
+    for t in ('"Version " + XPC_VERSION', "updatedLine", 'PAGE_STATUS.tone === "ok"',
+              "This cleanup already ran.", "Approve turns on again only for a new list the bot has saved and checked.",
+              '!approveAsk && handoff !== "approve" && !ranAlready',
+              "Overdue, will run next time the bot checks", "recheckResult?: string", "proofCell(",
+              ".xpc-era {", "align-items: stretch", ".xpc-mentions {", "text-overflow: ellipsis", "leadMentions(p.text)",
+              "This list is a sample of ${pl(pool.length", "Pick shows a sample of ${pl(pool.length",
+              "Your archive is loaded, so there's nothing left to wait for here.", "The progress bar above shows how much time is left.",
+              "healthRow", "posts and replies in the last 30 days were replies (reposts not counted)", "Posts means original posts only",
+              "PIE_CALM", "const pieCols = [\"#D55E00\"", "cols: string[] = pieColors(vals)", "#D55E00", "#0072B2", "const MIN = live > 1 ? 8 : 0;", "pieColors(now)",
+              'label="Risky old posts" value={riskyFlag}', 'label="Also put flagged posts on the delete list" value={riskyOn}',
+              "Turning it on only flags these posts below for you to look at. It doesn't add anything to your delete list.",
+              "archiveReady && riskyFlag && riskyRows.length > 0"):
+        assert t in pg, t
+    assert 'label="Risky old posts" value={riskyOn}' not in pg and "Turning it on adds the work" not in pg
+    i = pg.index("const toggleRiskyFlag")
+    assert "upd(" not in pg[i:pg.index("};", i)], "flag-only toggle must not change rules"
+    v, vl = _hcard_value({"code": "reply_share", "status": "context", "numbers": {"replies": 80, "posts": 88}})
+    assert round(v, 3) == round(80 / 88, 3) and vl == "91% replies · 80 of 88", vl
+    rows = [{"id": "1", "check": "2d", "result": "gone"}, {"id": "2", "check": "2d", "result": "live"}, {"id": "1", "check": "now", "result": "gone"},
+            {"id": "3", "check": "2d", "result": "error"}]
+    pr = proof_results(rows)
+    assert pr == {"recheckResult": "Verified gone: 1. Still live: 1. Couldn't check: 1."}, pr
+    assert proof_results([]) == {}
+    e = page_state_edits(proof=dict({"recheck": "2026-12-08", "final": "2026-12-13"}, **pr))
+    assert any("recheckResult" in x["new_string"] and "Verified gone: 1." in x["new_string"] for x in e), e
+    assert link_only_text("@Kalshi https://t.co/3bl9AccI3o") and link_only_text("https://t.co/x") and link_only_text("@a @b https://t.co/x 🔥")
+    assert not link_only_text("@a Yes") and not link_only_text("@a what? https://t.co/x") and not link_only_text("@a")
+    par = _sid(5, 77)
+    posts = [{"id": _sid(5, 1), "type": "reply", "text": "@x https://t.co/a", "in_reply_to": par},
+             {"id": _sid(5, 2), "type": "reply", "text": "@x https://t.co/b", "in_reply_to": _sid(5, 78)},
+             {"id": _sid(5, 3), "type": "reply", "text": "@x totally agree on taxes", "in_reply_to": _sid(5, 79)},
+             {"id": _sid(5, 4), "type": "post", "text": "https://t.co/c"}]
+    ex = topics_export(posts)
+    assert ex["link_only_replies"] == 2 and ex["with_parent_text"] == 0 and sorted(ex["parent_ids"]) == sorted([par, _sid(5, 78)]) and ex["parent_reads"] == 1
+    ex2 = topics_export(posts, parents={"texts": {par: "The Senate passed the budget"}, "unavailable": [_sid(5, 78)]})
+    r1 = next(r for r in ex2["rows"] if r["id"] == _sid(5, 1))
+    assert r1["parent_text"] == "The Senate passed the budget" and ex2["parent_ids"] == [] and ex2["with_parent_text"] == 1
+    assert "parent_text" not in next(r for r in ex2["rows"] if r["id"] == _sid(5, 2))
+    assert len(topics_export(posts, parent_cap=1)["parent_ids"]) == 1
+    ta = topics_apply({"labels": [{"id": _sid(5, 1), "topic": "Politics", "via": "parent"}, {"id": _sid(5, 2), "topic": "Can't tell"},
+                                  {"id": _sid(5, 3), "topic": "Politics", "via": "parent"}]}, posts)
+    assert ta["via_parent"] == 1 and ta["card"]["parentN"] == 1, ta["via_parent"]
+    assert "1 link-only reply labeled by the post they answer." in ta["card"]["methodLine"], ta["card"]["methodLine"]
+    assert topics_apply({"labels": [{"id": _sid(5, 1), "topic": "Politics"}]}, posts)["via_parent"] == 0
 
 
 def _run_1245_selftests():
@@ -8441,6 +8580,7 @@ def _cli(argv=None):
     te_ = sub.add_parser("topics-export", help="1.2.44: rows (id, kind, text) for the bot to label by reading, most recent first; local only")
     te_.add_argument("--posts", required=True, help="posts.jsonl")
     te_.add_argument("--out", help="write json here (default stdout)")
+    te_.add_argument("--parents", help="1.2.46: parents cache json {texts: {id: text}, unavailable: [ids]} from one read-only get_posts_by_ids call")
     ta_ = sub.add_parser("topics-apply", help="1.2.44: check the bot's topic labels and build the feed-lean data (keyword sort for unlabeled items)")
     ta_.add_argument("--labels", required=True, help="labels json: {labels: [{id, topic}], themes: [..]}")
     ta_.add_argument("--posts", help="posts.jsonl")
@@ -8586,6 +8726,7 @@ def _cli(argv=None):
     pstate.add_argument("--likes", type=int)
     pstate.add_argument("--totals", help="JSON LoadedTotals object")
     pstate.add_argument("--proof", help='JSON {"recheck","final"} proof-pass dates')
+    pstate.add_argument("--proof-log", help="1.2.46: proof_pass.jsonl; adds the 2-day and 7-day results to --proof so Done shows Done with the result")
     pstate.add_argument("--posts", help="posts.jsonl, so --qa era uses the archive years")
     pstate.add_argument("--progress", help='JSON {"download","extract","read","note"} percents (-1 unknown), or "clear"')
     pstate.add_argument("--bookmarks", type=int, help="live bookmark count (bookmark lane)")
@@ -8758,6 +8899,10 @@ def _cli(argv=None):
         failed = json.loads(a.failed) if a.failed else None
         totals = json.loads(a.totals) if a.totals else None
         proof = json.loads(a.proof) if a.proof else None
+        if getattr(a, "proof_log", None):
+            if not proof:
+                print(json.dumps({"ok": False, "error": "--proof-log needs --proof with the re-check dates"})); return 1
+            proof = dict(proof, **proof_results(_read_jsonl(a.proof_log)))
         kept = [x for x in a.kept.split(",") if x] if a.kept else None
         if a.apply and not a.canvas:
             print("page-state --apply needs --canvas"); return 1
@@ -8895,7 +9040,7 @@ def _cli(argv=None):
         return 0 if report["ok"] else 1
     if a.cmd == "page-verify":
         ok, detail = page_verify(a.file, a.after)
-        print(f"page-verify ok {detail}" if ok else f"page-verify MISMATCH {detail}"); return 0 if ok else 1
+        print(f"page-verify ok {detail} version {__version__}" if ok else f"page-verify MISMATCH {detail}"); return 0 if ok else 1
     if a.cmd == "page-where":
         w = page_where(a.file)
         print(f"page-where {w}" if w else "page-where unknown (not the full page)"); return 0 if w else 1
@@ -9155,11 +9300,17 @@ def _cli(argv=None):
         print(json.dumps(out, ensure_ascii=False))
         return 0
     if a.cmd == "topics-export":
-        out = topics_export(_read_jsonl(a.posts))
+        try:
+            pdoc = json.load(open(a.parents, encoding="utf-8")) if getattr(a, "parents", None) else None
+        except (OSError, ValueError):
+            pdoc = None
+        out = topics_export(_read_jsonl(a.posts), parents=pdoc)
         txt = json.dumps(out, ensure_ascii=False)
         if a.out:
             open(a.out, "w", encoding="utf-8").write(txt + "\n")
-            print(json.dumps({"ok": True, "rows": len(out["rows"]), "batches": out["batches"], "out": a.out}))
+            print(json.dumps({"ok": True, "rows": len(out["rows"]), "batches": out["batches"], "out": a.out,
+                              "link_only_replies": out["link_only_replies"], "with_parent_text": out["with_parent_text"],
+                              "parent_ids": len(out["parent_ids"]), "parent_reads": out["parent_reads"]}))
         else:
             print(txt)
         return 0
@@ -9991,6 +10142,7 @@ def _cli(argv=None):
         _run_1243_selftests()
         _run_1244_selftests()
         _run_1245_selftests()
+        _run_1246_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
         _run_xerror_selftests()
@@ -10898,7 +11050,7 @@ console.log("ok");
         # fixes 2, 3, 4, 6, 7 stay in the Page source
         for _need in ("const next = rulesForCard(id);", "preCardRules.current = rules", "...(preCardRules.current || BASE)", "function pinPost(", "ID_INDEX_1 + ID_INDEX_2 + ID_INDEX_3 + ID_INDEX_4",
                       "stopValid", "Approve stays off until it's fixed", "stopBlocks", "Couldn't read a post link there", "isn't in your archive", "function pl(",
-                      "Kept posts are never deleted. Click to undo.", "Keep this post so it is never deleted", "(a sample)", "protectedCount", "profilePin: (row[3] & 64) === 64",
+                      "Kept posts are never deleted. Click to undo.", "Keep this post so it is never deleted", "This list is a sample of", "protectedCount", "profilePin: (row[3] & 64) === 64",
                       "counts update after Done picking", "n: countsExact ? matched : -1", "No second-look summary"):
             assert _need in _p6, _need
         for _gone in ("lastGoodRef", "Worst 50", "Updating: these numbers are from your last count", "Updating: showing your last count", "Math.max(0, Number(spendLimit) || 0)",
