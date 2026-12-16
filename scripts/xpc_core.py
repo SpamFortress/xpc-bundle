@@ -10162,6 +10162,7 @@ def _run_1250_selftests():
     import tempfile, subprocess, sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import xpc_accounts as XA
+    XA.page_edit_file_selftest()
     # page-verify treats ACCOUNTS_MORE and ACCOUNT_QUEUE as data (a Page with a queue or a +N more count still verifies)
     _pm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.min.tsx")
     if os.path.exists(_pm):
@@ -12478,7 +12479,7 @@ def _cli(argv=None):
     if _argv[:1] in (["accounts"], ["queue"]):  # 1.2.50 accounts and the delete queue (scripts/xpc_accounts.py)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import xpc_accounts
-        return xpc_accounts.cli(_argv)
+        return xpc_accounts.cli_safe(_argv)
     ap = argparse.ArgumentParser(prog="xpc_core.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")

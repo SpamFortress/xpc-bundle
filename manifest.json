@@ -25,8 +25,8 @@
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 1001374,
-   "sha256": "358df82087dd8cfb2b7849b093a9d6af8878fc8f7cd9dc1cf805e1d2d96994ed",
+   "bytes": 1001412,
+   "sha256": "648f4d086600109347fec1c30286bcd4b149fa75d04df8b9eca27579d5a6b803",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.50/scripts/xpc_core.py"
   },
   {
@@ -235,8 +235,8 @@
   },
   {
    "path": "scripts/xpc_accounts.py",
-   "bytes": 65238,
-   "sha256": "17cc57ef94cdea915625afafb4dedd3bf22586eba3e909e87c0d05a05dbd140c",
+   "bytes": 75230,
+   "sha256": "cde0979bd0309afb5213587c34fda1fa9b5a3b171601722dde69506363a32644",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.50/scripts/xpc_accounts.py"
   },
   {

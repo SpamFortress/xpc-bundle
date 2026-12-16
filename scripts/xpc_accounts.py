@@ -952,18 +952,113 @@ def _slim_rows(rows, full, keep_n=None):
     return kept, len(out) - len(kept)
 
 
+
+def _decl_spans(src, name):
+    """Every declaration of name (const name ... ;) that starts a statement (after ; { } or at the start), so text
+    inside a comment or a string never counts as the declaration."""
+    out = []
+    import xpc_core as _X
+    for m in re.finditer(r"(?<![A-Za-z0-9_$])const\s+" + re.escape(name) + r"(?![A-Za-z0-9_$])", src):
+        k = m.start() - 1
+        while k >= 0 and src[k] in " \t\r\n":
+            k -= 1
+        if k >= 0 and src[k] not in ";{}":
+            continue
+        eq = src.find("=", m.end())
+        if eq < 0:
+            continue
+        end = _X._stmt_end(src, eq + 1)
+        if end is None:
+            continue
+        out.append((m.start(), eq, end))
+    return out
+
+
+PAGE_TOO_OLD = "This Page is still on the older version and needs the 1.2.50 Page update first. Nothing was changed."
+PAGE_DAMAGED = "This Page file isn't a readable Page (its account lines are damaged or repeated). Save the current Page again and retry. Nothing was changed."
+PAGE_MISSING = "page-edit needs --canvas with the current Page file (saved from ReadCanvas). Nothing was changed."
+
+
+def _balanced(text, open_c, close_c):
+    t = text.strip()
+    if not (t.startswith(open_c) and t.endswith(close_c)):
+        return False
+    depth, quote, esc = 0, None, False
+    for c in t:
+        if quote:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == quote:
+                quote = None
+            continue
+        if c in "\"'" or c == chr(96):
+            quote = c
+        elif c in "[{(":
+            depth += 1
+        elif c in "]})":
+            depth -= 1
+            if depth < 0:
+                return False
+    return depth == 0 and quote is None
+
+
+def page_canvas_check(canvas):
+    """(src, None) when canvas is a readable 1.2.50 Page with exactly one ACCOUNTS and one ACCOUNT_QUEUE declaration;
+    else (None, refusal dict). ACCOUNTS_MORE is optional (a Page without it just gets no +N more count)."""
+    if not canvas:
+        return None, {"ok": False, "error": PAGE_MISSING, "line": PAGE_MISSING}
+    if not os.path.exists(canvas):
+        return None, {"ok": False, "error": "That Page file isn't there: %s. Nothing was changed." % canvas,
+                      "line": "That Page file isn't there. Save the current Page again and retry. Nothing was changed."}
+    if not os.path.isfile(canvas):
+        return None, {"ok": False, "error": "That isn't a Page file: %s. Nothing was changed." % canvas,
+                      "line": "That isn't a Page file. Save the current Page again and retry. Nothing was changed."}
+    try:
+        with open(canvas, encoding="utf-8") as f:
+            src = f.read()
+    except UnicodeDecodeError:
+        return None, {"ok": False, "error": PAGE_DAMAGED, "line": PAGE_DAMAGED}
+    except OSError as e:
+        return None, {"ok": False, "error": "That Page file can't be read (%s). Nothing was changed." % e.__class__.__name__,
+                      "line": "That Page file can't be read. Save the current Page again and retry. Nothing was changed."}
+    acc, que, more = _decl_spans(src, "ACCOUNTS"), _decl_spans(src, "ACCOUNT_QUEUE"), _decl_spans(src, "ACCOUNTS_MORE")
+    if len(acc) > 1 or len(que) > 1 or len(more) > 1:
+        return None, {"ok": False, "error": PAGE_DAMAGED, "line": PAGE_DAMAGED}
+    if not acc or not que:
+        return None, {"ok": False, "error": PAGE_TOO_OLD, "line": PAGE_TOO_OLD, "needs_page_update": True}
+    a, q = acc[0], que[0]
+    if not _balanced(src[a[1] + 1:a[2]], "[", "]"):
+        return None, {"ok": False, "error": PAGE_DAMAGED, "line": PAGE_DAMAGED}
+    qv = src[q[1] + 1:q[2]].strip()
+    if not (qv == "null" or _balanced(qv, "{", "}")):
+        return None, {"ok": False, "error": PAGE_DAMAGED, "line": PAGE_DAMAGED}
+    if more and not re.fullmatch(r"\d+", src[more[0][1] + 1:more[0][2]].strip()):
+        return None, {"ok": False, "error": PAGE_DAMAGED, "line": PAGE_DAMAGED}
+    return src, None
+
+
 def page_edits(home, signed_in, canvas, apply=False, now=None, show=""):
+    try:
+        return _page_edits(home, signed_in, canvas, apply, now, show)
+    except Exception as e:  # never a traceback: one JSON line, and the Page file is left as it was
+        return {"ok": False, "error": "The Page edits couldn't be made (%s). Nothing was changed." % e.__class__.__name__,
+                "line": "The Page edits couldn't be made. Save the current Page again and retry. Nothing was changed."}
+
+
+def _page_edits(home, signed_in, canvas, apply=False, now=None, show=""):
     """ACCOUNTS, ACCOUNTS_MORE and ACCOUNT_QUEUE edits for the Page, sized to one EditCanvas call (under 20,000 B old + new)
     for any number of accounts: full summaries while they fit, then pill-only rows for accounts that are not loaded,
     running or queued, then a +N more count."""
     import xpc_core as X
-    if not canvas or not os.path.exists(canvas):
-        return {"ok": False, "error": "page-edit needs --canvas (the current canvas file)"}
-    src = open(canvas, encoding="utf-8").read()
+    src, bad = page_canvas_check(canvas)
+    if bad:
+        return bad
     rows = page_rows(home, signed_in, now)
     q = page_queue(home, now)
     qv = q if (q["items"] or q["paused"]) else None
-    has_more = X._const_decl(src, "ACCOUNTS_MORE") is not None
+    has_more = bool(_decl_spans(src, "ACCOUNTS_MORE"))
 
     def one(base, rs, more):
         ed = X.page_state_edits(accounts=rs, src=base)
@@ -1129,6 +1224,94 @@ def cli(argv):
             ap.error("queue actions: status start add finish stop resume next move remove apply gap busy one-liner")
     print(json.dumps(out, ensure_ascii=False))
     return 0 if out.get("ok", True) is not False else 1
+
+
+def cli_safe(argv):
+    """cli() that never ends in a traceback: an unexpected error prints one JSON line with ok false."""
+    try:
+        return cli(argv)
+    except SystemExit:
+        raise
+    except Exception as e:
+        print(json.dumps({"ok": False, "error": "That command couldn't finish (%s). Nothing was changed." % e.__class__.__name__}, ensure_ascii=False))
+        return 1
+
+
+
+def page_edit_file_selftest():
+    """page-edit and every accounts/queue command answer with one JSON line, never a traceback, on an older Page
+    (1.2.49: no ACCOUNTS_MORE / ACCOUNT_QUEUE), a missing, folder, empty, binary or damaged Page file, and damaged
+    registry or queue files; a refused page-edit changes nothing."""
+    import tempfile, subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    root = os.path.join(here, "..")
+    new = open(os.path.join(root, "page.min.tsx"), encoding="utf-8").read()
+    old = re.sub(r"const ACCOUNT_QUEUE[^=]*=\s*null;", "", new)
+    old = re.sub(r"const ACCOUNTS_MORE[^=]*=\s*0;", "", old)
+    assert not _decl_spans(old, "ACCOUNT_QUEUE")
+
+    def run(*args):
+        r = subprocess.run([sys.executable, os.path.join(here, "xpc_core.py"), *args], capture_output=True, text=True, timeout=300)
+        assert "Traceback" not in r.stderr, (args, r.stderr[-300:])
+        lines = [l for l in r.stdout.strip().splitlines() if l.strip()]
+        assert len(lines) == 1, (args, r.stdout[-200:], r.stderr[-200:])
+        return r.returncode, json.loads(lines[0])
+
+    with tempfile.TemporaryDirectory() as td:
+        home = os.path.join(td, "home")
+        os.makedirs(os.path.join(home, "state"))
+        _wj(os.path.join(home, "state", "account.json"), {"handle": "Main_One", "id": "111"})
+        migrate(home)
+        files = {"old": old.encode(), "empty": b"", "garbage": b"not a page\n", "binary": bytes(range(256)) * 4,
+                 "dup": new.replace("const SIGNED_IN_HANDLE", "const ACCOUNTS: XpcAccount[] = [];\nconst SIGNED_IN_HANDLE", 1).encode()
+                 if "const SIGNED_IN_HANDLE" in new else ("const ACCOUNTS=[];" + new).encode(),
+                 "cut": new[:new.index("const ACCOUNT_QUEUE")].encode()}
+        for name, data in files.items():
+            path = os.path.join(td, name + ".tsx")
+            open(path, "wb").write(data)
+            for extra in ([], ["--apply"]):
+                rc, o = run("accounts", "page-edit", "--home", home, "--signed-in", "Main_One", "--canvas", path, *extra)
+                assert rc == 1 and o["ok"] is False and o.get("line"), (name, o)
+                if name in ("old", "empty", "garbage", "cut"):
+                    assert "still on the older version" in o["line"] and "1.2.50 Page update first" in o["line"], (name, o)
+                assert open(path, "rb").read() == data, (name, "changed")
+        for path in (os.path.join(td, "nope.tsx"), td):
+            rc, o = run("accounts", "page-edit", "--home", home, "--canvas", path, "--apply")
+            assert rc == 1 and o["ok"] is False and "Nothing was changed" in o["line"], o
+        rc, o = run("accounts", "page-edit", "--home", home)
+        assert rc == 1 and o["ok"] is False, o
+        good = os.path.join(td, "good.tsx")
+        open(good, "w", encoding="utf-8").write(new)
+        rc, o = run("accounts", "page-edit", "--home", home, "--signed-in", "Main_One", "--canvas", good, "--apply")
+        assert rc == 0 and o["ok"] and o["calls"], o
+        # damaged registry / queue files and a missing home: every command still prints one JSON line
+        cmds = ["accounts list", "accounts migrate", "accounts add --handle Probe_Two --id 222", "accounts remove --handle Probe_Two",
+                "accounts home --handle Probe_Two", "accounts guard --handle Main_One --signed-in Main_One", "accounts budget --handle Main_One",
+                "accounts cap --cap 100", "accounts archive --handle Main_One", "accounts expiry", "accounts page-rows",
+                "queue status", "queue start --handle Main_One", "queue add --handle Main_One --approved", "queue finish --handle Main_One",
+                "queue stop --handle Main_One --code account_locked", "queue resume", "queue next", "queue move --handle Main_One --to 0",
+                "queue remove --handle Main_One", "queue apply --code XPCQ1.e30", "queue gap --gap 20", "queue busy", "queue one-liner"]
+        for kind in ("reg_garbage", "reg_dir", "reg_types", "queue_garbage", "queue_types", "no_home", "no_state"):
+            h = os.path.join(td, kind)
+            if kind != "no_home":
+                shutil.copytree(home, h)
+                rp, qp = os.path.join(h, "accounts", "registry.json"), os.path.join(h, "accounts", "queue.json")
+                if kind == "reg_garbage":
+                    open(rp, "w").write("[]garbage")
+                elif kind == "reg_dir":
+                    os.path.exists(rp) and os.remove(rp)
+                    os.makedirs(rp, exist_ok=True)
+                elif kind == "reg_types":
+                    _wj(rp, {"accounts": [{"handle": "Main_One", "home": ".", "archive": "x"}, "s", {"handle": 5}], "global_cap": "abc"})
+                elif kind == "queue_garbage":
+                    open(qp, "w").write("{oops")
+                elif kind == "queue_types":
+                    _wj(qp, {"items": [{"handle": 3}, "x", {"handle": "A", "status": None, "remaining": "x"}], "paused": "yes", "gap_min": "x"})
+                elif kind == "no_state":
+                    shutil.rmtree(os.path.join(h, "state"))
+            for c in cmds:
+                run(*c.split(), "--home", h)
+    return True
 
 
 # ---------------------------------------------------------------- selftest
