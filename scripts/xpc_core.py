@@ -12482,6 +12482,10 @@ def _cli(argv=None):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import xpc_accounts
         return xpc_accounts.cli_safe(_argv)
+    if _argv[:1] == ["guard"]:  # 1.2.51 payout readiness, before/after reach, copycats, reply shield, bookmark-before-unlike (scripts/xpc_guard.py)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xpc_guard
+        return xpc_guard.cli_safe(_argv[1:])
     ap = argparse.ArgumentParser(prog="xpc_core.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")

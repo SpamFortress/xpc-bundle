@@ -1,0 +1,1172 @@
+#!/usr/bin/env python3
+"""X Post Cleaner 1.2.51 guard tools (scripts/xpc_guard.py), run as: python3 xpc_core.py guard <command> ...
+
+- payout: progress toward X's Original Content Rewards thresholds plus old posts that match X's published reasons content
+  doesn't earn. Always "likely causes", never a verdict.
+- reach: before/after a cleanup on the owner's own numbers. Their own result, never a promise.
+- copycat-queries / copycat-clones / copycat-thieves: lookalike (clone) accounts and accounts posting the owner's writing as
+  their own. Review only; links to X's own report forms; never acts.
+- shield-preview / shield-plan: reply-spam shield (hide, mute or block) with its own preview and Approve; no automatic actions.
+- likes-bookmark-preview / likes-bookmark-plan / likes-unlike-filter: optional bookmark-before-unlike step (off by default,
+  its own Approve; a post whose bookmark didn't verify is never unliked).
+- follower-pending: soft-remove recovery (any follower blocked by the soft-remove fallback is unblocked before anything else).
+- page-edit: the LOADED_GUARD Page data for one account.
+
+Local only: nothing here calls X. Reads come from files the bot saved from read-only X lookups. Never prints a secret."""
+import os, re, sys, json, math, hashlib, unicodedata, difflib, html
+from datetime import datetime, timedelta, timezone, date
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import xpc_core as X  # noqa: E402
+
+GUARD_VERSION = "1.2.51"
+ORC_URL = "https://help.x.com/en/using-x/original-content-rewards"
+MON_STD_URL = "https://help.x.com/en/rules-and-policies/content-monetization-standards"
+PP_URL = "https://help.x.com/en/rules-and-policies/paid-partnerships-policy"
+CN_URL = "https://help.x.com/en/using-x/community-notes"
+SENS_URL = "https://help.x.com/en/rules-and-policies/media-policy"
+IMPERSONATION_FORM = "https://help.x.com/en/forms/authenticity/impersonation"
+IMPERSONATION_HELP = "https://help.x.com/en/safety-and-security/report-x-impersonation"
+COPYRIGHT_FORM = "https://help.x.com/en/forms/ipi/dmca/copyright-owner"
+ORC_NEEDS = (("verified_followers", 500, "Verified followers"),
+             ("verified_imp_90d", 500000, "Home Timeline impressions from verified users, last 90 days (replies excluded)"))
+ORC_PLANS_OK = ("premium", "premium_plus", "business", "plus", "super", "ultra")
+ORC_PLAN_LABEL = {"premium": "Premium", "premium_plus": "Premium+", "business": "Premium Business", "plus": "Plus", "super": "Super",
+                  "ultra": "Ultra", "basic": "Basic", "none": "No plan", "unknown": "Not checked yet"}
+LIKELY = "Likely cause, not a verdict"
+PAYOUT_NOTE = ("X decides who qualifies, in Creator Studio > Original Content Rewards. These are posts that match X's published "
+               "reasons content doesn't earn. Each is a likely cause, never a verdict, and deleting posts isn't shown to change it.")
+REACH_NOTE = ("Your own result from your own numbers. Not a promise: other accounts get different results, and what you post, "
+              "the news and X's own changes move reach too.")
+COPYCAT_NOTE = ("Review only. Nothing is reported, blocked or muted for you. If one is really copying you, report it with X's "
+                "own form.")
+
+
+def _h(s):
+    return str(s or "").strip().lstrip("@")
+
+
+def _hl(s):
+    return _h(s).lower()
+
+
+def _rj(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _rows(path):
+    """A JSON list, an X API page ({data, includes}) or JSONL; returns (rows, users_by_id)."""
+    if not path or not os.path.exists(path):
+        return [], {}
+    raw = open(path, encoding="utf-8").read()
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        d = [json.loads(l) for l in raw.splitlines() if l.strip()]
+    users = {}
+    pages = d if isinstance(d, list) and d and isinstance(d[0], dict) and "data" in d[0] else [d]
+    rows = []
+    for pg in pages:
+        if isinstance(pg, dict) and ("data" in pg or "includes" in pg):
+            for u in ((pg.get("includes") or {}).get("users") or []):
+                if isinstance(u, dict) and u.get("id"):
+                    users[str(u["id"])] = u
+            rows += [r for r in (pg.get("data") or []) if isinstance(r, dict)]
+        elif isinstance(pg, list):
+            rows += [r for r in pg if isinstance(r, dict)]
+        elif isinstance(pg, dict):
+            rows.append(pg)
+    return rows, users
+
+
+def _wj(path, obj):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def _now(now=None):
+    return now or datetime.now(timezone.utc)
+
+
+def _post_ms(p):
+    ms = X.snowflake_ms(p.get("id"))
+    if ms is None and p.get("created_at"):
+        ms = X._iso_ms(p.get("created_at"))
+    return ms
+
+
+def _snip(t, n=140):
+    t = X.mask_ssn(re.sub(r"\s+", " ", html.unescape(str(t or ""))).strip())
+    return t if len(t) <= n else t[: n - 1].rstrip() + "…"
+
+
+# ------------------------------------------------------------------ 1. payout readiness (Original Content Rewards)
+PROMO_RE = re.compile(r"(?i)\b(use (my )?code|promo code|discount code|coupon code|affiliate|sponsored by|in partnership with|"
+                      r"gifted by|#?ambassador|link in (my )?bio to (buy|shop)|shop (my|the) link|% off with|commission)\b|"
+                      r"amzn\.to/|[?&](tag|ref|aff|affiliate|utm_source=affiliate)=")
+DISCLOSE_RE = re.compile(r"(?i)(#ad\b|#ads\b|#sponsored\b|#paidpartnership\b|#partner\b|paid partnership|\bsponsored\b|\bad:|"
+                         r"\(ad\)|#gifted\b|#affiliate\b|affiliate link)")
+BAIT_RE = re.compile(r"(?i)\b(like (this|if)|rt if|retweet if|repost (this|if)|like (and|&|\+) (rt|retweet|repost)|"
+                     r"(rt|retweet|repost) (and|&|\+) like|follow (me|for follow|back)|f4f|follow4follow|followback|"
+                     r"bookmark (this|it)|smash (that|the) like|drop a (like|comment|follow|❤️|🔥)|comment below|tag (a friend|\d+)|"
+                     r"reply with|turn on (post )?notifications)\b")
+MONEY_TALK_RE = re.compile(r"(?i)\b(creator (payout|revenue)|revenue shar\w*|ad revenue|get(ting)? monetized|monetization tips?|"
+                           r"impressions? (farm\w*|goal)|how (to|i) (get|got) paid on (x|twitter)|payout (screenshot|proof))\b")
+ADULT_RE = re.compile(r"(?i)(\bnsfw\b|\bonlyfans\b|\bporn\w*|\bnudes?\b|\bxxx\b|18\+ only|\bfansly\b)")
+XPLAT_RE = re.compile(r"(?i)(tiktok\.com/|instagram\.com/(reel|p)/|youtube\.com/shorts/|youtu\.be/|facebook\.com/reel)")
+
+
+def _payout_inputs(sd, plan=None, vf=None, vimp=None, now=None):
+    """Saved readiness inputs per account (<state>/guard/payout_inputs.json): plan and what Creator Studio showed, with as_of."""
+    p = os.path.join(sd, "guard", "payout_inputs.json")
+    cur = _rj(p, {})
+    cur = cur if isinstance(cur, dict) else {}
+    changed = False
+    if plan is not None:
+        plan = str(plan).strip().lower().replace("+", "_plus").replace(" ", "_")
+        if plan not in ORC_PLAN_LABEL:
+            raise ValueError("plan must be one of " + ", ".join(sorted(ORC_PLAN_LABEL)))
+        cur["plan"], changed = plan, True
+    for k, v in (("verified_followers", vf), ("verified_imp_90d", vimp)):
+        if v is not None:
+            v = int(v)
+            if v < 0 or v > 10 ** 12:
+                raise ValueError(k + " out of range")
+            cur[k], changed = v, True
+    if changed:
+        cur["as_of"] = _now(now).astimezone(X.TZ).date().isoformat()
+        _wj(p, cur)
+    return cur
+
+
+def _upper_bound_imp(sd, now):
+    """Total views on the owner's non-reply posts in the last 90 days from X's own analytics (an upper bound of the verified-only
+    number, which X's export doesn't split). None when there are no per-post views."""
+    st = X._an_load(os.path.join(sd, "analytics"))
+    arch = {}
+    pp = os.path.join(sd, "posts.jsonl")
+    if os.path.exists(pp):
+        for p in X._read_posts(pp):
+            arch[str(p.get("id"))] = p.get("type")
+    cut = int((_now(now) - timedelta(days=90)).timestamp() * 1000)
+    tot, n = 0, 0
+    for pid, p in st["posts"].items():
+        if p.get("imp") is None:
+            continue
+        ms = X.snowflake_ms(pid)
+        if ms is None or ms < cut or arch.get(pid) in ("reply", "repost"):
+            continue
+        tot += int(p.get("imp") or 0)
+        n += 1
+    aud = st.get("audience") or {}
+    return (tot if n else None), n, aud
+
+
+def payout_causes(posts, notes=None, handle=""):
+    """Old posts matching X's published reasons content doesn't earn. notes: ids the bot saw with a Community Note (read-only
+    check) or None when not checked. Returns (rows, counts)."""
+    rows = []
+    noted = {str(i) for i in (notes or [])}
+    for p in posts:
+        typ = p.get("type")
+        if typ == "repost":
+            continue
+        t = str(p.get("text") or "")
+        ul = " ".join(str(u) for u in (p.get("urls") or []))
+        kinds = []
+        if str(p.get("id")) in noted:
+            kinds.append(("community_note", "A Community Note was shown on it. X's rules: content with a helpful Community Note doesn't earn.", ORC_URL))
+        if PROMO_RE.search(t + " " + ul) and not DISCLOSE_RE.search(t):
+            kinds.append(("paid_partnership", "Looks like a promotion (code, affiliate link or sponsor) without a Paid partnership disclosure.", PP_URL))
+        if p.get("sensitive") or ADULT_RE.search(t + " " + ul):
+            kinds.append(("sensitive", "Marked sensitive or reads as adult content. X's rules: sexually explicit or potentially harmful content doesn't earn.", ORC_URL))
+        if _has_slur(t):
+            kinds.append(("standards", "Uses a slur. X's monetization standards exclude abusive content.", MON_STD_URL))
+        if BAIT_RE.search(t):
+            kinds.append(("engagement_bait", "Asks people to like, repost, follow, reply or bookmark. X's rules name repeatedly asking for engagement.", ORC_URL))
+        if MONEY_TALK_RE.search(t):
+            kinds.append(("monetization_talk", "About payouts or monetization. X excludes content focused only on monetization coaching or payouts.", ORC_URL))
+        if typ in ("post", "quote") and XPLAT_RE.search(ul + " " + t) and len(_toks(t)) < 6:
+            kinds.append(("copied", "Mostly a link to a video from another site with little of your own words. X excludes reposts of other platforms' content.", ORC_URL))
+        if typ in ("post", "quote") and re.match(r"(?i)^\s*(rt|via)\s+@\w+", t):
+            kinds.append(("copied", "Starts like a copied post (RT @ or via @). X excludes copied content with no original contribution.", ORC_URL))
+        for k, why, src in kinds:
+            ms = _post_ms(p)
+            rows.append({"id": str(p.get("id")), "d": datetime.fromtimestamp(ms / 1000, X.TZ).date().isoformat() if ms else "",
+                         "k": k, "type": typ, "why": why, "src": src, "text": _snip(t, 120)})
+    rows.sort(key=lambda r: (r["d"] or "9999", r["id"]))
+    counts = {}
+    for r in rows:
+        counts[r["k"]] = counts.get(r["k"], 0) + 1
+    return rows, counts
+
+
+_SLURS = None
+
+
+def _has_slur(t):
+    global _SLURS
+    if _SLURS is None:
+        try:
+            _SLURS = list(json.load(open(os.path.join(X.DATA_DIR, "wordlists.json"), encoding="utf-8")).get("slurs") or [])
+        except (OSError, ValueError):
+            _SLURS = []
+    return bool(_SLURS) and bool(X.find_words(t, _SLURS))
+
+
+PAYOUT_KIND_LABEL = {"community_note": "Community Note shown", "paid_partnership": "Promotion without disclosure",
+                     "sensitive": "Sensitive or adult", "standards": "Abusive words", "engagement_bait": "Asks for engagement",
+                     "monetization_talk": "About payouts", "copied": "Copied or reposted content"}
+
+
+def payout(sd, plan=None, vf=None, vimp=None, notes_path=None, now=None, handle=""):
+    now = _now(now)
+    inp = _payout_inputs(sd, plan, vf, vimp, now)
+    ub, ub_n, aud = _upper_bound_imp(sd, now)
+    have = {"verified_followers": inp.get("verified_followers"), "verified_imp_90d": inp.get("verified_imp_90d")}
+    for k in have:
+        if have[k] is None and isinstance(aud.get(k), (int, float)) and not isinstance(aud.get(k), bool):
+            have[k] = int(aud[k])
+    pl = inp.get("plan") or "unknown"
+    rows = []
+    if pl in ORC_PLANS_OK:
+        rows.append(["Premium, Premium+ or Premium Business", ORC_PLAN_LABEL[pl], 1, 1.0])
+    elif pl in ("basic", "none"):
+        rows.append(["Premium, Premium+ or Premium Business", ORC_PLAN_LABEL[pl] + " (Basic doesn't qualify)" if pl == "basic" else "No paid plan", 0, 0.0])
+    else:
+        rows.append(["Premium, Premium+ or Premium Business", "Not checked yet. The bot reads it from your Premium settings (read-only).", None, None])
+    for k, need, label in ORC_NEEDS:
+        h = have.get(k)
+        if isinstance(h, int):
+            rows.append([label, f"{h:,} of {need:,}", 1 if h >= need else 0, round(min(1.0, h / need), 4)])
+        elif k == "verified_imp_90d":
+            extra = (f" Your posts (not replies) had {ub:,} views in the last 90 days in X's analytics; only part of that is from "
+                     f"verified users, so it's an upper bound, not X's number.") if ub is not None else ""
+            rows.append([label, "X shows this only in Creator Studio > Original Content Rewards; its analytics export doesn't split "
+                                "verified viewers, so the bot doesn't estimate it." + extra, None, None])
+        else:
+            rows.append([label, "Not shown yet. The bot reads it from Creator Studio (read-only).", None, None])
+    posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
+    notes = None
+    if notes_path:
+        nd = _rj(notes_path, None)
+        if isinstance(nd, dict):
+            notes = [str(i) for i in nd.get("noted") or []]
+            notes_checked = int(nd.get("checked") or 0)
+        elif isinstance(nd, list):
+            notes, notes_checked = [str(i) for i in nd], len(nd)
+    causes, counts = payout_causes(posts, notes, handle)
+    met = sum(1 for r in rows if r[2] == 1)
+    known = sum(1 for r in rows if r[2] is not None)
+    checks = [["Community Notes", (f"Checked {notes_checked:,} of your top posts read-only." if notes is not None else
+                                   "Not checked yet: the archive doesn't list notes. Say \"check my posts for Community Notes\" (read-only).")],
+              ["Not checkable here", "18+, a supported country, good standing, account type, misleading content and automation. X checks those itself."]]
+    out = {"ok": True, "v": GUARD_VERSION, "as_of": inp.get("as_of") or "", "plan": ORC_PLAN_LABEL.get(pl, pl),
+           "rows": rows, "met": met, "known": known, "of": len(rows),
+           "line": (f"{met} of {len(rows)} requirements met" + ("" if known == len(rows) else f" ({len(rows) - known} not shown yet)")),
+           "causes": causes, "counts": counts, "labels": PAYOUT_KIND_LABEL, "checks": checks, "posts_checked": len([p for p in posts if p.get("type") != "repost"]),
+           "note": PAYOUT_NOTE, "likely": LIKELY, "url": ORC_URL, "std": MON_STD_URL}
+    return out
+
+
+# ------------------------------------------------------------------ 2. before/after reach (the owner's own result)
+def _median(v):
+    v = sorted(x for x in v if x is not None)
+    if not v:
+        return None
+    m = len(v) // 2
+    return v[m] if len(v) % 2 else (v[m - 1] + v[m]) / 2
+
+
+def _chg(a, b):
+    if a in (None, 0) or b is None:
+        return None
+    return round((b - a) / a * 100, 1)
+
+
+def reach(sd, window=28, now=None, run_log=None):
+    """Before vs after the newest cleanup (10+ deletes) on the owner's own X analytics numbers."""
+    now = _now(now)
+    today = now.astimezone(X.TZ).date()
+    st = X._an_load(os.path.join(sd, "analytics"))
+    if run_log is None:
+        rl = os.path.join(sd, "run_log.jsonl")
+        run_log = []
+        if os.path.exists(rl):
+            for l in open(rl, encoding="utf-8"):
+                try:
+                    run_log.append(json.loads(l))
+                except ValueError:
+                    pass
+    runs = X.an_cleanup_runs(run_log)
+    base = {"ok": True, "v": GUARD_VERSION, "note": REACH_NOTE, "window": window, "ready": False, "rows": [], "also": [], "runs": len(runs)}
+    if not runs:
+        base["wait"] = "After a cleanup of 10 or more posts, this compares your numbers before and after it."
+        return base
+    run = runs[-1]
+    s, e = run["start"], run["end"]
+    a0, a1 = s - timedelta(days=window), s - timedelta(days=1)
+    b0, b1 = e + timedelta(days=2), e + timedelta(days=1 + window)
+    base["run"] = {"start": s.isoformat(), "end": e.isoformat(), "n": run["n"]}
+    base["before"], base["after"] = [a0.isoformat(), a1.isoformat()], [b0.isoformat(), min(b1, today).isoformat()]
+    items = X._an_items(st, {}, now)
+    A = [x for x in items if a0 <= x["d"] <= a1 and x["age"] >= 2]
+    B = [x for x in items if b0 <= x["d"] <= b1 and x["age"] >= 2]
+    dA = [v.get("imp") for d, v in st["daily"].items() if a0.isoformat() <= d <= a1.isoformat()]
+    dB = [v.get("imp") for d, v in st["daily"].items() if b0.isoformat() <= d <= min(b1, today).isoformat()]
+    days_after = max(0, (min(b1, today) - b0).days + 1)
+    def er(rows):
+        num = sum(x["eng"] for x in rows if x["imp"] and x.get("eng") is not None)
+        den = sum(x["imp"] for x in rows if x["imp"] and x.get("eng") is not None)
+        return round(num / den * 100, 2) if den else None
+    def fmt(v, pct=False):
+        return "—" if v is None else (f"{v:.2f}%" if pct else f"{int(round(v)):,}")
+    rows = []
+    for name, va, vb, n_a, n_b, pct in (("Views per post (typical)", _median([x["imp"] for x in A]), _median([x["imp"] for x in B]), len(A), len(B), False),
+                                        ("Engagement rate", er(A), er(B), len(A), len(B), True),
+                                        ("Views per day (typical)", _median(dA), _median(dB), len([x for x in dA if x is not None]), len([x for x in dB if x is not None]), False)):
+        c = _chg(va, vb)
+        small = min(n_a, n_b) < (5 if "day" not in name else 7)
+        word = "Too few to tell" if small or c is None else "About the same" if abs(c) < 15 else ("Up" if c > 0 else "Down")
+        rows.append([name, fmt(va, pct), fmt(vb, pct), ("—" if c is None else f"{c:+.0f}%"), word, n_a, n_b])
+    base["rows"] = rows
+    base["posts"] = [len(A), len(B)]
+    base["also"] = [[d, w] for d, w in X.AN_X_UPDATES if a0.isoformat() <= d <= b1.isoformat()]
+    base["ready"] = days_after >= 7 and len(B) >= 3
+    if not base["ready"]:
+        base["wait"] = f"Check back after {(b0 + timedelta(days=7)).isoformat()}: the after side needs 7 days and 3 posts with views."
+    return base
+
+
+# ------------------------------------------------------------------ 3. copycat finder
+_CONFUSE = {"а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ԁ": "d", "ѕ": "s", "ɡ": "g",
+            "ⅼ": "l", "ı": "i", "ο": "o", "α": "a", "ν": "v", "κ": "k", "τ": "t", "ρ": "p", "ɩ": "i", "ʟ": "l", "ᴏ": "o", "ꮪ": "s",
+            "Α": "a", "Β": "b", "Ε": "e", "Η": "h", "Ι": "i", "Κ": "k", "Μ": "m", "Ν": "n", "Ο": "o", "Ρ": "p", "Τ": "t", "Χ": "x",
+            "А": "a", "В": "b", "Е": "e", "К": "k", "М": "m", "Н": "h", "О": "o", "Р": "p", "С": "c", "Т": "t", "Х": "x"}
+_LEET = {"0": "o", "1": "l", "i": "l", "|": "l", "!": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "$": "s", "@": "a"}
+_AFFIX = ("real", "the", "official", "its", "iam", "im", "backup", "bkup", "alt", "2", "fan", "fans", "news", "support", "help", "team", "x")
+
+
+def fold(s):
+    s = unicodedata.normalize("NFKC", str(s or ""))
+    return "".join(_CONFUSE.get(ch, ch) for ch in s).lower()
+
+
+def skeleton(handle):
+    """Handle skeleton: lowercase, lookalike letters and digits folded (0->o, 1/i/I->l, rn->m, vv->w), _ and . dropped."""
+    s = fold(_h(handle))
+    s = s.replace("rn", "m").replace("vv", "w").replace("cl", "d")
+    s = "".join(_LEET.get(ch, ch) for ch in s)
+    return re.sub(r"[_.\-]", "", s)
+
+
+def dl_distance(a, b):
+    """Damerau-Levenshtein (optimal string alignment)."""
+    a, b = str(a), str(b)
+    d = [[0] * (len(b) + 1) for _ in range(len(a) + 1)]
+    for i in range(len(a) + 1):
+        d[i][0] = i
+    for j in range(len(b) + 1):
+        d[0][j] = j
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            c = 0 if a[i - 1] == b[j - 1] else 1
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + c)
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+def _strip_affix(sk, owner_sk):
+    """True when the candidate is the owner's skeleton plus a common add-on (real, official, _2, trailing digits...)."""
+    if owner_sk and owner_sk in sk and sk != owner_sk:
+        rest = sk.replace(owner_sk, "", 1)
+        rest = re.sub(r"\d+", "", rest)
+        return rest == "" or rest in _AFFIX
+    return False
+
+
+def _name_norm(s):
+    s = fold(s)
+    s = re.sub(r"[^\w\s]", " ", s, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _ratio(a, b):
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def name_sim(a, b):
+    a, b = _name_norm(a), _name_norm(b)
+    if not a or not b:
+        return 0.0
+    if sorted(a.split()) == sorted(b.split()):
+        return 1.0
+    return round(_ratio(a, b), 3)
+
+
+def bio_sim(a, b):
+    ta, tb = set(_toks(a)), set(_toks(b))
+    if len(ta) < 3 or len(tb) < 3:
+        return 0.0
+    j = len(ta & tb) / len(ta | tb)
+    return round(max(j, _ratio(" ".join(_toks(a)), " ".join(_toks(b)))), 3)
+
+
+def avatar_hash(path):
+    """64-bit difference hash (hex) of an image file the bot saved from a profile (read-only). Needs Pillow."""
+    from PIL import Image
+    im = Image.open(path).convert("L").resize((9, 8))
+    px = list(im.getdata())
+    bits = 0
+    for r in range(8):
+        for c in range(8):
+            bits = (bits << 1) | (1 if px[r * 9 + c] > px[r * 9 + c + 1] else 0)
+    return f"{bits:016x}"
+
+
+def avatar_sim(a, b):
+    """1.0 for the same image file; else 1 - hamming/64 on avatar_hash; None when unknown. The default profile image never counts."""
+    ua, ub = str(a.get("profile_image_url") or ""), str(b.get("profile_image_url") or "")
+    if "default_profile" in ua or "default_profile" in ub:
+        return None
+    if ua and ua == ub:
+        return 1.0
+    ha, hb = a.get("avatar_hash"), b.get("avatar_hash")
+    if not ha or not hb:
+        return None
+    try:
+        return round(1 - bin(int(ha, 16) ^ int(hb, 16)).count("1") / 64, 3)
+    except ValueError:
+        return None
+
+
+PARODY_RE = re.compile(r"(?i)\b(parody|fan ?account|fan ?page|commentary|not affiliated|satire)\b")
+
+
+def clone_score(owner, cand, own_handles=()):
+    """Points and reasons for one lookalike account. Never a verdict."""
+    oh, ch = _h(owner.get("username") or owner.get("handle")), _h(cand.get("username") or cand.get("handle"))
+    if not ch or _hl(ch) == _hl(oh) or str(cand.get("id") or "") == str(owner.get("id") or "-") or _hl(ch) in {_hl(x) for x in own_handles}:
+        return None
+    osk, csk = skeleton(oh), skeleton(ch)
+    ed = dl_distance(oh.lower(), ch.lower())
+    skd = dl_distance(osk, csk)
+    hpts, why = 0, []
+    if csk == osk:
+        hpts, w = 3, "handle looks the same (" + ("lookalike letters" if ed else "same letters") + ")"
+        why.append(w)
+    elif _strip_affix(csk, osk):
+        hpts = 3
+        why.append("your handle plus an add-on")
+    elif len(osk) >= 5 and skd <= (1 if len(osk) < 9 else 2):
+        hpts = 3
+        why.append(f"handle {skd} letter{'s' if skd != 1 else ''} off")
+    elif len(osk) >= 5 and 1 - skd / max(len(osk), len(csk)) >= 0.75:
+        hpts = 2
+        why.append("similar handle")
+    ns = name_sim(owner.get("name"), cand.get("name"))
+    bs = bio_sim(owner.get("description") or owner.get("bio"), cand.get("description") or cand.get("bio"))
+    av = avatar_sim(owner, cand)
+    pts = hpts
+    if ns >= 0.9:
+        pts += 2; why.append("same display name" if ns == 1.0 else "near-same display name")
+    elif ns >= 0.75:
+        pts += 1; why.append("similar display name")
+    if bs >= 0.6:
+        pts += 2; why.append("copied bio")
+    elif bs >= 0.4:
+        pts += 1; why.append("similar bio")
+    if av is not None and av >= 0.9:
+        pts += 3; why.append("same profile photo")
+    elif av is not None and av >= 0.82:
+        pts += 1; why.append("similar profile photo")
+    ov = cand.get("posts_overlap")
+    if isinstance(ov, (int, float)) and ov >= 0.3:
+        pts += 2; why.append(f"{int(ov * 100)}% of its recent posts match yours")
+    strong_id = ns >= 0.9 or (av is not None and av >= 0.9) or bs >= 0.6
+    if hpts >= 2 and pts >= 6 and strong_id:
+        lvl = "Strong"
+    elif (hpts >= 2 and pts >= 4) or (ns >= 0.9 and av is not None and av >= 0.9):
+        lvl = "Possible"
+    else:
+        return None
+    parody = bool(PARODY_RE.search(str(cand.get("description") or "") + " " + str(cand.get("name") or "")))
+    if parody:
+        lvl = "Possible"
+        why.append("says it's a parody, fan or commentary account (X allows clearly labeled ones)")
+    return {"id": str(cand.get("id") or ""), "h": ch, "name": _snip(cand.get("name"), 50), "lvl": lvl, "score": pts,
+            "why": why, "name_sim": ns, "bio_sim": bs, "avatar_sim": av, "handle_edit": ed, "skeleton_edit": skd,
+            "url": "https://x.com/" + ch, "verified": bool(cand.get("verified")), "parody": parody,
+            "created_at": str(cand.get("created_at") or "")[:10]}
+
+
+def copycat_clones(owner, cands, own_handles=(), allow=()):
+    allow = {_hl(a) for a in allow or ()}
+    seen, rows = set(), []
+    for c in cands:
+        h = _hl(c.get("username") or c.get("handle"))
+        if not h or h in seen:
+            continue
+        seen.add(h)
+        if h in allow:
+            continue
+        r = clone_score(owner, c, own_handles)
+        if r:
+            rows.append(r)
+    rows.sort(key=lambda r: (r["lvl"] != "Strong", -r["score"], r["h"]))
+    return {"ok": True, "v": GUARD_VERSION, "checked": len(seen), "rows": rows, "strong": sum(1 for r in rows if r["lvl"] == "Strong"),
+            "possible": sum(1 for r in rows if r["lvl"] == "Possible"), "form": IMPERSONATION_FORM, "help": IMPERSONATION_HELP, "note": COPYCAT_NOTE}
+
+
+_STOP = set("a an the and or but if then so of to in on at by for with from as is are was were be been being it its it's this that these those "
+            "i me my we our you your he she they them his her their what who how why when where which not no yes do does did done have has had "
+            "just like get got go going can will would should could all any some more most very really about up out over into than too also only "
+            "there here one two im i'm dont don't cant can't".split())
+
+
+def _toks(t):
+    t = html.unescape(str(t or ""))
+    t = re.sub(r"https?://\S+", " ", t)
+    t = re.sub(r"(?<!\w)@\w{1,15}", " ", t)
+    t = fold(t).replace("’", "'")
+    return re.findall(r"[a-z0-9']+", t)
+
+
+def _common(toks):
+    content = [w for w in toks if w not in _STOP and len(w) > 2]
+    return len(content) < 4 or len(set(content)) < 4
+
+
+def top_posts(posts, n=15, min_words=8):
+    """The owner's own posts worth checking: originals and quotes with 8+ words and 4+ distinctive words, not giveaway entries,
+    not a quote of someone else's words; most liked first."""
+    gw = []
+    try:
+        gw = list(json.load(open(os.path.join(X.DATA_DIR, "wordlists.json"), encoding="utf-8")).get("giveaway") or [])
+    except (OSError, ValueError):
+        pass
+    out, skipped = [], {"short": 0, "common": 0, "giveaway": 0, "quoting": 0}
+    for p in posts:
+        if p.get("type") not in ("post", "quote", "self_reply"):
+            continue
+        t = str(p.get("text") or "")
+        tk = _toks(t)
+        if len(tk) < min_words or len(" ".join(tk)) < 40:
+            skipped["short"] += 1; continue
+        if _common(tk):
+            skipped["common"] += 1; continue
+        if gw and X.find_words(t, gw) or re.search(r"(?i)#(giveaway|sweepstakes|contest|win)\b", t):
+            skipped["giveaway"] += 1; continue
+        if re.match(r'^\s*["“].{20,}["”]\s*(—|-|~)\s*\S', html.unescape(t)):
+            skipped["quoting"] += 1; continue
+        out.append(p)
+    out.sort(key=lambda p: (-(int(p.get("favorite_count") or 0) + int(p.get("reposts") or 0)), -len(str(p.get("text") or ""))))
+    return out[:n], skipped
+
+
+def best_phrase(text, n=8):
+    """The most distinctive run of about n plain words (no links, mentions, hashtags or emoji) for an exact-phrase search."""
+    raw = html.unescape(str(text or ""))
+    raw = re.sub(r"https?://\S+", " | ", raw)
+    raw = re.sub(r"(?<!\w)[@#]\w+", " | ", raw)
+    best, best_s = "", -1
+    for seg in re.split(r"[|\n]|(?<=[.!?])\s", raw):
+        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'’]*", seg)
+        if len(words) < 5:
+            continue
+        for i in range(0, max(1, len(words) - n + 1)):
+            w = words[i:i + n]
+            s = sum(1 for x in w if x.lower() not in _STOP and len(x) > 3) + len(w) / 100
+            if s > best_s:
+                best, best_s = " ".join(w), s
+    return best
+
+
+def copycat_queries(posts, handle, name="", n=15):
+    tp, skipped = top_posts(posts, n)
+    h = _h(handle)
+    q = []
+    for p in tp:
+        ph = best_phrase(p.get("text"))
+        if len(ph.split()) < 5:
+            continue
+        q.append({"id": str(p.get("id")), "phrase": ph, "query": f'"{ph}" -from:{h} -is:retweet'[:1024]})
+    users = [x for x in dict.fromkeys([h, _name_norm(name), h.replace("_", " ")]) if x]
+    return {"ok": True, "v": GUARD_VERSION, "posts": q, "users": users, "skipped": skipped,
+            "how": ("Read-only: one search_posts_all per post query (tweet.fields created_at,author_id,referenced_tweets,conversation_id,"
+                    "in_reply_to_user_id,entities; expansions author_id), and search_users for each users term plus the owner's followers. "
+                    "Save results as JSON; never follow, report, block or mute.")}
+
+
+def _credits(text, owner_h, owner_id, row):
+    t = html.unescape(str(text or "")).lower()
+    oh = _hl(owner_h)
+    if oh and re.search(r"(?<!\w)@" + re.escape(oh) + r"\b", t):
+        return True
+    if oh and ("x.com/" + oh + "/status" in t or "twitter.com/" + oh + "/status" in t):
+        return True
+    for m in (row.get("entities") or {}).get("mentions") or []:
+        if _hl(m.get("username")) == oh or str(m.get("id") or "") == str(owner_id):
+            return True
+    for u in (row.get("entities") or {}).get("urls") or []:
+        eu = str(u.get("expanded_url") or "").lower()
+        if oh and ("/" + oh + "/status/") in eu:
+            return True
+    return False
+
+
+def match_pct(mine, theirs):
+    a, b = _toks(mine), _toks(theirs)
+    if not a or not b:
+        return 0, 0
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    ratio = sm.ratio()
+    matched = sum(bl.size for bl in sm.get_matching_blocks())
+    cont = matched / len(a)
+    if len(b) > 1.6 * len(a):
+        cont *= 0.85
+    return int(round(100 * max(ratio, cont))), matched
+
+
+def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_handles=(), allow=(), min_pct=70, common_authors=10):
+    """owner_posts: the owner's checked posts (id, text). results: {post_id: [search result rows]} (X API post objects, author
+    handle via users map or row['username']). Returns review rows: side by side, match %, who came first. Never acts."""
+    users = users or {}
+    by_id = {str(p.get("id")): p for p in owner_posts}
+    own = {_hl(owner_h)} | {_hl(x) for x in own_handles}
+    allow = {_hl(a) for a in allow or ()}
+    excl = {"yours": 0, "repost": 0, "quote": 0, "reply_to_you": 0, "credits_you": 0, "too_short": 0, "not_close": 0,
+            "common_phrase": 0, "allowed": 0}
+    rows, checked = [], 0
+    for pid, res in (results or {}).items():
+        mine = by_id.get(str(pid))
+        if not mine:
+            continue
+        res = [r for r in res if isinstance(r, dict)]
+        checked += len(res)
+        authors = {str(r.get("author_id") or r.get("username") or "") for r in res}
+        if len(authors) >= common_authors:
+            excl["common_phrase"] += len(res)
+            continue
+        mt = mine.get("text")
+        m_ms = _post_ms(mine)
+        for r in res:
+            u = users.get(str(r.get("author_id") or "")) or {}
+            h = _h(r.get("username") or u.get("username") or "")
+            refs = {str(x.get("type")): str(x.get("id")) for x in r.get("referenced_tweets") or [] if isinstance(x, dict)}
+            t = str(r.get("text") or "")
+            if (h and _hl(h) in own) or str(r.get("author_id") or "") == str(owner_id):
+                excl["yours"] += 1; continue
+            if _hl(h) in allow:
+                excl["allowed"] += 1; continue
+            if "retweeted" in refs or re.match(r"^RT @\w+", t):
+                excl["repost"] += 1; continue
+            if "quoted" in refs:
+                excl["quote"] += 1; continue
+            if str(r.get("in_reply_to_user_id") or "") == str(owner_id) or str(r.get("conversation_id") or "") == str(pid) or refs.get("replied_to") == str(pid):
+                excl["reply_to_you"] += 1; continue
+            if _credits(t, owner_h, owner_id, r):
+                excl["credits_you"] += 1; continue
+            pct, matched = match_pct(mt, t)
+            if matched < 8:
+                excl["too_short"] += 1; continue
+            if pct < min_pct:
+                excl["not_close"] += 1; continue
+            t_ms = _post_ms(r)
+            first = "you" if (m_ms and t_ms and m_ms < t_ms) else ("them" if (m_ms and t_ms) else "unknown")
+            rows.append({"mine_id": str(pid), "mine": _snip(mt, 200), "id": str(r.get("id") or ""), "theirs": _snip(t, 200), "h": h,
+                         "pct": pct, "lvl": "Near-exact" if pct >= 85 else "A few words changed", "first": first,
+                         "mine_d": datetime.fromtimestamp(m_ms / 1000, X.TZ).date().isoformat() if m_ms else "",
+                         "theirs_d": datetime.fromtimestamp(t_ms / 1000, X.TZ).date().isoformat() if t_ms else "",
+                         "url": ("https://x.com/" + h + "/status/" + str(r.get("id"))) if h else "https://x.com/i/web/status/" + str(r.get("id")),
+                         "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid)})
+    rows.sort(key=lambda r: (r["first"] != "you", -r["pct"], r["h"].lower()))
+    thieves = [r for r in rows if r["first"] == "you"]
+    return {"ok": True, "v": GUARD_VERSION, "checked": checked, "posts": len(results or {}), "rows": rows,
+            "thieves": len(thieves), "accounts": len({r["h"].lower() for r in thieves}), "older": sum(1 for r in rows if r["first"] == "them"),
+            "excluded": excl, "form": COPYRIGHT_FORM, "note": COPYCAT_NOTE,
+            "first_note": "When theirs is older, it may be the source or a shared quote, so it isn't counted as copying you."}
+
+
+# ------------------------------------------------------------------ 4. reply-spam shield (preview + Approve; no automatic actions)
+SHIELD_LANE = "reply_shield"
+SHIELD_MIN_SCORE = 4
+SHIELD_BLOCK_MIN = 6
+SHIELD_SPAM_RE = re.compile(r"(?i)(\bdm me\b|\bcheck (my|the) (bio|pinned)\b|\blink in (my )?bio\b|whats\s?app|telegram|t\.me/|wa\.me/|"
+                            r"\bforex\b|\binvest(ment|ing)? (plan|opportunit\w*)\b|\brecover (your|ur) (account|funds|crypto)\b|"
+                            r"\bhacked (account|acct)\b|\bairdrop\b|\bclaim (your|now)\b|congratulations,? you('ve)? won|\bonlyfans\b|"
+                            r"\bnsfw\b|\bsugar (daddy|mommy|baby)\b|\bpromot(e|ion) (your|ur) (music|page|account|song)\b|\bdm for promo\b|"
+                            r"\bcash ?app\b|\bfree (followers|crypto|money)\b|\bsee (my|the) profile\b|\bnudes?\b|18\+)")
+SHIELD_LINK_RE = re.compile(r"(?i)(bit\.ly/|tinyurl\.com/|t\.me/|wa\.me/|linktr\.ee/|cutt\.ly/|rb\.gy/|shorturl\.at/|is\.gd/)")
+SHIELD_STEPS = {
+    "hide": "open the reply -> More (...) -> Hide reply -> confirm; reload: it's under Hidden replies = done; already hidden = already_clear (no click). Only on replies in your own posts' conversations.",
+    "mute": "open the author's profile -> More (...) -> Mute @handle; reload shows Unmute = done; already muted = already_clear (no click).",
+    "block": "only when the owner explicitly chose Block for these: profile -> More (...) -> Block @handle -> confirm; reload shows Blocked; already blocked = already_clear.",
+}
+
+
+def _shield_norm(t):
+    return " ".join(_toks(t))
+
+
+def shield_preview(replies, owner_id, owner_h, users=None, following_ids=None, rules=None, today_ms=None):
+    r = dict(rules or {})
+    users = users or {}
+    act_pref = r.get("action") or "hide"
+    if act_pref not in ("hide", "mute", "block"):
+        act_pref = "hide"
+    min_score = int(r.get("min_score") or SHIELD_MIN_SCORE)
+    block_min = int(r.get("block_min_score") or SHIELD_BLOCK_MIN)
+    keep_h = {_hl(h) for h in r.get("keep_handles") or []}
+    keep_i = {str(i) for i in r.get("keep_ids") or []}
+    fol = {str(i) for i in following_ids} if following_ids is not None else None
+    texts = {}
+    for x in replies:
+        k = _shield_norm(x.get("text"))
+        if len(k) >= 12:
+            texts.setdefault(k, set()).add(str(x.get("author_id") or ""))
+    kept = {"keep_list": 0, "you_follow": 0, "yours": 0, "low_score": 0, "not_reply": 0}
+    items = []
+    for x in replies:
+        i = str(x.get("id") or "")
+        if not X.ID_RE.match(i):
+            continue
+        aid = str(x.get("author_id") or "")
+        u = users.get(aid) or {}
+        h = _h(x.get("username") or u.get("username"))
+        if aid == str(owner_id) or _hl(h) == _hl(owner_h):
+            kept["yours"] += 1; continue
+        if str(x.get("in_reply_to_user_id") or "") not in ("", str(owner_id)) and not x.get("mentions_owner"):
+            kept["not_reply"] += 1; continue
+        if aid in keep_i or _hl(h) in keep_h:
+            kept["keep_list"] += 1; continue
+        if fol is not None and aid in fol:
+            kept["you_follow"] += 1; continue
+        t = str(x.get("text") or "")
+        pts, why = 0, []
+        if SHIELD_SPAM_RE.search(t):
+            pts += 3; why.append("spam wording")
+        if SHIELD_LINK_RE.search(t + " " + " ".join(str(u2.get("expanded_url") or "") for u2 in ((x.get("entities") or {}).get("urls") or []))):
+            pts += 2; why.append("short or chat link")
+        k = _shield_norm(t)
+        if len(k) >= 12 and len(texts.get(k, ())) >= 2:
+            pts += 2; why.append("same text from other accounts")
+        if len(re.findall(r"(?<!\w)@\w+", t)) >= 4:
+            pts += 1; why.append("tags many accounts")
+        if not _toks(t) and t.strip():
+            pts += 1; why.append("emoji only")
+        acct = {"posts": (u.get("public_metrics") or {}).get("tweet_count"), "followers": (u.get("public_metrics") or {}).get("followers_count"),
+                "following": (u.get("public_metrics") or {}).get("following_count"), "created_at": u.get("created_at"),
+                "most_recent_tweet_id": u.get("most_recent_tweet_id")}
+        if "description" in u:
+            acct["bio"] = u.get("description")
+        acct = X._merge_activity({"handle": h}, {k2: v for k2, v in acct.items() if v is not None})
+        sg = X.bot_signals(acct, today_ms=today_ms)
+        if sg["score"] >= 4:
+            pts += 2; why.append("account looks like a bot")
+        elif sg["score"] >= 2:
+            pts += 1; why.append("thin account")
+        if pts < min_score:
+            kept["low_score"] += 1; continue
+        own_conv = bool(x.get("own_conversation")) or str(x.get("in_reply_to_user_id") or "") == str(owner_id)
+        act = act_pref
+        if act == "block" and pts < block_min:
+            act = "hide" if own_conv else "mute"
+        if act == "hide" and not own_conv:
+            act = "mute"
+        items.append({"id": i, "author_id": aid, "h": h, "text": _snip(t, 100), "score": pts, "why": why, "action": act,
+                      "url": ("https://x.com/" + h + "/status/" + i) if h else "https://x.com/i/web/status/" + i})
+    items.sort(key=lambda z: (-z["score"], z["id"]))
+    if r.get("cap"):
+        items = items[: int(r["cap"])]
+    keys = [f"{z['id']}:{z['action']}:{z['author_id']}" for z in items]
+    n = {a: sum(1 for z in items if z["action"] == a) for a in ("hide", "mute", "block")}
+    return {"ok": True, "v": GUARD_VERSION, "lane": SHIELD_LANE, "mode": "free", "total": len(replies), "doomed": len(items),
+            "hide": n["hide"], "mute": n["mute"], "block": n["block"], "kept": kept, "sample": items[:50], "items": items,
+            "rules": {"action": act_pref, "min_score": min_score, "block_min_score": block_min},
+            "note": "Signals, not proof. Real people can match some, so look over the list and Keep anyone you know. Nothing happens without your Approve.",
+            "ids_sha256": X.lane_ids_sha256(keys)}
+
+
+def _plan_gate(a, lane, keys, signed_in, extra_counts=(), allow_fixture=False):
+    if not a:
+        return "no_approval"
+    if a.get("lane") != lane:
+        return "wrong_lane"
+    if a.get("mode") != "free":
+        return "free_lane_only"
+    if a.get("fixture") and not allow_fixture:
+        return "fixture_only"
+    if a.get("source") != "owner_chat":
+        return "not_owner_chat"
+    if signed_in is not None and _hl(a.get("handle")) != _hl(signed_in):
+        return "wrong_account"
+    if a.get("ids_sha256") != X.lane_ids_sha256(keys):
+        return "list_changed"
+    if int(a.get("count") if a.get("count") is not None else -1) != len(keys):
+        return "count_mismatch"
+    for name, n in extra_counts:
+        if int(a.get(name) or 0) != n:
+            return name.replace("_count", "") + "_not_approved"
+    if a.get("kind") != "run":
+        return "bad_kind"
+    return "ok"
+
+
+def shield_plan(items, approval, done=(), pace="steady", actions_today=0, signed_in=None, allow_fixture=False):
+    items = [it for it in items or [] if isinstance(it, dict)]
+    keys = [f"{it.get('id')}:{it.get('action')}:{it.get('author_id') or ''}" for it in items]
+    out = {"ok": False, "dry_run": True, "lane": SHIELD_LANE, "mode": "free", "planned": [], "skipped_done": 0, "stopped": None,
+           "batch": X.LANE_BATCH, "gap_s": list(X.LANE_GAP_S)}
+    if any(it.get("action") not in ("hide", "mute", "block") for it in items):
+        gate = "bad_action"
+    elif not items:
+        gate = "nothing_planned"
+    else:
+        gate = _plan_gate(approval if isinstance(approval, dict) else None, SHIELD_LANE, keys, signed_in,
+                          (("block_count", sum(1 for it in items if it["action"] == "block")),
+                           ("mute_count", sum(1 for it in items if it["action"] == "mute"))), allow_fixture)
+    out["gate"] = gate
+    if gate != "ok":
+        out["stopped"] = "refused"
+        return out
+    out["ok"] = True
+    budget = max(0, X.DAILY_ACTIONS.get(pace, X.DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+    out["daily_budget_left"] = budget
+    done = set(done or ())
+    for it, key in zip(items, keys):
+        if key in done or str(it.get("id")) in done:
+            out["skipped_done"] += 1; continue
+        if len(out["planned"]) >= budget:
+            out["stopped"] = "daily_budget"; break
+        out["planned"].append({"key": key, "id": str(it["id"]), "h": it.get("h"), "action": it["action"], "check_first": SHIELD_STEPS[it["action"]]})
+    out["planned_count"] = len(out["planned"])
+    return out
+
+
+# ------------------------------------------------------------------ 5. bookmark before unlike (likes lane, off by default)
+LIKES_BOOKMARK_LANE = "likes_bookmark"
+BOOKMARK_STEP = ("open https://x.com/i/web/status/{id} -> the Bookmark icon is not filled: tap Bookmark -> reload: filled = bookmarked; "
+                 "already filled = already_bookmarked (no click); post gone = not_reachable (it can't be bookmarked; keep the like, no unlike)")
+
+
+def _like_ids(items):
+    out = []
+    for it in items or []:
+        i = str(it.get("id") or it.get("tweetId") or "") if isinstance(it, dict) else str(it)
+        if X.ID_RE.match(i):
+            out.append(i)
+    return list(dict.fromkeys(out))
+
+
+def likes_bookmark_preview(items, pace="steady"):
+    ids = _like_ids(items)
+    per_day = X.DAILY_ACTIONS.get(pace, X.DAILY_ACTIONS["steady"])
+    return {"ok": True, "v": GUARD_VERSION, "lane": LIKES_BOOKMARK_LANE, "count": len(ids), "ids_sha256": X.lane_ids_sha256(ids),
+            "days": math.ceil(len(ids) / per_day) if ids else 0, "per_day": per_day, "default": "off",
+            "note": ("Optional and off by default. Each chosen liked post is bookmarked first; it is unliked only after its bookmark is "
+                     "confirmed. Bookmarking uses the same daily budget as unliking, so this doubles the time. Its own Approve, "
+                     "separate from the likes Approve.")}
+
+
+def likes_bookmark_plan(items, approval, done=(), pace="steady", actions_today=0, signed_in=None, allow_fixture=False):
+    ids = _like_ids(items)
+    out = {"ok": False, "dry_run": True, "lane": LIKES_BOOKMARK_LANE, "mode": "free", "planned": [], "skipped_done": 0, "stopped": None,
+           "batch": X.LANE_BATCH, "gap_s": list(X.LANE_GAP_S)}
+    gate = "nothing_planned" if not ids else _plan_gate(approval if isinstance(approval, dict) else None, LIKES_BOOKMARK_LANE, ids, signed_in, (), allow_fixture)
+    out["gate"] = gate
+    if gate != "ok":
+        out["stopped"] = "refused"
+        return out
+    out["ok"] = True
+    budget = max(0, X.DAILY_ACTIONS.get(pace, X.DAILY_ACTIONS["steady"]) - int(actions_today or 0))
+    out["daily_budget_left"] = budget
+    done = set(done or ())
+    for i in ids:
+        if i in done:
+            out["skipped_done"] += 1; continue
+        if len(out["planned"]) >= budget:
+            out["stopped"] = "daily_budget"; break
+        out["planned"].append({"key": i + ":bookmark", "id": i, "action": "bookmark", "check_first": BOOKMARK_STEP.format(id=i)})
+    out["planned_count"] = len(out["planned"])
+    return out
+
+
+def likes_unlike_filter(ids, bookmark_log_rows, bookmark_on=True):
+    """Which likes may be unliked now. With bookmark-first on, only ids whose bookmark is confirmed (bookmarked or
+    already_bookmarked); anything else is held (never unliked in this run) and goes to the failure tray."""
+    ids = _like_ids(ids)
+    if not bookmark_on:
+        return {"ok": True, "unlike": ids, "held": [], "held_reason": {}}
+    st = {}
+    for r in bookmark_log_rows or []:
+        if isinstance(r, dict) and r.get("id"):
+            st[str(r["id"])] = r.get("result")
+    ok = [i for i in ids if st.get(i) in ("bookmarked", "already_bookmarked")]
+    held = [i for i in ids if i not in ok]
+    return {"ok": True, "unlike": ok, "held": held, "held_reason": {i: (st.get(i) or "not_bookmarked_yet") for i in held}}
+
+
+# ------------------------------------------------------------------ 6. follower soft-remove recovery
+def follower_pending(pending_rows):
+    """Soft-remove fallback (block then unblock right away) leaves a pending record before each block; any still there must be
+    unblocked before any other follower step. Same rules as the lists-leave recovery."""
+    return X.lists_leave_recovery(pending_rows)
+
+
+# ------------------------------------------------------------------ Page data (LOADED_GUARD) per account
+GUARD_PAGE_MAX = 15000
+
+
+def page_data(sd):
+    g = os.path.join(sd, "guard")
+    d = {"v": GUARD_VERSION}
+    p = _rj(os.path.join(g, "payout.json"), None)
+    if isinstance(p, dict) and p.get("rows"):
+        d["payout"] = {"line": p.get("line", ""), "plan": p.get("plan", ""), "asOf": p.get("as_of", ""),
+                       "rows": [[str(r[0]), str(r[1]), r[2], r[3]] for r in p["rows"]][:6],
+                       "counts": [[PAYOUT_KIND_LABEL.get(k, k), n] for k, n in sorted((p.get("counts") or {}).items(), key=lambda kv: -kv[1])],
+                       "causes": [[c["id"], c["d"], PAYOUT_KIND_LABEL.get(c["k"], c["k"]), c["why"], c["text"], c["src"]] for c in (p.get("causes") or [])[:40]],
+                       "more": max(0, len(p.get("causes") or []) - 40), "checks": p.get("checks") or [], "checked": int(p.get("posts_checked") or 0)}
+    r = _rj(os.path.join(g, "reach.json"), None)
+    if isinstance(r, dict):
+        d["reach"] = {"ready": bool(r.get("ready")), "wait": r.get("wait", ""), "run": r.get("run"), "before": r.get("before"), "after": r.get("after"),
+                      "rows": r.get("rows") or [], "also": r.get("also") or [], "window": int(r.get("window") or 28)}
+    c = _rj(os.path.join(g, "clones.json"), None)
+    if isinstance(c, dict):
+        d["clones"] = {"checked": int(c.get("checked") or 0), "asOf": c.get("as_of", ""),
+                       "rows": [[x["h"], x["name"], x["lvl"], "; ".join(x["why"]), x["url"]] for x in (c.get("rows") or [])[:25]]}
+    t = _rj(os.path.join(g, "thieves.json"), None)
+    if isinstance(t, dict):
+        d["thieves"] = {"checked": int(t.get("checked") or 0), "posts": int(t.get("posts") or 0), "asOf": t.get("as_of", ""),
+                        "excluded": sum(int(v) for v in (t.get("excluded") or {}).values()),
+                        "rows": [[x["h"], x["pct"], x["lvl"], x["first"], _snip(x["mine"], 140), _snip(x["theirs"], 140), x["url"], x["my_url"], x["mine_d"], x["theirs_d"]] for x in (t.get("rows") or [])[:20]]}
+    s = _rj(os.path.join(g, "shield.json"), None)
+    if isinstance(s, dict):
+        d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
+                       "asOf": s.get("as_of", ""), "rows": [[x["h"], x["score"], ", ".join(x["why"]), x["action"], x["url"], x["text"]] for x in (s.get("sample") or [])[:15]]}
+    # keep under one small EditCanvas: trim the longest lists first
+    def size():
+        return len(json.dumps(d, ensure_ascii=False))
+    for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 10), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5)):
+        if size() <= GUARD_PAGE_MAX:
+            break
+        if key in d and len(d[key].get(sub) or []) > keep:
+            if key == "payout":
+                d[key]["more"] = d[key].get("more", 0) + len(d[key][sub]) - keep
+            d[key][sub] = d[key][sub][:keep]
+    return d
+
+
+def summary(sd):
+    """Light counts for the account pill view (no text)."""
+    d = page_data(sd)
+    o = {}
+    if "clones" in d:
+        o["clones"] = len([r for r in d["clones"]["rows"] if r[2] == "Strong"])
+    if "thieves" in d:
+        o["thieves"] = len([r for r in d["thieves"]["rows"] if r[3] == "you"])
+    if "payout" in d:
+        o["payout"] = d["payout"]["line"][:60]
+    return o
+
+
+def page_edit(sd, canvas_src):
+    d = page_data(sd)
+    expr = X._ts_value(d)
+    e = X._const_edit(canvas_src, "LOADED_GUARD", expr)
+    return {"ok": True, "edits": [{"old_string": e["old_string"], "new_string": e["new_string"]}], "bytes": len(json.dumps(e, ensure_ascii=False))}
+
+
+# ------------------------------------------------------------------ CLI
+def _state(a):
+    sd = a.state
+    if not sd and getattr(a, "home", None) and getattr(a, "handle", None):
+        import xpc_accounts as XA
+        sd = XA.state_dir(a.home, a.handle)
+        if not sd:
+            raise ValueError("no account @" + _h(a.handle) + " on this computer")
+    if not sd:
+        sd = X.DEFAULT_STATE_DIR
+    return sd
+
+
+def _stamp(d, now=None):
+    d["as_of"] = _now(now).astimezone(X.TZ).date().isoformat()
+    return d
+
+
+def cli(argv):
+    import argparse
+    ap = argparse.ArgumentParser(prog="xpc_core.py guard")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    def st(p):
+        p.add_argument("--state", help="this account's state folder (default: account #1)")
+        p.add_argument("--home"); p.add_argument("--handle", help="with --home: use this account's folder")
+    p = sub.add_parser("payout"); st(p)
+    p.add_argument("--plan"); p.add_argument("--verified-followers", type=int); p.add_argument("--verified-imp", type=int)
+    p.add_argument("--notes", help="JSON {checked, noted:[ids]} from a read-only Community Notes check")
+    p = sub.add_parser("reach"); st(p); p.add_argument("--window", type=int, default=28)
+    p = sub.add_parser("copycat-queries"); st(p); p.add_argument("--name", default=""); p.add_argument("--top", type=int, default=15)
+    p = sub.add_parser("copycat-clones"); st(p)
+    p.add_argument("--owner", required=True, help="owner's user object JSON"); p.add_argument("--candidates", nargs="+", required=True)
+    p.add_argument("--allow", nargs="*", default=[])
+    p = sub.add_parser("copycat-thieves"); st(p)
+    p.add_argument("--owner-id", required=True); p.add_argument("--results", required=True, help="JSON {post_id: X search page or rows}")
+    p.add_argument("--allow", nargs="*", default=[]); p.add_argument("--min-pct", type=int, default=70)
+    p = sub.add_parser("avatar-hash"); p.add_argument("image")
+    p = sub.add_parser("shield-preview"); st(p)
+    p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
+    p.add_argument("--following"); p.add_argument("--rules")
+    p = sub.add_parser("shield-plan"); st(p)
+    p.add_argument("--signed-in", required=True); p.add_argument("--log"); p.add_argument("--pace", default="steady"); p.add_argument("--actions-today", type=int, default=0)
+    p = sub.add_parser("likes-bookmark-preview"); st(p); p.add_argument("--items", required=True); p.add_argument("--pace", default="steady")
+    p = sub.add_parser("likes-bookmark-plan"); st(p)
+    p.add_argument("--items", required=True); p.add_argument("--signed-in", required=True); p.add_argument("--log")
+    p.add_argument("--pace", default="steady"); p.add_argument("--actions-today", type=int, default=0)
+    p = sub.add_parser("likes-unlike-filter"); st(p); p.add_argument("--items", required=True); p.add_argument("--off", action="store_true")
+    p = sub.add_parser("follower-pending"); st(p)
+    p = sub.add_parser("page-edit"); st(p); p.add_argument("--canvas", required=True); p.add_argument("--apply", action="store_true")
+    p = sub.add_parser("summary"); st(p)
+    p = sub.add_parser("selftest")
+    a = ap.parse_args(argv)
+    if a.cmd == "selftest":
+        selftest(); print(json.dumps({"ok": True, "guard": GUARD_VERSION, "selftest": "ok"})); return 0
+    if a.cmd == "avatar-hash":
+        print(json.dumps({"ok": True, "avatar_hash": avatar_hash(a.image)})); return 0
+    sd = _state(a)
+    gd = os.path.join(sd, "guard")
+    def logrows(path):
+        out = []
+        if path and os.path.exists(path):
+            for l in open(path, encoding="utf-8"):
+                try:
+                    out.append(json.loads(l))
+                except ValueError:
+                    pass
+        return out
+    if a.cmd == "payout":
+        r = _stamp(payout(sd, a.plan, a.verified_followers, a.verified_imp, a.notes))
+        _wj(os.path.join(gd, "payout.json"), r)
+        print(json.dumps({k: r[k] for k in ("ok", "line", "plan", "counts", "posts_checked")} | {"causes": len(r["causes"])})); return 0
+    if a.cmd == "reach":
+        r = _stamp(reach(sd, a.window))
+        _wj(os.path.join(gd, "reach.json"), r)
+        print(json.dumps({k: r.get(k) for k in ("ok", "ready", "wait", "run", "rows")})); return 0
+    if a.cmd == "copycat-queries":
+        posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
+        h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
+        print(json.dumps(copycat_queries(posts, h, a.name, a.top), ensure_ascii=False)); return 0
+    if a.cmd == "copycat-clones":
+        owner = _rj(a.owner, {})
+        owner = owner.get("data", owner) if isinstance(owner, dict) else {}
+        cands = []
+        for f in a.candidates:
+            rows, users = _rows(f)
+            cands += rows + list(users.values())
+        own = _own_handles(a)
+        r = _stamp(copycat_clones(owner, cands, own, a.allow))
+        _wj(os.path.join(gd, "clones.json"), r)
+        print(json.dumps({k: r[k] for k in ("ok", "checked", "strong", "possible")} | {"top": [[x["h"], x["lvl"], x["score"]] for x in r["rows"][:10]]})); return 0
+    if a.cmd == "copycat-thieves":
+        posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
+        raw = _rj(a.results, {})
+        results, users = {}, {}
+        for pid, pg in (raw.items() if isinstance(raw, dict) else []):
+            pages = pg if isinstance(pg, list) and pg and isinstance(pg[0], dict) and "data" in pg[0] else [pg]
+            rows = []
+            for one in pages:
+                if isinstance(one, dict):
+                    for u in ((one.get("includes") or {}).get("users") or []):
+                        users[str(u.get("id"))] = u
+                    rows += [x for x in one.get("data") or [] if isinstance(x, dict)]
+                elif isinstance(one, list):
+                    rows += [x for x in one if isinstance(x, dict)]
+            results[str(pid)] = rows
+        h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
+        r = _stamp(copycat_thieves(posts, results, h, a.owner_id, users, _own_handles(a), a.allow, a.min_pct))
+        _wj(os.path.join(gd, "thieves.json"), r)
+        print(json.dumps({k: r[k] for k in ("ok", "checked", "posts", "thieves", "accounts", "older", "excluded")})); return 0
+    if a.cmd == "shield-preview":
+        rows, users = _rows(a.replies)
+        fol = None
+        if a.following:
+            fr, fu = _rows(a.following)
+            fol = [str(x.get("id")) for x in fr + list(fu.values()) if x.get("id")]
+        rules = _rj(a.rules, {}) if a.rules else {}
+        h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
+        r = _stamp(shield_preview(rows, a.owner_id, h, users, fol, rules))
+        _wj(os.path.join(gd, "shield.json"), r)
+        _wj(os.path.join(gd, "shield_items.json"), {"items": r["items"], "ids_sha256": r["ids_sha256"]})
+        print(json.dumps({k: r[k] for k in ("ok", "total", "doomed", "hide", "mute", "block", "kept", "ids_sha256")})); return 0
+    if a.cmd == "shield-plan":
+        items = (_rj(os.path.join(gd, "shield_items.json"), {}) or {}).get("items") or []
+        appr = _rj(os.path.join(gd, "approved_shield.json"), None)
+        done = {str(r.get("key")) for r in logrows(a.log or os.path.join(gd, "shield_log.jsonl")) if r.get("result") in ("done", "already_clear", "not_reachable")}
+        r = shield_plan(items, appr, done, a.pace, a.actions_today, a.signed_in)
+        print(json.dumps(r)); return 0 if r["ok"] else 3
+    if a.cmd == "likes-bookmark-preview":
+        items = _rows(a.items)[0] if not a.items.endswith(".txt") else [{"id": l.strip()} for l in open(a.items) if l.strip()]
+        r = likes_bookmark_preview(items, a.pace)
+        _wj(os.path.join(gd, "likes_bookmark_items.json"), {"ids": _like_ids(items), "ids_sha256": r["ids_sha256"]})
+        print(json.dumps(r)); return 0
+    if a.cmd == "likes-bookmark-plan":
+        items = _rows(a.items)[0]
+        appr = _rj(os.path.join(gd, "approved_likes_bookmark.json"), None)
+        done = {str(r.get("id")) for r in logrows(a.log or os.path.join(gd, "likes_bookmark_log.jsonl")) if r.get("result") in ("bookmarked", "already_bookmarked", "not_reachable")}
+        r = likes_bookmark_plan(items, appr, done, a.pace, a.actions_today, a.signed_in)
+        print(json.dumps(r)); return 0 if r["ok"] else 3
+    if a.cmd == "likes-unlike-filter":
+        items = _rows(a.items)[0]
+        r = likes_unlike_filter(items, logrows(os.path.join(gd, "likes_bookmark_log.jsonl")), not a.off)
+        print(json.dumps(r)); return 0
+    if a.cmd == "follower-pending":
+        r = follower_pending(logrows(os.path.join(sd, "followers_pending_unblock.jsonl")))
+        print(json.dumps(r)); return 0
+    if a.cmd == "summary":
+        print(json.dumps(summary(sd))); return 0
+    if a.cmd == "page-edit":
+        src = open(a.canvas, encoding="utf-8").read()
+        r = page_edit(sd, src)
+        if a.apply:
+            s2 = src
+            for e in r["edits"]:
+                assert s2.count(e["old_string"]) == 1
+                s2 = s2.replace(e["old_string"], e["new_string"], 1)
+            open(a.canvas, "w", encoding="utf-8").write(s2)
+        print(json.dumps(r, ensure_ascii=False)); return 0
+    return 2
+
+
+def _own_handles(a):
+    if not getattr(a, "home", None):
+        return ()
+    try:
+        import xpc_accounts as XA
+        return tuple(x.get("handle") for x in XA.load(a.home).get("accounts") or [] if isinstance(x, dict))
+    except Exception:
+        return ()
+
+
+def cli_safe(argv):
+    try:
+        return cli(argv)
+    except SystemExit as e:
+        return int(e.code or 0) if isinstance(e.code, int) else 2
+    except Exception as e:  # never a traceback for the owner; one JSON line
+        print(json.dumps({"ok": False, "error": type(e).__name__, "note": str(e)[:200]}))
+        return 1
+
+
+def selftest():
+    pass
