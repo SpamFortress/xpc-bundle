@@ -2398,12 +2398,14 @@ type GuardData = {
   clones?: { checked: number; asOf: string; rows: [string, string, string, string, string][] };
   thieves?: { checked: number; posts: number; asOf: string; excluded: number; thieves: number; accounts: number; repeat: [string, number, number][]; rows: GuardThief[]; forms?: GuardForm[] };
   shield?: { checked: number; hide: number; mute: number; block: number; asOf: string; rows: [string, number, string, string, string, string][] };
+  links?: { copyright: GuardLink; impersonation: GuardLink; lastVerified: string };
 };
+type GuardLink = { url: string; status: string; line: string };
 const LOADED_GUARD: GuardData | null = null;
 const G_LIKELY = "Likely cause, not a verdict";
 const G_COVERAGE = "Covers only public posts X search can see. Protected accounts, deleted posts and posts X search leaves out aren't covered, and X search can't search by image.";
 const G_SUBMIT = "You press Submit yourself. X's copyright form is a sworn legal statement (you sign it with your name, and X shares your complaint, including your contact details, with the account you report). The bot fills nothing in for you and never submits it.";
-const G_FORMS = { copyright: "https://help.x.com/en/forms/ipi/dmca/copyright-owner", impersonation: "https://help.x.com/en/forms/authenticity/impersonation", orc: "https://help.x.com/en/using-x/original-content-rewards", standards: "https://help.x.com/en/rules-and-policies/content-monetization-standards" };
+const G_FORMS = { orc: "https://help.x.com/en/using-x/original-content-rewards", standards: "https://help.x.com/en/rules-and-policies/content-monetization-standards" };
 
 function GChip(props: { text: string; tone?: "ok" | "warn" | "muted" | "accent" }) {
   const theme = useXpcTheme();
@@ -2489,6 +2491,9 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
     );
   };
   const fm = th && th.forms ? th.forms.find((x) => x.h === form) : undefined;
+  const links = g && g.links ? g.links : null;
+  const cpL: GuardLink = links ? links.copyright : { url: "", status: "unchecked", line: "Form link not checked yet" };
+  const impL: GuardLink = links ? links.impersonation : { url: "", status: "unchecked", line: "Form link not checked yet" };
   return (
     <div id="guard-copycats" data-xsec="Copycats" style={s.box}>
       <div style={s.h}>Copycats</div>
@@ -2502,7 +2507,7 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
           <div style={s.small}>{r[3]}</div>
         </div>
       )) : <div style={s.body}>{"No lookalike accounts in " + String(cl.checked) + " checked" + (cl.asOf ? " (" + cl.asOf + ")" : "") + "."}</div>) : <div style={s.body}>Not checked yet.</div>}
-      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with <TextLink href={G_FORMS.impersonation}>X's impersonation form ↗</TextLink>.</div>}
+      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with {impL.url ? <TextLink href={impL.url}>X's impersonation form ↗</TextLink> : "X's impersonation form (the bot checks the link first and sends it in chat)"}.</div>}
       <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Content thieves</div>
       {th ? (
         <>
@@ -2515,7 +2520,8 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
               <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_SUBMIT}</div>
               {fm.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
               <CopyBox id="g-report-text" text={fm.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
-              <TextLink href={G_FORMS.copyright}>{"Open X's copyright form ↗"}</TextLink>
+              {cpL.url ? <TextLink href={cpL.url}>{"Open X's copyright form ↗"}</TextLink> : <span style={s.small}>The form link isn't confirmed yet. Say <strong>Prepare report</strong> in chat and the bot checks it first.</span>}
+              <div style={s.small}>{cpL.line}</div>
             </div>
           )}
           {look.length > 0 && (

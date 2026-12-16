@@ -25,3 +25,6 @@ Loaded from XPC bundle install (Updates). A newer release installs itself. There
 
 ## Failure
 Any failed check: `"swap":false`. Delete `<home>/next/`. Keep the current version. Do not restore `prev/` and do not install an older release. Append the gate's `log` line to `state/update_log.txt`. One Page status line, the gate's `page` text (`Update did not apply. <installed> stayed; will retry.`). The next check tries again.
+
+## Weekly report link check (1.2.51)
+Once a week, on the daily check (after the update steps, never while busy): `python3 <home>/scripts/xpc_core.py guard report-link-check --weekly --state <state>` (per account when there are several). `"weekly_due": false` means it already ran this week, so stop. Otherwise follow "Report link check" in `playbooks/guard.md`: confirm an `unsure` result in the bot's browser, and for `dead` or `changed` find the current form. The result and date are saved in `state/guard/report_links_check.json`, and changes in `state/guard/report_links_changes.txt`. If a link changed, tell the owner in one line (for example "X's copyright form moved; the new link is checked and works.") and note the new URL for the next release's `data/report_links.json`. If nothing changed, say nothing.

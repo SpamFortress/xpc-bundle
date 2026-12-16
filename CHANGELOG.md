@@ -11,6 +11,7 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 - Reply spam: preview (hide by default; mute or block only when chosen) and one Approve in chat. No automatic actions.
 - Follower soft-remove is the existing "Remove this follower" action (follower lane); there's no block-then-unblock fallback.
 - Likes: optional "Bookmark them first" before unliking, off by default, with its own Approve. A like is unliked only after its bookmark is confirmed.
+- Report links kept current: the copyright and impersonation form URLs, the expected form choices and field labels, and last_verified live in `data/report_links.json`. `guard report-link-check` runs right before "Prepare report" or the browser pre-fill, and weekly from the daily update check. A 404, 410 or redirect to a non-form page is dead; a 403 is unsure, so the bot confirms in its own browser. A dead or changed form is replaced only by a current form it confirmed, and the owner is told. The evidence pack records "Form link checked <date> PT", and the Page shows a form link only once confirmed.
 - Expand reading view on Health, Analytics and Review: full screen, larger text (also on phones), section chips, account pills, Escape or Close back to the same spot. Approve stays in the normal view only.
 
 ## 1.2.50

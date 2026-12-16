@@ -13,6 +13,7 @@
 
 Local only: nothing here calls X. Reads come from files the bot saved from read-only X lookups. Never prints a secret."""
 import os, re, sys, json, math, hashlib, unicodedata, difflib, html
+from urllib.parse import urljoin
 from datetime import datetime, timedelta, timezone, date
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -570,7 +571,7 @@ def copycat_clones(owner, cands, own_handles=(), allow=()):
             rows.append(r)
     rows.sort(key=lambda r: (r["lvl"] != "Strong", -r["score"], r["h"]))
     return {"ok": True, "v": GUARD_VERSION, "checked": len(seen), "rows": rows, "strong": sum(1 for r in rows if r["lvl"] == "Strong"),
-            "possible": sum(1 for r in rows if r["lvl"] == "Possible"), "form": IMPERSONATION_FORM, "help": IMPERSONATION_HELP, "note": COPYCAT_NOTE}
+            "possible": sum(1 for r in rows if r["lvl"] == "Possible"), "form": _report_form("impersonation"), "help": (report_links().get("impersonation") or {}).get("help") or IMPERSONATION_HELP, "note": COPYCAT_NOTE}
 
 
 _STOP = set("a an the and or but if then so of to in on at by for with from as is are was were be been being it its it's this that these those "
@@ -994,7 +995,7 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
     return {"ok": True, "v": GUARD_VERSION, "checked": checked, "posts": len(results or {}), "rows": rows,
             "thieves": len(thieves), "accounts": len(off), "repeat": [o for o in offenders if o["n"] > 1], "offenders": offenders,
             "older": sum(1 for r in rows if r["first"] == "them"), "not_counted": len(rows) - len(thieves),
-            "excluded": excl, "form": COPYRIGHT_FORM, "note": COPYCAT_NOTE, "limits": COVERAGE_NOTE,
+            "excluded": excl, "form": _report_form("copyright"), "note": COPYCAT_NOTE, "limits": COVERAGE_NOTE,
             "first_note": "When theirs is older, it may be the source or a shared quote, so it isn't counted as copying you.",
             "wide_note": "Many accounts repeat this one, so it may have become a saying. Look before you report."}
 
@@ -1010,7 +1011,7 @@ def evidence_text(r, owner_h):
         f"Match: {r['pct']}% of my words" + (f" (translated, {r['lang']})" if r.get("lang") else "") + ((", " + (r.get("img_how") or "same photo")) if (r.get("img") or 0) >= IMAGE_SAME else ""),
         "My words (matching words in [brackets]): " + mark(r.get("hl_mine") or [[r.get("mine", ""), 0]]),
         "Their words: " + mark(r.get("hl_theirs") or [[r.get("theirs", ""), 0]]),
-        f"Report form: {COPYRIGHT_FORM}",
+        "Report form: " + _report_form("copyright"),
     ])
 
 
@@ -1049,17 +1050,220 @@ def report_fields(rows, owner_name=""):
             ["Description of the infringement", desc],
             ["Required statements and signature", "(you read, tick and sign these yourself)"],
         ]
+        L = report_links().get("copyright") or {}
+        fields.append(["Form choices", "; ".join(L.get("choices") or []) or REPORT_YOU_FILL])
         out.append({"h": h, "n": len(rs), "fields": fields,
-                    "text": "\n\n".join(f"{k}:\n{v}" for k, v in fields) + "\n\nForm: " + COPYRIGHT_FORM + "\n" + SUBMIT_NOTE})
+                    "text": "\n\n".join(f"{k}:\n{v}" for k, v in fields) + "\n\nForm: " + _report_form("copyright") + "\n" + SUBMIT_NOTE})
     return out
 
 
 def evidence_pack(t, owner_h, only_counted=True, owner_name=""):
     rows = [r for r in t.get("rows") or [] if r.get("counted") or not only_counted]
-    return {"ok": True, "n": len(rows), "form": COPYRIGHT_FORM, "note": "Review only. You file the report yourself; nothing is reported for you.",
+    return {"ok": True, "n": len(rows), "form": _report_form("copyright"), "note": "Review only. You file the report yourself; nothing is reported for you.",
             "submit": SUBMIT_NOTE, "items": [{"id": r["id"], "h": r["h"], "pct": r["pct"], "text": evidence_text(r, owner_h)} for r in rows],
             "forms": report_fields(rows, owner_name)}
 
+
+
+# ------------------------------------------------------------------ 1.2.51 report links: data file + pre-report check
+REPORT_LINKS_PATH = os.path.join(X.DATA_DIR, "report_links.json")
+
+
+def report_links(path=None):
+    """data/report_links.json (report form URLs, expected form choices and field labels, last_verified). The constants below
+    are only a fallback when the file is missing or unreadable."""
+    d = _rj(path or REPORT_LINKS_PATH, None)
+    if not isinstance(d, dict) or not isinstance(d.get("copyright"), dict) or not d["copyright"].get("url"):
+        d = {"last_verified": "", "copyright": {"url": COPYRIGHT_FORM, "choices": [], "labels": []},
+             "impersonation": {"url": IMPERSONATION_FORM, "help": IMPERSONATION_HELP}, "help_home": ["https://help.x.com/", "https://help.x.com/en"],
+             "fallback": True}
+    d.setdefault("impersonation", {"url": IMPERSONATION_FORM})
+    return d
+
+
+def _report_form(kind="copyright"):
+    return str((report_links().get(kind) or {}).get("url") or (COPYRIGHT_FORM if kind == "copyright" else IMPERSONATION_FORM))
+
+
+def _today_pt(now=None):
+    return (now or datetime.now(timezone.utc)).astimezone(X.TZ).date().isoformat()
+
+
+def _fetch_url(url, timeout=8, max_hops=6):
+    """GET with redirects followed by hand, so the chain is known. -> {status, final_url, chain, body, error}."""
+    import urllib.request, urllib.error
+    chain, cur = [], url
+    for _ in range(max_hops):
+        req = urllib.request.Request(cur, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) X Post Cleaner link check"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = resp.read(400000).decode("utf-8", "replace")
+                chain.append([resp.status, cur])
+                return {"status": resp.status, "final_url": cur, "chain": chain, "body": body, "error": ""}
+        except urllib.error.HTTPError as e:
+            loc = e.headers.get("Location") if e.headers else None
+            chain.append([e.code, cur])
+            if e.code in (301, 302, 303, 307, 308) and loc:
+                cur = urljoin(cur, loc)
+                continue
+            body = ""
+            try:
+                body = e.read(200000).decode("utf-8", "replace")
+            except Exception:
+                pass
+            return {"status": e.code, "final_url": cur, "chain": chain, "body": body, "error": ""}
+        except Exception as e:
+            return {"status": None, "final_url": cur, "chain": chain, "body": "", "error": type(e).__name__}
+    return {"status": None, "final_url": cur, "chain": chain, "body": "", "error": "too many redirects"}
+
+
+def _norm_label(s):
+    s = html.unescape(str(s or "")).lower().replace("\\u0026", "&")
+    return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def classify_link(fetch, entry, homes=()):
+    """-> (status, detail). status: live / dead / changed / unsure.
+    dead: 404, 410, or it ended on the help center home or a page that isn't a form.
+    unsure: 403 or another block, errors, no readable form text. A 403 alone is never dead.
+    changed: the page loaded but expected choices or field labels are missing."""
+    st, final, body = fetch.get("status"), str(fetch.get("final_url") or ""), str(fetch.get("body") or "")
+    url = str(entry.get("url") or "")
+    if fetch.get("error") and st is None:
+        return "unsure", "couldn't fetch it (" + fetch["error"] + ")"
+    if st in (404, 410):
+        return "dead", "HTTP %d" % st
+    home = {str(h).rstrip("/").lower() for h in homes} | {"https://x.com", "https://help.x.com"}
+    if final.rstrip("/").lower() in home and url.rstrip("/").lower() != final.rstrip("/").lower():
+        return "dead", "redirects to the help center home"
+    if st is not None and 300 <= st < 400:
+        return "unsure", "redirect not followed"
+    if st == 200 and "/forms/" in url and "/forms/" not in final:
+        return "dead", "redirects to a page that isn't a form (" + final[:120] + ")"
+    if st != 200:
+        return "unsure", "HTTP %s" % st + (" (X often blocks scripts with 403; not proof it's gone)" if st in (403, 429) else "")
+    want = [x for x in list(entry.get("choices") or []) + list(entry.get("labels") or []) if str(x).strip()]
+    text = _norm_label(body)
+    if want:
+        missing = [x for x in want if _norm_label(x) not in text]
+        if len(missing) == len(want) and ("form" not in text[:20000] and len(text) < 400):
+            return "unsure", "the page loaded without readable form text"
+        if missing:
+            return "changed", "missing from the form: " + "; ".join(missing[:5])
+    return "live", "HTTP 200" + (", expected choices and labels present" if want else "")
+
+
+def report_link_check(sd=None, kinds=("copyright", "impersonation"), fetch=None, observed=None, now=None, confirmed_url="", weekly=False, browser_result=""):
+    """Pre-report check (and the weekly check). Never returns a link it hasn't confirmed.
+    observed: optional saved page ({kind: {status, final_url, body}}), e.g. one saved from the bot's browser."""
+    fetch = fetch or _fetch_url
+    L = report_links()
+    today = _today_pt(now)
+    prev = _rj(os.path.join(sd, "guard", "report_links_check.json"), {}) if sd else {}
+    out = {"ok": True, "checked": today, "last_verified": L.get("last_verified", ""), "forms": {}}
+    for kind in kinds:
+        entry = L.get(kind) or {}
+        url = str(entry.get("url") or "")
+        if observed and kind in observed:
+            o = observed[kind] or {}
+            f = {"status": o.get("status"), "final_url": o.get("final_url") or url, "body": o.get("body") or "", "error": o.get("error", ""), "chain": o.get("chain") or []}
+        else:
+            f = fetch(url)
+        st, why = classify_link(f, entry, L.get("help_home") or [])
+        if browser_result in ("live", "dead", "changed") and st == "unsure":
+            st, why = browser_result, "confirmed in the bot's browser: " + browser_result
+        r = {"url": url, "status": st, "why": why, "http": f.get("status"), "final_url": f.get("final_url")}
+        if st == "live":
+            r["use"] = url
+            r["line"] = "Form link checked %s PT: live." % today
+        elif st == "unsure":
+            r["use"] = ""
+            r["next"] = ("Open %s in the bot's own browser. It counts as live only if it shows the form with these: " % url) + \
+                        "; ".join(list(entry.get("choices") or []) + list(entry.get("labels") or [])) + ". Then rerun with --browser-result live|dead|changed."
+            r["line"] = "Form link checked %s PT: unsure (%s). Not confirmed, so not sent yet." % (today, why)
+        else:
+            r["use"] = ""
+            keys = ", ".join('"%s"' % k for k in (entry.get("find_in_help") or [kind]))
+            r["next"] = ("Find the current form from X's help center (links to %s forms), check it the same way, then rerun with "
+                         "--confirmed-url <url> once it is confirmed live. Tell the owner the link changed, in one line. Note it for the next "
+                         "release's data/report_links.json.") % keys
+            r["line"] = "Form link checked %s PT: %s (%s). Don't send this link." % (today, st, why)
+        if confirmed_url and st != "live" and confirmed_url == url:
+            pass
+        if confirmed_url and confirmed_url != url:
+            cf = (observed or {}).get("confirmed") if observed else None
+            cf = cf or fetch(confirmed_url)
+            cs, cw = classify_link(cf, dict(entry, url=confirmed_url), L.get("help_home") or [])
+            if browser_result == "live" and cs == "unsure" and confirmed_url.startswith("https://help.x.com/"):
+                cs, cw = "live", "confirmed in the bot's browser"
+            r["replacement"] = {"url": confirmed_url, "status": cs, "why": cw}
+            if cs == "live":
+                r["use"] = confirmed_url
+                r["changed"] = confirmed_url != url
+                r["line"] = "Form link checked %s PT: the saved link is %s; the current form %s is confirmed live. Tell the owner." % (today, st, confirmed_url)
+                r.pop("next", None)
+        old = ((prev.get("forms") or {}).get(kind) or {}).get("use") if isinstance(prev, dict) else ""
+        r["changed_since_last"] = bool(old and r["use"] and old != r["use"])
+        out["forms"][kind] = r
+    cp = out["forms"].get("copyright") or {}
+    out["line"] = cp.get("line", "")
+    if weekly:
+        p = prev if isinstance(prev, dict) else {}
+        last = p.get("weekly_last", "")
+        try:
+            due = not last or (datetime.fromisoformat(today) - datetime.fromisoformat(last)).days >= 7
+        except ValueError:
+            due = True
+        out["weekly_due"] = due
+        if due:
+            out["weekly_last"] = today
+    if sd:
+        save = dict(out)
+        if weekly:
+            save["weekly_last"] = out.get("weekly_last") or (prev or {}).get("weekly_last", "")
+        else:
+            save["weekly_last"] = (prev or {}).get("weekly_last", "") if isinstance(prev, dict) else ""
+        if weekly and not out.get("weekly_due"):
+            save = dict(prev, weekly_due=False)
+            out["note"] = "Weekly check not due (last %s)." % (prev or {}).get("weekly_last", "")
+        _wj(os.path.join(sd, "guard", "report_links_check.json"), save)
+        if any(x.get("changed_since_last") or x.get("changed") for x in out["forms"].values()):
+            try:
+                with open(os.path.join(sd, "guard", "report_links_changes.txt"), "a", encoding="utf-8") as fh:
+                    for k, x in out["forms"].items():
+                        if x.get("changed_since_last") or x.get("changed"):
+                            fh.write("%s PT %s: now %s (was %s)\n" % (today, k, x.get("use"), x.get("url")))
+            except OSError:
+                pass
+        _evidence_link_line(sd, out)
+    return out
+
+
+def _evidence_link_line(sd, chk):
+    """Write the check line (and the confirmed link, only if confirmed) into this account's evidence pack."""
+    p = os.path.join(sd, "guard", "evidence.json")
+    ev = _rj(p, None)
+    if not isinstance(ev, dict):
+        return
+    cp = (chk.get("forms") or {}).get("copyright") or {}
+    line = cp.get("line") or ""
+    ev["link_check"] = {"line": line, "status": cp.get("status"), "use": cp.get("use", ""), "checked": chk.get("checked")}
+    use = cp.get("use") or ""
+    for it in ev.get("items") or []:
+        t = str(it.get("text") or "")
+        t = re.sub(r"\nForm link checked [^\n]*", "", t)
+        if use:
+            t = re.sub(r"Report form: \S+", "Report form: " + use, t)
+        else:
+            t = re.sub(r"Report form: (\S+)", "Report form: not confirmed yet (run the link check)", t)
+        it["text"] = t + "\n" + line
+    for f in ev.get("forms") or []:
+        t = str(f.get("text") or "")
+        t = re.sub(r"\nForm link checked [^\n]*", "", t)
+        t = re.sub(r"Form: \S+", ("Form: " + use) if use else "Form: not confirmed yet (run the link check)", t)
+        f["text"] = t + "\n" + line
+    ev["form"] = use or ""
+    _wj(p, ev)
 
 # ------------------------------------------------------------------ 4. reply-spam shield (preview + Approve; no automatic actions)
 SHIELD_LANE = "reply_shield"
@@ -1336,6 +1540,13 @@ def page_data(sd):
         ev = _rj(os.path.join(g, "evidence.json"), None)
         forms = ev.get("forms") if isinstance(ev, dict) and isinstance(ev.get("forms"), list) else report_fields([x for x in (t.get("rows") or []) if x.get("counted")])
         d["thieves"]["forms"] = [{"h": f["h"], "n": f["n"], "f": [[str(k), X.mask_ssn(str(v))[:700]] for k, v in f["fields"]]} for f in forms[:8]]
+    L = report_links()
+    lc = _rj(os.path.join(g, "report_links_check.json"), None)
+    clf = (lc.get("forms") or {}) if isinstance(lc, dict) else {}
+    def link(kind):
+        c = clf.get(kind) or {}
+        return {"url": c.get("use") or "", "status": c.get("status") or "unchecked", "line": c.get("line") or "Form link not checked yet"}
+    d["links"] = {"copyright": link("copyright"), "impersonation": link("impersonation"), "lastVerified": L.get("last_verified", "")}
     s = _rj(os.path.join(g, "shield.json"), None)
     if isinstance(s, dict):
         d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
@@ -1424,6 +1635,14 @@ def cli(argv):
     p = sub.add_parser("avatar-hash"); p.add_argument("image")
     p = sub.add_parser("image-hash", help="hash a post photo the bot saved (image check option); --variants for the owner's own photo")
     p.add_argument("image"); p.add_argument("--variants", action="store_true")
+    p = sub.add_parser("report-link-check", help="check the report form links (right before Prepare report or the browser pre-fill; weekly with --weekly)")
+    p.add_argument("--state"); p.add_argument("--home"); p.add_argument("--handle")
+    p.add_argument("--kind", nargs="*", default=["copyright", "impersonation"])
+    p.add_argument("--observed", help="optional: page(s) saved from the bot's browser, JSON {kind: {status, final_url, body}}")
+    p.add_argument("--browser-result", default="", choices=["", "live", "dead", "changed"], help="what the bot saw in its own browser when the script got 'unsure'")
+    p.add_argument("--confirmed-url", default="", help="a replacement form URL found in X's help center, used only if it checks out live")
+    p.add_argument("--weekly", action="store_true", help="the once-a-week check: skipped unless 7 days passed since the last weekly run")
+    p = sub.add_parser("report-links", help="the report links data file (URLs, expected choices and labels, last_verified)")
     p = sub.add_parser("shield-preview"); st(p)
     p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
     p.add_argument("--following"); p.add_argument("--rules")
@@ -1440,6 +1659,13 @@ def cli(argv):
     a = ap.parse_args(argv)
     if a.cmd == "selftest":
         selftest(); print(json.dumps({"ok": True, "guard": GUARD_VERSION, "selftest": "ok"})); return 0
+    if a.cmd == "report-links":
+        print(json.dumps(report_links(), ensure_ascii=False)); return 0
+    if a.cmd == "report-link-check":
+        sd_ = _state(a) if (a.state or a.home or a.handle) else None
+        obs = _rj(a.observed, None) if a.observed else None
+        r = report_link_check(sd_, tuple(a.kind), observed=obs, confirmed_url=a.confirmed_url, weekly=a.weekly, browser_result=a.browser_result)
+        print(json.dumps(r, ensure_ascii=False)); return 0
     if a.cmd == "avatar-hash":
         print(json.dumps({"ok": True, "avatar_hash": avatar_hash(a.image)})); return 0
     if a.cmd == "image-hash":
@@ -1704,6 +1930,62 @@ def image_selftest():
     return res
 
 
+def report_link_selftest():
+    """Live link, 404, redirect to the help home, 403 (unsure, not dead), changed labels; evidence pack line; weekly gate."""
+    import tempfile, shutil
+    L = report_links()
+    assert not L.get("fallback") and L["copyright"]["url"] == COPYRIGHT_FORM and L["last_verified"], L.get("fallback")
+    cp = L["copyright"]
+    full = "<html><body>" + " ".join(cp["choices"] + cp["labels"]) + " form</body></html>"
+    U = cp["url"]
+    fake = lambda st, final=U, body="", err="": (lambda url: {"status": st, "final_url": final, "body": body, "error": err, "chain": []})
+    sd = tempfile.mkdtemp()
+    try:
+        os.makedirs(os.path.join(sd, "guard"))
+        _wj(os.path.join(sd, "guard", "evidence.json"), {"items": [{"id": "1", "text": "The copy: x\nReport form: " + U}], "forms": [{"text": "a\n\nForm: " + U + "\nb"}]})
+        c = lambda **k: report_link_check(sd, ("copyright",), **k)["forms"]["copyright"]
+        r = c(fetch=fake(200, body=full))
+        assert r["status"] == "live" and r["use"] == U and r["line"].startswith("Form link checked ") and r["line"].endswith(" PT: live."), r
+        ev = _rj(os.path.join(sd, "guard", "evidence.json"), {})
+        assert "Report form: " + U in ev["items"][0]["text"] and "Form link checked" in ev["items"][0]["text"] and ev["link_check"]["status"] == "live"
+        assert page_data(sd)["links"]["copyright"]["url"] == U
+        for st in (404, 410):
+            r = c(fetch=fake(st))
+            assert r["status"] == "dead" and r["use"] == "", r
+        ev = _rj(os.path.join(sd, "guard", "evidence.json"), {})
+        assert "not confirmed yet" in ev["items"][0]["text"] and ": dead" in ev["items"][0]["text"] and page_data(sd)["links"]["copyright"]["url"] == ""
+        r = c(fetch=fake(200, final="https://help.x.com/en", body="<html>help home</html>"))
+        assert r["status"] == "dead" and "home" in r["why"], r
+        r = c(fetch=fake(200, final="https://help.x.com/en/using-x/x-support", body="<html>x</html>"))
+        assert r["status"] == "dead", r
+        r = c(fetch=fake(403, body="blocked"))
+        assert r["status"] == "unsure" and r["use"] == "" and "browser" in r["next"], r
+        r = c(fetch=fake(None, err="URLError"))
+        assert r["status"] == "unsure", r
+        r = c(fetch=fake(403), browser_result="live")
+        assert r["status"] == "live" and r["use"] == U, r
+        part = "<html>" + " ".join(cp["choices"] + cp["labels"][:3]) + "</html>"
+        r = c(fetch=fake(200, body=part))
+        assert r["status"] == "changed" and r["use"] == "" and "missing" in r["why"], r
+        # a replacement is used only once it is confirmed live
+        new = "https://help.x.com/en/forms/ipi/dmca/copyright-owner-v2"
+        r = c(fetch=lambda url: {"status": 200, "final_url": url, "body": full if url == new else part, "error": "", "chain": []}, confirmed_url=new)
+        assert r["use"] == new and r["changed"] and "Tell the owner" in r["line"], r
+        r = c(fetch=lambda url: {"status": 404, "final_url": url, "body": "", "error": "", "chain": []}, confirmed_url=new)
+        assert r["use"] == "" and r["replacement"]["status"] == "dead", r
+        # weekly: due once, then not for 7 days
+        w1 = report_link_check(sd, ("copyright",), fetch=fake(403), weekly=True, now=datetime(2026, 12, 16, 20, tzinfo=timezone.utc))
+        w2 = report_link_check(sd, ("copyright",), fetch=fake(403), weekly=True, now=datetime(2026, 12, 19, 20, tzinfo=timezone.utc))
+        w3 = report_link_check(sd, ("copyright",), fetch=fake(403), weekly=True, now=datetime(2026, 12, 24, 20, tzinfo=timezone.utc))
+        assert w1["weekly_due"] and w2["weekly_due"] is False and w3["weekly_due"], (w1.get("weekly_due"), w2.get("weekly_due"), w3.get("weekly_due"))
+        # impersonation: no expected labels, so a 200 is live
+        ri = report_link_check(None, ("impersonation",), fetch=fake(200, final=L["impersonation"]["url"], body="<html>form</html>"))["forms"]["impersonation"]
+        assert ri["status"] == "live", ri
+    finally:
+        shutil.rmtree(sd, ignore_errors=True)
+    return True
+
+
 def selftest():
     import tempfile
     # lookalike handles
@@ -1820,6 +2102,7 @@ def selftest():
     assert fd["Links to the infringing material"].count("https://x.com/copier/status/") == 3 and "Submit yourself" in cp["text"] and COPYRIGHT_FORM in cp["text"]
     assert "never submits" in SUBMIT_NOTE and report_fields([x for x in rr2["rows"] if x["counted"]])[0]["fields"][2][1] == REPORT_YOU_FILL
     assert evidence_pack(rr2, oh)["forms"] and "sign" in fd["Required statements and signature"]
+    report_link_selftest()
     # payout: me read, typed numbers, causes worded as likely
     assert me_inputs({"data": {"subscription_type": "PremiumPlus", "verified_followers_count": "815"}}) == {"plan": "premium_plus", "verified_followers": 815}
     assert me_inputs({"data": {"subscription_type": "Basic"}}) == {"plan": "basic"} and me_inputs({}) == {}

@@ -23,6 +23,9 @@ for f in man["files"]:
 for rel in ("page.min.tsx", "page.canvas.tsx", "scripts/xpc_core.py", "scripts/xpc_kit.py", "scripts/xpc_report.py", "scripts/xpc_accounts.py", "scripts/xpc_guard.py", "README.md", "tools/make_manifest.py", "tools/shrink_page.js", "tools/typecheck_page.js"):
     if rel not in paths and os.path.isfile(os.path.join(root, rel)):
         paths.append(rel)
+for rel in ("data/report_links.json",):  # 1.2.51: report form links and expected form labels
+    if rel not in paths and os.path.isfile(os.path.join(root, rel)):
+        paths.append(rel)
 for fn in sorted(os.listdir(os.path.join(root, "playbooks")) if os.path.isdir(os.path.join(root, "playbooks")) else []):
     if fn.endswith(".md"):
         rel = "playbooks/" + fn

@@ -1,0 +1,38 @@
+{
+ "v": 1,
+ "last_verified": "2026-12-16",
+ "copyright": {
+  "url": "https://help.x.com/en/forms/ipi/dmca/copyright-owner",
+  "choices": [
+   "I need to report possible copyright infringement",
+   "I am the copyright owner"
+  ],
+  "labels": [
+   "Where is this infringement happening?",
+   "Type of copyrighted work",
+   "Please provide a detailed description of the original work",
+   "Please provide direct link(s) to the original work if available",
+   "Add links, one URL per line",
+   "Please provide a detailed description of the infringement",
+   "Please electronically sign this notice by typing your full name here"
+  ],
+  "find_in_help": [
+   "copyright",
+   "DMCA"
+  ]
+ },
+ "impersonation": {
+  "url": "https://help.x.com/en/forms/authenticity/impersonation",
+  "help": "https://help.x.com/en/safety-and-security/report-x-impersonation",
+  "choices": [],
+  "labels": [],
+  "find_in_help": [
+   "impersonation"
+  ]
+ },
+ "help_home": [
+  "https://help.x.com/",
+  "https://help.x.com",
+  "https://help.x.com/en"
+ ]
+}
