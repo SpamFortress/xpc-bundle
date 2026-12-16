@@ -592,9 +592,10 @@ def _common(toks):
     return len(content) < 4 or len(set(content)) < 4
 
 
-def top_posts(posts, n=15, min_words=8):
-    """The owner's own posts worth checking: originals and quotes with 8+ words and 4+ distinctive words, not giveaway entries,
-    not a quote of someone else's words; most liked first."""
+def top_posts(posts, n=15, min_words=8, now=None, recent_days=14):
+    """The owner's own posts worth checking: originals, quotes and thread posts with 8+ words and 4+ distinctive words, not
+    giveaway entries, not a quote of someone else's words. Recent posts first (copies usually show up within a day or two of a
+    post doing well), most liked first within each group."""
     gw = []
     try:
         gw = list(json.load(open(os.path.join(X.DATA_DIR, "wordlists.json"), encoding="utf-8")).get("giveaway") or [])
@@ -615,42 +616,107 @@ def top_posts(posts, n=15, min_words=8):
         if re.match(r'^\s*["“].{20,}["”]\s*(—|-|~)\s*\S', html.unescape(t)):
             skipped["quoting"] += 1; continue
         out.append(p)
-    out.sort(key=lambda p: (-(int(p.get("favorite_count") or 0) + int(p.get("reposts") or 0)), -len(str(p.get("text") or ""))))
+    cut = int((_now(now) - timedelta(days=recent_days)).timestamp() * 1000)
+    def key(p):
+        ms = _post_ms(p) or 0
+        return (0 if ms >= cut else 1, -(int(p.get("favorite_count") or 0) + int(p.get("reposts") or 0)), -ms)
+    out.sort(key=key)
     return out[:n], skipped
 
 
-def best_phrase(text, n=8):
-    """The most distinctive run of about n plain words (no links, mentions, hashtags or emoji) for an exact-phrase search."""
+# Word frequency ranks for "rare" scoring: the most common English words score 0. Short list on purpose (no data file needed).
+_COMMON_EN = set("""people time year day way thing man woman child world life hand part place case week company system program question work
+government number night point home water room mother area money story fact month lot right study book eye job word business issue side
+kind head house service friend father power hour game line end member law car city community name president team minute idea kid body
+information back parent face others level office door health person art war history party result change morning reason research girl guy
+moment air teacher force education good new first last long great little own other old big high different small large next early young
+important few public bad same able know think make take see come want look use find give tell call try ask need feel become leave put mean
+keep let begin seem help talk turn start show hear play run move live believe hold bring happen write provide sit stand lose pay meet
+include continue set learn lead understand watch follow stop create speak read allow add spend grow open walk win offer remember love
+consider appear buy wait serve die send expect build stay fall cut reach kill remain today love said says say going gonna really still
+even never always every much many well back made make thing things today tonight tomorrow yesterday""".split())
+
+
+def _rarity(w):
+    w = w.lower().strip("'’")
+    if w in _STOP or w in _COMMON_EN or len(w) <= 3:
+        return 0.0
+    return min(3.0, 1.0 + (len(w) - 4) * 0.25) + (0.5 if re.search(r"\d", w) else 0)
+
+
+def phrases(text, n=7, k=2, min_words=5):
+    """Up to k non-overlapping runs of about n plain words (no links, mentions, hashtags or emoji), the rarest first, from
+    anywhere in the post (not just the opening). A lightly edited copy usually keeps at least one run word for word."""
     raw = html.unescape(str(text or ""))
     raw = re.sub(r"https?://\S+", " | ", raw)
     raw = re.sub(r"(?<!\w)[@#]\w+", " | ", raw)
-    best, best_s = "", -1
-    for seg in re.split(r"[|\n]|(?<=[.!?])\s", raw):
-        words = re.findall(r"[A-Za-z0-9][A-Za-z0-9'’]*", seg)
-        if len(words) < 5:
+    cands = []
+    for si, seg in enumerate(re.split(r"[|\n]|(?<=[.!?;:])\s", raw)):
+        words = re.findall(r"[A-Za-z0-9\u00C0-\u024F][A-Za-z0-9\u00C0-\u024F'’]*", seg)
+        if len(words) < min_words:
             continue
-        for i in range(0, max(1, len(words) - n + 1)):
-            w = words[i:i + n]
-            s = sum(1 for x in w if x.lower() not in _STOP and len(x) > 3) + len(w) / 100
-            if s > best_s:
-                best, best_s = " ".join(w), s
-    return best
+        m = min(n, len(words))
+        for i in range(0, len(words) - m + 1):
+            w = words[i:i + m]
+            cands.append((sum(_rarity(x) for x in w) + m / 100, si, i, i + m, " ".join(w)))
+    cands.sort(key=lambda c: -c[0])
+    picked = []
+    for c in cands:
+        if len(picked) >= k:
+            break
+        if any(c[1] == p[1] and not (c[3] <= p[2] or c[2] >= p[3]) for p in picked):
+            continue
+        if c[0] < 2.0 and picked:
+            break
+        picked.append(c)
+    return [p[4] for p in picked]
 
 
-def copycat_queries(posts, handle, name="", n=15):
-    tp, skipped = top_posts(posts, n)
+def best_phrase(text, n=8):
+    ps = phrases(text, n=n, k=1)
+    return ps[0] if ps else ""
+
+
+TRANSLATE_LANGS = ("es", "pt", "fr", "de", "ja", "hi")
+
+
+def copycat_queries(posts, handle, name="", n=15, budget=20, translate=(), now=None):
+    """Search plan within a read budget: one search per post (its two rarest phrases joined with OR), recent posts first.
+    translate: optional language codes (off by default); each adds one more read per post and the bot fills in the
+    translated phrases before running. Returns the cost first so the owner can say yes."""
+    tp, skipped = top_posts(posts, n, now=now)
     h = _h(handle)
     q = []
     for p in tp:
-        ph = best_phrase(p.get("text"))
-        if len(ph.split()) < 5:
+        ps = [x for x in phrases(p.get("text")) if len(x.split()) >= 5]
+        if not ps:
             continue
-        q.append({"id": str(p.get("id")), "phrase": ph, "query": f'"{ph}" -from:{h} -is:retweet'[:1024]})
+        body = " OR ".join(f'"{x}"' for x in ps)
+        q.append({"id": str(p.get("id")), "phrases": ps, "phrase": ps[0],
+                  "query": (f"({body}) -from:{h} -is:retweet" if len(ps) > 1 else f"{body} -from:{h} -is:retweet")[:1024]})
+    langs = [l for l in dict.fromkeys(str(x).strip().lower() for x in translate or ()) if l in TRANSLATE_LANGS]
     users = [x for x in dict.fromkeys([h, str(name or "").strip()[:50]]) if x]
-    return {"ok": True, "v": GUARD_VERSION, "posts": q, "users": users, "skipped": skipped,
-            "how": ("Read-only: one search_posts_all per post query (tweet.fields created_at,author_id,referenced_tweets,conversation_id,"
-                    "in_reply_to_user_id,entities; expansions author_id), and search_users for each users term plus the owner's followers. "
-                    "Save results as JSON; never follow, report, block or mute.")}
+    base = min(len(q), max(0, budget - len(users)))
+    extra = min(base, max(0, budget - len(users) - base) // max(1, len(langs))) * len(langs) if langs else 0
+    cap_posts = q[:base]
+    tq = []
+    if langs:
+        for x in q[: (extra // len(langs)) if langs else 0]:
+            for l in langs:
+                tq.append({"id": x["id"], "lang": l, "translate": x["phrases"], "query": f"lang:{l} -from:{h} -is:retweet (<translated phrases>)"})
+    return {"ok": True, "v": GUARD_VERSION, "posts": cap_posts, "translated": tq, "users": users, "skipped": skipped,
+            "reads": {"posts": len(cap_posts), "translated": len(tq), "users": len(users), "total": len(cap_posts) + len(tq) + len(users),
+                      "budget": budget, "left_out": max(0, len(q) - len(cap_posts))},
+            "cost_line": (f"This check uses about {len(cap_posts) + len(tq) + len(users)} X reads"
+                          + (f", {len(tq)} of them for translated copies ({', '.join(langs)})" if tq else "") + "."),
+            "limits": COVERAGE_NOTE,
+            "how": ("Read-only: one search_posts_all per query (post.fields created_at,conversation_id,entities,lang; expansions "
+                    "author_id,referenced_posts,in_reply_to_user_id; max 25 per call), search_users for each users term. Translated "
+                    "queries run only after the owner says yes to the cost. Save results as JSON; never follow, report, block or mute.")}
+
+
+COVERAGE_NOTE = ("Covers only public posts X search can see. Protected accounts, deleted posts and posts X search leaves out aren't "
+                 "covered, and X search can't search by image.")
 
 
 def _credits(text, owner_h, owner_id, row):
@@ -670,32 +736,95 @@ def _credits(text, owner_h, owner_id, row):
     return False
 
 
-def match_pct(mine, theirs):
-    a, b = _toks(mine), _toks(theirs)
+def _word_spans(t):
+    """(normalized word, start, end) over the shown text (links and @mentions kept as text but not compared)."""
+    t = html.unescape(str(t or ""))
+    out = []
+    for m in re.finditer(r"https?://\S+|(?<!\w)@\w{1,15}|[^\s]+", t):
+        w = m.group(0)
+        if w.startswith("http") or w.startswith("@"):
+            continue
+        for sm in re.finditer(r"[A-Za-z0-9\u00C0-\u024F'’]+|[^\sA-Za-z0-9]", w):
+            nw = re.findall(r"[a-z0-9']+", fold(sm.group(0)).replace("’", "'"))
+            if nw:
+                out.append((nw[0], m.start() + sm.start(), m.start() + sm.end()))
+    return t, out
+
+
+def _segments(t, spans, hit):
+    """[[text, 1 if matched else 0], ...] covering the whole text, merging neighbours with the same flag."""
+    segs, pos = [], 0
+    for idx, (_w, a, b) in enumerate(spans):
+        if a > pos:
+            segs.append([t[pos:a], None])
+        segs.append([t[a:b], 1 if idx in hit else 0])
+        pos = b
+    if pos < len(t):
+        segs.append([t[pos:], None])
+    out = []
+    for txt, f in segs:
+        if f is None:  # spacing joins the run it sits in when both sides match
+            f = -1
+        if out and (out[-1][1] == f or f == -1 or out[-1][1] == -1):
+            prev = out[-1]
+            if f == -1 or prev[1] == -1:
+                prev[0] += txt
+                if prev[1] == -1:
+                    prev[1] = f
+                continue
+        out.append([txt, f])
+    return [[s, 1 if f == 1 else 0] for s, f in out if s]
+
+
+def match_detail(mine, theirs):
+    """Plagiarism-checker style: match %, the matched words on both sides as highlight segments, and the longest shared run."""
+    ta, sa = _word_spans(mine)
+    tb, sb = _word_spans(theirs)
+    a, b = [w for w, _x, _y in sa], [w for w, _x, _y in sb]
     if not a or not b:
-        return 0, 0
+        return {"pct": 0, "matched": 0, "hl_mine": [[ta, 0]], "hl_theirs": [[tb, 0]], "run": 0}
     sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
-    ratio = sm.ratio()
-    matched = sum(bl.size for bl in sm.get_matching_blocks())
+    blocks = [bl for bl in sm.get_matching_blocks() if bl.size]
+    hit_a, hit_b = set(), set()
+    for bl in blocks:
+        if bl.size >= 2 or len(a) <= 3:  # single stray words don't light up
+            hit_a.update(range(bl.a, bl.a + bl.size)); hit_b.update(range(bl.b, bl.b + bl.size))
+    matched = sum(bl.size for bl in blocks)
     cont = matched / len(a)
     if len(b) > 1.6 * len(a):
         cont *= 0.85
-    return int(round(100 * max(ratio, cont))), matched
+    pct = int(round(100 * max(sm.ratio(), cont)))
+    return {"pct": pct, "matched": matched, "run": max((bl.size for bl in blocks), default=0),
+            "hl_mine": _segments(ta, sa, hit_a), "hl_theirs": _segments(tb, sb, hit_b)}
+
+
+def match_pct(mine, theirs):
+    d = match_detail(mine, theirs)
+    return d["pct"], d["matched"]
 
 
 WIDE_MIN_PCT = 85  # when 10+ accounts post close matches, only near-exact ones count (the rest is usually a meme format)
+IMAGE_SAME = 0.9
 
 
-def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_handles=(), allow=(), min_pct=70, common_authors=10):
+def _iso_pt(ms):
+    return datetime.fromtimestamp(ms / 1000, X.TZ).strftime("%Y-%m-%d %H:%M %Z") if ms else ""
+
+
+def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_handles=(), allow=(), min_pct=70, common_authors=10,
+                    translations=None, images=None):
     """owner_posts: the owner's checked posts (id, text). results: {post_id: [search result rows]} (X API post objects, author
-    handle via users map or row['username']). Returns review rows: side by side, match %, who came first. Never acts."""
+    handle via users map or row['username']). translations: optional {post_id: {lang: owner text in that language}} (the
+    translated-copies option). images: optional {"owner": {post_id: hash}, "theirs": {copy_id: hash}} (the image option).
+    Returns review rows with match %, highlights, both times and whose came first, plus repeat offenders. Never acts."""
     users = users or {}
+    translations = translations or {}
+    images = images or {}
     by_id = {str(p.get("id")): p for p in owner_posts}
     own = {_hl(owner_h)} | {_hl(x) for x in own_handles}
     allow = {_hl(a) for a in allow or ()}
-    excl = {"yours": 0, "repost": 0, "quote": 0, "reply_to_you": 0, "credits_you": 0, "too_short": 0, "not_close": 0,
-            "allowed": 0}
-    rows, checked = [], 0
+    excl = {"yours": 0, "repost": 0, "quote": 0, "reply_to_you": 0, "credits_you": 0, "too_short": 0, "not_close": 0, "allowed": 0, "duplicate": 0}
+    rows, checked, seen = [], 0, set()
     for pid, res in (results or {}).items():
         mine = by_id.get(str(pid))
         if not mine:
@@ -704,12 +833,15 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
         checked += len(res)
         authors = {str(r.get("author_id") or r.get("username") or "") for r in res}
         wide = len(authors) >= common_authors
-        mt = mine.get("text")
         m_ms = _post_ms(mine)
         for r in res:
+            rid = str(r.get("id") or "")
+            if rid and rid in seen:
+                excl["duplicate"] += 1; continue
+            seen.add(rid)
             u = users.get(str(r.get("author_id") or "")) or {}
             h = _h(r.get("username") or u.get("username") or "")
-            refs = {str(x.get("type")): str(x.get("id")) for x in r.get("referenced_tweets") or [] if isinstance(x, dict)}
+            refs = {str(x.get("type")): str(x.get("id")) for x in (r.get("referenced_tweets") or r.get("referenced_posts") or []) if isinstance(x, dict)}
             t = str(r.get("text") or "")
             if (h and _hl(h) in own) or str(r.get("author_id") or "") == str(owner_id):
                 excl["yours"] += 1; continue
@@ -723,30 +855,74 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
                 excl["reply_to_you"] += 1; continue
             if _credits(t, owner_h, owner_id, r):
                 excl["credits_you"] += 1; continue
-            pct, matched = match_pct(mt, t)
-            if matched < 8:
+            mt, lang = mine.get("text"), ""
+            md = match_detail(mt, t)
+            tr = translations.get(str(pid)) or {}
+            rl = str(r.get("lang") or "")
+            if rl and rl in tr and tr[rl]:
+                md2 = match_detail(tr[rl], t)
+                if md2["pct"] > md["pct"]:
+                    md, lang = md2, rl
+            img = None
+            oh_ = (images.get("owner") or {}).get(str(pid))
+            th_ = (images.get("theirs") or {}).get(rid)
+            if oh_ and th_:
+                try:
+                    img = round(1 - bin(int(oh_, 16) ^ int(th_, 16)).count("1") / 64, 3)
+                except ValueError:
+                    img = None
+            same_img = img is not None and img >= IMAGE_SAME
+            if md["matched"] < 8 and not (same_img and md["matched"] >= 3):
                 excl["too_short"] += 1; continue
-            if pct < min_pct:
+            if md["pct"] < min_pct and not same_img:
                 excl["not_close"] += 1; continue
             t_ms = _post_ms(r)
             first = "you" if (m_ms and t_ms and m_ms < t_ms) else ("them" if (m_ms and t_ms) else "unknown")
-            rows.append({"mine_id": str(pid), "mine": _snip(mt, 200), "id": str(r.get("id") or ""), "theirs": _snip(t, 200), "h": h,
-                         "pct": pct, "lvl": "Near-exact" if pct >= 85 else "A few words changed", "first": first,
-                         "mine_d": datetime.fromtimestamp(m_ms / 1000, X.TZ).date().isoformat() if m_ms else "",
-                         "theirs_d": datetime.fromtimestamp(t_ms / 1000, X.TZ).date().isoformat() if t_ms else "",
-                         "url": ("https://x.com/" + h + "/status/" + str(r.get("id"))) if h else "https://x.com/i/web/status/" + str(r.get("id")),
-                         "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid), "wide": wide})
-            z = rows[-1]
-            z["counted"] = z["first"] == "you" and pct >= (WIDE_MIN_PCT if wide else min_pct)
-            z["why_not"] = "" if z["counted"] else ("theirs is older" if z["first"] == "them" else "date unknown" if z["first"] == "unknown" else "many accounts repeat this; may be a saying or meme format")
+            pct = md["pct"]
+            row = {"mine_id": str(pid), "mine": _snip(mt, 280), "id": rid, "theirs": _snip(t, 280), "h": h,
+                   "pct": pct, "lvl": "Near-exact" if pct >= 85 else ("Same photo" if pct < min_pct else "A few words changed"),
+                   "first": first, "mine_d": _iso_pt(m_ms)[:10], "theirs_d": _iso_pt(t_ms)[:10], "mine_t": _iso_pt(m_ms), "theirs_t": _iso_pt(t_ms),
+                   "hours_after": round((t_ms - m_ms) / 3600000, 1) if (m_ms and t_ms) else None,
+                   "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "img": img,
+                   "url": ("https://x.com/" + h + "/status/" + rid) if h else "https://x.com/i/web/status/" + rid,
+                   "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid), "wide": wide}
+            row["counted"] = first == "you" and (pct >= (WIDE_MIN_PCT if wide else min_pct) or (same_img and not wide))
+            row["why_not"] = "" if row["counted"] else ("theirs is older" if first == "them" else "date unknown" if first == "unknown" else "many accounts repeat this; may be a saying or meme format")
+            rows.append(row)
     rows.sort(key=lambda r: (not r["counted"], -r["pct"], r["h"].lower()))
     thieves = [r for r in rows if r["counted"]]
+    off = {}
+    for r in thieves:
+        o = off.setdefault(r["h"].lower(), {"h": r["h"], "n": 0, "best": 0, "copies": []})
+        o["n"] += 1; o["best"] = max(o["best"], r["pct"]); o["copies"].append(r["id"])
+    offenders = sorted(off.values(), key=lambda o: (-o["n"], -o["best"], o["h"].lower()))
     return {"ok": True, "v": GUARD_VERSION, "checked": checked, "posts": len(results or {}), "rows": rows,
-            "thieves": len(thieves), "accounts": len({r["h"].lower() for r in thieves}), "older": sum(1 for r in rows if r["first"] == "them"),
-            "not_counted": len(rows) - len(thieves),
-            "excluded": excl, "form": COPYRIGHT_FORM, "note": COPYCAT_NOTE,
+            "thieves": len(thieves), "accounts": len(off), "repeat": [o for o in offenders if o["n"] > 1], "offenders": offenders,
+            "older": sum(1 for r in rows if r["first"] == "them"), "not_counted": len(rows) - len(thieves),
+            "excluded": excl, "form": COPYRIGHT_FORM, "note": COPYCAT_NOTE, "limits": COVERAGE_NOTE,
             "first_note": "When theirs is older, it may be the source or a shared quote, so it isn't counted as copying you.",
             "wide_note": "Many accounts repeat this one, so it may have become a saying. Look before you report."}
+
+
+def evidence_text(r, owner_h):
+    """One copy's evidence, ready to paste into X's copyright report form (the owner files it; the bot never does)."""
+    mark = lambda segs: "".join(("[" + s + "]") if f else s for s, f in segs)
+    return "\n".join([
+        f"My original post: {r['my_url']}",
+        f"Posted: {r.get('mine_t') or r.get('mine_d')}",
+        f"The copy: {r['url']} (by @{r['h']})" if r.get("h") else f"The copy: {r['url']}",
+        f"Posted: {r.get('theirs_t') or r.get('theirs_d')}" + (f" ({r['hours_after']:g} hours after mine)" if isinstance(r.get("hours_after"), (int, float)) and r["hours_after"] >= 0 else ""),
+        f"Match: {r['pct']}% of my words" + (f" (translated, {r['lang']})" if r.get("lang") else "") + (", same photo" if (r.get("img") or 0) >= IMAGE_SAME else ""),
+        "My words (matching words in [brackets]): " + mark(r.get("hl_mine") or [[r.get("mine", ""), 0]]),
+        "Their words: " + mark(r.get("hl_theirs") or [[r.get("theirs", ""), 0]]),
+        f"Report form: {COPYRIGHT_FORM}",
+    ])
+
+
+def evidence_pack(t, owner_h, only_counted=True):
+    rows = [r for r in t.get("rows") or [] if r.get("counted") or not only_counted]
+    return {"ok": True, "n": len(rows), "form": COPYRIGHT_FORM, "note": "Review only. You file the report yourself; nothing is reported for you.",
+            "items": [{"id": r["id"], "h": r["h"], "pct": r["pct"], "text": evidence_text(r, owner_h)} for r in rows]}
 
 
 # ------------------------------------------------------------------ 4. reply-spam shield (preview + Approve; no automatic actions)
@@ -992,10 +1168,24 @@ def page_data(sd):
                        "rows": [[x["h"], x["name"], x["lvl"], "; ".join(x["why"]), x["url"]] for x in (c.get("rows") or [])[:25]]}
     t = _rj(os.path.join(g, "thieves.json"), None)
     if isinstance(t, dict):
+        def segs(v, n=320):
+            out, used = [], 0
+            for x in v or []:
+                if used >= n:
+                    break
+                txt = X.mask_ssn(str(x[0]))[: n - used]
+                used += len(txt)
+                out.append([txt, 1 if x[1] else 0])
+            return out
         d["thieves"] = {"checked": int(t.get("checked") or 0), "posts": int(t.get("posts") or 0), "asOf": t.get("as_of", ""),
                         "excluded": sum(int(v) for v in (t.get("excluded") or {}).values()),
-                        "rows": [[x["h"], x["pct"], x["lvl"], x["first"], _snip(x["mine"], 140), _snip(x["theirs"], 140), x["url"], x["my_url"], x["mine_d"], x["theirs_d"], 1 if x.get("counted") else 0, x.get("why_not", "")] for x in (t.get("rows") or [])[:20]],
-                        "thieves": int(t.get("thieves") or 0), "accounts": int(t.get("accounts") or 0)}
+                        "thieves": int(t.get("thieves") or 0), "accounts": int(t.get("accounts") or 0),
+                        "repeat": [[o["h"], o["n"], o["best"]] for o in (t.get("repeat") or [])[:10]],
+                        "rows": [{"h": x["h"], "pct": x["pct"], "lvl": x["lvl"], "first": x["first"], "u": x["url"], "mu": x["my_url"],
+                                  "mt": x.get("mine_t") or x.get("mine_d", ""), "tt": x.get("theirs_t") or x.get("theirs_d", ""),
+                                  "hm": segs(x.get("hl_mine") or [[x.get("mine", ""), 0]]), "ht": segs(x.get("hl_theirs") or [[x.get("theirs", ""), 0]]),
+                                  "c": 1 if x.get("counted") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
+                                  "img": x.get("img"), "ev": evidence_text(x, "")[:1200]} for x in (t.get("rows") or [])[:12]]}
     s = _rj(os.path.join(g, "shield.json"), None)
     if isinstance(s, dict):
         d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
@@ -1003,7 +1193,7 @@ def page_data(sd):
     # keep under one small EditCanvas: trim the longest lists first
     def size():
         return len(json.dumps(d, ensure_ascii=False))
-    for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 10), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5)):
+    for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 8), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5)):
         if size() <= GUARD_PAGE_MAX:
             break
         if key in d and len(d[key].get(sub) or []) > keep:
@@ -1065,13 +1255,19 @@ def cli(argv):
     p.add_argument("--live", help="get_users_posts JSON with post.fields paid_partnership,possibly_sensitive (optional)")
     p = sub.add_parser("reach"); st(p); p.add_argument("--window", type=int, default=28)
     p = sub.add_parser("copycat-queries"); st(p); p.add_argument("--name", default=""); p.add_argument("--top", type=int, default=15)
+    p.add_argument("--budget", type=int, default=20, help="most X reads this check may use (default 20)")
+    p.add_argument("--translate", nargs="*", default=[], help="optional, off by default: language codes for translated copies (es pt fr de ja hi)")
     p = sub.add_parser("copycat-clones"); st(p)
     p.add_argument("--owner", required=True, help="owner's user object JSON"); p.add_argument("--candidates", nargs="+", required=True)
     p.add_argument("--allow", nargs="*", default=[])
     p = sub.add_parser("copycat-thieves"); st(p)
     p.add_argument("--owner-id", required=True); p.add_argument("--results", required=True, help="JSON {post_id: X search page or rows}")
     p.add_argument("--allow", nargs="*", default=[]); p.add_argument("--min-pct", type=int, default=70)
+    p.add_argument("--translations", help="optional: JSON {post_id: {lang: owner text in that language}}")
+    p.add_argument("--images", help="optional, off by default: JSON {owner: {post_id: hash}, theirs: {copy_id: hash}} from guard image-hash")
+    p.add_argument("--evidence-out", help="write the evidence pack (one block per counted copy) here")
     p = sub.add_parser("avatar-hash"); p.add_argument("image")
+    p = sub.add_parser("image-hash", help="same 64-bit hash for a post photo the bot saved (image check option)"); p.add_argument("image")
     p = sub.add_parser("shield-preview"); st(p)
     p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
     p.add_argument("--following"); p.add_argument("--rules")
@@ -1088,7 +1284,7 @@ def cli(argv):
     a = ap.parse_args(argv)
     if a.cmd == "selftest":
         selftest(); print(json.dumps({"ok": True, "guard": GUARD_VERSION, "selftest": "ok"})); return 0
-    if a.cmd == "avatar-hash":
+    if a.cmd in ("avatar-hash", "image-hash"):
         print(json.dumps({"ok": True, "avatar_hash": avatar_hash(a.image)})); return 0
     sd = _state(a)
     gd = os.path.join(sd, "guard")
@@ -1121,7 +1317,7 @@ def cli(argv):
     if a.cmd == "copycat-queries":
         posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
         h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
-        print(json.dumps(copycat_queries(posts, h, a.name, a.top), ensure_ascii=False)); return 0
+        print(json.dumps(copycat_queries(posts, h, a.name, a.top, a.budget, a.translate), ensure_ascii=False)); return 0
     if a.cmd == "copycat-clones":
         owner = _rj(a.owner, {})
         owner = owner.get("data", owner) if isinstance(owner, dict) else {}
@@ -1149,9 +1345,13 @@ def cli(argv):
                     rows += [x for x in one if isinstance(x, dict)]
             results[str(pid)] = [_norm_post(x) for x in rows]
         h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
-        r = _stamp(copycat_thieves(posts, results, h, a.owner_id, users, _own_handles(a), a.allow, a.min_pct))
+        tr = _rj(a.translations, {}) if a.translations else None
+        im = _rj(a.images, {}) if a.images else None
+        r = _stamp(copycat_thieves(posts, results, h, a.owner_id, users, _own_handles(a), a.allow, a.min_pct, translations=tr, images=im))
         _wj(os.path.join(gd, "thieves.json"), r)
-        print(json.dumps({k: r[k] for k in ("ok", "checked", "posts", "thieves", "accounts", "older", "excluded")})); return 0
+        ev = evidence_pack(r, h)
+        _wj(a.evidence_out or os.path.join(gd, "evidence.json"), ev)
+        print(json.dumps({k: r[k] for k in ("ok", "checked", "posts", "thieves", "accounts", "older", "excluded")} | {"repeat": [[o["h"], o["n"]] for o in r["repeat"]], "evidence": ev["n"]})); return 0
     if a.cmd == "shield-preview":
         rows, users = _rows(a.replies)
         fol = None
@@ -1332,6 +1532,51 @@ def selftest():
                           {"id": "2", "type": "post", "text": "short one"}] + own, "Owner_Acct", "Owner")
     assert sorted(x["id"] for x in qs["posts"]) == sorted(p["id"] for p in own) and qs["skipped"]["giveaway"] == 1 and qs["skipped"]["short"] == 1
     assert all(len(x["query"]) <= 1024 and "-from:Owner_Acct" in x["query"] for x in qs["posts"])
+    # 1.2.51 extra scope: rarest phrases from anywhere, recent first, read budget, translations cost, highlights, repeat
+    # offenders, evidence pack, image check, coverage note
+    long_t = ("Morning all. Took the old truck up the switchback past Kootenai junction where the tamaracks turn copper "
+              "and the fog sits in the valley")
+    ph = phrases(long_t)
+    assert ph and "Morning all" not in ph[0] and any(w in ph[0] for w in ("Kootenai", "tamaracks", "switchback")), ph
+    edited = long_t.replace("Morning all.", "Hey guys!").replace("old truck", "jeep")
+    assert any(x in edited for x in ph), (ph, edited)
+    nowx = datetime(2026, 12, 16, tzinfo=timezone.utc)
+    def sidt(days):
+        return str(((int((nowx - timedelta(days=days)).timestamp() * 1000) - X.SNOWFLAKE_EPOCH_MS) << 22))
+    pp = [{"id": sidt(300), "type": "post", "text": long_t, "favorite_count": 900},
+          {"id": sidt(2), "type": "post", "text": own[1]["text"], "favorite_count": 3},
+          {"id": sidt(5), "type": "post", "text": own[2]["text"], "favorite_count": 40}]
+    tp_, _sk = top_posts(pp, now=nowx)
+    assert [x["id"] for x in tp_] == [sidt(5), sidt(2), sidt(300)], "recent posts come first"
+    cq = copycat_queries(pp, "Owner_Acct", "Owner", budget=4, now=nowx)
+    assert cq["reads"]["posts"] == 2 and cq["reads"]["left_out"] == 1 and cq["reads"]["total"] == 4 and " OR " in cq["posts"][0]["query"]
+    cq2 = copycat_queries(pp, "Owner_Acct", budget=10, translate=["es", "xx", "pt"], now=nowx)
+    assert cq2["reads"]["translated"] == 6 and {x["lang"] for x in cq2["translated"]} == {"es", "pt"} and "translated copies" in cq2["cost_line"]
+    assert copycat_queries(pp, "Owner_Acct", now=nowx)["translated"] == [] and "can't search by image" in COVERAGE_NOTE
+    md = match_detail("the fog was sitting in the valley like milk", "wow the fog was sitting in the valley like soup")
+    assert "".join(x[0] for x in md["hl_mine"]) == "the fog was sitting in the valley like milk"
+    assert [x for x in md["hl_theirs"] if x[1]][0][0].startswith("the fog was sitting in the valley like") and md["hl_mine"][-1] == [" milk", 0] or md["hl_mine"][-1][0].endswith("milk")
+    rep_res = {own[0]["id"]: [dict(res[own[0]["id"]][0], author_id="950", username="copier"), dict(res[own[0]["id"]][1], author_id="950", username="copier")],
+               own[1]["id"]: [dict(res[own[1]["id"]][0], author_id="950", username="copier")], own[2]["id"]: [dict(res[own[2]["id"]][1], author_id="951", username="once")]}
+    rr2 = copycat_thieves(own, rep_res, oh, oid)
+    assert rr2["repeat"] and rr2["repeat"][0]["h"] == "copier" and rr2["repeat"][0]["n"] == 3 and rr2["offenders"][-1]["n"] == 1
+    ev = evidence_pack(rr2, oh)
+    assert ev["n"] == 4 and all(x in ev["items"][0]["text"] for x in ("My original post: https://x.com/Owner_Acct/status/", "The copy: https://x.com/", "Match: ", "[", COPYRIGHT_FORM))
+    assert "nothing is reported for you" in ev["note"]
+    # translated copy: only found with the owner's translation supplied
+    es = {"id": str(int(own[0]["id"]) + 77 * (1 << 22)), "author_id": "960", "username": "traductor", "lang": "es",
+          "text": "Subí la vieja camioneta por el camino de la montaña al amanecer y la niebla estaba en el valle como leche en un tazón"}
+    assert copycat_thieves(own, {own[0]["id"]: [es]}, oh, oid)["thieves"] == 0
+    rt = copycat_thieves(own, {own[0]["id"]: [es]}, oh, oid, translations={own[0]["id"]: {"es": "Subí la vieja camioneta por el camino de la montaña al amanecer y la niebla estaba en el valle como leche en un tazón"}})
+    assert rt["thieves"] == 1 and rt["rows"][0]["lang"] == "es" and "(translated, es)" in evidence_text(rt["rows"][0], oh)
+    # image check (off unless hashes are given): same photo + a short caption counts; a different photo doesn't
+    ph_row = {"id": str(int(own[0]["id"]) + 88 * (1 << 22)), "author_id": "970", "username": "pic", "text": "fog in the valley this morning wow so pretty"}
+    assert copycat_thieves(own, {own[0]["id"]: [ph_row]}, oh, oid)["thieves"] == 0
+    ri = copycat_thieves(own, {own[0]["id"]: [ph_row]}, oh, oid, images={"owner": {own[0]["id"]: "ffff0000ffff0000"}, "theirs": {ph_row["id"]: "ffff0000ffff0001"}})
+    assert ri["thieves"] == 1 and ri["rows"][0]["img"] >= IMAGE_SAME and "same photo" in evidence_text(ri["rows"][0], oh)
+    assert copycat_thieves(own, {own[0]["id"]: [ph_row]}, oh, oid, images={"owner": {own[0]["id"]: "ffff0000ffff0000"}, "theirs": {ph_row["id"]: "0000ffff0000ffff"}})["thieves"] == 0
+    # the same copy found by two searches counts once
+    assert copycat_thieves(own, {own[0]["id"]: [res[own[0]["id"]][0]] * 2}, oh, oid)["excluded"]["duplicate"] == 1
     # payout: me read, typed numbers, causes worded as likely
     assert me_inputs({"data": {"subscription_type": "PremiumPlus", "verified_followers_count": "815"}}) == {"plan": "premium_plus", "verified_followers": 815}
     assert me_inputs({"data": {"subscription_type": "Basic"}}) == {"plan": "basic"} and me_inputs({}) == {}
