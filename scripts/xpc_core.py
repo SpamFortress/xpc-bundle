@@ -14378,7 +14378,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 34  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 42  # 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
