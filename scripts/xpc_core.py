@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.49"
+__version__ = "1.2.50"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -9711,6 +9711,35 @@ def store_guard(store, signed_in, what="saved goal or feed plan"):
     return account_refusal(what, owner, h)
 
 
+def folder_owner_refusal(path, handle, what="list"):
+    """1.2.50 accounts: the state folder a list, Approve or freeze reads belongs to one account (owner.json, else
+    account.json). Another handle is refused; with two or more accounts listed, a step that names no handle is refused."""
+    if not path:
+        return ""
+    d = os.path.dirname(os.path.abspath(path))
+    _hd = lambda v: re.sub(r"^@", "", str(v or "").strip())
+    h = _hd(handle)
+    owner = ""
+    for n in ("owner.json", "account.json"):
+        try:
+            v = json.load(open(os.path.join(d, n), encoding="utf-8"))
+            owner = _hd(v.get("handle") or v.get("username")) if isinstance(v, dict) else ""
+        except Exception:
+            owner = ""
+        if owner:
+            break
+    if not h:
+        try:
+            reg = json.load(open(os.path.join(os.path.dirname(os.path.dirname(d)), "registry.json") if os.path.basename(os.path.dirname(os.path.dirname(d))) == "accounts" else os.path.join(os.path.dirname(d), "accounts", "registry.json"), encoding="utf-8"))
+            n_acc = len(reg.get("accounts") or [])
+        except Exception:
+            n_acc = 0
+        return account_refusal(what, "", owner) if n_acc >= 2 else ""
+    if owner and owner.lower() != h.lower():
+        return f"This folder holds @{owner}'s data, not @{h}'s. Nothing was done. Use @{h}'s own folder (accounts home --handle {h})."
+    return ""
+
+
 def archive_account_refusal(posts_path, own_id):
     """1.2.49: the archive on disk belongs to one account. Refuse a list, Approve or run when the signed-in account's id differs
     from the archive's account (manifest) or from the account that was signed in when it was read."""
@@ -10071,6 +10100,49 @@ return out;""", {})
         assert pb["snap"]["del"] > 0 and t_big < 30, t_big
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+
+def _run_1250_selftests():
+    """1.2.50 accounts: the module's own selftest plus the core guards and the update gate's queue check."""
+    import tempfile, subprocess, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import xpc_accounts as XA
+    assert XA.selftest() is True
+    me = os.path.abspath(__file__)
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(os.path.join(home, "state"))
+        json.dump({"handle": "Main_One", "id": "111"}, open(os.path.join(home, "state", "account.json"), "w"))
+        open(os.path.join(home, "state", "posts.jsonl"), "w").write(json.dumps({"id": "5", "type": "post", "created_at": "2026-12-01T10:00:00Z", "text": "x"}) + "\n")
+        run = lambda *args: subprocess.run([sys.executable, me, *args], capture_output=True, text=True, timeout=120)
+        r = run("accounts", "add", "--home", home, "--handle", "Second_Acct", "--id", "222")
+        assert r.returncode == 0 and json.loads(r.stdout)["count"] == 2, r.stdout + r.stderr
+        sd2 = json.loads(run("accounts", "home", "--home", home, "--handle", "Second_Acct").stdout)["state"]
+        open(os.path.join(sd2, "posts.jsonl"), "w").write(json.dumps({"id": "6", "type": "post", "created_at": "2026-12-01T10:00:00Z", "text": "y"}) + "\n")
+        assert folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "Second_Acct") == ""
+        assert "holds @Second_Acct's data, not @Main_One's" in folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "Main_One")
+        assert "holds @Main_One's data" in folder_owner_refusal(os.path.join(home, "state", "posts.jsonl"), "Second_Acct")
+        assert "doesn't say which X account" in folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "")
+        assert "doesn't say which X account" in folder_owner_refusal(os.path.join(home, "state", "posts.jsonl"), "")
+        r = run("picks", "XPC1.e30", "--posts", os.path.join(sd2, "posts.jsonl"), "--handle", "Main_One")
+        assert r.returncode == 1 and "account_refused" in r.stdout, r.stdout
+        r = run("batch-freeze", os.path.join(sd2, "posts.jsonl"), "--picks", "/nonexistent", "--export", "/nonexistent",
+                "--canvas", "/nonexistent", "--out", os.path.join(sd2, "frozen_batch.json"), "--handle", "Main_One")
+        assert r.returncode == 1 and "account_refused" in r.stdout, r.stdout
+        assert not os.path.exists(os.path.join(sd2, "frozen_batch.json"))
+        # the update gate waits while any account has a run going or queued
+        json.dump({"id": "b1", "handle": "Main_One", "count": 3}, open(os.path.join(home, "state", "approved_batch.json"), "w"))
+        r = run("queue", "start", "--home", home, "--handle", "Main_One", "--signed-in", "Main_One")
+        assert json.loads(r.stdout)["start"], r.stdout
+        json.dump({"id": "b2", "handle": "Second_Acct", "count": 2}, open(os.path.join(sd2, "approved_batch.json"), "w"))
+        r = run("queue", "start", "--home", home, "--handle", "Second_Acct", "--signed-in", "Second_Acct")
+        assert XA.PARALLEL_NOTICE in r.stdout and r.returncode == 1, r.stdout
+        lj = os.path.join(home, "latest.json")
+        json.dump({"version": "9.9.9", "tag": "xpc-v9.9.9", "manifest_sha256": "a" * 64}, open(lj, "w"))
+        g = json.loads(run("update-gate", "judge", "--file", lj, "--state", os.path.join(home, "state")).stdout)
+        assert g["install"] is False and g.get("reason") == "busy", g
+        json.loads(run("queue", "finish", "--home", home, "--handle", "Main_One").stdout)
+        g = json.loads(run("update-gate", "judge", "--file", lj, "--state", os.path.join(home, "state")).stdout)
+        assert g["install"] is True, g
 
 
 def _run_1248_selftests():
@@ -12340,6 +12412,11 @@ def _run_token_selftests():
 
 def _cli(argv=None):
     import argparse, sys
+    _argv = list(sys.argv[1:] if argv is None else argv)
+    if _argv[:1] in (["accounts"], ["queue"]):  # 1.2.50 accounts and the delete queue (scripts/xpc_accounts.py)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xpc_accounts
+        return xpc_accounts.cli(_argv)
     ap = argparse.ArgumentParser(prog="xpc_core.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")
@@ -12971,7 +13048,7 @@ def _cli(argv=None):
                 frozen = json.load(open(a.batch, encoding="utf-8"))
             except Exception:
                 frozen = {}
-        _aref = archive_account_refusal(a.posts, a.own_id)
+        _aref = archive_account_refusal(a.posts, a.own_id) or folder_owner_refusal(a.posts, a.handle, "Approve" if str(a.code or "").strip() else "list")
         if _aref:
             print(json.dumps({"ok": False, "account_refused": _aref})); return 1
         if a.consume and not (a.batch and a.posts):
@@ -12992,6 +13069,9 @@ def _cli(argv=None):
                 out["consumed"] = False
         print(json.dumps({"ok": True, **out}, ensure_ascii=False)); return 0
     if a.cmd == "batch-freeze":
+        _fref = folder_owner_refusal(a.posts, a.handle, "cleanup list") or folder_owner_refusal(a.out, a.handle, "cleanup list")
+        if _fref:
+            print(json.dumps({"ok": False, "account_refused": _fref, "error": _fref})); return 1
         posts = _read_posts(a.posts)
         try:
             picks = json.load(open(a.picks, encoding="utf-8"))
@@ -13633,7 +13713,15 @@ def _cli(argv=None):
     if a.cmd == "update-gate":
         if a.action == "outcome":
             print(json.dumps(update_outcome(a.verified, a.installed or __version__, a.version))); return 0
-        print(json.dumps(update_gate(a.action, a.state, a.today, a.file, a.version, a.ask, busy=a.busy))); return 0
+        _busy = a.busy
+        if a.action == "judge" and not _busy:
+            try:  # 1.2.50: a running, paused or queued delete on any account keeps the install waiting
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                import xpc_accounts
+                _busy = xpc_accounts.busy(os.path.dirname(os.path.abspath(a.state or DEFAULT_STATE_DIR))) or None
+            except Exception:
+                _busy = None
+        print(json.dumps(update_gate(a.action, a.state, a.today, a.file, a.version, a.ask, busy=_busy))); return 0
     if a.cmd == "home":
         r = pick_home(a.agent_id, a.canvas_id, a.root)
         print(json.dumps(r)); return 0 if r["ok"] else 1
@@ -14320,6 +14408,7 @@ def _cli(argv=None):
         _run_1248_selftests()
         _run_1249_selftests()
         _run_1249_integ_selftests()
+        _run_1250_selftests()
         _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
