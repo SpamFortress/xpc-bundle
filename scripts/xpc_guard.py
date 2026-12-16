@@ -1581,8 +1581,8 @@ def page_data(sd):
         d["clones"] = {"checked": int(c.get("checked") or 0), "asOf": _as_of(os.path.join(g, "clones.json"), c.get("as_of")),
                        "rows": [[x["h"], x["name"], x["lvl"], "; ".join(x["why"]), x["url"]] for x in (c.get("rows") or [])[:25]]}
         oh_ = (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
-        d["clones"]["forms"] = [{"h": f["h"], "f": [[str(k), X.mask_ssn(str(v))[:700]] for k, v in f["fields"]]}
-                                for f in clone_report_fields((c.get("rows") or [])[:6], oh_)]
+        d["clones"]["forms"] = [{"h": f["h"], "n": i + 1, "f": [[str(k), X.mask_ssn(str(v))[:700]] for k, v in f["fields"]]}
+                                for i, f in enumerate(clone_report_fields((c.get("rows") or [])[:6], oh_))]
     t = _rj(os.path.join(g, "thieves.json"), None)
     if isinstance(t, dict):
         def segs(v, n=320):

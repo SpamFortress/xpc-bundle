@@ -247,8 +247,8 @@
   },
   {
    "path": "scripts/xpc_guard.py",
-   "bytes": 140052,
-   "sha256": "53385fdeaa9639939917fcdce20c9618a926f5239b539e7f082d954036803420",
+   "bytes": 140078,
+   "sha256": "d99b012a488a26d095fd3320d51519a3b628b34beb1212848c70b452bbb5992d",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.51/scripts/xpc_guard.py"
   },
   {
