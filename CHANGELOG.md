@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.50
+
+- Several X accounts, no cap. "Add account" signs in with the new account's own browser profile and pulls its archive into its own folder (`<home>/accounts/<handle>-<8 hex>/`: archive, rules, keep lists, goals, feed, undo log, logs, resume markers, daily budget). Your first account stays where it was, so a 1.2.49 install becomes account #1 with nothing moved (`accounts migrate`), and rolling back to 1.2.49 keeps working.
+- Handle pills on the Page, each with its own color and initials. A pill switches instantly and shows only that account's health, counts, rules, goals, archive and queue line (light summaries only; full archives stay on the bot's computer). With many accounts, the ones not loaded, deleting or queued show pill-only, then a "+N more" chip; "show @handle" loads one. "For @handle" on Review, Approve and Run.
+- Isolation: `accounts guard` before every plan, Approve and run (signed-in handle, code handle, folder owner and archive account must match); `picks` and `batch-freeze` refuse another handle's folder.
+- One delete queue: deletes never run on two accounts at once ("Can't run deletes on two accounts at the same time; it raises the chance X locks your accounts for automation under its own rules."), then the bot offers to queue. The queued account is approved at queue time and starts on its own after the current one with a short gap (20 min default), no second submit; the queue survives restarts. A lock or verification on any account pauses the whole queue until the owner resumes (replaces the older per-account pause). Queue order, ETA per account, Remove and Up/Down on the Page (XPCQ1 code). A global daily cap across accounts (default 350, 25 to 350) plus each account's own cap; Fast-lane accounts follow X's API limits but never run alongside another account. One combined daily one-liner.
+- Archive expiry tracked and reminded per account. Removing an account wipes its folder and browser profile after the typed confirm "REMOVE @handle"; your first account stays, you can remove the others.
+- New: `scripts/xpc_accounts.py` (`accounts` and `queue` commands), `playbooks/accounts.md`. The update gate counts a running or queued account as busy.
+
 ## 1.2.49
 
 - Goals in Analytics carry into Pick and Review. A new Goals sub-tab has a goal form (move toward, move away from, age, likes, kinds). It's saved by chat ("Set my goal: ...", an-goal) or used on the Page right away.

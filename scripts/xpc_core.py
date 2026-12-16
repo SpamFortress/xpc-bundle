@@ -1858,6 +1858,7 @@ def page_queue_edit(queue, src):
             row["color"] = col.upper()
         items.append(row)
     val = {"items": items, "cap": int(q.get("cap") or 0), "used": int(q.get("used") or 0), "paused": mask_ssn(str(q.get("paused") or ""))[:300],
+           **({"more": int(q.get("more"))} if isinstance(q.get("more"), int) and not isinstance(q.get("more"), bool) and q.get("more") > 0 else {}),
            "gap": int(q.get("gap") or 0), "line": mask_ssn(str(q.get("line") or ""))[:400]}
     return _const_edit(src, "ACCOUNT_QUEUE", _ts_value(val))
 

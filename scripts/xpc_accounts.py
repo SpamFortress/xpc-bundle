@@ -111,14 +111,35 @@ def avatar_for(handle):
 
 
 # ---------------------------------------------------------------- registry
+def _safe_home(rel):
+    """An account's folder is "." (the first account) or accounts/<one name>; anything else (absolute, "..",
+    nested) is a hand-edited registry and is never used."""
+    if not isinstance(rel, str) or rel in ("", "."):
+        return rel in ("", ".")
+    parts = rel.replace("\\", "/").split("/")
+    return len(parts) == 2 and parts[0] == "accounts" and re.fullmatch(r"[A-Za-z0-9_]{1,15}-[0-9a-f]{8}", parts[1]) is not None
+
+
 def load(home):
     r = _rj(reg_path(home), {})
-    accs = [a for a in r.get("accounts", []) if isinstance(a, dict) and _h(a.get("handle"))]
-    return {"v": 1, "accounts": accs, "global_cap": int(r.get("global_cap") or GLOBAL_CAP_DEFAULT)}
+    if not isinstance(r, dict):
+        r = {}
+    raw = r.get("accounts", [])
+    raw = raw if isinstance(raw, list) else []
+    accs = [a for a in raw if isinstance(a, dict) and _h(a.get("handle")) and _safe_home(a.get("home") or ".")]
+    bad = [a for a in raw if isinstance(a, dict) and a not in accs]
+    try:
+        cap = int(r.get("global_cap") or GLOBAL_CAP_DEFAULT)
+    except (TypeError, ValueError):
+        cap = GLOBAL_CAP_DEFAULT
+    cap = min(max(cap, 25), 350)
+    return {"v": 1, "accounts": accs, "global_cap": cap, "_refused": bad}
 
 
 def save(home, reg):
-    _wj(reg_path(home), reg)
+    out = {k: v for k, v in reg.items() if k != "_refused"}
+    out["accounts"] = list(reg.get("accounts", [])) + list(reg.get("_refused", []))
+    _wj(reg_path(home), out)
 
 
 def find(reg, handle):
@@ -130,7 +151,10 @@ def find(reg, handle):
 
 
 def account_dir(home, acc):
-    return os.path.normpath(os.path.join(home, acc.get("home") or "."))
+    rel = acc.get("home") or "."
+    if not _safe_home(rel):
+        raise ValueError("account folder outside this bot's accounts folder")
+    return os.path.normpath(os.path.join(home, rel))
 
 
 def state_dir(home, handle, reg=None):
@@ -273,6 +297,8 @@ def remove(home, handle, confirm="", now=None):
     Never the first account (its data is the home itself), never one that is running or waiting in the queue."""
     reg = load(home)
     a = find(reg, handle)
+    if not a and any(_hl(x.get("handle")) == _hl(handle) for x in reg.get("_refused", [])):
+        return {"ok": False, "error": "@%s's folder is outside this bot's accounts folder (the account list was edited by hand), so nothing was deleted." % _h(handle)}
     if not a:
         return {"ok": False, "error": "@%s is not in your accounts." % _h(handle)}
     h = a["handle"]
@@ -650,7 +676,11 @@ def apply_code(home, code, now=None):
         return {"ok": False, "line": "That isn't a queue code from the Page."}
     try:
         raw = s[6:]
+        if len(raw) > 20000:
+            raise ValueError("too long")
         d = json.loads(base64.b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+        if not isinstance(d, dict) or not isinstance(d.get("o", []), list) or not isinstance(d.get("r", []), list):
+            raise ValueError("shape")
     except Exception:
         return {"ok": False, "line": "That queue code is damaged. Copy it again from the Page."}
     out = {"ok": True, "removed": [], "order": None}
@@ -659,9 +689,10 @@ def apply_code(home, code, now=None):
         if r["ok"]:
             out["removed"].append(r["removed"])
     order = [x for x in (d.get("o") or []) if isinstance(x, str)]
-    for pos, h in enumerate(order):
-        if move(home, h, pos)["ok"]:
-            out["order"] = move(home, h, pos)["order"]
+    for pos, h in enumerate(order[:PAGE_QUEUE_ROWS * 4]):
+        m = move(home, h, pos)
+        if m["ok"]:
+            out["order"] = m["order"]
     return out
 
 
@@ -886,28 +917,116 @@ def page_rows(home, signed_in="", now=None, sums=None):
 def page_queue(home, now=None):
     e = etas(home, now)
     q = load_queue(home)
+    shown = e["items"][:PAGE_QUEUE_ROWS]
     return {"items": [{"handle": i["handle"], "status": i["status"], "remaining": i["remaining"], "finish": i["finish"],
-                       "color": i["color"]} for i in e["items"]],
+                       "color": i["color"]} for i in shown], "more": len(e["items"]) - len(shown),
             "cap": e["global_cap"], "used": e["used_today"], "paused": pause_line(q) if q["paused"] else "",
             "gap": q["gap_min"], "line": one_liner(home, now)["line"]}
 
 
-def page_edits(home, signed_in, canvas, apply=False, now=None):
-    """ACCOUNTS and ACCOUNT_QUEUE edits for the Page (one EditCanvas call; under 20,000 B for 15+ accounts)."""
+PAGE_EDIT_MAX = 19500   # one EditCanvas call (old + new text of every edit) stays under 20,000 B
+PAGE_QUEUE_ROWS = 25    # the queue box lists the first 25; the rest is a count (the bot keeps the full order)
+
+
+def _slim_rows(rows, full, keep_n=None):
+    """Rows for the Page within one update: accounts named in full keep their summary, others carry the pill fields
+    only (the Page says their numbers stay on the bot's computer). keep_n trims the lightest rows from the end, never
+    an active, running or queued one; the Page shows the trimmed count as +N more."""
+    out = []
+    for r in rows:
+        r2 = dict(r)
+        if r2.get("avatar") == avatar_for(r2["handle"]):
+            r2.pop("avatar")
+        if _hl(r2["handle"]) not in full:
+            sm = r2.pop("sum", None) or {}
+            if sm.get("run"):   # the pill still says Deleting or Queued, with its date
+                r2["sum"] = {k: sm[k] for k in ("run", "eta") if sm.get(k)}
+        out.append(r2)
+    if keep_n is None or keep_n >= len(out):
+        return out, 0
+    must = lambda r: r.get("active") or r.get("status") in ("Deleting now", "Queued") or _hl(r["handle"]) in full
+    pri = [r for r in out if must(r)]
+    rest = [r for r in out if not must(r)]
+    keep = set(id(r) for r in pri + rest[:max(0, keep_n - len(pri))])
+    kept = [r for r in out if id(r) in keep]
+    return kept, len(out) - len(kept)
+
+
+def page_edits(home, signed_in, canvas, apply=False, now=None, show=""):
+    """ACCOUNTS, ACCOUNTS_MORE and ACCOUNT_QUEUE edits for the Page, sized to one EditCanvas call (under 20,000 B old + new)
+    for any number of accounts: full summaries while they fit, then pill-only rows for accounts that are not loaded,
+    running or queued, then a +N more count."""
     import xpc_core as X
     if not canvas or not os.path.exists(canvas):
         return {"ok": False, "error": "page-edit needs --canvas (the current canvas file)"}
     src = open(canvas, encoding="utf-8").read()
     rows = page_rows(home, signed_in, now)
     q = page_queue(home, now)
-    edits = X.page_state_edits(accounts=rows, src=src)
     qv = q if (q["items"] or q["paused"]) else None
-    src2 = X.apply_const_edits(src, edits)
-    edits.append(X.page_queue_edit(qv, src2))
-    size = len(json.dumps(edits, ensure_ascii=False))
+    has_more = X._const_decl(src, "ACCOUNTS_MORE") is not None
+
+    def one(base, rs, more):
+        ed = X.page_state_edits(accounts=rs, src=base)
+        if has_more:
+            ed.append(X._const_edit(base, "ACCOUNTS_MORE", str(int(more))))
+        ed.append(X.page_queue_edit(qv, X.apply_const_edits(base, ed)))
+        return ed
+
+    def build(rs, more):
+        # One EditCanvas call when old + new fit; else two in order: clear ACCOUNTS, then write the new rows
+        # (a large old list plus a large new one would not fit one call).
+        ed = one(src, rs, more)
+        size = len(json.dumps(ed, ensure_ascii=False))
+        if size <= PAGE_EDIT_MAX:
+            return [ed], size
+        clear = X._const_edit(src, "ACCOUNTS", "[]")
+        if clear["old_string"] == clear["new_string"]:
+            return [ed], size
+        ed2 = one(X.apply_const_edits(src, [clear]), rs, more)
+        calls, cur = [[clear]], []
+        for e in ed2:   # different consts, so each old_string stays valid whatever order the calls run in
+            if cur and len(json.dumps(cur + [e], ensure_ascii=False)) > PAGE_EDIT_MAX:
+                calls.append(cur)
+                cur = []
+            cur.append(e)
+        if cur:
+            calls.append(cur)
+        return calls, max(len(json.dumps(c, ensure_ascii=False)) for c in calls)
+
+    pri = {_hl(r["handle"]) for r in rows if r.get("active") or r.get("status") in ("Deleting now", "Queued")}
+    core = {_hl(r["handle"]) for r in rows if r.get("active") or r.get("status") == "Deleting now" or (show and _hl(r["handle"]) == _hl(show))}
+    if show:   # "show @handle": that account keeps its numbers on the Page whatever else has to slim down
+        pri.add(_hl(show))
+    tiers = [("full", {_hl(r["handle"]) for r in rows}), ("light", pri), ("lighter", core)]
+    chosen = None
+    for name, full in tiers:
+        rs, more = _slim_rows(rows, full)
+        ed, size = build(rs, more)
+        if size <= PAGE_EDIT_MAX:
+            chosen = (name, rs, more, ed, size)
+            break
+    if chosen is None and has_more:
+        lo, hi, best = 0, len(rows), None
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            rs, more = _slim_rows(rows, core, mid)
+            ed, size = build(rs, more)
+            if size <= PAGE_EDIT_MAX:
+                best, lo = ("trimmed", rs, more, ed, size), mid + 1
+            else:
+                hi = mid - 1
+        chosen = best
+    if chosen is None:
+        return {"ok": False, "error": "The accounts don't fit one Page update; this Page needs the 1.2.50 Page first.", "accounts": len(rows)}
+    name, rs, more, calls, size = chosen
     if apply:
-        X._atomic_write(canvas, X.apply_const_edits(src, edits))
-    return {"ok": True, "edits": edits, "bytes": size, "accounts": len(rows), "queue": len(q["items"])}
+        out = src
+        for c in calls:
+            out = X.apply_const_edits(out, c)
+        X._atomic_write(canvas, out)
+    return {"ok": True, "calls": calls, "edits": calls[0] if len(calls) == 1 else None, "bytes": size,
+            "accounts": len(rows), "on_page": len(rs), "more": more, "fit": name, "queue": len(q["items"]) + q.get("more", 0),
+            "how": "one EditCanvas call per item in calls, in order (each under 20,000 B)"}
 
 
 # ---------------------------------------------------------------- CLI
@@ -938,6 +1057,7 @@ def cli(argv):
     ap.add_argument("--generated-at", default=None)
     ap.add_argument("--canvas", default=None, help="page-edit: the current canvas file")
     ap.add_argument("--apply", action="store_true", help="page-edit: write the edits into --canvas")
+    ap.add_argument("--show", default="", help="page-edit: keep this account's numbers on the Page (the owner said show @handle)")
     ap.add_argument("--now", default=None, help="tests: ISO time")
     a = ap.parse_args(argv)
     home = os.path.abspath(a.home or default_home())
@@ -971,7 +1091,7 @@ def cli(argv):
         elif act == "page-rows":
             out = {"accounts": page_rows(home, a.signed_in, now), "queue": page_queue(home, now)}
         elif act == "page-edit":
-            out = page_edits(home, a.signed_in, a.canvas, a.apply, now)
+            out = page_edits(home, a.signed_in, a.canvas, a.apply, now, a.show)
         else:
             ap.error("accounts actions: list migrate add remove home guard budget cap archive expiry page-rows page-edit")
     else:
@@ -1150,9 +1270,18 @@ def selftest():
         rr = remove(home, "Acct09", "REMOVE @Acct09")
         assert rr["ok"] and not os.path.exists(d9) and len(load(home)["accounts"]) == 14, rr
         reg = load(home)
+        saved_home, th = reg["accounts"][9]["home"], reg["accounts"][9]["handle"]
         reg["accounts"][9]["home"] = "../outside"
         save(home, reg)
-        assert "outside" in remove(home, reg["accounts"][9]["handle"], "REMOVE @" + reg["accounts"][9]["handle"])["error"]
+        assert "outside" in remove(home, th, "REMOVE @" + th)["error"]
+        assert find(load(home), th) is None and state_dir(home, th) is None
+        raw = _rj(reg_path(home), {})
+        assert any(x.get("home") == "../outside" for x in raw["accounts"])   # kept in the file, never used
+        for x in raw["accounts"]:
+            if x.get("home") == "../outside":
+                x["home"] = saved_home
+        _wj(reg_path(home), raw)
+        assert find(load(home), th)
         # expiry reminders per account
         set_archive(home, "Acct10", link_expires=(T1 + timedelta(hours=20)).isoformat())
         set_archive(home, "Acct11", link_expires=(T1 - timedelta(hours=1)).isoformat())

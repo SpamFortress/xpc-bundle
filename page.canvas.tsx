@@ -70,6 +70,8 @@ const LOAD_PROGRESS: { download: number; extract: number; read: number; note: st
 const PRICES_CHECKED: string = "2026-12-09";
 // Every X account this owner cleans. Each has its own archive, rules and run.
 const ACCOUNTS: XpcAccount[] = [];
+// 1.2.50: accounts the bot keeps but left off this Page because they would not fit one Page update (no cap on accounts).
+const ACCOUNTS_MORE: number = 0;
 // 1.2.50: the delete queue across accounts (order, ETA, global cap). null until a second account queues a run.
 const ACCOUNT_QUEUE: AccountQueue | null = null;
 // 1.2.50: color, avatar and a light summary per account (counts only; full archives stay on the bot's computer).
@@ -2656,7 +2658,7 @@ function goalUndoApply(prev: { rules: Rules; pins: string[] }, cur: Rules, curPi
 // bot's computer in each account's own folder), one account's summary view, the delete queue and the "For @handle" banner.
 type AccountSum = { posts?: number; del?: number; keep?: number; posts30?: number; health?: { n: number; top: string[]; line: string }; rules?: string; goals?: string[]; expiry?: string; run?: string; eta?: string };
 type QueueItem = { handle: string; status: string; remaining: number; finish: string; color?: string };
-type AccountQueue = { items: QueueItem[]; cap: number; used: number; paused: string; gap: number; line: string };
+type AccountQueue = { items: QueueItem[]; cap: number; used: number; paused: string; gap: number; line: string; more?: number };
 const PARALLEL_NOTICE = "Can't run deletes on two accounts at the same time; it raises the chance X locks your accounts for automation under its own rules.";
 const ACCT_PALETTE = ["#1D9BF0", "#E0245E", "#17BF63", "#FFAD1F", "#794BC4", "#F45D22", "#0B7A75", "#8D6E63", "#1F3A93", "#9ACD32", "#FF69B4", "#90A4AE"];
 const acctNorm = (h: string): string => String(h || "").replace(/^@/, "").toLowerCase();
@@ -2692,7 +2694,7 @@ function AcctAvatar(props: { acc: XpcAccount; color: string; size: number }) {
   );
 }
 
-function AccountPills(props: { rows: Array<XpcAccount & { key: string }>; viewing: string; loaded: string; onView: (h: string) => void; narrow: boolean }) {
+function AccountPills(props: { rows: Array<XpcAccount & { key: string }>; viewing: string; loaded: string; onView: (h: string) => void; narrow: boolean; more: number }) {
   const theme = useXpcTheme();
   return (
     <div id="acct-pills" role="group" aria-label={"Your X accounts (" + String(props.rows.length) + ")"} style={{ display: "flex", flexWrap: props.narrow ? "nowrap" : "wrap", overflowX: props.narrow ? "auto" : "visible", gap: 8, margin: "0 0 14px", padding: "2px 2px 6px", scrollSnapType: props.narrow ? "x proximity" : undefined }}>
@@ -2717,6 +2719,9 @@ function AccountPills(props: { rows: Array<XpcAccount & { key: string }>; viewin
           </button>
         );
       })}
+      {props.more > 0 && (
+        <span id="acct-more" title="Ask the bot to show one of them, e.g. show @handle" style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", minHeight: 40, padding: "4px 12px", borderRadius: 999, border: "1px dashed " + theme.border.default, fontSize: 13.5, color: theme.text.secondary, whiteSpace: "nowrap" }}>{"+" + props.more.toLocaleString("en-US") + " more on the bot's computer"}</span>
+      )}
     </div>
   );
 }
@@ -2785,6 +2790,7 @@ function QueueBox(props: { queue: AccountQueue; colorOf: (h: string) => string }
           <CopyBox id="acct-queue-code" text={"Apply my queue: " + code} label="Copy queue change" />
         </>
       )}
+      {(q.more || 0) > 0 && <div id="acct-queue-more" style={{ fontSize: 13, color: theme.text.secondary }}>{"+" + String(q.more) + " more waiting after these; the bot keeps the full order."}</div>}
     </div>
   );
 }
@@ -2809,31 +2815,39 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
   const health = s.health ? (s.health.n < 0 ? "Not checked yet." : s.health.n === 0 ? "No signals to review." : pl(s.health.n, "signal", "signals") + " to review." + (s.health.line ? " " + s.health.line : "")) : "Not checked yet.";
   const run = s.run === "running" ? "Deleting now" + (s.eta ? " · done about " + acctShortDate(s.eta) : "") : s.run === "queued" ? "Queued" + (s.eta ? " · about " + acctShortDate(s.eta) : "") : "Not running";
   const queued = props.queue && props.queue.items.some((x) => acctNorm(x.handle) === acctNorm(h));
+  const light = !props.acc.sum || typeof props.acc.sum.posts !== "number";
   return (
     <section id="acct-view" data-handle={acctNorm(h)} aria-label={"Account " + acctAt(h)} style={{ display: "flex", flexDirection: "column", gap: 18, margin: "0 0 24px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
         <AcctAvatar acc={props.acc} color={props.color} size={48} />
         <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
           <div style={{ fontSize: 26, fontWeight: 800, color: theme.text.primary, overflowWrap: "anywhere" }}>{acctAt(h)}</div>
-          <div style={{ fontSize: 13.5, color: theme.text.secondary }}>Counts from this account's own archive on the bot's computer. Nothing here changes anything.</div>
+          <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{light ? "Its full archive stays on the bot's computer. Nothing here changes anything." : "Counts from this account's own archive on the bot's computer. Nothing here changes anything."}</div>
         </div>
       </div>
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        {box("Posts in archive", n(s.posts))}
-        {box("Delete (its rules)", n(s.del))}
-        {box("Keep", n(s.keep))}
-        {box("Posts, last 30 days", n(s.posts30))}
-      </div>
-      {line("Account health", health)}
-      {line("Rules", s.rules ? s.rules : "No rules picked yet.")}
-      {line("Goals", s.goals && s.goals.length ? s.goals.join(" · ") : "No goals set.")}
-      {line("Archive", s.expiry ? s.expiry : "Archive is current.")}
+      {light ? (
+        <div id="acct-view-light" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>{"With this many accounts, this one's numbers stay on the bot's computer so the Page stays quick. Copy 'show " + acctAt(h) + "' into the chat to load them here."}</div>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {box("Posts in archive", n(s.posts))}
+            {box("Delete (its rules)", n(s.del))}
+            {box("Keep", n(s.keep))}
+            {box("Posts, last 30 days", n(s.posts30))}
+          </div>
+          {line("Account health", health)}
+          {line("Rules", s.rules ? s.rules : "No rules picked yet.")}
+          {line("Goals", s.goals && s.goals.length ? s.goals.join(" · ") : "No goals set.")}
+          {line("Archive", s.expiry ? s.expiry : "Archive is current.")}
+        </>
+      )}
       {line("Deletes", run)}
       {props.queue && queued && <QueueBox queue={props.queue} colorOf={props.colorOf} />}
       <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
         <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{"To pick, review or approve for " + acctAt(h) + " on this Page, copy this into the chat:"}</div>
         <CopyBox id={"acct-switch-" + acctNorm(h)} text={"switch to " + acctAt(h)} label="Copy" />
       </div>
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"To remove " + acctAt(h) + " from this computer, type \"remove account " + acctAt(h) + "\" in the chat (asks you to confirm). Your first account stays; you can remove the others."}</div>
     </section>
   );
 }
@@ -4188,7 +4202,7 @@ export default function App() {
       `}</style>
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
-        {acctRows.length >= 2 && <AccountPills rows={acctRows} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
+        {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
         {viewAcc && <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />}
         <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
@@ -5567,7 +5581,7 @@ export default function App() {
                     <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>
                 ))}
-                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat:</div>
+                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat. Each account gets its own folder, rules and runs. Your first account stays; you can remove the others.</div>
                 {phraseBox("xpc-copy-acct", "add account")}
                 {copyHint("xpc-copy-acct")}
               </div>

@@ -10,7 +10,7 @@
 
 ## Accounts (xpc-getting-started)
 
-- **Accounts:** on "add account", same step: raise the Sign in to X card and make ONE `page-state --accounts` edit (`--accounts` replaces the whole array): the displayed list plus the row `{"handle":"","status":"Sign in to your other X account in the chat window.","active":false}`; if the saved list is empty, start from the displayed signed-in account `{"handle":"<SIGNED_IN_HANDLE>","status":"This account","active":true}`. Skip the pending row if one is already there. Once signed in, swap the pending row for the new handle and keep every existing account. No sign-in badge. Each account lives under `<home>/accounts/<handle>/` (`state/`, `archive/`, its own Page). `--accounts` lists them on every Page. Never mix lists, approvals or runs across accounts.
+- **Accounts (1.2.50):** on "add account", same step: raise the Sign in to X card for the new account's own browser profile (playbooks/accounts.md) and add a pending row `{"handle":"","status":"Sign in to your other X account in the chat window.","active":false}` with one `page-state --accounts` edit (skip it if one is there). Once signed in and its archive is in, refresh with `accounts page-edit` (ACCOUNTS, ACCOUNTS_MORE and ACCOUNT_QUEUE; one EditCanvas call per item in `calls`). Your first account stays in `<home>/state`; each added account lives under `<home>/accounts/<handle>-<8 hex>/` (`state/`, `archive/`, `logs/`, `browser-profile/`). Never mix lists, approvals or runs across accounts; `accounts guard` before every plan, Approve and run. Your first account stays; you can remove the others.
 
 ## Counts after the archive is in (xpc-page-build)
 
