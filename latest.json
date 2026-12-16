@@ -1,6 +1,6 @@
 {
-  "version": "1.2.49",
-  "tag": "xpc-v1.2.49",
-  "manifest_sha256": "986b8aeba112e45d084790b207c04b47c46e72c975df2996d8d053989ffc000d",
-  "notes": "Goals carry into Pick and Review; Suggest rules from real causes only; My feed (read-only For You sample, opt-in cleanups, each with its own Approve)."
+  "version": "1.2.50",
+  "tag": "xpc-v1.2.50",
+  "manifest_sha256": "5de12447f90e5050cb1f42116899e60a1d20a93745c2a59d04b4565d296f839a",
+  "notes": "Several X accounts: a pill per account on one Page, each with its own folder, rules and runs; one delete queue (one account at a time, a lock pauses the whole queue), a daily cap across accounts."
 }

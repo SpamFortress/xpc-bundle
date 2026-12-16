@@ -865,6 +865,24 @@ def page_queue(home, now=None):
             "gap": q["gap_min"], "line": one_liner(home, now)["line"]}
 
 
+def page_edits(home, signed_in, canvas, apply=False, now=None):
+    """ACCOUNTS and ACCOUNT_QUEUE edits for the Page (one EditCanvas call; under 20,000 B for 15+ accounts)."""
+    import xpc_core as X
+    if not canvas or not os.path.exists(canvas):
+        return {"ok": False, "error": "page-edit needs --canvas (the current canvas file)"}
+    src = open(canvas, encoding="utf-8").read()
+    rows = page_rows(home, signed_in, now)
+    q = page_queue(home, now)
+    edits = X.page_state_edits(accounts=rows, src=src)
+    qv = q if (q["items"] or q["paused"]) else None
+    src2 = X.apply_const_edits(src, edits)
+    edits.append(X.page_queue_edit(qv, src2))
+    size = len(json.dumps(edits, ensure_ascii=False))
+    if apply:
+        X._atomic_write(canvas, X.apply_const_edits(src, edits))
+    return {"ok": True, "edits": edits, "bytes": size, "accounts": len(rows), "queue": len(q["items"])}
+
+
 # ---------------------------------------------------------------- CLI
 def cli(argv):
     import argparse
@@ -891,6 +909,8 @@ def cli(argv):
     ap.add_argument("--requested-at", default=None)
     ap.add_argument("--link-expires", default=None)
     ap.add_argument("--generated-at", default=None)
+    ap.add_argument("--canvas", default=None, help="page-edit: the current canvas file")
+    ap.add_argument("--apply", action="store_true", help="page-edit: write the edits into --canvas")
     ap.add_argument("--now", default=None, help="tests: ISO time")
     a = ap.parse_args(argv)
     home = os.path.abspath(a.home or default_home())
@@ -923,8 +943,10 @@ def cli(argv):
             out = expiry(home, now)
         elif act == "page-rows":
             out = {"accounts": page_rows(home, a.signed_in, now), "queue": page_queue(home, now)}
+        elif act == "page-edit":
+            out = page_edits(home, a.signed_in, a.canvas, a.apply, now)
         else:
-            ap.error("accounts actions: list migrate add remove home guard budget cap archive expiry page-rows")
+            ap.error("accounts actions: list migrate add remove home guard budget cap archive expiry page-rows page-edit")
     else:
         if act == "status":
             q = load_queue(home)

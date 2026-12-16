@@ -1808,6 +1808,60 @@ def _const_edit(src, name, expr):
     return {"name": name, "old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
+def _acct_row(a):
+    """1.2.50: one ACCOUNTS row for the Page. The 1.2.49 fields plus an optional color, avatar and a light summary of counts
+    and short labels (whitelisted keys only, never post text)."""
+    a = a if isinstance(a, dict) else {}
+    r = {"handle": mask_ssn(str(a.get("handle") or ""))[:16], "status": mask_ssn(str(a.get("status") or ""))[:80], "active": bool(a.get("active"))}
+    col = str(a.get("color") or "")
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", col):
+        r["color"] = col.upper()
+    av = re.sub(r"[^A-Za-z0-9?]", "", str(a.get("avatar") or ""))[:2]
+    if av:
+        r["avatar"] = av.upper()
+    sm = a.get("sum")
+    if isinstance(sm, dict):
+        o = {}
+        for k in ("posts", "del", "keep", "posts30"):
+            v = sm.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                o[k] = v
+        hl = sm.get("health")
+        if isinstance(hl, dict):
+            n = hl.get("n")
+            o["health"] = {"n": n if isinstance(n, int) and not isinstance(n, bool) else -1,
+                           "top": [mask_ssn(str(x))[:24] for x in (hl.get("top") if isinstance(hl.get("top"), list) else [])[:3]],
+                           "line": mask_ssn(str(hl.get("line") or ""))[:80]}
+        for k, n in (("rules", 160), ("expiry", 140), ("run", 12), ("eta", 10)):
+            if isinstance(sm.get(k), str):
+                o[k] = mask_ssn(sm[k])[:n]
+        if isinstance(sm.get("goals"), list):
+            o["goals"] = [mask_ssn(str(x))[:30] for x in sm["goals"][:3]]
+        if o:
+            r["sum"] = o
+    return r
+
+
+def page_queue_edit(queue, src):
+    """1.2.50: the ACCOUNT_QUEUE edit (order, ETA, cap, pause line, combined one-liner). None clears it."""
+    if queue is None:
+        return _const_edit(src, "ACCOUNT_QUEUE", "null")
+    q = queue if isinstance(queue, dict) else {}
+    items = []
+    for it in (q.get("items") if isinstance(q.get("items"), list) else [])[:200]:
+        if not isinstance(it, dict):
+            continue
+        col = str(it.get("color") or "")
+        row = {"handle": mask_ssn(str(it.get("handle") or ""))[:16], "status": str(it.get("status") or "")[:10],
+               "remaining": int(it.get("remaining") or 0), "finish": str(it.get("finish") or "")[:10]}
+        if re.fullmatch(r"#[0-9A-Fa-f]{6}", col):
+            row["color"] = col.upper()
+        items.append(row)
+    val = {"items": items, "cap": int(q.get("cap") or 0), "used": int(q.get("used") or 0), "paused": mask_ssn(str(q.get("paused") or ""))[:300],
+           "gap": int(q.get("gap") or 0), "line": mask_ssn(str(q.get("line") or ""))[:400]}
+    return _const_edit(src, "ACCOUNT_QUEUE", _ts_value(val))
+
+
 def profile_count_label(label):
     """1.2.27: PROFILE_POST_COUNT_LABEL is the profile post count (state/account.json tweet_count), e.g. "11,572".
     "" clears it. A handle or any other text is refused (1.2.26 Pages showed "@handle on your profile")."""
@@ -1847,7 +1901,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if stranger is not None:
         edits.append(_const_edit(src, "LOADED_STRANGER", _ts_value(stranger if stranger else None)))
     if accounts is not None:
-        edits.append(_const_edit(src, "ACCOUNTS", _ts_value([{"handle": mask_ssn(str(a.get("handle") or "")), "status": mask_ssn(str(a.get("status") or "")), "active": bool(a.get("active"))} for a in accounts])))
+        edits.append(_const_edit(src, "ACCOUNTS", _ts_value([_acct_row(a) for a in accounts])))
     if size_label is not None:
         edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
     if profile_label is not None:
@@ -14297,7 +14351,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 30  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 34  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
