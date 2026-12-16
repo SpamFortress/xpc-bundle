@@ -30,8 +30,7 @@ PARALLEL_NOTICE = ("Can't run deletes on two accounts at the same time; it raise
                    "for automation under its own rules.")
 QUEUE_OFFER = "Queue it instead? It starts on its own after the current run, with a short gap."
 # Distinct, readable on dark and light paper; later accounts get golden-angle hues (no cap on accounts).
-PALETTE = ["#1D9BF0", "#F91880", "#00BA7C", "#FFAD1F", "#7856FF", "#FF7A00", "#14B8A6", "#E11D48",
-           "#84CC16", "#A855F7", "#0EA5E9", "#D97706"]
+PALETTE = ["#1D9BF0", "#E0245E", "#17BF63", "#FFAD1F", "#794BC4", "#F45D22", "#0B7A75", "#8D6E63", "#1F3A93", "#9ACD32", "#FF69B4", "#90A4AE"]
 HARD_CODES = ("account_locked", "verify_phone_id", "verify_email", "captcha", "login_wall", "unusual_activity",
               "account_warning", "suspended", "hard", "lock", "verify")
 
@@ -142,12 +141,37 @@ def state_dir(home, handle, reg=None):
     return os.path.join(account_dir(home, a), "state")
 
 
+def _rgb(c):
+    try:
+        return tuple(int(c[k:k + 2], 16) for k in (1, 3, 5))
+    except (ValueError, TypeError):
+        return (0, 0, 0)
+
+
+def _cdist(a, b):
+    # "redmean" distance: close to how different two colors look, cheap
+    r1, g1, b1 = _rgb(a)
+    r2, g2, b2 = _rgb(b)
+    rm = (r1 + r2) / 2.0
+    return ((2 + rm / 256) * (r1 - r2) ** 2 + 4 * (g1 - g2) ** 2 + (2 + (255 - rm) / 256) * (b1 - b2) ** 2) ** 0.5
+
+
 def _next_color(reg):
-    used = {a.get("color") for a in reg["accounts"]}
-    i = 0
-    while color_for(i) in used:
-        i += 1
-    return color_for(i)
+    """The palette first; after 12 accounts, the candidate hue and shade farthest from every color already used (no cap)."""
+    used = [a.get("color") for a in reg["accounts"] if a.get("color")]
+    for c in PALETTE:
+        if c not in used:
+            return c
+    import colorsys
+    best, best_d = None, -1.0
+    for hi in range(48):
+        for li in (0.36, 0.5, 0.64):
+            r, g, b = colorsys.hls_to_rgb(hi / 48.0, li, 0.7)
+            c = "#%02X%02X%02X" % (int(r * 255), int(g * 255), int(b * 255))
+            d = min(_cdist(c, u) for u in used) if used else 999.0
+            if d > best_d:
+                best, best_d = c, d
+    return best
 
 
 def migrate(home, now=None):
@@ -715,7 +739,9 @@ def one_liner(home, now=None):
     total = 0
     e = {x["handle"].lower(): x for x in etas(home, now)["items"]}
     q = load_queue(home)
-    for a in reg["accounts"]:
+    qorder = [x.lower() for x in e]
+    accs = sorted(reg["accounts"], key=lambda a: qorder.index(a["handle"].lower()) if a["handle"].lower() in qorder else 10 ** 6)
+    for a in accs:
         sd = os.path.join(account_dir(home, a), "state")
         used = account_actions_today(sd, today)
         total += used
@@ -833,7 +859,8 @@ def summary(home, a, now=None):
     out["expiry"] = ""
     for x in expiry(home, now)["items"]:
         if _hl(x["handle"]) == _hl(a["handle"]):
-            out["expiry"] = x["line"].split(": ", 1)[-1] if x["line"] else ""
+            t = x["line"].split(": ", 1)[-1] if x["line"] else ""
+            out["expiry"] = (t[:1].upper() + t[1:]) if t else ""
     q = load_queue(home)
     it = [i for i in q["items"] if _hl(i["handle"]) == _hl(a["handle"]) and i["status"] in ("queued", "running")]
     out["run"] = it[0]["status"] if it else ""

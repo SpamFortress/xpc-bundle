@@ -1,6 +1,6 @@
 {
   "version": "1.2.50",
   "tag": "xpc-v1.2.50",
-  "manifest_sha256": "5de12447f90e5050cb1f42116899e60a1d20a93745c2a59d04b4565d296f839a",
+  "manifest_sha256": "b8595daae83f986ae8916907bb73c96d59f733bff4e561299cac80ee8f664f40",
   "notes": "Several X accounts: a pill per account on one Page, each with its own folder, rules and runs; one delete queue (one account at a time, a lock pauses the whole queue), a daily cap across accounts."
 }

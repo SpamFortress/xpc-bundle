@@ -2658,7 +2658,7 @@ type AccountSum = { posts?: number; del?: number; keep?: number; posts30?: numbe
 type QueueItem = { handle: string; status: string; remaining: number; finish: string; color?: string };
 type AccountQueue = { items: QueueItem[]; cap: number; used: number; paused: string; gap: number; line: string };
 const PARALLEL_NOTICE = "Can't run deletes on two accounts at the same time; it raises the chance X locks your accounts for automation under its own rules.";
-const ACCT_PALETTE = ["#1D9BF0", "#F91880", "#00BA7C", "#FFAD1F", "#7856FF", "#FF7A00", "#14B8A6", "#E11D48", "#84CC16", "#A855F7", "#0EA5E9", "#D97706"];
+const ACCT_PALETTE = ["#1D9BF0", "#E0245E", "#17BF63", "#FFAD1F", "#794BC4", "#F45D22", "#0B7A75", "#8D6E63", "#1F3A93", "#9ACD32", "#FF69B4", "#90A4AE"];
 const acctNorm = (h: string): string => String(h || "").replace(/^@/, "").toLowerCase();
 const acctAt = (h: string): string => "@" + String(h || "").replace(/^@/, "");
 const acctColor = (acc: XpcAccount | undefined, i: number): string => (acc && acc.color && /^#[0-9a-fA-F]{6}$/.test(acc.color) ? acc.color : ACCT_PALETTE[Math.abs(i) % ACCT_PALETTE.length]);
@@ -2677,9 +2677,18 @@ const acctQueueCode = (order: string[], removed: string[]): string => {
   return b ? "XPCQ1." + b.replace(/=+$/, "") : "";
 };
 
+// Initials stay readable: dark text on light colors, white on dark ones.
+const acctInk = (hex: string): string => {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
+  if (!m) return "#FFFFFF";
+  const lin = (v: string) => { const x = parseInt(v, 16) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+  return L > 0.36 ? "#0B1F33" : "#FFFFFF";
+};
+
 function AcctAvatar(props: { acc: XpcAccount; color: string; size: number }) {
   return (
-    <span aria-hidden="true" style={{ flex: "0 0 auto", width: props.size, height: props.size, borderRadius: 999, background: props.color, color: "#FFFFFF", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(props.size * 0.42), fontWeight: 700, letterSpacing: 0.2 }}>{acctAvatar(props.acc)}</span>
+    <span aria-hidden="true" style={{ flex: "0 0 auto", width: props.size, height: props.size, borderRadius: 999, background: props.color, color: acctInk(props.color), display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(props.size * 0.42), fontWeight: 700, letterSpacing: 0.2 }}>{acctAvatar(props.acc)}</span>
   );
 }
 
