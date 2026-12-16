@@ -1275,7 +1275,7 @@ def likes_unlike_filter(ids, bookmark_log_rows, bookmark_on=True):
 
 
 # ------------------------------------------------------------------ Page data (LOADED_GUARD) per account
-GUARD_PAGE_MAX = 15000
+GUARD_PAGE_MAX = 17500
 
 
 def _as_of(path, v):
@@ -1325,7 +1325,7 @@ def page_data(sd):
                                   "mt": x.get("mine_t") or x.get("mine_d", ""), "tt": x.get("theirs_t") or x.get("theirs_d", ""),
                                   "hm": segs(x.get("hl_mine") or [[x.get("mine", ""), 0]]), "ht": segs(x.get("hl_theirs") or [[x.get("theirs", ""), 0]]),
                                   "c": 1 if x.get("counted") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
-                                  "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200]} for x in (t.get("rows") or [])[:12]]}
+                                  "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200] if x.get("counted") else ""} for x in (t.get("rows") or [])[:12]]}
     if "thieves" in d:  # 1.2.51: copy-ready answers for X's copyright form, one per copying account (the owner submits)
         ev = _rj(os.path.join(g, "evidence.json"), None)
         forms = ev.get("forms") if isinstance(ev, dict) and isinstance(ev.get("forms"), list) else report_fields([x for x in (t.get("rows") or []) if x.get("counted")])
@@ -1345,6 +1345,9 @@ def page_data(sd):
             if key == "payout":
                 d[key]["more"] = d[key].get("more", 0) + len(d[key][sub]) - keep
             d[key][sub] = d[key][sub][:keep]
+    for key, sub in (("thieves", "forms"), ("shield", "rows"), ("clones", "rows"), ("thieves", "rows"), ("payout", "causes")):  # hard cap
+        while size() > GUARD_PAGE_MAX and key in d and d[key].get(sub):
+            d[key][sub] = d[key][sub][:-1]
     return d
 
 
@@ -1873,7 +1876,12 @@ def selftest():
     _wj(os.path.join(gd, "payout.json"), dict(po, causes=po["causes"] * 400))
     _wj(os.path.join(gd, "thieves.json"), dict(r, rows=r["rows"] * 50))
     pdx = page_data(sd)
-    assert len(json.dumps(pdx, ensure_ascii=False)) <= GUARD_PAGE_MAX + 2000 and pdx["payout"]["more"] > 0
+    assert len(json.dumps(pdx, ensure_ascii=False)) <= GUARD_PAGE_MAX and pdx["payout"]["more"] > 0
+    big = dict(r, rows=[dict(x, theirs="w " * 400, hl_theirs=[["w " * 400, 1]]) for x in r["rows"]] * 50)
+    _wj(os.path.join(gd, "thieves.json"), big)
+    _wj(os.path.join(gd, "clones.json"), {"checked": 9, "rows": [{"h": "x%d" % i, "name": "n" * 50, "lvl": "Strong", "why": ["w" * 200], "url": "https://x.com/x"} for i in range(40)]})
+    assert len(json.dumps(page_data(sd), ensure_ascii=False)) <= GUARD_PAGE_MAX
+    assert len(json.dumps(page_edit(sd, "const LOADED_GUARD: GuardData | null = null;\n")["edits"][0], ensure_ascii=False)) < 19500
     src = "const LOADED_GUARD: GuardData | null = null;\n"
     pe = page_edit(sd, src)
     assert pe["edits"][0]["old_string"] == src.strip() and pe["edits"][0]["new_string"].replace(" ", "").startswith("constLOADED_GUARD:GuardData|null={")
