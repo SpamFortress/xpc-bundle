@@ -767,13 +767,22 @@ def _segments(t, spans, hit):
             f = -1
         if out and (out[-1][1] == f or f == -1 or out[-1][1] == -1):
             prev = out[-1]
-            if f == -1 or prev[1] == -1:
-                prev[0] += txt
-                if prev[1] == -1:
-                    prev[1] = f
-                continue
+            prev[0] += txt
+            if prev[1] == -1:
+                prev[1] = f
+            continue
         out.append([txt, f])
     return [[s, 1 if f == 1 else 0] for s, f in out if s]
+
+
+def _elapsed(h):
+    """Hours -> a plain gap: 5 hours, 3 days, 2.4 years."""
+    h = float(h)
+    if h < 48:
+        return f"{h:g} hours"
+    if h < 24 * 730:
+        return f"{round(h / 24):,} days"
+    return f"{h / 8766:.1f} years"
 
 
 def match_detail(mine, theirs):
@@ -804,7 +813,94 @@ def match_pct(mine, theirs):
 
 
 WIDE_MIN_PCT = 85  # when 10+ accounts post close matches, only near-exact ones count (the rest is usually a meme format)
-IMAGE_SAME = 0.9
+IMAGE_SAME = 0.82  # 128-bit (difference + DCT) hash, best over mirror, flip, crop and small-rotation variants
+IMAGE_NOTE = ("Image check (optional, off by default): X search can't search by image, so this only compares photos on copies the "
+              "text search already found. It catches the same photo mirrored or flipped, cropped to about 60%, turned a few degrees, "
+              "or recolored or filtered. Heavy edits, collages and crops tighter than that can be missed.")
+
+
+def _hash128(im):
+    """Difference hash (64 bits) + DCT hash (64 bits) of a grayscale image, as 32 hex digits."""
+    import numpy as np
+    from PIL import Image
+    g = np.asarray(im.convert("L").resize((9, 8), Image.LANCZOS), dtype=float)
+    d = (g[:, :-1] > g[:, 1:]).flatten()
+    g2 = np.asarray(im.convert("L").resize((32, 32), Image.LANCZOS), dtype=float)
+    k = np.arange(32)
+    C = np.cos(np.pi * (2 * k[None, :] + 1) * k[:, None] / 64)
+    low = (C @ g2 @ C.T)[:8, :8].flatten()[1:]
+    p = np.concatenate([[False], low > np.median(low)])
+    bits = 0
+    for b in list(d) + list(p):
+        bits = (bits << 1) | (1 if b else 0)
+    return f"{bits:032x}"
+
+
+def _img_open(src):
+    from PIL import Image
+    im = src if hasattr(src, "convert") else Image.open(src)
+    im = im.convert("L")
+    im.thumbnail((256, 256))
+    return im
+
+
+def image_hash(src):
+    """The plain hash of a copy's photo (a file path the bot saved, or a PIL image)."""
+    return _hash128(_img_open(src))
+
+
+def image_variants(src):
+    """The owner's photo hashed as is, mirrored, flipped, cropped (95% to 55%, 5x5 positions) and turned 3-6 degrees.
+    [[kind, hash], ...]; kind is 'same', 'mirrored' or 'flipped', with '~crop' or '~rot' when that's what matched."""
+    from PIL import Image, ImageOps
+    im = _img_open(src)
+    out = []
+    for name, base in (("same", im), ("mirrored", ImageOps.mirror(im)), ("flipped", ImageOps.flip(im))):
+        out.append([name, _hash128(base)])
+        w, h = base.size
+        for f in (0.95, 0.9, 0.85, 0.8, 0.75, 0.7, 0.65, 0.6, 0.55):
+            cw, ch = max(1, int(w * f)), max(1, int(h * f))
+            for fx in (0, 0.25, 0.5, 0.75, 1):
+                for fy in (0, 0.25, 0.5, 0.75, 1):
+                    x, y = int((w - cw) * fx), int((h - ch) * fy)
+                    out.append([name + "~crop", _hash128(base.crop((x, y, x + cw, y + ch)))])
+        for deg in (-6, -3, 3, 6):
+            r_ = base.rotate(deg, resample=Image.BICUBIC)
+            out.append([name + "~rot", _hash128(r_)])
+            cw, ch = int(w * 0.85), int(h * 0.85)
+            out.append([name + "~rot", _hash128(r_.crop(((w - cw) // 2, (h - ch) // 2, (w - cw) // 2 + cw, (h - ch) // 2 + ch)))])
+    return out
+
+
+IMAGE_HOW = {"same": "same photo", "mirrored": "mirrored copy", "flipped": "flipped copy (upside down)"}
+
+
+def image_match(owner, theirs):
+    """(similarity 0-1, label) for the owner's photo (variants list, or one plain hash) and a copy's plain hash; (None, '') when
+    unknown. Label: same photo / mirrored copy / flipped copy, plus 'cropped' or 'turned' when that's what matched."""
+    if not owner or not theirs:
+        return None, ""
+    th = str(theirs).strip().lower()
+    vs = [["same", owner]] if isinstance(owner, str) else [v for v in owner if isinstance(v, (list, tuple)) and len(v) == 2]
+    best, how = None, ""
+    for kind, hx in vs:
+        hx = str(hx).strip().lower()
+        try:
+            if len(hx) == len(th):
+                sim = 1 - bin(int(hx, 16) ^ int(th, 16)).count("1") / (4 * len(hx))
+            elif len(hx) == 32 and len(th) == 16 or len(hx) == 16 and len(th) == 32:  # an older 64-bit hash: compare the difference part
+                sim = 1 - bin(int(hx[:16], 16) ^ int(th[:16], 16)).count("1") / 64
+            else:
+                continue
+        except ValueError:
+            continue
+        if best is None or sim > best + 1e-9 or (abs(sim - best) < 1e-9 and kind == "same"):
+            best, how = sim, kind
+    if best is None:
+        return None, ""
+    base, _, mod = how.partition("~")
+    label = IMAGE_HOW.get(base, "same photo") + {"crop": ", cropped", "rot": ", turned slightly"}.get(mod, "")
+    return round(best, 3), label
 
 
 def _iso_pt(ms):
@@ -863,14 +959,7 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
                 md2 = match_detail(tr[rl], t)
                 if md2["pct"] > md["pct"]:
                     md, lang = md2, rl
-            img = None
-            oh_ = (images.get("owner") or {}).get(str(pid))
-            th_ = (images.get("theirs") or {}).get(rid)
-            if oh_ and th_:
-                try:
-                    img = round(1 - bin(int(oh_, 16) ^ int(th_, 16)).count("1") / 64, 3)
-                except ValueError:
-                    img = None
+            img, img_how = image_match((images.get("owner") or {}).get(str(pid)), (images.get("theirs") or {}).get(rid))
             same_img = img is not None and img >= IMAGE_SAME
             if md["matched"] < 8 and not (same_img and md["matched"] >= 3):
                 excl["too_short"] += 1; continue
@@ -880,10 +969,10 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
             first = "you" if (m_ms and t_ms and m_ms < t_ms) else ("them" if (m_ms and t_ms) else "unknown")
             pct = md["pct"]
             row = {"mine_id": str(pid), "mine": _snip(mt, 280), "id": rid, "theirs": _snip(t, 280), "h": h,
-                   "pct": pct, "lvl": "Near-exact" if pct >= 85 else ("Same photo" if pct < min_pct else "A few words changed"),
+                   "pct": pct, "lvl": "Near-exact" if pct >= 85 else ((img_how or "same photo").capitalize() if pct < min_pct else "A few words changed"),
                    "first": first, "mine_d": _iso_pt(m_ms)[:10], "theirs_d": _iso_pt(t_ms)[:10], "mine_t": _iso_pt(m_ms), "theirs_t": _iso_pt(t_ms),
                    "hours_after": round((t_ms - m_ms) / 3600000, 1) if (m_ms and t_ms) else None,
-                   "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "img": img,
+                   "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "img": img, "img_how": img_how if img is not None and img >= IMAGE_SAME else "",
                    "url": ("https://x.com/" + h + "/status/" + rid) if h else "https://x.com/i/web/status/" + rid,
                    "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid), "wide": wide}
             row["counted"] = first == "you" and (pct >= (WIDE_MIN_PCT if wide else min_pct) or (same_img and not wide))
@@ -911,18 +1000,59 @@ def evidence_text(r, owner_h):
         f"My original post: {r['my_url']}",
         f"Posted: {r.get('mine_t') or r.get('mine_d')}",
         f"The copy: {r['url']} (by @{r['h']})" if r.get("h") else f"The copy: {r['url']}",
-        f"Posted: {r.get('theirs_t') or r.get('theirs_d')}" + (f" ({r['hours_after']:g} hours after mine)" if isinstance(r.get("hours_after"), (int, float)) and r["hours_after"] >= 0 else ""),
-        f"Match: {r['pct']}% of my words" + (f" (translated, {r['lang']})" if r.get("lang") else "") + (", same photo" if (r.get("img") or 0) >= IMAGE_SAME else ""),
+        f"Posted: {r.get('theirs_t') or r.get('theirs_d')}" + (f" ({_elapsed(r['hours_after'])} after mine)" if isinstance(r.get("hours_after"), (int, float)) and r["hours_after"] >= 0 else ""),
+        f"Match: {r['pct']}% of my words" + (f" (translated, {r['lang']})" if r.get("lang") else "") + ((", " + (r.get("img_how") or "same photo")) if (r.get("img") or 0) >= IMAGE_SAME else ""),
         "My words (matching words in [brackets]): " + mark(r.get("hl_mine") or [[r.get("mine", ""), 0]]),
         "Their words: " + mark(r.get("hl_theirs") or [[r.get("theirs", ""), 0]]),
         f"Report form: {COPYRIGHT_FORM}",
     ])
 
 
-def evidence_pack(t, owner_h, only_counted=True):
+SUBMIT_NOTE = ("You press Submit yourself. X's copyright form is a sworn legal statement (you sign it with your name, and X shares "
+               "your complaint, including your contact details, with the account you report). The bot fills nothing in for you and never submits it.")
+REPORT_YOU_FILL = "(you fill this in)"
+
+
+def report_fields(rows, owner_name=""):
+    """Copy-ready answers for X's copyright form, one form per copying account (its copies are listed together). The
+    owner's own contact details, the required statements and the signature are left for the owner."""
+    by = {}
+    for r in rows:
+        by.setdefault(r.get("h") or r.get("url"), []).append(r)
+    out = []
+    for h, rs in by.items():
+        rs = sorted(rs, key=lambda r: r.get("theirs_t") or "")
+        photo = any((r.get("img") or 0) >= IMAGE_SAME for r in rs)
+        mine = list(dict.fromkeys(r["my_url"] for r in rs))
+        orig = "; ".join(f"\"{_snip(r.get('mine') or '', 200)}\" (posted {r.get('mine_t') or r.get('mine_d')})" for r in {x["my_url"]: x for x in rs}.values())
+        desc = " ".join(
+            f"{r['url']} copies my post {r['my_url']} ({r['pct']}% of my words match" + (f", translated to {r['lang']}" if r.get("lang") else "")
+            + (f", {r.get('img_how') or 'same photo'}" if (r.get("img") or 0) >= IMAGE_SAME else "") + "), posted "
+            + (_elapsed(r["hours_after"]) + " after mine" if isinstance(r.get("hours_after"), (int, float)) else "later") + ", with no credit."
+            for r in rs)
+        fields = [
+            ["What issue are you having?", "I need to report possible copyright infringement"],
+            ["Who is affected?", "I am the copyright owner"],
+            ["Copyright owner's full name", owner_name or REPORT_YOU_FILL],
+            ["Your full name, email and address", REPORT_YOU_FILL],
+            ["Where is this infringement happening?", "X"],
+            ["Type of copyrighted work", "Image/photograph" if photo and all(r["pct"] < 70 for r in rs) else "Text"],
+            ["Description of the original work", ("Text and photo" if photo else "Text") + " I wrote and first published on my X account: " + orig],
+            ["Direct link(s) to the original work", "\n".join(mine)],
+            ["Links to the infringing material", "\n".join(r["url"] for r in rs)],
+            ["Description of the infringement", desc],
+            ["Required statements and signature", "(you read, tick and sign these yourself)"],
+        ]
+        out.append({"h": h, "n": len(rs), "fields": fields,
+                    "text": "\n\n".join(f"{k}:\n{v}" for k, v in fields) + "\n\nForm: " + COPYRIGHT_FORM + "\n" + SUBMIT_NOTE})
+    return out
+
+
+def evidence_pack(t, owner_h, only_counted=True, owner_name=""):
     rows = [r for r in t.get("rows") or [] if r.get("counted") or not only_counted]
     return {"ok": True, "n": len(rows), "form": COPYRIGHT_FORM, "note": "Review only. You file the report yourself; nothing is reported for you.",
-            "items": [{"id": r["id"], "h": r["h"], "pct": r["pct"], "text": evidence_text(r, owner_h)} for r in rows]}
+            "submit": SUBMIT_NOTE, "items": [{"id": r["id"], "h": r["h"], "pct": r["pct"], "text": evidence_text(r, owner_h)} for r in rows],
+            "forms": report_fields(rows, owner_name)}
 
 
 # ------------------------------------------------------------------ 4. reply-spam shield (preview + Approve; no automatic actions)
@@ -1148,6 +1278,16 @@ def likes_unlike_filter(ids, bookmark_log_rows, bookmark_on=True):
 GUARD_PAGE_MAX = 15000
 
 
+def _as_of(path, v):
+    """The saved check date, else the file's own date (box-local, the owner's zone)."""
+    if v:
+        return str(v)[:16]
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d")
+    except OSError:
+        return ""
+
+
 def page_data(sd):
     g = os.path.join(sd, "guard")
     d = {"v": GUARD_VERSION}
@@ -1164,7 +1304,7 @@ def page_data(sd):
                       "rows": r.get("rows") or [], "also": r.get("also") or [], "window": int(r.get("window") or 28)}
     c = _rj(os.path.join(g, "clones.json"), None)
     if isinstance(c, dict):
-        d["clones"] = {"checked": int(c.get("checked") or 0), "asOf": c.get("as_of", ""),
+        d["clones"] = {"checked": int(c.get("checked") or 0), "asOf": _as_of(os.path.join(g, "clones.json"), c.get("as_of")),
                        "rows": [[x["h"], x["name"], x["lvl"], "; ".join(x["why"]), x["url"]] for x in (c.get("rows") or [])[:25]]}
     t = _rj(os.path.join(g, "thieves.json"), None)
     if isinstance(t, dict):
@@ -1177,7 +1317,7 @@ def page_data(sd):
                 used += len(txt)
                 out.append([txt, 1 if x[1] else 0])
             return out
-        d["thieves"] = {"checked": int(t.get("checked") or 0), "posts": int(t.get("posts") or 0), "asOf": t.get("as_of", ""),
+        d["thieves"] = {"checked": int(t.get("checked") or 0), "posts": int(t.get("posts") or 0), "asOf": _as_of(os.path.join(g, "thieves.json"), t.get("as_of")),
                         "excluded": sum(int(v) for v in (t.get("excluded") or {}).values()),
                         "thieves": int(t.get("thieves") or 0), "accounts": int(t.get("accounts") or 0),
                         "repeat": [[o["h"], o["n"], o["best"]] for o in (t.get("repeat") or [])[:10]],
@@ -1185,15 +1325,20 @@ def page_data(sd):
                                   "mt": x.get("mine_t") or x.get("mine_d", ""), "tt": x.get("theirs_t") or x.get("theirs_d", ""),
                                   "hm": segs(x.get("hl_mine") or [[x.get("mine", ""), 0]]), "ht": segs(x.get("hl_theirs") or [[x.get("theirs", ""), 0]]),
                                   "c": 1 if x.get("counted") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
-                                  "img": x.get("img"), "ev": evidence_text(x, "")[:1200]} for x in (t.get("rows") or [])[:12]]}
+                                  "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200]} for x in (t.get("rows") or [])[:12]]}
+    if "thieves" in d:  # 1.2.51: copy-ready answers for X's copyright form, one per copying account (the owner submits)
+        ev = _rj(os.path.join(g, "evidence.json"), None)
+        forms = ev.get("forms") if isinstance(ev, dict) and isinstance(ev.get("forms"), list) else report_fields([x for x in (t.get("rows") or []) if x.get("counted")])
+        d["thieves"]["forms"] = [{"h": f["h"], "n": f["n"], "f": [[str(k), X.mask_ssn(str(v))[:700]] for k, v in f["fields"]]} for f in forms[:8]]
     s = _rj(os.path.join(g, "shield.json"), None)
     if isinstance(s, dict):
         d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
-                       "asOf": s.get("as_of", ""), "rows": [[x["h"], x["score"], ", ".join(x["why"]), x["action"], x["url"], x["text"]] for x in (s.get("sample") or [])[:15]]}
+                       "asOf": _as_of(os.path.join(g, "shield.json"), s.get("as_of")), "rows": [[x["h"], x["score"], ", ".join(x["why"]), x["action"], x["url"], x["text"]] for x in (s.get("sample") or [])[:15]]}
     # keep under one small EditCanvas: trim the longest lists first
     def size():
         return len(json.dumps(d, ensure_ascii=False))
-    for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 8), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5)):
+    for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 8), ("thieves", "forms", 4), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5),
+                           ("thieves", "forms", 2), ("thieves", "rows", 3), ("payout", "causes", 4), ("thieves", "forms", 1)):
         if size() <= GUARD_PAGE_MAX:
             break
         if key in d and len(d[key].get(sub) or []) > keep:
@@ -1261,13 +1406,15 @@ def cli(argv):
     p.add_argument("--owner", required=True, help="owner's user object JSON"); p.add_argument("--candidates", nargs="+", required=True)
     p.add_argument("--allow", nargs="*", default=[])
     p = sub.add_parser("copycat-thieves"); st(p)
-    p.add_argument("--owner-id", required=True); p.add_argument("--results", required=True, help="JSON {post_id: X search page or rows}")
+    p.add_argument("--owner-id", required=True); p.add_argument("--results", required=True, help="JSON {post_id: X search page or rows}, or a folder of <post_id>.json pages")
+    p.add_argument("--owner-name", default="", help="the owner's full name for the report fields (else left for them)")
     p.add_argument("--allow", nargs="*", default=[]); p.add_argument("--min-pct", type=int, default=70)
     p.add_argument("--translations", help="optional: JSON {post_id: {lang: owner text in that language}}")
     p.add_argument("--images", help="optional, off by default: JSON {owner: {post_id: hash}, theirs: {copy_id: hash}} from guard image-hash")
     p.add_argument("--evidence-out", help="write the evidence pack (one block per counted copy) here")
     p = sub.add_parser("avatar-hash"); p.add_argument("image")
-    p = sub.add_parser("image-hash", help="same 64-bit hash for a post photo the bot saved (image check option)"); p.add_argument("image")
+    p = sub.add_parser("image-hash", help="hash a post photo the bot saved (image check option); --variants for the owner's own photo")
+    p.add_argument("image"); p.add_argument("--variants", action="store_true")
     p = sub.add_parser("shield-preview"); st(p)
     p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
     p.add_argument("--following"); p.add_argument("--rules")
@@ -1284,8 +1431,10 @@ def cli(argv):
     a = ap.parse_args(argv)
     if a.cmd == "selftest":
         selftest(); print(json.dumps({"ok": True, "guard": GUARD_VERSION, "selftest": "ok"})); return 0
-    if a.cmd in ("avatar-hash", "image-hash"):
+    if a.cmd == "avatar-hash":
         print(json.dumps({"ok": True, "avatar_hash": avatar_hash(a.image)})); return 0
+    if a.cmd == "image-hash":
+        print(json.dumps({"ok": True, "variants": image_variants(a.image)} if a.variants else {"ok": True, "hash": image_hash(a.image)})); return 0
     sd = _state(a)
     gd = os.path.join(sd, "guard")
     def logrows(path):
@@ -1317,7 +1466,9 @@ def cli(argv):
     if a.cmd == "copycat-queries":
         posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
         h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
-        print(json.dumps(copycat_queries(posts, h, a.name, a.top, a.budget, a.translate), ensure_ascii=False)); return 0
+        q = copycat_queries(posts, h, a.name, a.top, a.budget, a.translate)
+        _wj(os.path.join(gd, "queries.json"), q)  # the one-click "Check for copies" runs these, then copycat-thieves
+        print(json.dumps(q, ensure_ascii=False)); return 0
     if a.cmd == "copycat-clones":
         owner = _rj(a.owner, {})
         owner = owner.get("data", owner) if isinstance(owner, dict) else {}
@@ -1331,7 +1482,10 @@ def cli(argv):
         print(json.dumps({k: r[k] for k in ("ok", "checked", "strong", "possible")} | {"top": [[x["h"], x["lvl"], x["score"]] for x in r["rows"][:10]]})); return 0
     if a.cmd == "copycat-thieves":
         posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
-        raw = _rj(a.results, {})
+        if os.path.isdir(a.results):  # one file per checked post: <post_id>.json
+            raw = {os.path.splitext(f)[0]: _rj(os.path.join(a.results, f), {}) for f in sorted(os.listdir(a.results)) if f.endswith(".json")}
+        else:
+            raw = _rj(a.results, {})
         results, users = {}, {}
         for pid, pg in (raw.items() if isinstance(raw, dict) else []):
             pages = pg if isinstance(pg, list) and pg and isinstance(pg[0], dict) and "data" in pg[0] else [pg]
@@ -1349,7 +1503,7 @@ def cli(argv):
         im = _rj(a.images, {}) if a.images else None
         r = _stamp(copycat_thieves(posts, results, h, a.owner_id, users, _own_handles(a), a.allow, a.min_pct, translations=tr, images=im))
         _wj(os.path.join(gd, "thieves.json"), r)
-        ev = evidence_pack(r, h)
+        ev = evidence_pack(r, h, owner_name=a.owner_name)
         _wj(a.evidence_out or os.path.join(gd, "evidence.json"), ev)
         print(json.dumps({k: r[k] for k in ("ok", "checked", "posts", "thieves", "accounts", "older", "excluded")} | {"repeat": [[o["h"], o["n"]] for o in r["repeat"]], "evidence": ev["n"]})); return 0
     if a.cmd == "shield-preview":
@@ -1498,6 +1652,49 @@ def pr_report():
     return {"thieves": t, "clones": c, "thief_misses": sorted(expect - got), "thief_extra": sorted(got - expect), "clone_misses": sorted(ce - g2), "clone_extra": sorted(g2 - ce)}
 
 
+def _synth_img(seed, size=(640, 480)):
+    """A busy test picture (shapes on a colored ground) for the image-check tests."""
+    import random
+    from PIL import Image, ImageDraw
+    rnd = random.Random(seed)
+    im = Image.new("RGB", size, tuple(rnd.randint(0, 255) for _ in range(3)))
+    dr = ImageDraw.Draw(im)
+    for _ in range(25):
+        x0, y0 = rnd.randint(0, size[0]), rnd.randint(0, size[1])
+        box = [x0, y0, x0 + rnd.randint(20, 250), y0 + rnd.randint(20, 200)]
+        (dr.ellipse if rnd.random() < 0.5 else dr.rectangle)(box, fill=tuple(rnd.randint(0, 255) for _ in range(3)))
+    return im
+
+
+def image_selftest():
+    """Mirrored, flipped, cropped, turned and recolored copies match (and say how); different photos don't."""
+    from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+    def crop(im, f, fx=0.5, fy=0.5):
+        w, h = im.size; cw, ch = int(w * f), int(h * f); x, y = int((w - cw) * fx), int((h - ch) * fy)
+        return im.crop((x, y, x + cw, y + ch))
+    res = {"pos": {}, "neg_max": 0.0}
+    for seed in (1, 7, 21):
+        o = _synth_img(seed)
+        vs = image_variants(o)
+        cases = {"exact": (o, "same photo"), "mirrored": (ImageOps.mirror(o), "mirrored copy"), "flipped": (ImageOps.flip(o), "flipped copy"),
+                 "mirrored+cropped": (crop(ImageOps.mirror(o), 0.8, 0.6, 0.1), "mirrored copy"), "cropped 75% corner": (crop(o, 0.75, 0, 0), "same photo"),
+                 "cropped 65%": (crop(o, 0.65, 1, 1), "same photo"), "turned 4 degrees": (o.rotate(4, resample=Image.BICUBIC), "same photo"),
+                 "sepia filter": (ImageOps.colorize(o.convert("L"), "#402010", "#ffe0b0"), "same photo"),
+                 "brighter+contrast": (ImageEnhance.Contrast(ImageEnhance.Brightness(o).enhance(1.3)).enhance(0.7), "same photo"),
+                 "blur+small": (o.filter(ImageFilter.GaussianBlur(2)).resize((200, 150)), "same photo"),
+                 "mirrored+filter": (ImageEnhance.Color(ImageOps.mirror(o)).enhance(0.2), "mirrored copy")}
+        for k, (im, want) in cases.items():
+            sim, how = image_match(vs, image_hash(im))
+            res["pos"].setdefault(k, []).append(sim)
+            assert sim is not None and sim >= IMAGE_SAME and how.startswith(want), (seed, k, sim, how)
+        for n in range(100, 160):
+            sim, _ = image_match(vs, image_hash(_synth_img(n)))
+            res["neg_max"] = max(res["neg_max"], sim)
+    assert res["neg_max"] < IMAGE_SAME, res["neg_max"]
+    assert image_match(None, "ab") == (None, "") and image_match([["same", "zz"]], "ab") == (None, "")
+    return res
+
+
 def selftest():
     import tempfile
     # lookalike handles
@@ -1577,6 +1774,31 @@ def selftest():
     assert copycat_thieves(own, {own[0]["id"]: [ph_row]}, oh, oid, images={"owner": {own[0]["id"]: "ffff0000ffff0000"}, "theirs": {ph_row["id"]: "0000ffff0000ffff"}})["thieves"] == 0
     # the same copy found by two searches counts once
     assert copycat_thieves(own, {own[0]["id"]: [res[own[0]["id"]][0]] * 2}, oh, oid)["excluded"]["duplicate"] == 1
+    mm = match_detail("alpha beta gamma delta", "x alpha beta gamma delta y")
+    assert mm["hl_mine"] == [["alpha beta gamma delta", 1]] and sum(1 for x in mm["hl_theirs"] if x[1]) == 1, mm
+    assert _elapsed(5) == "5 hours" and _elapsed(72) == "3 days" and _elapsed(115722) == "13.2 years"
+    try:
+        import numpy, PIL  # noqa: F401  (Pillow and numpy ship on the box; the image check is optional)
+        have_img = True
+    except ImportError:
+        have_img = False
+    if have_img:
+        image_selftest()
+        o = _synth_img(3)
+        from PIL import ImageOps
+        im_rows = {own[0]["id"]: [ph_row]}
+        rim = copycat_thieves(own, im_rows, oh, oid, images={"owner": {own[0]["id"]: image_variants(o)}, "theirs": {ph_row["id"]: image_hash(ImageOps.mirror(o))}})
+        assert rim["thieves"] == 1 and rim["rows"][0]["img_how"] == "mirrored copy" and rim["rows"][0]["lvl"] == "Mirrored copy"
+        assert "mirrored copy" in evidence_text(rim["rows"][0], oh)
+        assert copycat_thieves(own, im_rows, oh, oid, images={"owner": {own[0]["id"]: image_variants(o)}, "theirs": {ph_row["id"]: image_hash(_synth_img(4))}})["thieves"] == 0
+    # report prep: copy-ready form answers per account; the owner signs and submits
+    rf = report_fields([x for x in rr2["rows"] if x["counted"]], "John Winters")
+    cp = [f for f in rf if f["h"] == "copier"][0]
+    fd = dict(cp["fields"])
+    assert cp["n"] == 3 and fd["Copyright owner's full name"] == "John Winters" and fd["Your full name, email and address"] == REPORT_YOU_FILL
+    assert fd["Links to the infringing material"].count("https://x.com/copier/status/") == 3 and "Submit yourself" in cp["text"] and COPYRIGHT_FORM in cp["text"]
+    assert "never submits" in SUBMIT_NOTE and report_fields([x for x in rr2["rows"] if x["counted"]])[0]["fields"][2][1] == REPORT_YOU_FILL
+    assert evidence_pack(rr2, oh)["forms"] and "sign" in fd["Required statements and signature"]
     # payout: me read, typed numbers, causes worded as likely
     assert me_inputs({"data": {"subscription_type": "PremiumPlus", "verified_followers_count": "815"}}) == {"plan": "premium_plus", "verified_followers": 815}
     assert me_inputs({"data": {"subscription_type": "Basic"}}) == {"plan": "basic"} and me_inputs({}) == {}
