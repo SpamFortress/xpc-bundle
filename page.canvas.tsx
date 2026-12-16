@@ -2434,7 +2434,7 @@ function GCheckCopies(props: { handle: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <CopyBox id="g-check-line" text={line} label="Check for copies" />
-      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Paste it into this chat. The bot does the rest for this account (about 20 X reads)."}</div>
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Paste it into this chat. The bot does the rest for this account, using about 20 X reads."}</div>
     </div>
   );
 }

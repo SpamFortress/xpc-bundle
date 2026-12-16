@@ -1,6 +1,6 @@
 {
   "version": "1.2.51",
   "tag": "xpc-v1.2.51",
-  "manifest_sha256": "d788a315320b64cd47fe180b800b102b6b3c8cae6d9570278c807fcf40bcade6",
+  "manifest_sha256": "acb13d33c2e08226de0eb6c4d8551f9da0c53130fc8b7d8b9559881e02b9601a",
   "notes": "Guard: payout readiness, before/after reach, copycat finder (clones and content thieves, report prep the owner submits), reply-spam preview, bookmark before unlike, and an Expand reading view on Health, Analytics and Review."
 }
