@@ -1689,7 +1689,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
+    "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
@@ -10162,6 +10162,13 @@ def _run_1250_selftests():
     import tempfile, subprocess, sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import xpc_accounts as XA
+    # page-verify treats ACCOUNTS_MORE and ACCOUNT_QUEUE as data (a Page with a queue or a +N more count still verifies)
+    _pm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.min.tsx")
+    if os.path.exists(_pm):
+        _src = open(_pm, encoding="utf-8").read()
+        _q = apply_const_edits(_src, [_const_edit(_src, "ACCOUNT_QUEUE", '{items:[{handle:"A",status:"running",remaining:3,finish:"2026-12-20"}],cap:350,used:0,paused:"",gap:20,line:"x"}'),
+                                      _const_edit(_src, "ACCOUNTS_MORE", "7")])
+        assert normalize_page_boot(_q) == normalize_page_boot(_src), "page-verify must ignore ACCOUNT_QUEUE and ACCOUNTS_MORE data"
     assert XA.selftest() is True
     me = os.path.abspath(__file__)
     with tempfile.TemporaryDirectory() as home:

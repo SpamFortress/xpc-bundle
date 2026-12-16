@@ -25,8 +25,8 @@
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 1000650,
-   "sha256": "1f0072521b62b3de0a73a3f03f5dc5490d21a64d4016d8b95d9b5f148ed8f71b",
+   "bytes": 1001374,
+   "sha256": "358df82087dd8cfb2b7849b093a9d6af8878fc8f7cd9dc1cf805e1d2d96994ed",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.50/scripts/xpc_core.py"
   },
   {
