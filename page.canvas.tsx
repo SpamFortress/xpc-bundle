@@ -2395,16 +2395,17 @@ type GuardData = {
   v: string;
   payout?: { line: string; plan: string; asOf: string; rows: [string, string, number | null, number | null][]; counts: [string, number][]; causes: [string, string, string, string, string, string][]; more: number; checks: [string, string][]; checked: number };
   reach?: { ready: boolean; wait: string; run: { start: string; end: string; n: number } | null; before: [string, string] | null; after: [string, string] | null; rows: [string, string, string, string, string, number, number][]; also: [string, string][]; window: number };
-  clones?: { checked: number; asOf: string; rows: [string, string, string, string, string][] };
+  clones?: { checked: number; asOf: string; rows: [string, string, string, string, string][]; forms?: GuardForm[] };
   thieves?: { checked: number; posts: number; asOf: string; excluded: number; thieves: number; accounts: number; repeat: [string, number, number][]; rows: GuardThief[]; forms?: GuardForm[] };
   shield?: { checked: number; hide: number; mute: number; block: number; asOf: string; rows: [string, number, string, string, string, string][] };
-  links?: { copyright: GuardLink; impersonation: GuardLink; lastVerified: string };
+  links?: { copyright: GuardLink; impersonation: GuardLink; lastVerified: string; verifiedHow?: string };
 };
 type GuardLink = { url: string; status: string; line: string };
 const LOADED_GUARD: GuardData | null = null;
 const G_LIKELY = "Likely cause, not a verdict";
 const G_COVERAGE = "Covers only public posts X search can see. Protected accounts, deleted posts and posts X search leaves out aren't covered, and X search can't search by image.";
 const G_SUBMIT = "You press Submit yourself. X's copyright form is a sworn legal statement (you sign it with your name, and X shares your complaint, including your contact details, with the account you report). The bot fills nothing in for you and never submits it.";
+const G_IMP_NOTE = "X asks you to verify with a government ID through Persona (Government ID Verification) and to confirm your email with a code. You do those yourself, check the form, and press Submit. The bot never does the ID check, never fills your details and never submits.";
 const G_FORMS = { orc: "https://help.x.com/en/using-x/original-content-rewards", standards: "https://help.x.com/en/rules-and-policies/content-monetization-standards" };
 
 function GChip(props: { text: string; tone?: "ok" | "warn" | "muted" | "accent" }) {
@@ -2447,6 +2448,7 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
   const g = LOADED_GUARD;
   const [open, setOpen] = useState<string>("");
   const [form, setForm] = useState<string>("");
+  const [cform, setCform] = useState<string>("");
   const [showOther, setShowOther] = useState<boolean>(false);
   const cl = g && g.clones ? g.clones : null;
   const th = g && g.thieves ? g.thieves : null;
@@ -2507,7 +2509,23 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
           <div style={s.small}>{r[3]}</div>
         </div>
       )) : <div style={s.body}>{"No lookalike accounts in " + String(cl.checked) + " checked" + (cl.asOf ? " (" + cl.asOf + ")" : "") + "."}</div>) : <div style={s.body}>Not checked yet.</div>}
-      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with {impL.url ? <TextLink href={impL.url}>X's impersonation form ↗</TextLink> : "X's impersonation form (the bot checks the link first and sends it in chat)"}.</div>}
+      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with {impL.url ? <TextLink href={impL.url}>X's impersonation form ↗</TextLink> : "X's impersonation form (the bot checks the link first and sends it in chat)"}. {impL.line}</div>}
+      {cl && cl.rows.length > 0 && cl.forms && cl.forms.length > 0 && (
+        <div id="g-clone-report" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {cl.forms.map((f) => <Button key={f.h} label={(cform === f.h ? "Hide report prep: @" : "Prepare report: @") + f.h} variant="quiet" onClick={() => setCform(cform === f.h ? "" : f.h)} />)}
+          </div>
+          {(() => { const cf = cl.forms!.find((x) => x.h === cform); return cf ? (
+            <div id="g-clone-answers" style={{ ...s.box, gap: 6 }}>
+              <div style={s.h}>{"Report prep: @" + cf.h}</div>
+              <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_IMP_NOTE}</div>
+              {cf.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
+              <CopyBox id="g-clone-text" text={cf.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
+              {impL.url && <TextLink href={impL.url}>{"Open X's impersonation form ↗"}</TextLink>}
+            </div>
+          ) : null; })()}
+        </div>
+      )}
       <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Content thieves</div>
       {th ? (
         <>

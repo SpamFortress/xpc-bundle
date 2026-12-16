@@ -1011,6 +1011,9 @@ def evidence_text(r, owner_h):
         f"Match: {r['pct']}% of my words" + (f" (translated, {r['lang']})" if r.get("lang") else "") + ((", " + (r.get("img_how") or "same photo")) if (r.get("img") or 0) >= IMAGE_SAME else ""),
         "My words (matching words in [brackets]): " + mark(r.get("hl_mine") or [[r.get("mine", ""), 0]]),
         "Their words: " + mark(r.get("hl_theirs") or [[r.get("theirs", ""), 0]]),
+        "Original work link goes in: " + ((report_links().get("copyright") or {}).get("field_map") or {}).get("original_links", "Please provide direct link(s) to the original work if available"),
+        "Copy link goes in: " + ((report_links().get("copyright") or {}).get("field_map") or {}).get("copy_links", "Please provide URL(s) to the infringing material (e.g., post URL)"),
+        "Type of copyrighted work: " + work_type(r),
         "Report form: " + _report_form("copyright"),
     ])
 
@@ -1021,8 +1024,9 @@ REPORT_YOU_FILL = "(you fill this in)"
 
 
 def report_fields(rows, owner_name=""):
-    """Copy-ready answers for X's copyright form, one form per copying account (its copies are listed together). The
-    owner's own contact details, the required statements and the signature are left for the owner."""
+    """Copy-ready answers for X's copyright form, one form per copying account (its copies are listed together), using
+    the form's own labels from data/report_links.json. The owner's contact details, the statements and the signature are
+    left for the owner."""
     by = {}
     for r in rows:
         by.setdefault(r.get("h") or r.get("url"), []).append(r)
@@ -1037,23 +1041,63 @@ def report_fields(rows, owner_name=""):
             + (f", {r.get('img_how') or 'same photo'}" if (r.get("img") or 0) >= IMAGE_SAME else "") + "), posted "
             + (_elapsed(r["hours_after"]) + " after mine" if isinstance(r.get("hours_after"), (int, float)) else "later") + ", with no credit."
             for r in rs)
-        fields = [
-            ["What issue are you having?", "I need to report possible copyright infringement"],
-            ["Who is affected?", "I am the copyright owner"],
-            ["Copyright owner's full name", owner_name or REPORT_YOU_FILL],
-            ["Your full name, email and address", REPORT_YOU_FILL],
-            ["Where is this infringement happening?", "X"],
-            ["Type of copyrighted work", "Image/photograph" if photo and all(r["pct"] < 70 for r in rs) else "Text"],
-            ["Description of the original work", ("Text and photo" if photo else "Text") + " I wrote and first published on my X account: " + orig],
-            ["Direct link(s) to the original work", "\n".join(mine)],
-            ["Links to the infringing material", "\n".join(r["url"] for r in rs)],
-            ["Description of the infringement", desc],
-            ["Required statements and signature", "(you read, tick and sign these yourself)"],
-        ]
         L = report_links().get("copyright") or {}
-        fields.append(["Form choices", "; ".join(L.get("choices") or []) or REPORT_YOU_FILL])
+        fm = L.get("field_map") or {}
+        kinds = list(dict.fromkeys(work_type(r) for r in rs))
+        wtype = kinds[0] if len(kinds) == 1 else "Other"
+        ch = L.get("choices") or ["I need to report possible copyright infringement", "I am the copyright owner"]
+        fields = [
+            ["What issue are you having?", ch[0] + " (already selected on the form)"],
+            ["Who is affected?", (ch[1] if len(ch) > 1 else "I am the copyright owner") + " (already selected on the form)"],
+            [fm.get("platform", "Where is this infringement happening?"), "X"],
+            [fm.get("work_type", "Type of copyrighted work"), wtype + (" (text and photo: " + ", ".join(kinds) + ")" if len(kinds) > 1 else "")],
+            [fm.get("original_description", "Please provide a detailed description of the original work"),
+             ("Text and photo" if photo else "Text") + " I wrote and first published on my X account: " + orig],
+            [fm.get("original_links", "Please provide direct link(s) to the original work if available"), "\n".join(mine)],
+            [fm.get("copy_links", "Please provide URL(s) to the infringing material (e.g., post URL)"), "\n".join(r["url"] for r in rs)],
+            [fm.get("infringement_description", "Please provide a detailed description of the infringement"), desc],
+            ["Owner only (never filled by the bot)", "Copyright owner's full name" + (" (" + owner_name + ")" if owner_name else "") +
+             ", your full name, company, job title, email, address, city, state, postal code, country, phone, fax; tick the three statements "
+             "(512(f) Acknowledgment, good-faith belief, accuracy/penalty of perjury) and the consent statement; Signature."],
+        ]
         out.append({"h": h, "n": len(rs), "fields": fields,
                     "text": "\n\n".join(f"{k}:\n{v}" for k, v in fields) + "\n\nForm: " + _report_form("copyright") + "\n" + SUBMIT_NOTE})
+    return out
+
+
+WORK_TYPES = ("Text", "Image/Photograph", "Audio Recording", "Video/Audiovisual Recording", "Other")
+
+
+def work_type(r):
+    """X's "Type of copyrighted work" for one copy: a photo copy is Image/Photograph, otherwise Text (posts)."""
+    if (r.get("img") or 0) >= IMAGE_SAME and (r.get("pct") or 0) < 70:
+        return "Image/Photograph"
+    return "Text"
+
+
+IMP_NOTE = ("X asks you to verify with a government ID through Persona (Government ID Verification) and to confirm your email with a code. "
+            "You do those yourself, check the form, and press Submit. The bot never does the ID check, never fills your details and never submits.")
+
+
+def clone_report_fields(clones, owner_h):
+    """Copy-ready answers for X's impersonation form ("Authenticity on X"), one per flagged clone account."""
+    L = report_links().get("impersonation") or {}
+    ch = L.get("choices") or []
+    out = []
+    for c in clones or []:
+        h = c.get("h") or ""
+        why = c.get("why") if isinstance(c.get("why"), list) else [str(c.get("why") or "")]
+        fields = [
+            ["Form choices", "; ".join(ch) if ch else REPORT_YOU_FILL],
+            ["Your X username", "@" + _h(owner_h) if owner_h else REPORT_YOU_FILL],
+            ["Username of the account you are reporting", "@" + h],
+            ["Links to posts where the account you're reporting is claiming to be you", "https://x.com/" + h + " (the account's profile)"],
+            ["Provide more details about what's happening", "@" + h + " looks like my account @" + _h(owner_h) + ": " + "; ".join(w for w in why if w) +
+             ". Match level: " + str(c.get("lvl") or "") + ". I did not make this account."],
+            ["Owner only (never filled by the bot)", "Government ID Verification (through Persona), Your email address (Send Code), Additional documentation (upload), Submit."],
+        ]
+        out.append({"h": h, "lvl": c.get("lvl", ""), "fields": fields,
+                    "text": "\n\n".join(f"{k}:\n{v}" for k, v in fields) + "\n\nForm: " + _report_form("impersonation") + "\n" + IMP_NOTE})
     return out
 
 
@@ -1118,8 +1162,26 @@ def _fetch_url(url, timeout=8, max_hops=6):
 
 
 def _norm_label(s):
-    s = html.unescape(str(s or "")).lower().replace("\\u0026", "&")
+    """Lowercase words only: trailing punctuation (":", "?"), curly quotes and extra explanatory text after a label
+    don't matter, because a label matches when its words appear in order anywhere in the page text."""
+    s = html.unescape(str(s or "")).lower().replace("\u0026", "&")
+    for a_, b_ in (("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"')):
+        s = s.replace(a_, b_)
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
+
+
+def _form_key(u):
+    return re.sub(r"\.html?$", "", str(u or "").split("?")[0].split("#")[0].rstrip("/").lower())
+
+
+def _same_form_url(a, b):
+    """Same page, ignoring a trailing slash, '.html' and a query/fragment."""
+    return _form_key(a) == _form_key(b)
+
+
+def _form_subpath(final, base):
+    """The same form after its choices were picked, e.g. .../impersonation/me-or-someone-i-represent/i-am-being-impersonated."""
+    return _form_key(final).startswith(_form_key(base) + "/")
 
 
 def classify_link(fetch, entry, homes=()):
@@ -1140,6 +1202,8 @@ def classify_link(fetch, entry, homes=()):
         return "unsure", "redirect not followed"
     if st == 200 and "/forms/" in url and "/forms/" not in final:
         return "dead", "redirects to a page that isn't a form (" + final[:120] + ")"
+    if st == 200 and "/forms/" in final and not any(_same_form_url(final, u) or _form_subpath(final, u) for u in [url] + list(entry.get("aliases") or [])):
+        return "dead", "redirects to a different form (" + final[:120] + ")"
     if st != 200:
         return "unsure", "HTTP %s" % st + (" (X often blocks scripts with 403; not proof it's gone)" if st in (403, 429) else "")
     want = [x for x in list(entry.get("choices") or []) + list(entry.get("labels") or []) if str(x).strip()]
@@ -1516,6 +1580,9 @@ def page_data(sd):
     if isinstance(c, dict):
         d["clones"] = {"checked": int(c.get("checked") or 0), "asOf": _as_of(os.path.join(g, "clones.json"), c.get("as_of")),
                        "rows": [[x["h"], x["name"], x["lvl"], "; ".join(x["why"]), x["url"]] for x in (c.get("rows") or [])[:25]]}
+        oh_ = (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
+        d["clones"]["forms"] = [{"h": f["h"], "f": [[str(k), X.mask_ssn(str(v))[:700]] for k, v in f["fields"]]}
+                                for f in clone_report_fields((c.get("rows") or [])[:6], oh_)]
     t = _rj(os.path.join(g, "thieves.json"), None)
     if isinstance(t, dict):
         def segs(v, n=320):
@@ -1535,7 +1602,8 @@ def page_data(sd):
                                   "mt": x.get("mine_t") or x.get("mine_d", ""), "tt": x.get("theirs_t") or x.get("theirs_d", ""),
                                   "hm": segs(x.get("hl_mine") or [[x.get("mine", ""), 0]]), "ht": segs(x.get("hl_theirs") or [[x.get("theirs", ""), 0]]),
                                   "c": 1 if x.get("counted") else 0, "lk": 1 if x.get("look") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
-                                  "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200] if x.get("counted") else ""} for x in (t.get("rows") or [])[:12]]}
+                                  "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200] if x.get("counted") else ""}
+                                 for x in sorted(t.get("rows") or [], key=lambda x: (not x.get("counted"), not x.get("look")))[:12]]}
     if "thieves" in d:  # 1.2.51: copy-ready answers for X's copyright form, one per copying account (the owner submits)
         ev = _rj(os.path.join(g, "evidence.json"), None)
         forms = ev.get("forms") if isinstance(ev, dict) and isinstance(ev.get("forms"), list) else report_fields([x for x in (t.get("rows") or []) if x.get("counted")])
@@ -1546,7 +1614,8 @@ def page_data(sd):
     def link(kind):
         c = clf.get(kind) or {}
         return {"url": c.get("use") or "", "status": c.get("status") or "unchecked", "line": c.get("line") or "Form link not checked yet"}
-    d["links"] = {"copyright": link("copyright"), "impersonation": link("impersonation"), "lastVerified": L.get("last_verified", "")}
+    d["links"] = {"copyright": link("copyright"), "impersonation": link("impersonation"), "lastVerified": L.get("last_verified", ""),
+                  "verifiedHow": "browser-verified" if "browser-verified" in str(L.get("verified_how") or "") else ""}
     s = _rj(os.path.join(g, "shield.json"), None)
     if isinstance(s, dict):
         d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
@@ -1554,6 +1623,8 @@ def page_data(sd):
     # keep under one small EditCanvas: trim the longest lists first
     def size():
         return len(json.dumps(d, ensure_ascii=False))
+    if size() > GUARD_PAGE_MAX and "clones" in d and len(d["clones"].get("forms") or []) > 3:
+        d["clones"]["forms"] = d["clones"]["forms"][:3]
     for key, sub, keep in (("payout", "causes", 20), ("thieves", "rows", 8), ("thieves", "forms", 4), ("shield", "rows", 8), ("clones", "rows", 12), ("payout", "causes", 8), ("thieves", "rows", 5),
                            ("thieves", "forms", 2), ("thieves", "rows", 3), ("payout", "causes", 4), ("thieves", "forms", 1)):
         if size() <= GUARD_PAGE_MAX:
@@ -1561,10 +1632,24 @@ def page_data(sd):
         if key in d and len(d[key].get(sub) or []) > keep:
             if key == "payout":
                 d[key]["more"] = d[key].get("more", 0) + len(d[key][sub]) - keep
-            d[key][sub] = d[key][sub][:keep]
-    for key, sub in (("thieves", "forms"), ("shield", "rows"), ("clones", "rows"), ("thieves", "rows"), ("payout", "causes")):  # hard cap
+            if key == "thieves" and sub == "rows":  # drop plain "not counted" rows before counted ones and "Worth a look"
+                rows_ = d[key][sub]
+                drop = [i for i in range(len(rows_) - 1, -1, -1) if not rows_[i].get("c") and not rows_[i].get("lk")]
+                drop += [i for i in range(len(rows_) - 1, -1, -1) if i not in drop and rows_[i].get("c")]
+                drop += [i for i in range(len(rows_) - 1, -1, -1) if i not in drop]  # "Worth a look" rows go last
+                gone = set(drop[:max(0, len(rows_) - keep)])
+                d[key][sub] = [x for i, x in enumerate(rows_) if i not in gone]
+            else:
+                d[key][sub] = d[key][sub][:keep]
+    for key, sub in (("clones", "forms"), ("thieves", "forms"), ("shield", "rows"), ("clones", "rows"), ("thieves", "rows"), ("payout", "causes")):  # hard cap
         while size() > GUARD_PAGE_MAX and key in d and d[key].get(sub):
-            d[key][sub] = d[key][sub][:-1]
+            rows_ = d[key][sub]
+            if key == "thieves" and sub == "rows":
+                idx = next((i for i in range(len(rows_) - 1, -1, -1) if not rows_[i].get("c") and not rows_[i].get("lk")),
+                           next((i for i in range(len(rows_) - 1, -1, -1) if rows_[i].get("c")), len(rows_) - 1))
+                d[key][sub] = rows_[:idx] + rows_[idx + 1:]
+            else:
+                d[key][sub] = rows_[:-1]
     return d
 
 
@@ -1714,6 +1799,7 @@ def cli(argv):
         own = _own_handles(a)
         r = _stamp(copycat_clones(owner, cands, own, a.allow))
         _wj(os.path.join(gd, "clones.json"), r)
+        _wj(os.path.join(gd, "clone_forms.json"), {"forms": clone_report_fields(r["rows"], owner.get("username") or a.handle or ""), "note": IMP_NOTE})
         print(json.dumps({k: r[k] for k in ("ok", "checked", "strong", "possible")} | {"top": [[x["h"], x["lvl"], x["score"]] for x in r["rows"][:10]]})); return 0
     if a.cmd == "copycat-thieves":
         posts = X._read_posts(os.path.join(sd, "posts.jsonl")) if os.path.exists(os.path.join(sd, "posts.jsonl")) else []
@@ -1978,9 +2064,34 @@ def report_link_selftest():
         w2 = report_link_check(sd, ("copyright",), fetch=fake(403), weekly=True, now=datetime(2026, 12, 19, 20, tzinfo=timezone.utc))
         w3 = report_link_check(sd, ("copyright",), fetch=fake(403), weekly=True, now=datetime(2026, 12, 24, 20, tzinfo=timezone.utc))
         assert w1["weekly_due"] and w2["weekly_due"] is False and w3["weekly_due"], (w1.get("weekly_due"), w2.get("weekly_due"), w3.get("weekly_due"))
-        # impersonation: no expected labels, so a 200 is live
-        ri = report_link_check(None, ("impersonation",), fetch=fake(200, final=L["impersonation"]["url"], body="<html>form</html>"))["forms"]["impersonation"]
+        # impersonation: expected choices and labels from the browser-verified data file
+        imp = L["impersonation"]
+        IU = imp["url"]
+        ifull = "<html><title>" + imp["title"] + "</title>" + " ".join(imp["choices"] + [x for g in imp["choice_groups"].values() for x in g] + imp["labels"]) + " form</body></html>"
+        ci = lambda **k: report_link_check(None, ("impersonation",), **k)["forms"]["impersonation"]
+        ri = ci(fetch=fake(200, final=IU, body=ifull))
         assert ri["status"] == "live", ri
+        assert ci(fetch=fake(200, final=IU, body="<html>form</html>"))["status"] == "changed"
+        for alias in imp["aliases"] + [imp["final_url_after_picks"], IU + ".html"]:
+            assert ci(fetch=fake(200, final=alias, body=ifull))["status"] == "live", alias
+        assert ci(fetch=fake(200, final="https://help.x.com/en/forms/ipi/dmca/copyright-owner", body=ifull))["status"] == "dead"
+        # copyright: labels with extra explanatory text, trailing colons, curly apostrophes
+        seen_page = ("<html>I need to report possible copyright infringement I am the copyright owner Where is this infringement happening? "
+                     "Type of copyrighted work Please provide a detailed description of the original work (e.g., \u201cphotograph of a dog in a bathtub I\u2019ve taken\u201d). "
+                     "Limit your notice to one specific work. Please provide direct link(s) to the original work if available. Enter one link per line. "
+                     "Please provide URL(s) to the infringing material (e.g., post URL) Please provide a detailed description of the infringement. "
+                     "Please electronically sign this notice by typing your full name here: Signature</html>")
+        r = c(fetch=fake(200, body=seen_page))
+        assert r["status"] == "live", r
+        assert c(fetch=fake(200, body=seen_page.replace("Please provide URL(s) to the infringing material", "Links")))["status"] == "changed"
+        assert "browser-verified" in str(L.get("verified_how")) and L["last_verified"] == "2026-12-16"
+        assert len(cp["labels"]) == 7 and cp["work_types"] == list(WORK_TYPES) and "Signature" in cp["owner_only"]
+        # clone report prep: impersonation form answers
+        cf = clone_report_fields([{"h": "John_wlntersIV", "lvl": "Strong", "why": ["same display name", "copied bio"]}], "John_wintersIV")[0]
+        fd2 = dict(cf["fields"])
+        assert fd2["Username of the account you are reporting"] == "@John_wlntersIV" and fd2["Your X username"] == "@John_wintersIV"
+        assert "copied bio" in fd2["Provide more details about what's happening"] and "Persona" in cf["text"] and "press Submit" in cf["text"]
+        assert "I'd like to report impersonation on X" in fd2["Form choices"]
     finally:
         shutil.rmtree(sd, ignore_errors=True)
     return True
@@ -2098,10 +2209,16 @@ def selftest():
     rf = report_fields([x for x in rr2["rows"] if x["counted"]], "John Winters")
     cp = [f for f in rf if f["h"] == "copier"][0]
     fd = dict(cp["fields"])
-    assert cp["n"] == 3 and fd["Copyright owner's full name"] == "John Winters" and fd["Your full name, email and address"] == REPORT_YOU_FILL
-    assert fd["Links to the infringing material"].count("https://x.com/copier/status/") == 3 and "Submit yourself" in cp["text"] and COPYRIGHT_FORM in cp["text"]
-    assert "never submits" in SUBMIT_NOTE and report_fields([x for x in rr2["rows"] if x["counted"]])[0]["fields"][2][1] == REPORT_YOU_FILL
-    assert evidence_pack(rr2, oh)["forms"] and "sign" in fd["Required statements and signature"]
+    CP_COPY = "Please provide URL(s) to the infringing material (e.g., post URL)"
+    CP_ORIG = "Please provide direct link(s) to the original work if available"
+    assert cp["n"] == 3 and "Owner only" in " ".join(fd) and "Signature" in fd["Owner only (never filled by the bot)"]
+    assert fd[CP_COPY].count("https://x.com/copier/status/") == 3 and fd[CP_ORIG].count("https://x.com/Owner_Acct/status/") >= 1
+    assert "copier/status" not in fd[CP_ORIG] and fd["Type of copyrighted work"] in WORK_TYPES
+    assert "Submit yourself" in cp["text"] and COPYRIGHT_FORM in cp["text"] and "never submits" in SUBMIT_NOTE
+    assert evidence_pack(rr2, oh)["forms"]
+    et = evidence_pack(rr2, oh)["items"][0]["text"]
+    assert "Copy link goes in: " + CP_COPY in et and "Original work link goes in: " + CP_ORIG in et and "Type of copyrighted work: Text" in et
+    assert work_type({"img": 0.95, "pct": 20}) == "Image/Photograph" and work_type({"img": 0.95, "pct": 90}) == "Text"
     report_link_selftest()
     # payout: me read, typed numbers, causes worded as likely
     assert me_inputs({"data": {"subscription_type": "PremiumPlus", "verified_followers_count": "815"}}) == {"plan": "premium_plus", "verified_followers": 815}
