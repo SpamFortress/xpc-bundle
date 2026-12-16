@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.49";
+const XPC_VERSION: string = "1.2.50";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -69,8 +69,13 @@ const LAST_CHECKED_MS: number = 0;
 const LOAD_PROGRESS: { download: number; extract: number; read: number; note: string } | null = null;
 const PRICES_CHECKED: string = "2026-12-09";
 // Every X account this owner cleans. Each has its own archive, rules and run.
-const ACCOUNTS: Array<{ handle: string; status: string; active: boolean }> = [];
-type XpcAccount = { handle: string; status: string; active: boolean };
+const ACCOUNTS: XpcAccount[] = [];
+// 1.2.50: accounts the bot keeps but left off this Page because they would not fit one Page update (no cap on accounts).
+const ACCOUNTS_MORE: number = 0;
+// 1.2.50: the delete queue across accounts (order, ETA, global cap). null until a second account queues a run.
+const ACCOUNT_QUEUE: AccountQueue | null = null;
+// 1.2.50: color, avatar and a light summary per account (counts only; full archives stay on the bot's computer).
+type XpcAccount = { handle: string; status: string; active: boolean; color?: string; avatar?: string; sum?: AccountSum };
 // 1.2.31: rows for the top-right Accounts box. The box showed the signed-in account only while ACCOUNTS was empty
 // (fallback), so an "add account" edit saved from that empty list could leave only the pending row. Now the
 // signed-in account is listed first whenever ACCOUNTS does not include it. Repeated pending rows (empty handle)
@@ -2378,8 +2383,8 @@ function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => 
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const g = LOADED_GOAL;
-  const [form, setFormS] = useState<GoalForm>(((): GoalForm => { try { const m = memoGet("xpc-goal-form"); if (m) return { toward: "", away: "", older: 0, likes: -1, types: [], ...(JSON.parse(m) as Partial<GoalForm>) }; } catch (e) { /* fresh form */ } return { toward: "", away: "", older: 0, likes: -1, types: [] }; })());
-  const setForm = (f: GoalForm) => { memoSet("xpc-goal-form", JSON.stringify(f)); setFormS(f); };
+  const [form, setFormS] = useState<GoalForm>(((): GoalForm => { try { const m = memoGet("xpc-goal-form-" + PAGE_ID + "-" + (handleOf(SIGNED_IN_HANDLE) || "owner")); if (m) return { toward: "", away: "", older: 0, likes: -1, types: [], ...(JSON.parse(m) as Partial<GoalForm>) }; } catch (e) { /* fresh form */ } return { toward: "", away: "", older: 0, likes: -1, types: [] }; })());
+  const setForm = (f: GoalForm) => { memoSet("xpc-goal-form-" + PAGE_ID + "-" + (handleOf(SIGNED_IN_HANDLE) || "owner"), JSON.stringify(f)); setFormS(f); };
   const items: GoalItem[] = [...(g ? g.items : []), ...formItems(form)];
   const [d, setD] = useState<string>(g ? g.auto.d : "");
   const [k, setK] = useState<string[]>(g ? g.auto.k : []);
@@ -2647,6 +2652,204 @@ function goalUndoApply(prev: { rules: Rules; pins: string[] }, cur: Rules, curPi
   GOAL_KEEP_FIELDS.forEach((f) => { keep[f] = cur[f]; });
   const out: Rules = { ...BASE, ...prev.rules, ...(keep as Partial<Rules>) };
   return { rules: { ...out, keepWords: cur.keepWords.filter((w) => !gw.has(w)) }, pins: curPins.filter((x) => !gp.has(x)) };
+}
+
+// 1.2.50 accounts: a pill per X account (switches instantly from light summaries on this Page; full archives stay on the
+// bot's computer in each account's own folder), one account's summary view, the delete queue and the "For @handle" banner.
+type AccountSum = { posts?: number; del?: number; keep?: number; posts30?: number; health?: { n: number; top: string[]; line: string }; rules?: string; goals?: string[]; expiry?: string; run?: string; eta?: string };
+type QueueItem = { handle: string; status: string; remaining: number; finish: string; color?: string };
+type AccountQueue = { items: QueueItem[]; cap: number; used: number; paused: string; gap: number; line: string; more?: number };
+const PARALLEL_NOTICE = "Can't run deletes on two accounts at the same time; it raises the chance X locks your accounts for automation under its own rules.";
+const ACCT_PALETTE = ["#1D9BF0", "#E0245E", "#17BF63", "#FFAD1F", "#794BC4", "#F45D22", "#0B7A75", "#8D6E63", "#1F3A93", "#9ACD32", "#FF69B4", "#90A4AE"];
+const acctNorm = (h: string): string => String(h || "").replace(/^@/, "").toLowerCase();
+const acctAt = (h: string): string => "@" + String(h || "").replace(/^@/, "");
+const acctColor = (acc: XpcAccount | undefined, i: number): string => (acc && acc.color && /^#[0-9a-fA-F]{6}$/.test(acc.color) ? acc.color : ACCT_PALETTE[Math.abs(i) % ACCT_PALETTE.length]);
+const acctAvatar = (acc: XpcAccount): string => (acc.avatar && /^[A-Za-z0-9?]{1,2}$/.test(acc.avatar) ? acc.avatar : (String(acc.handle || "").replace(/[^A-Za-z0-9]/g, "").slice(0, 2) || "?").toUpperCase());
+const acctShortDate = (iso: string): string => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ""));
+  if (!m) return "";
+  return ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][Number(m[2]) - 1] + " " + String(Number(m[3]));
+};
+// Pills keep every listed account (no cap), the signed-in one first when it is missing, and skip the pending "add account" row.
+const acctPillRows = (accounts: XpcAccount[], signedIn: string): Array<XpcAccount & { key: string }> => accountsBoxRows(accounts, signedIn).filter((a) => String(a.handle || "") !== "");
+const acctQueueCode = (order: string[], removed: string[]): string => {
+  const raw = JSON.stringify({ o: order, r: removed });
+  let b = "";
+  try { b = btoa(raw.replace(/[^\x20-\x7e]/g, "")); } catch (e) { b = ""; }
+  return b ? "XPCQ1." + b.replace(/=+$/, "") : "";
+};
+
+// Initials stay readable: dark text on light colors, white on dark ones.
+const acctInk = (hex: string): string => {
+  const m = /^#([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{2})$/.exec(hex);
+  if (!m) return "#FFFFFF";
+  const lin = (v: string) => { const x = parseInt(v, 16) / 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); };
+  const L = 0.2126 * lin(m[1]) + 0.7152 * lin(m[2]) + 0.0722 * lin(m[3]);
+  return L > 0.36 ? "#0B1F33" : "#FFFFFF";
+};
+
+function AcctAvatar(props: { acc: XpcAccount; color: string; size: number }) {
+  return (
+    <span aria-hidden="true" style={{ flex: "0 0 auto", width: props.size, height: props.size, borderRadius: 999, background: props.color, color: acctInk(props.color), display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: Math.round(props.size * 0.42), fontWeight: 700, letterSpacing: 0.2 }}>{acctAvatar(props.acc)}</span>
+  );
+}
+
+function AccountPills(props: { rows: Array<XpcAccount & { key: string }>; viewing: string; loaded: string; onView: (h: string) => void; narrow: boolean; more: number }) {
+  const theme = useXpcTheme();
+  return (
+    <div id="acct-pills" role="group" aria-label={"Your X accounts (" + String(props.rows.length) + ")"} style={{ display: "flex", flexWrap: props.narrow ? "nowrap" : "wrap", overflowX: props.narrow ? "auto" : "visible", gap: 8, margin: "0 0 14px", padding: "2px 2px 6px", scrollSnapType: props.narrow ? "x proximity" : undefined }}>
+      {props.rows.map((acc, i) => {
+        const h = acctNorm(acc.handle);
+        const on = props.viewing === h || (props.viewing === "" && h === props.loaded);
+        const color = acctColor(acc, i);
+        const run = acc.sum && acc.sum.run ? acc.sum.run : "";
+        return (
+          <button
+            key={acc.key}
+            type="button"
+            aria-pressed={on}
+            data-handle={h}
+            onClick={() => props.onView(h)}
+            title={acctAt(acc.handle) + (h === props.loaded ? " (loaded here)" : "")}
+            style={{ flex: "0 0 auto", scrollSnapAlign: "start", display: "inline-flex", alignItems: "center", gap: 8, minHeight: 40, padding: "4px 12px 4px 4px", borderRadius: 999, cursor: "pointer", fontFamily: theme.font.family, fontSize: 14, fontWeight: on ? 700 : 500, color: theme.text.primary, background: on ? theme.fill.secondary : "transparent", border: "2px solid " + (on ? color : theme.border.default), maxWidth: 240 }}
+          >
+            <AcctAvatar acc={acc} color={color} size={30} />
+            <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{acctAt(acc.handle)}</span>
+            {run !== "" && <span style={{ fontSize: 11.5, fontWeight: 600, color: run === "running" ? theme.text.warning : theme.text.secondary, whiteSpace: "nowrap" }}>{run === "running" ? "Deleting" : "Queued"}</span>}
+          </button>
+        );
+      })}
+      {props.more > 0 && (
+        <span id="acct-more" title="Ask the bot to show one of them, e.g. show @handle" style={{ flex: "0 0 auto", display: "inline-flex", alignItems: "center", minHeight: 40, padding: "4px 12px", borderRadius: 999, border: "1px dashed " + theme.border.default, fontSize: 13.5, color: theme.text.secondary, whiteSpace: "nowrap" }}>{"+" + props.more.toLocaleString("en-US") + " more on the bot's computer"}</span>
+      )}
+    </div>
+  );
+}
+
+function ForHandle(props: { id: string; handle: string; color: string; what: string }) {
+  const theme = useXpcTheme();
+  if (String(props.handle || "") === "") return null;
+  return (
+    <div id={props.id} className="xpc-forhandle" style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderRadius: 12, border: "2px solid " + props.color, background: theme.bg.subtle }}>
+      <span aria-hidden="true" style={{ width: 14, height: 14, borderRadius: 999, background: props.color, flex: "0 0 auto" }} />
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+        <div style={{ fontSize: 17, fontWeight: 750, color: theme.text.primary, overflowWrap: "anywhere" }}>{"For " + acctAt(props.handle)}</div>
+        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.4 }}>{props.what}</div>
+      </div>
+    </div>
+  );
+}
+
+function QueueBox(props: { queue: AccountQueue; colorOf: (h: string) => string }) {
+  const theme = useXpcTheme();
+  const q = props.queue;
+  const startQueued = q.items.filter((x) => x.status === "queued").map((x) => x.handle);
+  const [order, setOrder] = useState<string[]>(startQueued);
+  const [removed, setRemoved] = useState<string[]>([]);
+  const byH = new Map(q.items.map((x) => [acctNorm(x.handle), x] as [string, QueueItem]));
+  const runningItems = q.items.filter((x) => x.status === "running");
+  const changed = removed.length > 0 || order.join(",") !== startQueued.join(",");
+  const move = (h: string, d: number) => {
+    const i = order.indexOf(h);
+    const j = i + d;
+    if (i < 0 || j < 0 || j >= order.length) return;
+    const o = order.slice();
+    o[i] = o[j];
+    o[j] = h;
+    setOrder(o);
+  };
+  const row = (it: QueueItem, idx: number, movable: boolean) => (
+    <div key={"q-" + acctNorm(it.handle)} className="xpc-qrow" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", padding: "8px 0", borderTop: idx === 0 ? "none" : "1px solid " + theme.border.default }}>
+      <span aria-hidden="true" style={{ width: 12, height: 12, borderRadius: 999, background: props.colorOf(it.handle), flex: "0 0 auto" }} />
+      <span style={{ fontWeight: 650, color: theme.text.primary, minWidth: 0, overflowWrap: "anywhere" }}>{String(idx + 1) + ". " + acctAt(it.handle)}</span>
+      <span style={{ fontSize: 13, color: it.status === "running" ? theme.text.warning : theme.text.secondary }}>{(it.status === "running" ? "Deleting now" : "Waiting") + " · " + it.remaining.toLocaleString("en-US") + " left" + (it.finish ? " · about " + acctShortDate(it.finish) : "")}</span>
+      {movable && (
+        <span style={{ display: "inline-flex", gap: 4, marginLeft: "auto" }}>
+          <Button label="Up" variant="quiet" disabled={order.indexOf(it.handle) <= 0} onClick={() => move(it.handle, -1)} />
+          <Button label="Down" variant="quiet" disabled={order.indexOf(it.handle) >= order.length - 1} onClick={() => move(it.handle, 1)} />
+          <Button label="Remove" variant="quiet" onClick={() => { setRemoved(removed.concat([it.handle])); setOrder(order.filter((x) => x !== it.handle)); }} />
+        </span>
+      )}
+    </div>
+  );
+  const shown: Array<[QueueItem, boolean]> = [...runningItems.map((x) => [x, false] as [QueueItem, boolean]), ...order.map((h) => byH.get(acctNorm(h))).filter((x): x is QueueItem => !!x).map((x) => [x, true] as [QueueItem, boolean])];
+  const code = changed ? acctQueueCode(order, removed) : "";
+  return (
+    <div id="acct-queue" style={{ display: "flex", flexDirection: "column", gap: 8, padding: 16, borderRadius: 12, border: "1px solid " + theme.border.default }}>
+      <div style={{ fontSize: 16, fontWeight: 700, color: theme.text.primary }}>Delete queue</div>
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{"Deletes run on one account at a time. " + PARALLEL_NOTICE}</div>
+      {q.paused !== "" && <div role="alert" style={{ fontSize: 14, fontWeight: 600, color: theme.text.warning, lineHeight: 1.45 }}>{q.paused}</div>}
+      {shown.length === 0 ? <div style={{ fontSize: 14, color: theme.text.secondary }}>Nothing is queued.</div> : <div>{shown.map(([it, mv], i) => row(it, i, mv))}</div>}
+      {removed.length > 0 && <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Taking out: " + removed.map(acctAt).join(", ") + ". Their approved lists are kept."}</div>}
+      <div style={{ fontSize: 13, color: theme.text.secondary }}>{String(q.used) + " of " + String(q.cap) + " actions used today across all accounts. Each account also keeps its own pace limit. " + String(q.gap) + "-minute gap between accounts."}</div>
+      {q.line !== "" && <div style={{ fontSize: 13, color: theme.text.primary, lineHeight: 1.45 }}>{q.line}</div>}
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>Finish dates are estimates; X can slow a run down.</div>
+      {code !== "" && (
+        <>
+          <div style={{ fontSize: 13, color: theme.text.secondary }}>To save the new order, copy this into the chat:</div>
+          <CopyBox id="acct-queue-code" text={"Apply my queue: " + code} label="Copy queue change" />
+        </>
+      )}
+      {(q.more || 0) > 0 && <div id="acct-queue-more" style={{ fontSize: 13, color: theme.text.secondary }}>{"+" + String(q.more) + " more waiting after these; the bot keeps the full order."}</div>}
+    </div>
+  );
+}
+
+function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueue | null; colorOf: (h: string) => string }) {
+  const theme = useXpcTheme();
+  const s: AccountSum = props.acc.sum || {};
+  const n = (v: number | undefined) => (typeof v === "number" && v >= 0 ? v.toLocaleString("en-US") : "—");
+  const h = props.acc.handle;
+  const box = (label: string, value: string) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 2, padding: "10px 12px", borderRadius: 10, border: "1px solid " + theme.border.default, minWidth: 92 }}>
+      <span style={{ fontSize: 20, fontWeight: 700, color: theme.text.primary }}>{value}</span>
+      <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{label}</span>
+    </div>
+  );
+  const line = (label: string, text: string) => (
+    <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+      <span style={{ fontSize: 12, textTransform: "uppercase", letterSpacing: 0.04, color: theme.text.tertiary }}>{label}</span>
+      <span style={{ fontSize: 14, color: theme.text.primary, lineHeight: 1.45, overflowWrap: "anywhere" }}>{text}</span>
+    </div>
+  );
+  const health = s.health ? (s.health.n < 0 ? "Not checked yet." : s.health.n === 0 ? "No signals to review." : pl(s.health.n, "signal", "signals") + " to review." + (s.health.line ? " " + s.health.line : "")) : "Not checked yet.";
+  const run = s.run === "running" ? "Deleting now" + (s.eta ? " · done about " + acctShortDate(s.eta) : "") : s.run === "queued" ? "Queued" + (s.eta ? " · about " + acctShortDate(s.eta) : "") : "Not running";
+  const queued = props.queue && props.queue.items.some((x) => acctNorm(x.handle) === acctNorm(h));
+  const light = !props.acc.sum || typeof props.acc.sum.posts !== "number";
+  return (
+    <section id="acct-view" data-handle={acctNorm(h)} aria-label={"Account " + acctAt(h)} style={{ display: "flex", flexDirection: "column", gap: 18, margin: "0 0 24px" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+        <AcctAvatar acc={props.acc} color={props.color} size={48} />
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+          <div style={{ fontSize: 26, fontWeight: 800, color: theme.text.primary, overflowWrap: "anywhere" }}>{acctAt(h)}</div>
+          <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{light ? "Its full archive stays on the bot's computer. Nothing here changes anything." : "Counts from this account's own archive on the bot's computer. Nothing here changes anything."}</div>
+        </div>
+      </div>
+      {light ? (
+        <div id="acct-view-light" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>{"With this many accounts, this one's numbers stay on the bot's computer so the Page stays quick. Copy 'show " + acctAt(h) + "' into the chat to load them here."}</div>
+      ) : (
+        <>
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+            {box("Posts in archive", n(s.posts))}
+            {box("Delete (its rules)", n(s.del))}
+            {box("Keep", n(s.keep))}
+            {box("Posts, last 30 days", n(s.posts30))}
+          </div>
+          {line("Account health", health)}
+          {line("Rules", s.rules ? s.rules : "No rules picked yet.")}
+          {line("Goals", s.goals && s.goals.length ? s.goals.join(" · ") : "No goals set.")}
+          {line("Archive", s.expiry ? s.expiry : "Archive is current.")}
+        </>
+      )}
+      {line("Deletes", run)}
+      {props.queue && queued && <QueueBox queue={props.queue} colorOf={props.colorOf} />}
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{"To pick, review or approve for " + acctAt(h) + " on this Page, copy this into the chat:"}</div>
+        <CopyBox id={"acct-switch-" + acctNorm(h)} text={"switch to " + acctAt(h)} label="Copy" />
+      </div>
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"To remove " + acctAt(h) + " from this computer, type \"remove account " + acctAt(h) + "\" in the chat (asks you to confirm). Your first account stays; you can remove the others."}</div>
+    </section>
+  );
 }
 
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
@@ -3000,6 +3203,14 @@ export default function App() {
   const followingTotal = LOADED_FOLLOWING;
   const unfollowDays = (bookmarksOn ? bookmarkDays : likesOn ? likesDays : days) + Math.ceil(Math.max(0, followingTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
+  // 1.2.50 accounts: pills switch the view instantly from each account's summary; the loaded account keeps the full Page.
+  const acctRows = acctPillRows(ACCOUNTS, SIGNED_IN_HANDLE);
+  const loadedH = acctNorm(SIGNED_IN_HANDLE);
+  const [viewing, setViewing] = useState<string>("");
+  const viewAcc = viewing !== "" && viewing !== loadedH ? acctRows.find((x) => acctNorm(x.handle) === viewing) : undefined;
+  const viewOther = viewAcc !== undefined;
+  const acctColorOf = (h: string): string => { const i = acctRows.findIndex((x) => acctNorm(x.handle) === acctNorm(h)); return acctColor(i >= 0 ? acctRows[i] : undefined, i >= 0 ? i : 0); };
+  const loadedColor = acctColorOf(SIGNED_IN_HANDLE);
   // 1.2.49 Projected outcome (estimates): recomputed on every rule, Keep or goal change; "since your last change" compares with the snap before the latest edit.
   const projItems = useMemo(() => [...(LOADED_GOAL ? LOADED_GOAL.items : []), ...goalItems.filter((i) => !(LOADED_GOAL && LOADED_GOAL.items.some((j) => j.id === i.id)))], [goalItems]);
   const projNow = useMemo(() => projSnap(counting || !countsExact ? -1 : matched, counting || !countsExact ? -1 : kept, counting ? -1 : protectedCount, days, projItems, rules, pins), [counting, countsExact, matched, kept, protectedCount, days, projItems, rules, pins]);
@@ -3470,19 +3681,14 @@ export default function App() {
       </div>
     ));
   };
-  // 1.2.46: pie colors by size, colorblind-safe (Okabe-Ito). The two largest types get calm light tones, the smaller ones bright,
-  // high-contrast colors (smallest first), so a tiny slice stands out. One color per type in both pies and the legend.
-  const PIE_CALM = ["#C9D6E3", "#E6D9B5"];
-  const pieCols = ["#D55E00", "#0072B2", "#CC79A7", "#009E73"];
-  const pieColors = (sizes: number[]) => {
-    const order = sizes.map((v, k) => k).sort((a, b) => sizes[b] - sizes[a] || a - b);
-    const out: string[] = sizes.map(() => PIE_CALM[0]);
-    order.slice(0, 2).forEach((k, i) => { out[k] = PIE_CALM[i]; });
-    order.slice(2).reverse().forEach((k, i) => { out[k] = pieCols[i % pieCols.length]; });
-    return out;
-  };
+  // 1.2.46 pie colors by size (the two largest types got pale tones); 1.2.50: each type has its own fixed medium-to-strong
+  // color, the same in both pies and the legend whatever the slice sizes. No pale tones, no bright yellow, no neon green.
+  // Colorblind-checked (normal, protan, deutan, tritan) and at least 3:1 against white and the dark Page background.
+  const PIE_BY_TYPE: Record<string, string> = { Posts: "#0072B2", Replies: "#D55E00", Reposts: "#009E73", Quotes: "#B5548E", Community: "#8C6D1F" };
+  const PIE_FALLBACK = ["#0072B2", "#D55E00", "#009E73", "#B5548E", "#8C6D1F"];
+  const pieColors = (labels: string[]) => labels.map((l, k) => PIE_BY_TYPE[l] || PIE_FALLBACK[k % PIE_FALLBACK.length]);
   // Every slice above zero gets at least 8 degrees, with a thin gap between slices, so 4 of 1,970 is still visible.
-  const pie = (vals: number[], cols: string[] = pieColors(vals)) => {
+  const pie = (vals: number[], cols: string[] = PIE_FALLBACK) => {
     const t = vals.reduce((x, y) => x + y, 0);
     if (t <= 0) return theme.fill.secondary;
     const live = vals.filter((v) => v > 0).length;
@@ -3956,6 +4162,7 @@ export default function App() {
       {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
       <style>{`
         .xpc-wrap { max-width: 1440px; margin: 0 auto; padding: 4px 12px 96px; box-sizing: border-box; }
+        .xpc-wrap [hidden] { display: none !important; }
         .xpc-stepper { display: flex; align-items: center; gap: 6px; margin: 0 0 20px; }
         .xpc-step { display: flex; align-items: center; gap: 8px; min-width: 0; background: none; border: 0; padding: 6px 4px; cursor: pointer; text-align: left; font: inherit; color: inherit; }
         .xpc-step[disabled] { cursor: default; opacity: 0.45; }
@@ -3990,7 +4197,9 @@ export default function App() {
       `}</style>
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
-        <div id="xpc-top-status" role="status" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
+        {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
+        {viewAcc && <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />}
+        <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
           <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
           {updatedLine !== "" && <div style={{ fontSize: 13.5, fontWeight: 600, color: theme.text.success }}>{updatedLine}</div>}
@@ -4000,7 +4209,7 @@ export default function App() {
           <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
           <div className="xpc-version" style={{ fontSize: 12, color: theme.text.tertiary }}>{"Version " + XPC_VERSION}</div>
         </div>
-        <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps">
+        <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps" hidden={viewOther}>
           {(["archive", "health", "analytics", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
             const active = step === id;
@@ -4019,7 +4228,7 @@ export default function App() {
             );
           })}
         </div>
-        <div className="xpc-shell">
+        <div className="xpc-shell" hidden={viewOther}>
           <aside className="xpc-rail" aria-label="Sections on this step" style={railItems.length ? undefined : { visibility: "hidden" }}>
             <div style={{ fontSize: 12, color: theme.text.tertiary, marginBottom: 10, letterSpacing: 0.04, textTransform: "uppercase" }}>On this step</div>
             {railItems.map(([id, label]) => (
@@ -4836,6 +5045,7 @@ export default function App() {
 
             {step === "review" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+                <ForHandle id="for-review" handle={SIGNED_IN_HANDLE} color={loadedColor} what={acctRows.length >= 2 ? "This preview, its Approve and its deletes are only for this account." : "This preview, its Approve and its deletes are for this account."} />
                 <style>{`
                   .xpc-totals { width: auto; max-width: 420px; border-collapse: collapse; font-size: 14px; line-height: 1.3; }
                   .xpc-totals th, .xpc-totals td { padding: 5px 16px 5px 0; vertical-align: top; }
@@ -4873,11 +5083,11 @@ export default function App() {
                     const rs = totalsRows.filter((r) => r[0] !== "Total" && /^\d+$/.test(r[1]) && /^\d+$/.test(r[2]));
                     if (!rs.length) return null;
                     const now = rs.map((r) => Number(r[1]) + Number(r[2])), after = rs.map((r) => Number(r[2]));
-                    const cols = pieColors(now);
+                    const cols = pieColors(rs.map((r) => r[0]));
                     return (
                       <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "center", margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
                         {[["Now", now], ["After cleanup", after]].map(([l, v]) => <div key={l as string} style={{ textAlign: "center" }}><div style={{ width: 72, height: 72, borderRadius: "50%", background: pie(v as number[], cols), boxShadow: `0 0 0 1px ${theme.border.default}`, margin: "0 auto 4px" }} />{l as string}</div>)}
-                        <div>{rs.map((r, k) => <div key={r[0]} style={{ display: "flex", alignItems: "center", gap: 6 }}><span aria-hidden="true" style={{ width: 11, height: 11, borderRadius: 3, background: cols[k], boxShadow: `0 0 0 1px ${theme.border.default}`, flex: "0 0 auto" }} />{r[0] + ": " + now[k].toLocaleString("en-US") + " → " + after[k].toLocaleString("en-US")}</div>)}</div>
+                        <div>{rs.map((r, k) => <div key={r[0]} style={{ display: "flex", alignItems: "center", gap: 6 }}><span aria-hidden="true" className="xpc-pieswatch" style={{ display: "inline-block", width: 11, height: 11, borderRadius: 3, backgroundColor: cols[k], background: cols[k], boxShadow: `0 0 0 1px ${theme.border.default}`, flex: "0 0 auto" }} />{r[0] + ": " + now[k].toLocaleString("en-US") + " → " + after[k].toLocaleString("en-US")}</div>)}</div>
                       </div>
                     );
                   })()}
@@ -5120,6 +5330,7 @@ export default function App() {
                 </div>
 
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
+                  <ForHandle id="for-approve" handle={SIGNED_IN_HANDLE} color={loadedColor} what="Approve deletes from this account only. Another account needs its own preview and Approve." />
                   {ranAlready && (
                     <div style={{ ...panel, padding: 14, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                       <div style={{ fontWeight: 650, color: theme.text.primary }}>{runPhase === "running" ? "This cleanup is running now." : "This cleanup already ran."}</div>
@@ -5154,6 +5365,8 @@ export default function App() {
             {step === "run" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                 <div id="run-progress" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                  <ForHandle id="for-run" handle={SIGNED_IN_HANDLE} color={loadedColor} what={runPhase === "idle" ? "Deletes here run on this account only." : "Deleting from this account."} />
+                  {ACCOUNT_QUEUE && ACCOUNT_QUEUE.items.length > 0 && <QueueBox queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />}
                   {runPhase === "idle" && (
                     <>
                       <Callout tone="info" lead="Preview">
@@ -5363,7 +5576,7 @@ export default function App() {
                     <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
                   </div>
                 ))}
-                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat:</div>
+                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat. Each account gets its own folder, rules and runs. Your first account stays; you can remove the others.</div>
                 {phraseBox("xpc-copy-acct", "add account")}
                 {copyHint("xpc-copy-acct")}
               </div>
@@ -5372,7 +5585,7 @@ export default function App() {
         </div>
       </div>
 
-      {SHOW_NEXT_BAR && (narrow && primary && step !== "review" ? (
+      {SHOW_NEXT_BAR && !viewOther && (narrow && primary && step !== "review" ? (
         <>
         <style>{`
           .xpc-wrap-pickbar { padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }

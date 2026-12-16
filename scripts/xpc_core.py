@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.49"
+__version__ = "1.2.50"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -1689,7 +1689,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
-    "LOAD_PROGRESS", "ACCOUNTS", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
+    "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
 
@@ -1808,6 +1808,61 @@ def _const_edit(src, name, expr):
     return {"name": name, "old_string": src[i:end + 1], "new_string": src[i:eq + 1] + expr + ";"}
 
 
+def _acct_row(a):
+    """1.2.50: one ACCOUNTS row for the Page. The 1.2.49 fields plus an optional color, avatar and a light summary of counts
+    and short labels (whitelisted keys only, never post text)."""
+    a = a if isinstance(a, dict) else {}
+    r = {"handle": mask_ssn(str(a.get("handle") or ""))[:16], "status": mask_ssn(str(a.get("status") or ""))[:80], "active": bool(a.get("active"))}
+    col = str(a.get("color") or "")
+    if re.fullmatch(r"#[0-9A-Fa-f]{6}", col):
+        r["color"] = col.upper()
+    av = re.sub(r"[^A-Za-z0-9?]", "", str(a.get("avatar") or ""))[:2]
+    if av:
+        r["avatar"] = av.upper()
+    sm = a.get("sum")
+    if isinstance(sm, dict):
+        o = {}
+        for k in ("posts", "del", "keep", "posts30"):
+            v = sm.get(k)
+            if isinstance(v, int) and not isinstance(v, bool):
+                o[k] = v
+        hl = sm.get("health")
+        if isinstance(hl, dict):
+            n = hl.get("n")
+            o["health"] = {"n": n if isinstance(n, int) and not isinstance(n, bool) else -1,
+                           "top": [mask_ssn(str(x))[:24] for x in (hl.get("top") if isinstance(hl.get("top"), list) else [])[:3]],
+                           "line": mask_ssn(str(hl.get("line") or ""))[:80]}
+        for k, n in (("rules", 160), ("expiry", 140), ("run", 12), ("eta", 10)):
+            if isinstance(sm.get(k), str):
+                o[k] = mask_ssn(sm[k])[:n]
+        if isinstance(sm.get("goals"), list):
+            o["goals"] = [mask_ssn(str(x))[:30] for x in sm["goals"][:3]]
+        if o:
+            r["sum"] = o
+    return r
+
+
+def page_queue_edit(queue, src):
+    """1.2.50: the ACCOUNT_QUEUE edit (order, ETA, cap, pause line, combined one-liner). None clears it."""
+    if queue is None:
+        return _const_edit(src, "ACCOUNT_QUEUE", "null")
+    q = queue if isinstance(queue, dict) else {}
+    items = []
+    for it in (q.get("items") if isinstance(q.get("items"), list) else [])[:200]:
+        if not isinstance(it, dict):
+            continue
+        col = str(it.get("color") or "")
+        row = {"handle": mask_ssn(str(it.get("handle") or ""))[:16], "status": str(it.get("status") or "")[:10],
+               "remaining": int(it.get("remaining") or 0), "finish": str(it.get("finish") or "")[:10]}
+        if re.fullmatch(r"#[0-9A-Fa-f]{6}", col):
+            row["color"] = col.upper()
+        items.append(row)
+    val = {"items": items, "cap": int(q.get("cap") or 0), "used": int(q.get("used") or 0), "paused": mask_ssn(str(q.get("paused") or ""))[:300],
+           **({"more": int(q.get("more"))} if isinstance(q.get("more"), int) and not isinstance(q.get("more"), bool) and q.get("more") > 0 else {}),
+           "gap": int(q.get("gap") or 0), "line": mask_ssn(str(q.get("line") or ""))[:400]}
+    return _const_edit(src, "ACCOUNT_QUEUE", _ts_value(val))
+
+
 def profile_count_label(label):
     """1.2.27: PROFILE_POST_COUNT_LABEL is the profile post count (state/account.json tweet_count), e.g. "11,572".
     "" clears it. A handle or any other text is refused (1.2.26 Pages showed "@handle on your profile")."""
@@ -1847,7 +1902,7 @@ def page_state_edits(handle=None, phase=None, run=None, rules=None, qa=None, kep
     if stranger is not None:
         edits.append(_const_edit(src, "LOADED_STRANGER", _ts_value(stranger if stranger else None)))
     if accounts is not None:
-        edits.append(_const_edit(src, "ACCOUNTS", _ts_value([{"handle": mask_ssn(str(a.get("handle") or "")), "status": mask_ssn(str(a.get("status") or "")), "active": bool(a.get("active"))} for a in accounts])))
+        edits.append(_const_edit(src, "ACCOUNTS", _ts_value([_acct_row(a) for a in accounts])))
     if size_label is not None:
         edits.append(_const_edit(src, "ARCHIVE_SIZE_LABEL", _ts_string(size_label)))
     if profile_label is not None:
@@ -9711,6 +9766,35 @@ def store_guard(store, signed_in, what="saved goal or feed plan"):
     return account_refusal(what, owner, h)
 
 
+def folder_owner_refusal(path, handle, what="list"):
+    """1.2.50 accounts: the state folder a list, Approve or freeze reads belongs to one account (owner.json, else
+    account.json). Another handle is refused; with two or more accounts listed, a step that names no handle is refused."""
+    if not path:
+        return ""
+    d = os.path.dirname(os.path.abspath(path))
+    _hd = lambda v: re.sub(r"^@", "", str(v or "").strip())
+    h = _hd(handle)
+    owner = ""
+    for n in ("owner.json", "account.json"):
+        try:
+            v = json.load(open(os.path.join(d, n), encoding="utf-8"))
+            owner = _hd(v.get("handle") or v.get("username")) if isinstance(v, dict) else ""
+        except Exception:
+            owner = ""
+        if owner:
+            break
+    if not h:
+        try:
+            reg = json.load(open(os.path.join(os.path.dirname(os.path.dirname(d)), "registry.json") if os.path.basename(os.path.dirname(os.path.dirname(d))) == "accounts" else os.path.join(os.path.dirname(d), "accounts", "registry.json"), encoding="utf-8"))
+            n_acc = len(reg.get("accounts") or [])
+        except Exception:
+            n_acc = 0
+        return account_refusal(what, "", owner) if n_acc >= 2 else ""
+    if owner and owner.lower() != h.lower():
+        return f"This folder holds @{owner}'s data, not @{h}'s. Nothing was done. Use @{h}'s own folder (accounts home --handle {h})."
+    return ""
+
+
 def archive_account_refusal(posts_path, own_id):
     """1.2.49: the archive on disk belongs to one account. Refuse a list, Approve or run when the signed-in account's id differs
     from the archive's account (manifest) or from the account that was signed in when it was read."""
@@ -10071,6 +10155,57 @@ return out;""", {})
         assert pb["snap"]["del"] > 0 and t_big < 30, t_big
     finally:
         shutil.rmtree(td, ignore_errors=True)
+
+
+def _run_1250_selftests():
+    """1.2.50 accounts: the module's own selftest plus the core guards and the update gate's queue check."""
+    import tempfile, subprocess, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import xpc_accounts as XA
+    XA.page_edit_file_selftest()
+    # page-verify treats ACCOUNTS_MORE and ACCOUNT_QUEUE as data (a Page with a queue or a +N more count still verifies)
+    _pm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.min.tsx")
+    if os.path.exists(_pm):
+        _src = open(_pm, encoding="utf-8").read()
+        _q = apply_const_edits(_src, [_const_edit(_src, "ACCOUNT_QUEUE", '{items:[{handle:"A",status:"running",remaining:3,finish:"2026-12-20"}],cap:350,used:0,paused:"",gap:20,line:"x"}'),
+                                      _const_edit(_src, "ACCOUNTS_MORE", "7")])
+        assert normalize_page_boot(_q) == normalize_page_boot(_src), "page-verify must ignore ACCOUNT_QUEUE and ACCOUNTS_MORE data"
+    assert XA.selftest() is True
+    me = os.path.abspath(__file__)
+    with tempfile.TemporaryDirectory() as home:
+        os.makedirs(os.path.join(home, "state"))
+        json.dump({"handle": "Main_One", "id": "111"}, open(os.path.join(home, "state", "account.json"), "w"))
+        open(os.path.join(home, "state", "posts.jsonl"), "w").write(json.dumps({"id": "5", "type": "post", "created_at": "2026-12-01T10:00:00Z", "text": "x"}) + "\n")
+        run = lambda *args: subprocess.run([sys.executable, me, *args], capture_output=True, text=True, timeout=120)
+        r = run("accounts", "add", "--home", home, "--handle", "Second_Acct", "--id", "222")
+        assert r.returncode == 0 and json.loads(r.stdout)["count"] == 2, r.stdout + r.stderr
+        sd2 = json.loads(run("accounts", "home", "--home", home, "--handle", "Second_Acct").stdout)["state"]
+        open(os.path.join(sd2, "posts.jsonl"), "w").write(json.dumps({"id": "6", "type": "post", "created_at": "2026-12-01T10:00:00Z", "text": "y"}) + "\n")
+        assert folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "Second_Acct") == ""
+        assert "holds @Second_Acct's data, not @Main_One's" in folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "Main_One")
+        assert "holds @Main_One's data" in folder_owner_refusal(os.path.join(home, "state", "posts.jsonl"), "Second_Acct")
+        assert "doesn't say which X account" in folder_owner_refusal(os.path.join(sd2, "posts.jsonl"), "")
+        assert "doesn't say which X account" in folder_owner_refusal(os.path.join(home, "state", "posts.jsonl"), "")
+        r = run("picks", "XPC1.e30", "--posts", os.path.join(sd2, "posts.jsonl"), "--handle", "Main_One")
+        assert r.returncode == 1 and "account_refused" in r.stdout, r.stdout
+        r = run("batch-freeze", os.path.join(sd2, "posts.jsonl"), "--picks", "/nonexistent", "--export", "/nonexistent",
+                "--canvas", "/nonexistent", "--out", os.path.join(sd2, "frozen_batch.json"), "--handle", "Main_One")
+        assert r.returncode == 1 and "account_refused" in r.stdout, r.stdout
+        assert not os.path.exists(os.path.join(sd2, "frozen_batch.json"))
+        # the update gate waits while any account has a run going or queued
+        json.dump({"id": "b1", "handle": "Main_One", "count": 3}, open(os.path.join(home, "state", "approved_batch.json"), "w"))
+        r = run("queue", "start", "--home", home, "--handle", "Main_One", "--signed-in", "Main_One")
+        assert json.loads(r.stdout)["start"], r.stdout
+        json.dump({"id": "b2", "handle": "Second_Acct", "count": 2}, open(os.path.join(sd2, "approved_batch.json"), "w"))
+        r = run("queue", "start", "--home", home, "--handle", "Second_Acct", "--signed-in", "Second_Acct")
+        assert XA.PARALLEL_NOTICE in r.stdout and r.returncode == 1, r.stdout
+        lj = os.path.join(home, "latest.json")
+        json.dump({"version": "9.9.9", "tag": "xpc-v9.9.9", "manifest_sha256": "a" * 64}, open(lj, "w"))
+        g = json.loads(run("update-gate", "judge", "--file", lj, "--state", os.path.join(home, "state")).stdout)
+        assert g["install"] is False and g.get("reason") == "busy", g
+        json.loads(run("queue", "finish", "--home", home, "--handle", "Main_One").stdout)
+        g = json.loads(run("update-gate", "judge", "--file", lj, "--state", os.path.join(home, "state")).stdout)
+        assert g["install"] is True, g
 
 
 def _run_1248_selftests():
@@ -10602,11 +10737,13 @@ def _run_1246_selftests():
               "This list is a sample of ${pl(pool.length", "Pick shows a sample of ${pl(pool.length",
               "Your archive is loaded, so there's nothing left to wait for here.", "The progress bar above shows how much time is left.",
               "healthRow", "posts and replies in the last 30 days were replies (reposts not counted)", "Posts means original posts only",
-              "PIE_CALM", "const pieCols = [\"#D55E00\"", "cols: string[] = pieColors(vals)", "#D55E00", "#0072B2", "const MIN = live > 1 ? 8 : 0;", "pieColors(now)",
+              "PIE_BY_TYPE", "const PIE_BY_TYPE: Record<string, string> = { Posts: \"#0072B2\", Replies: \"#D55E00\", Reposts: \"#009E73\", Quotes: \"#B5548E\", Community: \"#8C6D1F\" }",
+              "cols: string[] = PIE_FALLBACK", "const MIN = live > 1 ? 8 : 0;", "pieColors(rs.map((r) => r[0]))", "backgroundColor: cols[k]",
               'label="Risky old posts" value={riskyFlag}', 'label="Also put flagged posts on the delete list" value={riskyOn}',
               "Turning it on only flags these posts below for you to look at. It doesn't add anything to your delete list.",
               "archiveReady && riskyFlag && riskyRows.length > 0"):
         assert t in pg, t
+    assert "PIE_CALM" not in pg and "#C9D6E3" not in pg and "#E6D9B5" not in pg and "pieColors(now)" not in pg, "pie colors are fixed per type, never pale or by size"
     assert 'label="Risky old posts" value={riskyOn}' not in pg and "Turning it on adds the work" not in pg
     i = pg.index("const toggleRiskyFlag")
     assert "upd(" not in pg[i:pg.index("};", i)], "flag-only toggle must not change rules"
@@ -12340,6 +12477,11 @@ def _run_token_selftests():
 
 def _cli(argv=None):
     import argparse, sys
+    _argv = list(sys.argv[1:] if argv is None else argv)
+    if _argv[:1] in (["accounts"], ["queue"]):  # 1.2.50 accounts and the delete queue (scripts/xpc_accounts.py)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xpc_accounts
+        return xpc_accounts.cli_safe(_argv)
     ap = argparse.ArgumentParser(prog="xpc_core.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")
@@ -12971,7 +13113,7 @@ def _cli(argv=None):
                 frozen = json.load(open(a.batch, encoding="utf-8"))
             except Exception:
                 frozen = {}
-        _aref = archive_account_refusal(a.posts, a.own_id)
+        _aref = archive_account_refusal(a.posts, a.own_id) or folder_owner_refusal(a.posts, a.handle, "Approve" if str(a.code or "").strip() else "list")
         if _aref:
             print(json.dumps({"ok": False, "account_refused": _aref})); return 1
         if a.consume and not (a.batch and a.posts):
@@ -12992,6 +13134,9 @@ def _cli(argv=None):
                 out["consumed"] = False
         print(json.dumps({"ok": True, **out}, ensure_ascii=False)); return 0
     if a.cmd == "batch-freeze":
+        _fref = folder_owner_refusal(a.posts, a.handle, "cleanup list") or folder_owner_refusal(a.out, a.handle, "cleanup list")
+        if _fref:
+            print(json.dumps({"ok": False, "account_refused": _fref, "error": _fref})); return 1
         posts = _read_posts(a.posts)
         try:
             picks = json.load(open(a.picks, encoding="utf-8"))
@@ -13633,7 +13778,15 @@ def _cli(argv=None):
     if a.cmd == "update-gate":
         if a.action == "outcome":
             print(json.dumps(update_outcome(a.verified, a.installed or __version__, a.version))); return 0
-        print(json.dumps(update_gate(a.action, a.state, a.today, a.file, a.version, a.ask, busy=a.busy))); return 0
+        _busy = a.busy
+        if a.action == "judge" and not _busy:
+            try:  # 1.2.50: a running, paused or queued delete on any account keeps the install waiting
+                sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+                import xpc_accounts
+                _busy = xpc_accounts.busy(os.path.dirname(os.path.abspath(a.state or DEFAULT_STATE_DIR))) or None
+            except Exception:
+                _busy = None
+        print(json.dumps(update_gate(a.action, a.state, a.today, a.file, a.version, a.ask, busy=_busy))); return 0
     if a.cmd == "home":
         r = pick_home(a.agent_id, a.canvas_id, a.root)
         print(json.dumps(r)); return 0 if r["ok"] else 1
@@ -14209,7 +14362,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 30  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 34  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -14320,6 +14473,7 @@ def _cli(argv=None):
         _run_1248_selftests()
         _run_1249_selftests()
         _run_1249_integ_selftests()
+        _run_1250_selftests()
         _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
