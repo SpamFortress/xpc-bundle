@@ -975,10 +975,16 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
                    "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "img": img, "img_how": img_how if img is not None and img >= IMAGE_SAME else "",
                    "url": ("https://x.com/" + h + "/status/" + rid) if h else "https://x.com/i/web/status/" + rid,
                    "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid), "wide": wide}
-            row["counted"] = first == "you" and (pct >= (WIDE_MIN_PCT if wide else min_pct) or (same_img and not wide))
+            n_mine = len([w for w, _x, _y in _word_spans(mt)[1] if w])
+            n_theirs = len([w for w, _x, _y in _word_spans(t)[1] if w])
+            added = n_theirs > 1.3 * max(1, n_mine)  # their own words added around yours
+            row["counted"] = first == "you" and (pct >= (WIDE_MIN_PCT if wide else min_pct) or (same_img and not wide)) and not (wide and added)
+            # 1.2.51 "Worth a look": your whole post repeated word for word (plus their own words) on a line many accounts
+            # use. Not counted as a copy, but shown in its own group so nothing is silently hidden.
+            row["look"] = (not row["counted"]) and first == "you" and wide and n_mine >= 6 and md["run"] >= max(6, int(0.9 * n_mine))
             row["why_not"] = "" if row["counted"] else ("theirs is older" if first == "them" else "date unknown" if first == "unknown" else "many accounts repeat this; may be a saying or meme format")
             rows.append(row)
-    rows.sort(key=lambda r: (not r["counted"], -r["pct"], r["h"].lower()))
+    rows.sort(key=lambda r: (not r["counted"], not r.get("look"), -r["pct"], r["h"].lower()))
     thieves = [r for r in rows if r["counted"]]
     off = {}
     for r in thieves:
@@ -1324,7 +1330,7 @@ def page_data(sd):
                         "rows": [{"h": x["h"], "pct": x["pct"], "lvl": x["lvl"], "first": x["first"], "u": x["url"], "mu": x["my_url"],
                                   "mt": x.get("mine_t") or x.get("mine_d", ""), "tt": x.get("theirs_t") or x.get("theirs_d", ""),
                                   "hm": segs(x.get("hl_mine") or [[x.get("mine", ""), 0]]), "ht": segs(x.get("hl_theirs") or [[x.get("theirs", ""), 0]]),
-                                  "c": 1 if x.get("counted") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
+                                  "c": 1 if x.get("counted") else 0, "lk": 1 if x.get("look") else 0, "w": x.get("why_not", ""), "lang": x.get("lang", ""),
                                   "img": x.get("img"), "ih": x.get("img_how", ""), "ev": evidence_text(x, "")[:1200] if x.get("counted") else ""} for x in (t.get("rows") or [])[:12]]}
     if "thieves" in d:  # 1.2.51: copy-ready answers for X's copyright form, one per copying account (the owner submits)
         ev = _rj(os.path.join(g, "evidence.json"), None)
@@ -1573,7 +1579,7 @@ def cli_safe(argv):
     except SystemExit as e:
         return int(e.code or 0) if isinstance(e.code, int) else 2
     except Exception as e:  # never a traceback for the owner; one JSON line
-        print(json.dumps({"ok": False, "error": type(e).__name__, "note": str(e)[:200]}))
+        print(json.dumps({"ok": False, "error": type(e).__name__, "note": X.mask_ssn(str(e))[:200]}))
         return 1
 
 
@@ -1720,6 +1726,18 @@ def selftest():
                             "text": own[0]["text"].replace("truck", "car%d" % k).replace("dawn", "noon")} for k in range(11)]}
     rw = copycat_thieves(own, many, oh, oid)
     assert rw["thieves"] == 0 and all(x["wide"] for x in rw["rows"]) and rw["rows"], rw["thieves"]
+    assert not any(x["look"] for x in rw["rows"])  # edited variants of a common line: not "worth a look"
+    # verbatim copy + their commentary on a widely repeated line: not flagged, but in "Worth a look" with its match %
+    b0 = (1700000000000 - X.SNOWFLAKE_EPOCH_MS) << 22
+    ow = [{"id": str(b0), "type": "post", "text": "im not giving up im not giving up i keep saying as i slowly turn into a garden gnome"}]
+    vr = [{"id": str(b0 + (k + 1) * (1 << 30)), "author_id": str(7000 + k), "username": "v%d" % k,
+           "text": "im not tired im not tired i keep saying as i slowly turn into a garden gnome %d" % k} for k in range(11)]
+    vb = {"id": str(b0 + 99 * (1 << 30)), "author_id": "6001", "username": "quoter",
+          "text": "\"" + ow[0]["text"] + "\" lol this is every single monday at work honestly cannot believe how true it still is today and my boss keeps asking why I laugh at my phone during the morning meeting every week"}
+    rv = copycat_thieves(ow, {ow[0]["id"]: vr + [vb]}, oh, oid)
+    lk = [x for x in rv["rows"] if x["look"]]
+    assert rv["thieves"] == 0 and len(lk) == 1 and lk[0]["h"] == "quoter" and rv["rows"][0]["h"] == "quoter", [(x["h"], x["pct"], x["look"], x["first"]) for x in rv["rows"]]
+    assert all(not x["look"] for x in rv["rows"] if x["h"] != "quoter")
     # own accounts and allow list never count
     assert copycat_thieves(own, {own[0]["id"]: [dict(res[own[0]["id"]][0], username="Second_Acct")]}, oh, oid, own_handles=("Second_Acct",))["thieves"] == 0
     owner, cands, _e = _synth_clone_set()

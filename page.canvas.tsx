@@ -2389,7 +2389,7 @@ function CopyBox(props: { id: string; text: string; label: string }) {
 // 1.2.51 guard: payout readiness, before/after reach, copycats (clones and content thieves), reply-spam preview. All read-only
 // here: actions (reply cleanup, follower removal) still go through their own preview and one Approve in chat.
 type GuardSeg = [string, number];
-type GuardThief = { h: string; pct: number; lvl: string; first: string; u: string; mu: string; mt: string; tt: string; hm: GuardSeg[]; ht: GuardSeg[]; c: number; w: string; lang: string; img: number | null; ih?: string; ev: string };
+type GuardThief = { h: string; pct: number; lvl: string; first: string; u: string; mu: string; mt: string; tt: string; hm: GuardSeg[]; ht: GuardSeg[]; c: number; lk?: number; w: string; lang: string; img: number | null; ih?: string; ev: string };
 type GuardForm = { h: string; n: number; f: [string, string][] };
 type GuardData = {
   v: string;
@@ -2430,11 +2430,11 @@ function GMarked(props: { segs: GuardSeg[] }) {
 // so the button copies that one line; the owner pastes it and types nothing else.
 function GCheckCopies(props: { handle: string }) {
   const theme = useXpcTheme();
-  const line = "Check for copies for @" + (props.handle.replace(/^@/, "") || "my account");
+  const line = "Check for copies @" + (props.handle.replace(/^@/, "") || "me");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <CopyBox id="g-check-line" text={line} label="Check for copies" />
-      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Copies one line. Paste it in chat and the bot does the rest for this account: picks your most distinctive phrases (newest posts first), searches X, scores what it finds and shows it here. About 20 X reads. Pages can't send chat messages, so this is the one paste."}</div>
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Paste it into this chat. The bot does the rest for this account (about 20 X reads)."}</div>
     </div>
   );
 }
@@ -2449,7 +2449,8 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
   const cl = g && g.clones ? g.clones : null;
   const th = g && g.thieves ? g.thieves : null;
   const counted = th ? th.rows.filter((r) => r.c === 1) : [];
-  const other = th ? th.rows.filter((r) => r.c !== 1) : [];
+  const look = th ? th.rows.filter((r) => r.c !== 1 && r.lk === 1) : [];
+  const other = th ? th.rows.filter((r) => r.c !== 1 && r.lk !== 1) : [];
   const rep = th ? th.repeat.map((x) => x[0]) : [];
   const order = [...counted].sort((a, b) => (rep.indexOf(b.h) >= 0 ? 1 : 0) - (rep.indexOf(a.h) >= 0 ? 1 : 0) || b.pct - a.pct);
   const card = (r: GuardThief, k: string) => {
@@ -2515,6 +2516,13 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
               {fm.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
               <CopyBox id="g-report-text" text={fm.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
               <TextLink href={G_FORMS.copyright}>{"Open X's copyright form ↗"}</TextLink>
+            </div>
+          )}
+          {look.length > 0 && (
+            <div id="g-look" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+              <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{"Worth a look (" + String(look.length) + ")"}</div>
+              <div style={s.small}>Not counted as copies: these repeat your whole post word for word with their own words added, on a line many accounts use, so it may be a saying or meme. Shown so nothing is hidden.</div>
+              {look.map((r, i) => card(r, "l" + i))}
             </div>
           )}
           {other.length > 0 && <Button label={showOther ? "Hide not counted" : "Show " + String(other.length) + " not counted"} variant="quiet" onClick={() => setShowOther(!showOther)} />}

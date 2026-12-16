@@ -43,3 +43,6 @@ Now, +2 days, +7 days (Proof pass in XPC paced delete): reload the profile and r
 ## Never
 Use the API to remove followers · block without the owner's explicit Block choice · click Follow · remove outside an approved frozen list · raise the budget · run in Read-only mode
 - 1.2.49: add --feed-store state/analytics to follower-preview; the My feed protect list is always kept (feed_protect).
+
+## 1.2.51 note
+"Soft-remove" (bot and spam followers) is this lane's existing **Remove this follower** action, with the same preview and one Approve. There's no block-then-unblock fallback: when Remove this follower isn't offered, the follower is logged as skipped, never blocked.

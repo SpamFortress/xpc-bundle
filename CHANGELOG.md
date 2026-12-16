@@ -2,6 +2,17 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.51
+
+- Payout readiness (Analytics > Payout, read-only): progress toward X's Original Content Rewards requirements (Premium or higher, 500 verified followers, 500,000 verified Home Timeline impressions in 90 days with replies excluded). Plan and verified followers are read from the account's own X connection, with typed input as the fallback. The impressions number isn't available to the bot (X shows it in Creator Studio > Original Content Rewards); the owner can type it in to fill the bar. Older posts that might hold the account back are flagged as "Likely cause, not a verdict".
+- Before and after: your own result (Analytics > Reach): the 28 days before your newest cleanup against the 28 days after, with X changes in that window listed. Not a promise.
+- Copycats (Health, review only): clone accounts (lookalike handle, same photo or bio; same name alone never counts) and content thieves. The thief search uses each post's rarest phrases, newest posts first, within a read budget. Results show match %, the two posts side by side with matching words highlighted, both times, whose came first, accounts that copied more than once at the top, a "Worth a look" group for verbatim copies with added commentary on widely repeated lines, and an evidence pack per copy. "Check for copies" copies one short line to paste into chat, and the bot does the rest. Optional, off by default: translated copies (cost shown first) and photo matching (mirrored, flipped, cropped, turned or filtered copies). Only public posts X search can see are covered.
+- Report prep: copy-ready answers for X's copyright form per copying account, plus the form link. An optional browser pre-fill (playbooks/guard.md) fills only factual fields and stops before Submit. The owner always signs and submits; the bot never does.
+- Reply spam: preview (hide by default; mute or block only when chosen) and one Approve in chat. No automatic actions.
+- Follower soft-remove is the existing "Remove this follower" action (follower lane); there's no block-then-unblock fallback.
+- Likes: optional "Bookmark them first" before unliking, off by default, with its own Approve. A like is unliked only after its bookmark is confirmed.
+- Expand reading view on Health, Analytics and Review: full screen, larger text (also on phones), section chips, account pills, Escape or Close back to the same spot. Approve stays in the normal view only.
+
 ## 1.2.50
 
 - Several X accounts, no cap. "Add account" signs in with the new account's own browser profile and pulls its archive into its own folder (`<home>/accounts/<handle>-<8 hex>/`: archive, rules, keep lists, goals, feed, undo log, logs, resume markers, daily budget). Your first account stays where it was, so a 1.2.49 install becomes account #1 with nothing moved (`accounts migrate`), and rolling back to 1.2.49 keeps working.

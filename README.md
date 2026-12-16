@@ -21,6 +21,9 @@ Changes go only through pull requests. Release tags are never moved or deleted. 
 - State lines the bot edits (one line each): `START_PHASE`, `START_RUN`, `SIGNED_IN_HANDLE`, `PAGE_STATUS`, `PAGE_ID`, `BUILD_STARTED_MS`, `LOAD_STARTED_MS`, `LOAD_ETA_SEC`, `OPEN_STEP` (kept for compatibility; the Page derives its landing step and ignores it), `LAST_CHECKED_MS`, plus loadable data (`LOADED_*`, `ARCHIVE_*`, `POOL`, `REPOST_COUNTS` (the owner's repost count for each account, handles and counts only), `COUNT_INDEX` (rows are `[days bucket, type, likes, flags, n]`; flags: 1 community, 2 self-reply, 4 photo, 8 video, 16 GIF; `media: true` when the flags are present), `LOAD_PROGRESS`, `ACCOUNTS`, `PRICES_CHECKED`, `PROFILE_POST_COUNT_LABEL`). `BUILD_DONE`, `PICK_BUILT` and `ALL_BUILT` ship true (the full Page is written once). `page-verify` and `page-where` reset or ignore the boot and data lines before comparing, so data edits never fail the check.
 - The Page never holds every post: Python computes totals; the Page shows them plus at most 50 sample posts. `page-pool` payloads stay at most 20,000 bytes. SSN-shaped numbers are masked as `***-**-NNNN` in everything the script prints.
 
+## Guard (1.2.51)
+Payout readiness, before/after reach, copycats (clone accounts and content thieves) and a reply-spam preview, per account. All read-only. Actions keep their own preview and Approve; the copyright form is always submitted by the owner. See `playbooks/guard.md` and `scripts/xpc_guard.py` (`xpc_core.py guard ...`).
+
 ## Commands (bots)
 
 - `python3 scripts/xpc_core.py selftest --no-typecheck`: first-turn check (Python logic plus every manifest file's bytes and sha256). Full `selftest` is the release gate and also type-checks `page.min.tsx`, `page-signed.tsx` and `page-ready.tsx`.
