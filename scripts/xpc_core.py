@@ -10737,11 +10737,13 @@ def _run_1246_selftests():
               "This list is a sample of ${pl(pool.length", "Pick shows a sample of ${pl(pool.length",
               "Your archive is loaded, so there's nothing left to wait for here.", "The progress bar above shows how much time is left.",
               "healthRow", "posts and replies in the last 30 days were replies (reposts not counted)", "Posts means original posts only",
-              "PIE_CALM", "const pieCols = [\"#D55E00\"", "cols: string[] = pieColors(vals)", "#D55E00", "#0072B2", "const MIN = live > 1 ? 8 : 0;", "pieColors(now)",
+              "PIE_BY_TYPE", "const PIE_BY_TYPE: Record<string, string> = { Posts: \"#0072B2\", Replies: \"#D55E00\", Reposts: \"#009E73\", Quotes: \"#B5548E\", Community: \"#8C6D1F\" }",
+              "cols: string[] = PIE_FALLBACK", "const MIN = live > 1 ? 8 : 0;", "pieColors(rs.map((r) => r[0]))", "backgroundColor: cols[k]",
               'label="Risky old posts" value={riskyFlag}', 'label="Also put flagged posts on the delete list" value={riskyOn}',
               "Turning it on only flags these posts below for you to look at. It doesn't add anything to your delete list.",
               "archiveReady && riskyFlag && riskyRows.length > 0"):
         assert t in pg, t
+    assert "PIE_CALM" not in pg and "#C9D6E3" not in pg and "#E6D9B5" not in pg and "pieColors(now)" not in pg, "pie colors are fixed per type, never pale or by size"
     assert 'label="Risky old posts" value={riskyOn}' not in pg and "Turning it on adds the work" not in pg
     i = pg.index("const toggleRiskyFlag")
     assert "upd(" not in pg[i:pg.index("};", i)], "flag-only toggle must not change rules"

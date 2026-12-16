@@ -3681,19 +3681,14 @@ export default function App() {
       </div>
     ));
   };
-  // 1.2.46: pie colors by size, colorblind-safe (Okabe-Ito). The two largest types get calm light tones, the smaller ones bright,
-  // high-contrast colors (smallest first), so a tiny slice stands out. One color per type in both pies and the legend.
-  const PIE_CALM = ["#C9D6E3", "#E6D9B5"];
-  const pieCols = ["#D55E00", "#0072B2", "#CC79A7", "#009E73"];
-  const pieColors = (sizes: number[]) => {
-    const order = sizes.map((v, k) => k).sort((a, b) => sizes[b] - sizes[a] || a - b);
-    const out: string[] = sizes.map(() => PIE_CALM[0]);
-    order.slice(0, 2).forEach((k, i) => { out[k] = PIE_CALM[i]; });
-    order.slice(2).reverse().forEach((k, i) => { out[k] = pieCols[i % pieCols.length]; });
-    return out;
-  };
+  // 1.2.46 pie colors by size (the two largest types got pale tones); 1.2.50: each type has its own fixed medium-to-strong
+  // color, the same in both pies and the legend whatever the slice sizes. No pale tones, no bright yellow, no neon green.
+  // Colorblind-checked (normal, protan, deutan, tritan) and at least 3:1 against white and the dark Page background.
+  const PIE_BY_TYPE: Record<string, string> = { Posts: "#0072B2", Replies: "#D55E00", Reposts: "#009E73", Quotes: "#B5548E", Community: "#8C6D1F" };
+  const PIE_FALLBACK = ["#0072B2", "#D55E00", "#009E73", "#B5548E", "#8C6D1F"];
+  const pieColors = (labels: string[]) => labels.map((l, k) => PIE_BY_TYPE[l] || PIE_FALLBACK[k % PIE_FALLBACK.length]);
   // Every slice above zero gets at least 8 degrees, with a thin gap between slices, so 4 of 1,970 is still visible.
-  const pie = (vals: number[], cols: string[] = pieColors(vals)) => {
+  const pie = (vals: number[], cols: string[] = PIE_FALLBACK) => {
     const t = vals.reduce((x, y) => x + y, 0);
     if (t <= 0) return theme.fill.secondary;
     const live = vals.filter((v) => v > 0).length;
@@ -5088,11 +5083,11 @@ export default function App() {
                     const rs = totalsRows.filter((r) => r[0] !== "Total" && /^\d+$/.test(r[1]) && /^\d+$/.test(r[2]));
                     if (!rs.length) return null;
                     const now = rs.map((r) => Number(r[1]) + Number(r[2])), after = rs.map((r) => Number(r[2]));
-                    const cols = pieColors(now);
+                    const cols = pieColors(rs.map((r) => r[0]));
                     return (
                       <div style={{ display: "flex", gap: 24, flexWrap: "wrap", alignItems: "center", margin: "0 0 12px", fontSize: 13, color: theme.text.secondary }}>
                         {[["Now", now], ["After cleanup", after]].map(([l, v]) => <div key={l as string} style={{ textAlign: "center" }}><div style={{ width: 72, height: 72, borderRadius: "50%", background: pie(v as number[], cols), boxShadow: `0 0 0 1px ${theme.border.default}`, margin: "0 auto 4px" }} />{l as string}</div>)}
-                        <div>{rs.map((r, k) => <div key={r[0]} style={{ display: "flex", alignItems: "center", gap: 6 }}><span aria-hidden="true" style={{ width: 11, height: 11, borderRadius: 3, background: cols[k], boxShadow: `0 0 0 1px ${theme.border.default}`, flex: "0 0 auto" }} />{r[0] + ": " + now[k].toLocaleString("en-US") + " → " + after[k].toLocaleString("en-US")}</div>)}</div>
+                        <div>{rs.map((r, k) => <div key={r[0]} style={{ display: "flex", alignItems: "center", gap: 6 }}><span aria-hidden="true" className="xpc-pieswatch" style={{ display: "inline-block", width: 11, height: 11, borderRadius: 3, backgroundColor: cols[k], background: cols[k], boxShadow: `0 0 0 1px ${theme.border.default}`, flex: "0 0 auto" }} />{r[0] + ": " + now[k].toLocaleString("en-US") + " → " + after[k].toLocaleString("en-US")}</div>)}</div>
                       </div>
                     );
                   })()}
