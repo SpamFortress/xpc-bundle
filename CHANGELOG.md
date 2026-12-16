@@ -2,6 +2,26 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.49
+
+- Goals in Analytics carry into Pick and Review. A new Goals sub-tab has a goal form (move toward, move away from, age, likes, kinds). It's saved by chat ("Set my goal: ...", an-goal) or used on the Page right away.
+  - Saved goals pre-fill Pick: the first goal's delete item plus every keep item, with a banner and Undo.
+  - Review shows "Your goal" (in these picks / not in these picks).
+  - Done picking sends the goal item ids (field g in the picks code). decode_picks returns `goal`, so the bot's preview names them.
+  - "Copy to chat" gives the exact phrase plus a picks code. Rules all apply together, so one delete suggestion is one cleanup; keep words add up.
+- Suggest rules only uses real causes: Possible limits (sensitive-media warning, slurs), posts competing with each other (repeat reposts, newest copy kept), and the owner's goal. It never suggests deleting old or low-like posts to lift reach. It pre-fills only and always ends at the preview and Approve.
+- My feed (new Analytics sub-tab): a read-only For You sample and X Interests, grouped into topics and junk by share (ads, spam in other languages, engagement bait).
+  - "Looks machine-made (possible AI slop)" needs at least 3 examples, and the examples are shown first.
+  - Per topic: More / Same / Less. Per junk group: Remove.
+  - Opt-in actions, each with its own Approve: unlike, unfollow, uncheck/check interests, muted words, and muted-word packs (crypto shilling, engagement bait, political overload) for 30 days or forever. Deleting replies is a separate opt-in through Pick, Review and Approve.
+  - Contest and giveaway accounts plus a protect list are never removed. An undo log (feed-undo-log) records each unlike, unfollow and mute. "Did it work?" compares the junk share with the read before.
+- New commands: an-goal, an-suggest, page-goal, feed-read, page-feed, feed-plan, feed-undo-log. New playbooks: goals.md, my-feed.md (ad interests and sensitive-content/language settings are guidance only).
+
+- Projected outcome (estimates) on Health, Analytics, Pick and Review: delete, keep and protected counts, suggestions covered, finish date and "Since your last change". Same numbers from the bot with the new project command. Never a reach promise.
+- Integration fixes: undoing a goal keeps keep words and Keeps added after it; the My feed protect list now also guards the unfollow and follower lanes, and contest likes are skipped by the likes lane; the undo log logs a retried step once and never reverses an entry twice (--undone).
+- Accounts (guards only; switching comes later): goals, feed read, feed plan, undo log and projections live in one store per account (--signed-in, owner.json); an Approve code must name its account. The Accounts box keeps 2 to 12 accounts.
+- Integration selftest: chained changes across tabs recomputed from scratch, with the Page and bot agreeing at every step.
+
 ## 1.2.48
 
 - Account analytics, from the owner's request: a new Analytics tab (a sibling of Health) with sub-tabs Summary (plain summary, 3-5 KPI cards with deltas, sparklines and grades, period pills, one try next), Reach (weekly typical views with X update and cleanup markers, volume vs rate, every number with its inputs on tap, follows vs unfollows), Posts (top posts with percentile badges, labeled "A guess" with signal, evidence, what would disprove it and a next test; a standout counts only when engagement rate isn't below usual; formats with Fading tags; posts that compete with each other since X's Dec 9 repeat-media change; first 2 hours), Audience (best-times heatmap, followers vs non-followers, follow funnel), Video, Experiments (2-week tests called only when the lead holds in both weekly checks; cleanup impact) and Settings (sources, read schedule, paid API backup, creator programs near thresholds). The sub-tab and pill persist; empty sub-tabs say what to do.

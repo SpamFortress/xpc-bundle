@@ -1,6 +1,6 @@
 {
-  "version": "1.2.48",
-  "tag": "xpc-v1.2.48",
-  "manifest_sha256": "4349fe7312ab71e11d01627cece2585edd55d4af256e6938bde5cb4a3e81a7dc",
-  "notes": "Account analytics (read-only, off until asked): its own Analytics tab with Summary, Reach, Posts, Audience, Video, Experiments and Settings, from X's own numbers first."
+  "version": "1.2.49",
+  "tag": "xpc-v1.2.49",
+  "manifest_sha256": "986b8aeba112e45d084790b207c04b47c46e72c975df2996d8d053989ffc000d",
+  "notes": "Goals carry into Pick and Review; Suggest rules from real causes only; My feed (read-only For You sample, opt-in cleanups, each with its own Approve)."
 }

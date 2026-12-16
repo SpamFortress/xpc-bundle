@@ -48,3 +48,4 @@ Now, +2 days and +7 days (Proof pass in XPC paced delete): Free lane reads the p
 
 ## Never
 Follow anyone · click a Follow button · unfollow outside an approved frozen list · use a post or likes Approve · raise the budget to go faster · run in Read-only mode
+- 1.2.49: add --feed-store state/analytics to unfollow-preview; the My feed protect list (contest and giveaway accounts) is always kept (feed_protect).

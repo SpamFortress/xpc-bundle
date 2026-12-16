@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.48";
+const XPC_VERSION: string = "1.2.49";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -1772,8 +1772,8 @@ const LOADED_AN_MORE3: AnPill[] = [];
 const LOADED_AN_MORE4: AnPill[] = [];
 const LOADED_AN_MORE5: AnPill[] = [];
 // 1.2.48: the Analytics tab. Sub-tabs (persist in the window memo), each about one screen; colorblind-safe cues (arrows, dots, words).
-type AnSub = "summary" | "reach" | "posts" | "audience" | "video" | "experiments" | "settings";
-const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["settings", "Settings"]];
+type AnSub = "summary" | "reach" | "posts" | "audience" | "video" | "experiments" | "goals" | "feed" | "settings";
+const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["goals", "Goals"], ["feed", "My feed"], ["settings", "Settings"]];
 const AN_DOTS: Record<string, string> = { "Clear": "●●●", "Likely": "●●○", "Early sign": "●○○", "No clear change": "○○○", "Not ready": "…", "Not available": "–" };
 
 function anStyles(theme: ReturnType<typeof useXpcTheme>) {
@@ -2203,7 +2203,7 @@ const AN_EMPTY: Record<string, [string, string, string]> = {
   experiments: ["No tests yet", "Experiments needs a first analytics read; then say Start a 2-week test: [the change] in chat. A test is called only after its lead holds for 2 checks in a row.", "Cleanup impact also shows here after a cleanup of 10+ posts."],
 };
 
-function AnalyticsTab(props: { toHealth: () => void }) {
+function AnalyticsTab(props: { toHealth: () => void; onGoalUse: (items: GoalItem[], d: string, k: string[]) => void; goalCode: (items: GoalItem[], d: string, k: string[]) => string }) {
   const theme = useXpcTheme();
   const a0 = LOADED_ANALYTICS;
   const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3, ...LOADED_AN_MORE4, ...LOADED_AN_MORE5].sort((x, y) => x.o - y.o) } : null;
@@ -2214,6 +2214,8 @@ function AnalyticsTab(props: { toHealth: () => void }) {
   const p = a ? a.pills.find((x) => x.id === sel) || a.pills[0] : null;
   const body = ((): ReactNode => {
     if (sub === "settings") return <AnSettings a={a} />;
+    if (sub === "goals") return <AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} />;
+    if (sub === "feed") return <AnFeed />;
     if (!a || !p) {
       const e = AN_EMPTY[sub] || AN_EMPTY.summary;
       return <AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} />;
@@ -2239,6 +2241,7 @@ function AnalyticsTab(props: { toHealth: () => void }) {
         })}
       </div>
       {body}
+      {sub === "summary" && <button type="button" onClick={() => setSub("goals")} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Suggest rules from your numbers and goal: Goals →</button>}
     </div>
   );
 }
@@ -2259,6 +2262,393 @@ function AnLimits(props: { toAnalytics: () => void }) {
     </div>
   );
 }
+// 1.2.49: goals carry into Pick and Review. Suggestions come only from real causes (possible limits, posts competing with each
+// other, the owner's goal). Rules are AND, so one delete suggestion is one cleanup; keep suggestions add up. Nothing deletes here.
+type GoalItem = { id: string; goal: string; cause: string; kind: string; title: string; why: string; patch: Partial<Rules>; pins: string[]; n: number };
+type GoalData = { v: number; set: string; goals: { id: string; text: string }[]; items: GoalItem[]; none: string; auto: { d: string; k: string[] } };
+const LOADED_GOAL: GoalData | null = null;
+type FeedGroup = { k: string; name: string; n: number; share: number; ex: [string, string, string, string][]; liked: number; likedIds: string[]; follows: string[]; top: string[]; replied: number; interests: string[]; mute: string[]; protected?: boolean };
+type MyFeedData = { junkShare: number; before: { date: string; was: number; now: number; rows: [string, number, number][] } | null; protect: string[]; v: number; read: string; src: string; n: number; topics: FeedGroup[]; junk: FeedGroup[]; interests: [string, boolean][]; muted: string[]; note: string; labeled: boolean };
+const LOADED_MYFEED: MyFeedData | null = null;
+const GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach.";
+const GOAL_KEEP_FIELDS: Array<keyof Rules> = ["keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions"];
+const GOAL_CAUSE: Record<string, string> = { goal: "Your goal", limits: "Possible limits", self: "Competing with itself", form: "From this form" };
+const GOAL_OLDER: Array<[number, string]> = [[0, "Any age"], [90, "Older than 3 months"], [180, "Older than 6 months"], [365, "Older than 1 year"], [730, "Older than 2 years"], [1095, "Older than 3 years"], [1825, "Older than 5 years"]];
+const GOAL_LIKES: Array<[number, string]> = [[-1, "Any likes"], [0, "0 likes"], [1, "1 or fewer likes"], [2, "2 or fewer likes"], [5, "5 or fewer likes"], [10, "10 or fewer likes"], [25, "25 or fewer likes"]];
+type GoalForm = { toward: string; away: string; older: number; likes: number; types: string[] };
+
+function goalWords(s: string): string[] {
+  const out: string[] = [];
+  s.split(/[,;\n]+/).forEach((x) => {
+    const w = x.replace(/[^\p{L}\p{N}_#@$'\- ]/gu, " ").replace(/\s+/g, " ").replace(/^[ \-']+|[ \-']+$/g, "").toLowerCase().slice(0, 40).trim();
+    if (w && /[\p{L}\p{N}_]/u.test(w) && !out.includes(w)) out.push(w);
+  });
+  return out.slice(0, 12);
+}
+
+function spanWords(d: number): string {
+  if (d % 365 === 0) return pl(d / 365, "year", "years");
+  if (d % 30 === 0) return pl(d / 30, "month", "months");
+  return pl(d, "day", "days");
+}
+
+function goalTypePatch(types: string[]): Partial<Rules> {
+  return { posts: types.includes("posts"), replies: types.includes("replies"), reposts: types.includes("reposts"), quotes: types.includes("quotes") };
+}
+
+// Same items as the bot's goal_items, for the form on this Page (ids f1k / f1w / f1o; counts come after Done picking).
+function formItems(f: GoalForm): GoalItem[] {
+  const out: GoalItem[] = [];
+  const toward = goalWords(f.toward);
+  const away = goalWords(f.away).filter((w) => !toward.includes(w));
+  const od = f.older > 0 ? f.older : 0;
+  if (toward.length) out.push({ id: "f1k", goal: "f1", cause: "form", kind: "keep", title: "Keep posts about " + toward.slice(0, 4).join(", "), why: "Posts with these words stay out of every cleanup.", patch: { keepWords: toward }, pins: [], n: -1 });
+  if (away.length) out.push({ id: "f1w", goal: "f1", cause: "form", kind: "delete", title: "Delete posts with " + away.slice(0, 4).join(", ") + (od ? " older than " + spanWords(od) : ""), why: GOAL_DISCLAIMER, patch: { timeMode: od ? "older" : "all", olderDays: od || 365, deleteWords: away, ...goalTypePatch(f.types.length ? f.types : ["posts", "replies", "quotes"]) }, pins: [], n: -1 });
+  if (od || f.likes >= 0) {
+    const ty = f.types.length ? f.types : ["posts", "replies"];
+    const p: Partial<Rules> = { timeMode: od ? "older" : "all", olderDays: od || 365, ...goalTypePatch(ty) };
+    if (f.likes >= 0) { p.postsLikesMax = ty.includes("posts") || ty.includes("quotes") ? f.likes : -1; p.repliesLikesMax = ty.includes("replies") ? f.likes : -1; }
+    out.push({ id: "f1o", goal: "f1", cause: "form", kind: "delete", title: "Delete " + ty.join(" and ") + (od ? " older than " + spanWords(od) : "") + (f.likes >= 0 ? " with " + f.likes + " or fewer likes" : ""), why: GOAL_DISCLAIMER, patch: p, pins: [], n: -1 });
+  }
+  return out;
+}
+
+function goalPhrase(f: GoalForm): string {
+  const parts: string[] = [];
+  const t = goalWords(f.toward);
+  const a = goalWords(f.away).filter((w) => !t.includes(w));
+  if (t.length) parts.push("toward " + t.join(", "));
+  if (a.length) parts.push("away from " + a.join(", "));
+  if (f.older > 0) parts.push("older than " + spanWords(f.older));
+  if (f.likes >= 0) parts.push(f.likes + " or fewer likes");
+  if (f.types.length) parts.push(f.types.join(", "));
+  return parts.length ? "Set my goal: " + parts.join("; ") : "";
+}
+
+// Same as the bot's goal_apply: a delete item replaces the cleanup scope (keep settings stay); keep items add keep words.
+function goalApply(cur: Rules, items: GoalItem[], d: string, k: string[], pins: string[]): { rules: Rules; pins: string[] } {
+  const by = new Map<string, GoalItem>(items.map((i) => [i.id, i] as [string, GoalItem]));
+  let out: Rules = { ...cur };
+  const di = d ? by.get(d) : undefined;
+  if (di && di.kind === "delete") {
+    const keep: Record<string, unknown> = {};
+    GOAL_KEEP_FIELDS.forEach((f) => { keep[f] = cur[f]; });
+    out = { ...BASE, ...(keep as Partial<Rules>), ...di.patch };
+  }
+  const kw = [...out.keepWords];
+  const pn = [...pins];
+  k.forEach((id) => { const it = by.get(id); if (it && it.kind === "keep") (it.patch.keepWords || []).forEach((w) => { if (!kw.includes(w)) kw.push(w); }); });
+  [d, ...k].forEach((id) => { const it = by.get(id); if (it) it.pins.forEach((x) => { if (!pn.includes(x)) pn.push(x); }); });
+  return { rules: { ...out, keepWords: kw }, pins: pn };
+}
+
+function goalFollowed(it: GoalItem, r: Rules, pins: string[]): boolean {
+  if (it.kind === "keep") return (it.patch.keepWords || []).every((w) => r.keepWords.includes(w));
+  if (it.kind !== "delete") return false;
+  return (Object.keys(it.patch) as Array<keyof Rules>).every((key) => JSON.stringify(r[key]) === JSON.stringify(it.patch[key])) && it.pins.every((x) => pins.includes(x));
+}
+
+function goalStart(): { rules: Rules; pins: string[]; ids: string[] } {
+  const g = LOADED_GOAL;
+  if (LOADED_RULES !== null || LOADED_QA !== "" || !g || (!g.auto.d && !g.auto.k.length)) return { rules: LOADED_RULES || BASE, pins: LOADED_KEPT, ids: [] };
+  const a = goalApply(BASE, g.items, g.auto.d, g.auto.k, LOADED_KEPT);
+  return { ...a, ids: [g.auto.d, ...g.auto.k].filter(Boolean) };
+}
+
+function GoalChip(props: { cause: string }) {
+  const theme = useXpcTheme();
+  return <span style={{ fontSize: 11.5, fontWeight: 650, borderRadius: 999, padding: "1px 8px", border: "1px solid " + theme.border.default, color: theme.text.secondary, whiteSpace: "nowrap" }}>{GOAL_CAUSE[props.cause] || props.cause}</span>;
+}
+
+function CopyBox(props: { id: string; text: string; label: string }) {
+  const theme = useXpcTheme();
+  const [st, setSt] = useState<"" | "ok" | "manual">("");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <Button label={st === "ok" ? "Copied" : props.label} variant="quiet" disabled={!props.text} onClick={() => copyText(props.text, (ok: boolean) => { setSt(ok ? "ok" : "manual"); if (!ok) selectText(props.id); })} />
+        {st === "manual" && <span style={{ fontSize: 12.5, color: theme.text.secondary }}>Copy didn't work here: the text below is selected, copy it by hand.</span>}
+      </div>
+      {props.text !== "" && <div id={props.id} style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12, lineHeight: 1.4, padding: "8px 10px", borderRadius: 8, background: theme.fill.secondary, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "all" }}>{props.text}</div>}
+    </div>
+  );
+}
+
+function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => void; codeFor: (items: GoalItem[], d: string, k: string[]) => string }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const g = LOADED_GOAL;
+  const [form, setFormS] = useState<GoalForm>(((): GoalForm => { try { const m = memoGet("xpc-goal-form"); if (m) return { toward: "", away: "", older: 0, likes: -1, types: [], ...(JSON.parse(m) as Partial<GoalForm>) }; } catch (e) { /* fresh form */ } return { toward: "", away: "", older: 0, likes: -1, types: [] }; })());
+  const setForm = (f: GoalForm) => { memoSet("xpc-goal-form", JSON.stringify(f)); setFormS(f); };
+  const items: GoalItem[] = [...(g ? g.items : []), ...formItems(form)];
+  const [d, setD] = useState<string>(g ? g.auto.d : "");
+  const [k, setK] = useState<string[]>(g ? g.auto.k : []);
+  const dOk = items.some((i) => i.id === d && i.kind === "delete") ? d : "";
+  const kOk = k.filter((id) => items.some((i) => i.id === id && i.kind === "keep"));
+  const chosen = items.filter((i) => i.id === dOk || kOk.includes(i.id));
+  const code = chosen.length ? props.codeFor(items, dOk, kOk) : "";
+  const say = chosen.length ? "Use my goal in Pick and Review: " + chosen.map((i) => i.title).join("; ") + ". " + code : "";
+  const phrase = goalPhrase(form);
+  const inp: CSSProperties = { boxSizing: "border-box", width: "100%", padding: "8px 10px", borderRadius: 10, background: theme.bg.base, border: "1px solid " + theme.border.default, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family };
+  const lab: CSSProperties = { display: "flex", flexDirection: "column", gap: 4, fontSize: 13, fontWeight: 600, color: theme.text.primary };
+  const typeBtn = (t: string) => {
+    const on = form.types.includes(t);
+    return <button key={t} type="button" aria-pressed={on} onClick={() => setForm({ ...form, types: on ? form.types.filter((x) => x !== t) : [...form.types, t] })} style={{ borderRadius: 999, padding: "4px 10px", fontSize: 12.5, cursor: "pointer", fontFamily: theme.font.family, border: "1px solid " + (on ? theme.border.focus : theme.border.default), background: on ? theme.fill.primary : "transparent", color: on ? theme.text.onPrimary : theme.text.secondary }}>{t}</button>;
+  };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Your goals</div>
+        {g && g.goals.length ? g.goals.map((x) => <div key={x.id} style={s.body}>{x.text}</div>) : <div style={s.body}>No goal saved yet. Fill in the form below and use it right away, or copy it to chat so the bot saves it.</div>}
+        <div style={s.small}>A goal is where you want your account to go. It pre-fills Pick and shows in Review; you still see the preview and tap Approve.</div>
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Set a goal</div>
+        <label style={lab}>Move toward (kept)<input type="text" value={form.toward} placeholder="for example: ai, startups" onChange={(e: { target: { value: string } }) => setForm({ ...form, toward: e.target.value.slice(0, 400) })} style={inp} /></label>
+        <label style={lab}>Move away from (picked to delete)<input type="text" value={form.away} placeholder="for example: crypto, politics" onChange={(e: { target: { value: string } }) => setForm({ ...form, away: e.target.value.slice(0, 400) })} style={inp} /></label>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          <label style={{ ...lab, flex: "1 1 160px" }}>Age<select value={String(form.older)} onChange={(e: { target: { value: string } }) => setForm({ ...form, older: Number(e.target.value) || 0 })} style={inp}>{GOAL_OLDER.map(([v, t]) => <option key={v} value={String(v)}>{t}</option>)}</select></label>
+          <label style={{ ...lab, flex: "1 1 160px" }}>Likes<select value={String(form.likes)} onChange={(e: { target: { value: string } }) => { const v = Number(e.target.value); setForm({ ...form, likes: Number.isFinite(v) ? v : -1 }); }} style={inp}>{GOAL_LIKES.map(([v, t]) => <option key={v} value={String(v)}>{t}</option>)}</select></label>
+        </div>
+        <div role="group" aria-label="Kinds" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}><span style={s.small}>Kinds:</span>{["posts", "replies", "reposts", "quotes"].map(typeBtn)}</div>
+        <CopyBox id="goal-phrase" text={phrase} label="Copy goal to chat" />
+        <div style={s.small}>{GOAL_DISCLAIMER}</div>
+      </div>
+      <div style={s.box} id="suggest-rules">
+        <div style={s.h}>Suggest rules</div>
+        {items.length === 0 && <div style={s.body}>{g && g.none ? g.none : "Nothing to suggest yet. Suggestions come from possible limits, posts that compete with each other, or your goal; say Read my X analytics, or set a goal above."}</div>}
+        {items.filter((i) => i.kind === "delete").length > 0 && <div style={s.small}>Pick one cleanup (rules all apply together, so run one, then the next):</div>}
+        {items.map((i) => {
+          const on = i.kind === "delete" ? dOk === i.id : kOk.includes(i.id);
+          const ctl = i.kind === "delete"
+            ? <input type="radio" name="goal-delete" checked={on} aria-label={i.title} onChange={() => setD(i.id)} onClick={() => { if (on) setD(""); }} style={{ marginTop: 3 }} />
+            : i.kind === "keep" ? <input type="checkbox" checked={on} aria-label={i.title} onChange={() => setK(on ? k.filter((x) => x !== i.id) : [...k, i.id])} style={{ marginTop: 3 }} /> : <span aria-hidden="true" style={{ width: 13 }} />;
+          return (
+            <label key={i.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", borderTop: "1px solid " + theme.border.default, padding: "7px 0", cursor: i.kind === "info" ? "default" : "pointer" }}>
+              {ctl}
+              <span style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}><span>{i.title}</span><GoalChip cause={i.cause} />{i.kind !== "info" && <span style={s.small}>{i.n >= 0 ? pl(i.n, "post", "posts") : "count after Done picking"}</span>}</span>
+                <span style={s.small}>{i.why}</span>
+              </span>
+            </label>
+          );
+        })}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          <Button label="Use in Pick" variant="primary" disabled={!chosen.length} onClick={() => props.onUse(items, dOk, kOk)} />
+        </div>
+        <CopyBox id="goal-copy" text={say} label="Copy to chat" />
+        <div style={s.small}>Suggestions only pre-fill Pick. Nothing is deleted until you see the preview in Review and tap Approve.</div>
+      </div>
+    </div>
+  );
+}
+
+function GoalPickBanner(props: { items: GoalItem[]; ids: string[]; rules: Rules; pins: string[]; onUndo: () => void; toGoals: () => void }) {
+  const theme = useXpcTheme();
+  const used = props.items.filter((i) => props.ids.includes(i.id));
+  if (!used.length) return null;
+  const live = used.filter((i) => goalFollowed(i, props.rules, props.pins));
+  return (
+    <div id="goal-banner" style={{ border: "1px solid " + theme.border.default, borderRadius: 14, padding: 14, display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{live.length ? "Pre-filled from your goal" : "You changed the goal picks"}</div>
+      <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>{(live.length ? live : used).map((i) => i.title).join(" · ")}{live.length ? ". Change anything below; Review shows what the goal changes." : ". Review shows which goal items are still in your picks."}</div>
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
+        <button type="button" onClick={props.onUndo} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Undo goal picks</button>
+        <button type="button" onClick={props.toGoals} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Goals →</button>
+      </div>
+    </div>
+  );
+}
+
+function GoalReviewCard(props: { items: GoalItem[]; ids: string[]; rules: Rules; pins: string[]; toGoals: () => void }) {
+  const theme = useXpcTheme();
+  const show = props.items.filter((i) => i.kind !== "info" && (props.ids.includes(i.id) || i.cause === "goal"));
+  if (!show.length) return null;
+  return (
+    <div id="rev-goal">
+      <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary, marginBottom: 4 }}>Your goal</div>
+      {show.map((i) => {
+        const on = goalFollowed(i, props.rules, props.pins);
+        return <div key={i.id} style={{ fontSize: 13.5, lineHeight: 1.5, color: on ? theme.text.primary : theme.text.secondary }}>{(on ? "✓ In these picks: " : "○ Not in these picks: ") + i.title + (i.kind === "delete" && on && i.n >= 0 ? " (about " + i.n.toLocaleString("en-US") + " posts before your other keep rules)" : "")}</div>;
+      })}
+      <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 4 }}>{"Done picking sends these goal items with your picks, so the bot's preview names them. " + GOAL_DISCLAIMER}</div>
+      <button type="button" onClick={props.toGoals} style={{ background: "transparent", border: 0, padding: 0, marginTop: 4, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Change the goal →</button>
+    </div>
+  );
+}
+
+// 1.2.49 My feed: what the For You sample is made of, by share. Read-only; every cleanup action is opt-in with its own Approve.
+type FeedChoice = "more" | "keep" | "less";
+const FEED_ACT: Array<[string, string]> = [["unlike", "Unlike the posts that fed it"], ["unfollow", "Unfollow the accounts behind it"], ["interests", "Uncheck matching X Interests (and check them for More)"], ["mute", "Add muted words"]];
+
+const FEED_PACKS: Array<[string, string]> = [["crypto", "Crypto shilling"], ["bait", "Engagement bait"], ["politics", "Political overload"]];
+function feedCode(more: string[], less: string[], rm: string[], acts: Record<string, boolean>, packs: string[], dur: string): string {
+  return "XPCF1." + toB64(JSON.stringify({ v: 1, more, less, rm, a: acts, packs, dur }));
+}
+
+function AnFeed() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const f = LOADED_MYFEED;
+  const [ch, setCh] = useState<Record<string, FeedChoice>>({});
+  const [rm, setRm] = useState<string[]>([]);
+  const [acts, setActs] = useState<Record<string, boolean>>({});
+  const [open, setOpen] = useState<string[]>([]);
+  const [packs, setPacks] = useState<string[]>([]);
+  const [dur, setDur] = useState<string>("forever");
+  if (!f || !f.n) return <AnEmpty title="My feed isn't read yet" text="Say Read my feed in chat. The bot reads your X Interests list and scrolls your For You feed read-only (about 200 posts), then groups what it saw here by topic and junk." how="Nothing is liked, followed, muted or changed while reading. Every cleanup here is opt-in and has its own Approve." />;
+  const groups = [...f.topics, ...f.junk];
+  const more = Object.keys(ch).filter((x) => ch[x] === "more");
+  const less = Object.keys(ch).filter((x) => ch[x] === "less");
+  const cut = groups.filter((g) => less.includes(g.k) || rm.includes(g.k));
+  const nLike = cut.reduce((a, g) => a + g.liked, 0);
+  const nFol = new Set(cut.flatMap((g) => g.follows)).size;
+  const nInt = new Set(cut.flatMap((g) => g.interests)).size;
+  const nMute = new Set(cut.flatMap((g) => g.mute).filter((w) => !f.muted.includes(w))).size;
+  const nRep = cut.filter((g) => g.k.charAt(0) === "t").reduce((a, g) => a + g.mute.length, 0);
+  const counts: Record<string, string> = { unlike: pl(nLike, "like", "likes") + " in the sample", unfollow: pl(nFol, "account", "accounts"), interests: pl(nInt, "interest", "interests"), mute: pl(nMute, "word", "words") };
+  const anyPick = more.length + less.length + rm.length + packs.length > 0;
+  const on = (a: string) => acts[a] === true;
+  const doing = FEED_ACT.filter(([a]) => on(a)).map(([a]) => a + " (" + counts[a] + ")");
+  const nameOf = (k: string) => (groups.find((g) => g.k === k) || { name: k }).name;
+  const say = anyPick ? "Tune my feed: " + [more.length ? "more " + more.map(nameOf).join(", ") : "", less.length || rm.length ? "less " + [...less, ...rm].map(nameOf).join(", ") : ""].filter(Boolean).join("; ") + ". " + (doing.length || on("replies") || packs.length ? "Do: " + [...doing, ...(packs.length ? ["mute packs " + packs.map((p) => (FEED_PACKS.find((x) => x[0] === p) || ["", p])[1]).join(", ") + (dur === "30d" ? " for 30 days" : " forever")] : []), ...(on("replies") ? ["delete my replies about it (Pick, Review, Approve)"] : [])].join(", ") + ". Each step needs its own Approve. " : "No actions picked, just note it. ") + feedCode(more, less, rm, acts, packs, dur) : "";
+  const exList = (g: FeedGroup) => g.ex.map((x) => <div key={x[2]} style={{ ...s.small, borderLeft: "2px solid " + theme.border.default, paddingLeft: 8 }}>{(x[0] ? "@" + x[0] + ": " : "") + x[1]}{x[3] ? <span style={{ color: theme.text.tertiary }}>{" · " + x[3]}</span> : null}</div>);
+  const bar = (g: FeedGroup) => <span aria-hidden="true" style={{ display: "block", height: 6, borderRadius: 3, background: theme.fill.secondary, overflow: "hidden" }}><span style={{ display: "block", height: 6, width: Math.max(2, Math.min(100, g.share)) + "%", background: theme.text.accent }} /></span>;
+  const pill = (sel: boolean): CSSProperties => ({ borderRadius: 999, padding: "3px 10px", fontSize: 12.5, cursor: "pointer", fontFamily: theme.font.family, border: "1px solid " + (sel ? theme.border.focus : theme.border.default), background: sel ? theme.fill.primary : "transparent", color: sel ? theme.text.onPrimary : theme.text.secondary });
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>What your For You feed is made of</div>
+        <div style={s.body}>{f.n.toLocaleString("en-US") + " posts " + (f.src === "foryou" ? "read from For You" : "(" + f.src + ")") + (f.read ? " on " + f.read : "") + ". Pick More or Less per topic, and Remove for junk."}</div>
+        <div style={s.small}>{f.note}</div>
+        {f.before && <div style={s.body}>{"Did it work? Junk was " + f.before.was + "% of the sample on " + f.before.date + ", now " + f.before.now + "%."}</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Topics</div>
+        {f.topics.map((g) => {
+          const c = ch[g.k] || "keep";
+          const ex = open.includes(g.k);
+          return (
+            <div key={g.k} style={{ borderTop: "1px solid " + theme.border.default, padding: "7px 0", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 13.5, color: theme.text.primary }}>{g.name + " · " + g.share + "%"}</span>
+                {g.protected ? <span style={s.small}>Protected: a feed cleanup never removes these</span> : <span role="group" aria-label={"More or less " + g.name} style={{ display: "flex", gap: 4 }}>
+                  {(["more", "keep", "less"] as FeedChoice[]).map((v) => <button key={v} type="button" aria-pressed={c === v} onClick={() => setCh({ ...ch, [g.k]: v })} style={pill(c === v)}>{v === "more" ? "More" : v === "keep" ? "Same" : "Less"}</button>)}
+                </span>}
+              </div>
+              {bar(g)}
+              <div style={s.small}>{pl(g.n, "post", "posts") + (g.liked ? " · you liked " + g.liked : "") + (g.follows.length ? " · " + pl(g.follows.length, "account you follow", "accounts you follow") : "") + (g.interests.length ? " · Interests: " + g.interests.join(", ") : "")}</div>
+              {g.ex.length > 0 && <button type="button" aria-expanded={ex} onClick={() => setOpen(ex ? open.filter((x) => x !== g.k) : [...open, g.k])} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 12.5, fontFamily: theme.font.family }}>{ex ? "Hide examples" : "Show examples"}</button>}
+              {ex && exList(g)}
+            </div>
+          );
+        })}
+        {!f.topics.length && <div style={s.body}>No topics in this sample.</div>}
+        {!f.labeled && <div style={s.small}>Sorted by keywords; say Sort my feed topics for a closer sort.</div>}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Junk</div>
+        {f.junk.length ? f.junk.map((g) => {
+          const r = rm.includes(g.k);
+          return (
+            <div key={g.k} style={{ borderTop: "1px solid " + theme.border.default, padding: "7px 0", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={s.small}>Examples first:</div>
+              {exList(g)}
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <span style={{ fontSize: 13.5, color: theme.text.primary }}>{"These look like: " + g.name + " · " + g.share + "% (" + pl(g.n, "post", "posts") + ")"}</span>
+                <button type="button" aria-pressed={r} onClick={() => setRm(r ? rm.filter((x) => x !== g.k) : [...rm, g.k])} style={pill(r)}>{r ? "Remove ✓" : "Remove"}</button>
+              </div>
+              {bar(g)}
+            </div>
+          );
+        }) : <div style={s.body}>No junk found in this sample.</div>}
+        <div style={s.small}>Labels are a best guess from the examples shown. Nothing is called machine-made without at least 3 examples.</div>
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Cleanup actions (each opt-in, each with its own Approve)</div>
+        {FEED_ACT.map(([a, t]) => (
+          <label key={a} style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: theme.text.primary, cursor: "pointer" }}>
+            <input type="checkbox" checked={on(a)} onChange={() => setActs({ ...acts, [a]: !on(a) })} style={{ marginTop: 3 }} />
+            <span>{t}<span style={s.small}>{anyPick ? " · " + counts[a] : ""}</span></span>
+          </label>
+        ))}
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: theme.text.primary, cursor: "pointer", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
+          <input type="checkbox" checked={on("replies")} onChange={() => setActs({ ...acts, replies: !on("replies") })} style={{ marginTop: 3 }} />
+          <span>Also delete my replies about the Less topics (separate opt-in; goes through Pick, the Review preview and Approve)<span style={s.small}>{anyPick ? " · " + pl(nRep, "word", "words") + " to match" : ""}</span></span>
+        </label>
+        <div role="group" aria-label="Muted-word packs" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
+          <span style={s.small}>Muted-word packs:</span>
+          {FEED_PACKS.map(([id, t]) => { const sel = packs.includes(id); return <button key={id} type="button" aria-pressed={sel} onClick={() => setPacks(sel ? packs.filter((x) => x !== id) : [...packs, id])} style={pill(sel)}>{t}</button>; })}
+          <select aria-label="Mute for" value={dur} onChange={(e: { target: { value: string } }) => setDur(e.target.value === "30d" ? "30d" : "forever")} style={{ fontSize: 12.5, borderRadius: 8, padding: "3px 6px", background: theme.bg.base, color: theme.text.primary, border: "1px solid " + theme.border.default, fontFamily: theme.font.family }}><option value="forever">Forever</option><option value="30d">30 days</option></select>
+        </div>
+        <div style={s.small}>Every unlike, unfollow and mute that runs goes in an undo log, so you can say Undo my last feed cleanup.</div>
+        {f.interests.length > 0 && <div style={s.small}>{"Your X Interests (checked): " + f.interests.filter((i) => i[1]).map((i) => i[0]).slice(0, 12).join(", ") + (f.muted.length ? " · " + pl(f.muted.length, "muted word", "muted words") : "")}</div>}
+        <CopyBox id="feed-copy" text={say} label="Copy to chat" />
+        <div style={s.small}>{anyPick ? "Paste it in chat. The bot shows each step and waits for its own Approve; nothing runs on its own." : "Pick More, Less or Remove above to build the chat text."}</div>
+      </div>
+    </div>
+  );
+}
+
+// 1.2.49 Projected outcome: recomputed from the counts this Page shows on every rule, Keep or goal change (same as the bot's project).
+const PROJ_CAUSES: Array<[string, string]> = [["limits", "Possible limits"], ["self", "Competing with itself"], ["goal", "Your goal"]];
+const PROJ_NOTE = "Estimates of what changes on your account: posts deleted or kept, which suggestions your picks cover, and the finish date. Not a reach or impressions forecast.";
+type ProjSnap = { del: number; keep: number; prot: number; days: number; cover: Record<string, [number, number]> };
+function projSnap(del: number, keep: number, prot: number, days: number, items: GoalItem[], r: Rules, pins: string[]): ProjSnap {
+  const cover: Record<string, [number, number]> = {};
+  PROJ_CAUSES.forEach(([c]) => {
+    const its = items.filter((i) => i.cause === c && (i.kind === "delete" || i.kind === "keep"));
+    if (its.length) cover[c] = [its.filter((i) => goalFollowed(i, r, pins)).length, its.length];
+  });
+  return { del, keep, prot, days, cover };
+}
+function projDelta(a: ProjSnap | null, b: ProjSnap): string[] {
+  if (!a) return [];
+  const out: string[] = [];
+  const sg = (n: number) => (n > 0 ? "+" : "\u2212") + Math.abs(n).toLocaleString("en-US");
+  const nums: Array<["del" | "keep" | "prot", string]> = [["del", "Delete"], ["keep", "Keep"], ["prot", "Protected"]];
+  nums.forEach(([k, label]) => { if (a[k] >= 0 && b[k] >= 0 && a[k] !== b[k]) out.push(label + " " + sg(b[k] - a[k])); });
+  if (a.days !== b.days) out.push("finish " + (b.days > a.days ? pl(b.days - a.days, "day", "days") + " later" : pl(a.days - b.days, "day", "days") + " sooner"));
+  PROJ_CAUSES.forEach(([c, label]) => {
+    const x = a.cover[c];
+    const y = b.cover[c];
+    if (x && y && x[0] !== y[0]) out.push(label + ": " + (y[0] > x[0] ? pl(y[0] - x[0], "more suggestion", "more suggestions") + " covered" : pl(x[0] - y[0], "suggestion", "suggestions") + " no longer covered"));
+  });
+  return out;
+}
+function ProjectedPanel(props: { id: string; snap: ProjSnap; delta: string[]; fmt: (n: number) => string; finish: string; exact: boolean }) {
+  const theme = useXpcTheme();
+  const s = props.snap;
+  const num = (n: number) => (n < 0 ? "—" : props.fmt(n));
+  return (
+    <div id={props.id} style={{ borderRadius: 12, padding: "12px 16px", background: theme.fill.secondary, display: "flex", flexDirection: "column", gap: 6, fontSize: 14, lineHeight: 1.5 }}>
+      <div style={{ fontWeight: 600 }}>Projected outcome <span style={{ fontWeight: 400, color: theme.text.secondary }}>(estimate)</span></div>
+      <div>Delete {num(s.del)} · Keep {num(s.keep)} · Protected {num(s.prot)} · {s.del < 0 ? "Finish date after Done picking" : s.days === 0 ? "Nothing to delete" : "Finish " + props.finish + " (" + pl(s.days, "day", "days") + ")"}</div>
+      {PROJ_CAUSES.filter(([c]) => s.cover[c]).map(([c, label]) => (
+        <div key={c} style={{ color: theme.text.secondary }}>{label}: {s.cover[c][0]} of {pl(s.cover[c][1], "suggestion", "suggestions")} in your picks</div>
+      ))}
+      <div aria-live="polite" style={{ color: props.delta.length ? theme.text.primary : theme.text.secondary }}>{props.delta.length ? "Since your last change: " + props.delta.join(", ") : "No change since your last edit."}</div>
+      {!props.exact && <div style={{ color: theme.text.secondary }}>Some counts update after Done picking.</div>}
+      <div style={{ fontSize: 12, color: theme.text.secondary }}>{PROJ_NOTE}</div>
+    </div>
+  );
+}
+
+// 1.2.49 integration fix: undoing a goal puts back the cleanup scope from before it, but keeps every keep edit and Keep pick made since.
+function goalUndoApply(prev: { rules: Rules; pins: string[] }, cur: Rules, curPins: string[], items: GoalItem[], ids: string[]): { rules: Rules; pins: string[] } {
+  const used = items.filter((i) => ids.includes(i.id));
+  const gw = new Set<string>();
+  const gp = new Set<string>();
+  used.forEach((i) => {
+    (i.patch.keepWords || []).forEach((w) => { if (!prev.rules.keepWords.includes(w)) gw.add(w); });
+    i.pins.forEach((x) => { if (!prev.pins.includes(x)) gp.add(x); });
+  });
+  const keep: Record<string, unknown> = {};
+  GOAL_KEEP_FIELDS.forEach((f) => { keep[f] = cur[f]; });
+  const out: Rules = { ...BASE, ...prev.rules, ...(keep as Partial<Rules>) };
+  return { rules: { ...out, keepWords: cur.keepWords.filter((w) => !gw.has(w)) }, pins: curPins.filter((x) => !gp.has(x)) };
+}
+
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
@@ -2297,10 +2687,15 @@ export default function App() {
   const [step, setStep] = useState<Step>(landingStep);
   const [phase, setPhase] = useState<HomePhase>(START_PHASE);
   const [runPhase, setRunPhase] = useState<RunPhase>(START_RUN);
-  const [rules, setRules] = useState<Rules>(LOADED_RULES || BASE);
+  const goal0 = useMemo(() => goalStart(), []);
+  const [rules, setRules] = useState<Rules>(goal0.rules);
   const [activeQA, setActiveQA] = useState<QAId | "">(LOADED_QA);
   const [openGroups, setOpenGroups] = useState<GroupId[]>([]);
-  const [pins, setPins] = useState<string[]>(LOADED_KEPT);
+  const [pins, setPins] = useState<string[]>(goal0.pins);
+  // 1.2.49: goal items pre-filled into Pick (LOADED_GOAL's auto pick or Use in Pick); shown in Pick and Review, sent with Done picking.
+  const [goalIds, setGoalIds] = useState<string[]>(goal0.ids);
+  const [goalItems, setGoalItems] = useState<GoalItem[]>(LOADED_GOAL ? LOADED_GOAL.items : []);
+  const [goalPrev, setGoalPrev] = useState<{ rules: Rules; pins: string[] } | null>(goal0.ids.length ? { rules: LOADED_RULES || BASE, pins: LOADED_KEPT } : null);
   const [search, setSearch] = useState("");
   const [listShown, setListShown] = useState(20);
   const [listView, setListView] = useState<ListView>("all");
@@ -2413,7 +2808,7 @@ export default function App() {
   // Saved picks belong to this one Page: a new Page (new PAGE_ID) starts with nothing selected.
   const storeKey = `xpc-picks-${PAGE_ID}-${handleOf(SIGNED_IN_HANDLE) || "owner"}`;
   // Only bot-loaded picks void the saved copy; new counts or posts arriving must not wipe picks made while the archive loads.
-  const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT]);
+  const storeStamp = JSON.stringify([LOADED_RULES, LOADED_QA, LOADED_KEPT, LOADED_GOAL ? LOADED_GOAL.auto : null]);
   useEffect(() => {
     try {
       if (PAGE_ID === "000000000000") return;
@@ -2605,6 +3000,23 @@ export default function App() {
   const followingTotal = LOADED_FOLLOWING;
   const unfollowDays = (bookmarksOn ? bookmarkDays : likesOn ? likesDays : days) + Math.ceil(Math.max(0, followingTotal) / dailyCap(speed));
   const rulesActive = hasActiveRules(rules, activeQA, pins.length);
+  // 1.2.49 Projected outcome (estimates): recomputed on every rule, Keep or goal change; "since your last change" compares with the snap before the latest edit.
+  const projItems = useMemo(() => [...(LOADED_GOAL ? LOADED_GOAL.items : []), ...goalItems.filter((i) => !(LOADED_GOAL && LOADED_GOAL.items.some((j) => j.id === i.id)))], [goalItems]);
+  const projNow = useMemo(() => projSnap(counting || !countsExact ? -1 : matched, counting || !countsExact ? -1 : kept, counting ? -1 : protectedCount, days, projItems, rules, pins), [counting, countsExact, matched, kept, protectedCount, days, projItems, rules, pins]);
+  const projKey = JSON.stringify(projNow);
+  // "Since your last change" compares with the settled snap from just before the latest edit, so an edit that changes nothing says so (never an older change).
+  const projEdit = JSON.stringify([rules, pins, projItems.map((i) => i.id)]);
+  const projLast = useRef(projKey);
+  const [projBase, setProjBase] = useState<{ edit: string; base: string }>({ edit: projEdit, base: projKey });
+  useEffect(() => {
+    if (projEdit !== projBase.edit) setProjBase({ edit: projEdit, base: projLast.current });
+  }, [projEdit]);
+  // Runs after the edit effect above, so the base is always the snap from the render before the edit (unknown counts stay "—", never stale).
+  useEffect(() => {
+    projLast.current = projKey;
+  }, [projKey]);
+  const projDeltaNow = useMemo(() => (projBase.edit === projEdit ? projDelta(JSON.parse(projBase.base) as ProjSnap, projNow) : []), [projBase, projEdit, projKey]);
+  const projEl = (id: string) => (phase === "ready" ? <ProjectedPanel id={id} snap={projNow} delta={projDeltaNow} fmt={fmt} finish={finishDate(days)} exact={countsExact && !counting} /> : null);
 
   // 1.2.41: a built-in word's count is the whole-archive count the bot wrote (COUNT_INDEX.wordCounts, full text, long posts too);
   // any other word, or a Page the bot has not written that count to yet, counts the loaded sample.
@@ -2685,13 +3097,43 @@ export default function App() {
 
   const topReposted = useMemo(() => countRows(REPOST_COUNTS).slice(0, 6), []);
 
+  const goalLive = goalIds.filter((id) => { const it = goalItems.find((i) => i.id === id); return !!it && goalFollowed(it, rules, pins); });
   const handoffCode = (kind: "picks" | "approve" | "export"): string => {
     const diff: Record<string, unknown> = {};
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0, b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0, b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined, g: goalLive.length ? goalLive : undefined };
     return `XPC1.${toB64(JSON.stringify(body))}`;
+  };
+  const goalUse = (items: GoalItem[], d: string, k: string[]) => {
+    const a = goalApply(rules, items, d, k, pins);
+    setGoalPrev({ rules, pins });
+    setRules(a.rules);
+    setPins(a.pins);
+    setActiveQA("");
+    setGoalItems(items);
+    setGoalIds([d, ...k].filter(Boolean));
+    goStep("pick");
+  };
+  const goalCodeFor = (items: GoalItem[], d: string, k: string[]): string => {
+    const a = goalApply(rules, items, d, k, pins);
+    const diff: Record<string, unknown> = {};
+    (Object.keys(BASE) as Array<keyof Rules>).forEach((key) => {
+      if (JSON.stringify(a.rules[key]) !== JSON.stringify(BASE[key])) diff[key] = a.rules[key];
+    });
+    return "XPC1." + toB64(JSON.stringify({ v: 1, h: handleOf(SIGNED_IN_HANDLE), q: "", r: diff, k: a.pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: 0, n: -1, x: 0, g: [d, ...k].filter(Boolean) }));
+  };
+  const goalUndo = () => {
+    const u = goalUndoApply(goalPrev || { rules: BASE, pins: LOADED_KEPT }, rules, pins, goalItems, goalIds);
+    setRules(u.rules);
+    setPins(u.pins);
+    setGoalIds([]);
+    setGoalPrev(null);
+  };
+  const toGoals = () => {
+    memoSet("xpc-an-sub", "goals");
+    goStep("analytics");
   };
   // 1.2.35: remember what Done picking sent, so a bot write-back of those same picks keeps later changes (see the memo restore).
   const markSent = () => {
@@ -3821,10 +4263,16 @@ export default function App() {
                   )}
                   <OutsideCard />
                   <AnLimits toAnalytics={() => goStep("analytics")} />
+                  {projEl("proj-health")}
               </div>
             )}
 
-            {step === "analytics" && <AnalyticsTab toHealth={() => goStep("health")} />}
+            {step === "analytics" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+                {projEl("proj-analytics")}
+                <AnalyticsTab toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />
+              </div>
+            )}
 
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
@@ -3866,6 +4314,8 @@ export default function App() {
                     <span style={{ fontSize: 14, color: theme.text.secondary }}>Set your rules now. Once your X archive is loaded, your real posts and counts will show up here.</span>
                   </div>
                 )}
+                <GoalPickBanner items={goalItems} ids={goalIds} rules={rules} pins={pins} onUndo={goalUndo} toGoals={toGoals} />
+                {projEl("proj-pick")}
 
                 <div id="pick-quick">
                   <div style={subhead}>Quick cleanup</div>
@@ -4399,6 +4849,8 @@ export default function App() {
                 {recentOnly && (
                   <div style={{ ...panel, padding: 16, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Recent only · not your full history. This list is only about the last 3,200 posts, not your full archive.</div>
                 )}
+                {projEl("proj-review")}
+                <GoalReviewCard items={goalItems} ids={goalIds} rules={rules} pins={pins} toGoals={toGoals} />
                 <div id="rev-totals">
                   <div style={subhead}>Totals</div>
                   {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Pick." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
