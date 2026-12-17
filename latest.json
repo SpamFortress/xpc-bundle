@@ -1,6 +1,6 @@
 {
-  "version": "1.2.50",
-  "tag": "xpc-v1.2.50",
-  "manifest_sha256": "3eba71294af13d99d1f09b9dcaceffeae11c9ffb21398174d24bc183cf651af4",
-  "notes": "Several X accounts: a pill per account on one Page, each with its own folder, rules and runs; one delete queue (one account at a time, a lock pauses the whole queue), a daily cap across accounts."
+  "version": "1.2.51",
+  "tag": "xpc-v1.2.51",
+  "manifest_sha256": "1e8c2182544eb9c3cee2206e8ae5d9077c832887f2980d78aad6353d828d5b7c",
+  "notes": "Guard: payout readiness, before/after reach, copycat finder (clones and content thieves, report prep the owner submits), reply-spam preview, bookmark before unlike, and an Expand reading view on Health, Analytics and Review."
 }

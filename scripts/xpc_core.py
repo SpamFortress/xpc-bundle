@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.50"
+__version__ = "1.2.51"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -392,6 +392,9 @@ def normalize_records(items, src, own_id, seen, report, today):
                 "repost_of": (re.match(r"^RT @(\w{1,15})\b", text_of(t)) or [None, None])[1] if typ == "repost" else None,
                 "quote_fields": typ == "quote",
                 **({"likes_unknown": True} if lnote else {}),
+                # 1.2.51: payout check reads X's own sensitive flag and repost counts (rank posts for the copycat finder)
+                **({"sensitive": True} if str(t.get("possibly_sensitive")).lower() == "true" else {}),
+                **({"reposts": to_likes(t.get("retweet_count"))[0]} if to_likes(t.get("retweet_count"))[0] is not None else {}),
                 "urls": [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict) and u.get("expanded_url")],
                 "src": src,
             })
@@ -1688,7 +1691,7 @@ PAGE_DATA_CONSTS = (
     "LOADED_COOLING", "LOADED_SPEND_LIMIT", "LOADED_BATCH", "LOADED_FAILED", "LOADED_DELETED", "LOADED_VERIFIED",
     "LOADED_LEFT", "LOADED_UNCHECKED", "LOADED_LIKES", "LOADED_TOTALS", "LOADED_PROOF",
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
-    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
+    "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_GUARD", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
     "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
 )
@@ -1837,6 +1840,13 @@ def _acct_row(a):
                 o[k] = mask_ssn(sm[k])[:n]
         if isinstance(sm.get("goals"), list):
             o["goals"] = [mask_ssn(str(x))[:30] for x in sm["goals"][:3]]
+        gd = sm.get("guard")
+        if isinstance(gd, dict):  # 1.2.51: copycat counts and the payout line (counts and a short label only)
+            g = {k: gd[k] for k in ("clones", "thieves") if isinstance(gd.get(k), int) and not isinstance(gd.get(k), bool)}
+            if isinstance(gd.get("payout"), str):
+                g["payout"] = mask_ssn(gd["payout"])[:60]
+            if g:
+                o["guard"] = g
         if o:
             r["sum"] = o
     return r
@@ -3426,6 +3436,8 @@ def decode_picks(code, posts=None, handle="", today=None, frozen=None):
            "pace": body.get("p") if body.get("p") in ("steady", "faster", "fastest") else "steady",
            "cooling": bool(body.get("c")), "spend_limit": spend_limit_value(body.get("s")),
            "likes": bool(body.get("lk")), "bookmarks": bool(body.get("bm")), "unfollow": bool(body.get("uf")),
+           # 1.2.51: optional bookmark-before-unlike (off by default); it still needs its own Approve in chat
+           "likes_bookmark_first": bool(body.get("lk")) and bool(body.get("lb")),
            "error_reports": error_reports_choice(body),
            "kind": "approve" if int(body.get("a") or 0) > 0 else "export" if body.get("x") else "picks",
            "approve_count": int(body.get("a") or 0),
@@ -12482,6 +12494,10 @@ def _cli(argv=None):
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import xpc_accounts
         return xpc_accounts.cli_safe(_argv)
+    if _argv[:1] == ["guard"]:  # 1.2.51 payout readiness, before/after reach, copycats, reply shield, bookmark-before-unlike (scripts/xpc_guard.py)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import xpc_guard
+        return xpc_guard.cli_safe(_argv[1:])
     ap = argparse.ArgumentParser(prog="xpc_core.py")
     sub = ap.add_subparsers(dest="cmd", required=True)
     pa = sub.add_parser("parse", help="archive -> posts.jsonl + import_meta.json (local only)")
@@ -14362,7 +14378,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 34  # 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 42  # 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -15494,6 +15510,13 @@ console.log("ok");
         assert all(w == w.lower() and n > 0 for w, n in _wc.items())
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
+        import xpc_guard as _xg  # 1.2.51 guard tools (payout, reach, copycats, reply shield, bookmark-before-unlike)
+        _xg.selftest()
+        _dp = decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "h": "a", "q": "", "r": {}, "k": [], "l": "free", "p": "steady", "lk": True, "lb": True, "a": 0, "x": 0}).encode()).decode().rstrip("="))
+        assert _dp["likes_bookmark_first"] is True
+        _dp = decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "h": "a", "q": "", "r": {}, "k": [], "l": "free", "p": "steady", "lk": False, "lb": True, "a": 0, "x": 0}).encode()).decode().rstrip("="))
+        assert _dp["likes_bookmark_first"] is False
+        assert _acct_row({"handle": "a", "sum": {"guard": {"clones": 2, "thieves": True, "payout": "2 of 3 requirements met", "x": 1}}})["sum"]["guard"] == {"clones": 2, "payout": "2 of 3 requirements met"}
         _line = f"xpc_core {__version__} selftest ok · tz={TZ} · wordlists={WORDLIST_SOURCE}"
         if a.log:
             with open(a.log, "a", encoding="utf-8") as _lf:

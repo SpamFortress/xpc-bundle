@@ -1,0 +1,108 @@
+{
+ "v": 1,
+ "last_verified": "2026-12-16",
+ "verified_how": "browser-verified (both forms opened in a real browser, Dec 16, 2026)",
+ "copyright": {
+  "url": "https://help.x.com/en/forms/ipi/dmca/copyright-owner",
+  "choices": [
+   "I need to report possible copyright infringement",
+   "I am the copyright owner"
+  ],
+  "choices_note": "Both choices are pre-selected on this URL.",
+  "labels": [
+   "Where is this infringement happening?",
+   "Type of copyrighted work",
+   "Please provide a detailed description of the original work",
+   "Please provide direct link(s) to the original work if available",
+   "Please provide URL(s) to the infringing material (e.g., post URL)",
+   "Please provide a detailed description of the infringement",
+   "Please electronically sign this notice by typing your full name here:"
+  ],
+  "work_types": [
+   "Text",
+   "Image/Photograph",
+   "Audio Recording",
+   "Video/Audiovisual Recording",
+   "Other"
+  ],
+  "owner_only": [
+   "Copyright owner's full name",
+   "Your full name",
+   "Company",
+   "Job title",
+   "Your email",
+   "Street address",
+   "City",
+   "State/Province",
+   "Postal code",
+   "Country",
+   "Phone number",
+   "Fax number",
+   "512(f) Acknowledgment",
+   "good-faith belief",
+   "accuracy/penalty of perjury",
+   "consent statement",
+   "Signature"
+  ],
+  "field_map": {
+   "original_links": "Please provide direct link(s) to the original work if available",
+   "copy_links": "Please provide URL(s) to the infringing material (e.g., post URL)",
+   "original_description": "Please provide a detailed description of the original work",
+   "infringement_description": "Please provide a detailed description of the infringement",
+   "work_type": "Type of copyrighted work",
+   "platform": "Where is this infringement happening?"
+  },
+  "find_in_help": [
+   "copyright",
+   "DMCA"
+  ]
+ },
+ "impersonation": {
+  "url": "https://help.x.com/en/forms/authenticity/impersonation",
+  "aliases": [
+   "https://help.x.com/en/forms/authenticity/impersonation.html"
+  ],
+  "title": "Authenticity on X",
+  "help": "https://help.x.com/en/safety-and-security/report-x-impersonation",
+  "choices": [
+   "I'd like to report impersonation on X",
+   "Me or someone I am authorized to represent",
+   "I am being impersonated"
+  ],
+  "choice_groups": {
+   "Who is being impersonated?": [
+    "Me or someone I am authorized to represent",
+    "My company, brand, or organization",
+    "Someone else on X"
+   ],
+   "Relationship to the victim": [
+    "I am being impersonated",
+    "Someone I represent is being impersonated"
+   ]
+  },
+  "final_url_after_picks": "https://help.x.com/en/forms/authenticity/impersonation/me-or-someone-i-represent/i-am-being-impersonated",
+  "labels": [
+   "Government ID Verification",
+   "Your X username",
+   "Your email address",
+   "Username of the account you are reporting",
+   "Links to posts where the account you're reporting is claiming to be you",
+   "Provide more details about what's happening",
+   "Additional documentation"
+  ],
+  "owner_only": [
+   "Government ID Verification",
+   "Your email address",
+   "Additional documentation",
+   "Submit"
+  ],
+  "find_in_help": [
+   "impersonation"
+  ]
+ },
+ "help_home": [
+  "https://help.x.com/",
+  "https://help.x.com",
+  "https://help.x.com/en"
+ ]
+}

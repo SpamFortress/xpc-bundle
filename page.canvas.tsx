@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.50";
+const XPC_VERSION: string = "1.2.51";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -1777,8 +1777,8 @@ const LOADED_AN_MORE3: AnPill[] = [];
 const LOADED_AN_MORE4: AnPill[] = [];
 const LOADED_AN_MORE5: AnPill[] = [];
 // 1.2.48: the Analytics tab. Sub-tabs (persist in the window memo), each about one screen; colorblind-safe cues (arrows, dots, words).
-type AnSub = "summary" | "reach" | "posts" | "audience" | "video" | "experiments" | "goals" | "feed" | "settings";
-const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["goals", "Goals"], ["feed", "My feed"], ["settings", "Settings"]];
+type AnSub = "summary" | "payout" | "reach" | "posts" | "audience" | "video" | "experiments" | "goals" | "feed" | "settings";
+const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["payout", "Payout"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["goals", "Goals"], ["feed", "My feed"], ["settings", "Settings"]];
 const AN_DOTS: Record<string, string> = { "Clear": "●●●", "Likely": "●●○", "Early sign": "●○○", "No clear change": "○○○", "Not ready": "…", "Not available": "–" };
 
 function anStyles(theme: ReturnType<typeof useXpcTheme>) {
@@ -2208,7 +2208,7 @@ const AN_EMPTY: Record<string, [string, string, string]> = {
   experiments: ["No tests yet", "Experiments needs a first analytics read; then say Start a 2-week test: [the change] in chat. A test is called only after its lead holds for 2 checks in a row.", "Cleanup impact also shows here after a cleanup of 10+ posts."],
 };
 
-function AnalyticsTab(props: { toHealth: () => void; onGoalUse: (items: GoalItem[], d: string, k: string[]) => void; goalCode: (items: GoalItem[], d: string, k: string[]) => string }) {
+function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; onGoalUse: (items: GoalItem[], d: string, k: string[]) => void; goalCode: (items: GoalItem[], d: string, k: string[]) => string }) {
   const theme = useXpcTheme();
   const a0 = LOADED_ANALYTICS;
   const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3, ...LOADED_AN_MORE4, ...LOADED_AN_MORE5].sort((x, y) => x.o - y.o) } : null;
@@ -2217,7 +2217,8 @@ function AnalyticsTab(props: { toHealth: () => void; onGoalUse: (items: GoalItem
   const setSub = (v: AnSub) => { memoSet("xpc-an-sub", v); setSubS(v); };
   const setSel = (v: string) => { memoSet("xpc-an-pill", v); setSelS(v); };
   const p = a ? a.pills.find((x) => x.id === sel) || a.pills[0] : null;
-  const body = ((): ReactNode => {
+  const bodyFor = (sub: AnSub): ReactNode => {
+    if (sub === "payout") return <GuardPayout />;
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} />;
     if (sub === "feed") return <AnFeed />;
@@ -2225,13 +2226,20 @@ function AnalyticsTab(props: { toHealth: () => void; onGoalUse: (items: GoalItem
       const e = AN_EMPTY[sub] || AN_EMPTY.summary;
       return <AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} />;
     }
-    if (sub === "reach") return <AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} />;
+    if (sub === "reach") return <><AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} /><GuardReach /></>;
     if (sub === "posts") return <AnPosts a={a} p={p} sel={p.id} onSel={setSel} />;
     if (sub === "audience") return <AnAudience a={a} p={p} />;
     if (sub === "video") return <AnVideo a={a} />;
     if (sub === "experiments") return <AnExperiments a={a} />;
     return <AnSummary a={a} p={p} sel={p.id} onSel={setSel} />;
-  })();
+  };
+  const body = sub === "reach" && (!a || !p) ? <>{bodyFor(sub)}<GuardReach /></> : bodyFor(sub);
+  // 1.2.51 reading view: every sub-tab stacked as its own section (the chips in the reading bar jump between them)
+  if (props.xv) return (
+    <div id="analytics" style={{ display: "flex", flexDirection: "column", gap: 28 }}>
+      {AN_SUBS.filter((x) => x[0] !== "settings").map(([id, label]) => <div key={id} data-xsec={label} style={{ display: "flex", flexDirection: "column", gap: 12 }}><h3 style={{ margin: 0, fontSize: 20, color: theme.text.primary }}>{label}</h3>{id === "reach" && (!a || !p) ? <>{bodyFor(id)}<GuardReach /></> : bodyFor(id)}</div>)}
+    </div>
+  );
   return (
     <div id="analytics" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", gap: 4, overflowX: "auto", borderBottom: "1px solid " + theme.border.default, paddingBottom: 2 }}>
@@ -2375,6 +2383,254 @@ function CopyBox(props: { id: string; text: string; label: string }) {
         {st === "manual" && <span style={{ fontSize: 12.5, color: theme.text.secondary }}>Copy didn't work here: the text below is selected, copy it by hand.</span>}
       </div>
       {props.text !== "" && <div id={props.id} style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12, lineHeight: 1.4, padding: "8px 10px", borderRadius: 8, background: theme.fill.secondary, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "all" }}>{props.text}</div>}
+    </div>
+  );
+}
+// 1.2.51 guard: payout readiness, before/after reach, copycats (clones and content thieves), reply-spam preview. All read-only
+// here: actions (reply cleanup, follower removal) still go through their own preview and one Approve in chat.
+type GuardSeg = [string, number];
+type GuardThief = { h: string; pct: number; lvl: string; first: string; u: string; mu: string; mt: string; tt: string; hm: GuardSeg[]; ht: GuardSeg[]; c: number; lk?: number; w: string; lang: string; img: number | null; ih?: string; ev: string };
+type GuardForm = { h: string; n: number; f: [string, string][] };
+type GuardData = {
+  v: string;
+  payout?: { line: string; plan: string; asOf: string; rows: [string, string, number | null, number | null][]; counts: [string, number][]; causes: [string, string, string, string, string, string][]; more: number; checks: [string, string][]; checked: number };
+  reach?: { ready: boolean; wait: string; run: { start: string; end: string; n: number } | null; before: [string, string] | null; after: [string, string] | null; rows: [string, string, string, string, string, number, number][]; also: [string, string][]; window: number };
+  clones?: { checked: number; asOf: string; rows: [string, string, string, string, string][]; forms?: GuardForm[] };
+  thieves?: { checked: number; posts: number; asOf: string; excluded: number; thieves: number; accounts: number; repeat: [string, number, number][]; rows: GuardThief[]; forms?: GuardForm[] };
+  shield?: { checked: number; hide: number; mute: number; block: number; asOf: string; rows: [string, number, string, string, string, string][] };
+  links?: { copyright: GuardLink; impersonation: GuardLink; lastVerified: string; verifiedHow?: string };
+};
+type GuardLink = { url: string; status: string; line: string };
+const LOADED_GUARD: GuardData | null = null;
+const G_LIKELY = "Likely cause, not a verdict";
+const G_COVERAGE = "Covers only public posts X search can see. Protected accounts, deleted posts and posts X search leaves out aren't covered, and X search can't search by image.";
+const G_SUBMIT = "You press Submit yourself. X's copyright form is a sworn legal statement (you sign it with your name, and X shares your complaint, including your contact details, with the account you report). The bot fills nothing in for you and never submits it.";
+const G_IMP_NOTE = "X asks you to verify with a government ID through Persona (Government ID Verification) and to confirm your email with a code. You do those yourself, check the form, and press Submit. The bot never does the ID check, never fills your details and never submits.";
+const G_FORMS = { orc: "https://help.x.com/en/using-x/original-content-rewards", standards: "https://help.x.com/en/rules-and-policies/content-monetization-standards" };
+
+function GChip(props: { text: string; tone?: "ok" | "warn" | "muted" | "accent" }) {
+  const theme = useXpcTheme();
+  const c = props.tone === "ok" ? [theme.text.success, theme.fill.successSubtle] : props.tone === "warn" ? [theme.text.warning, theme.fill.warningSubtle] : props.tone === "accent" ? [theme.text.primary, theme.fill.accentSubtle] : [theme.text.tertiary, theme.fill.secondary];
+  return <span className="xpc-hchip" style={{ color: c[0], background: c[1] }}>{props.text}</span>;
+}
+
+function GBar(props: { v: number | null; label: string }) {
+  const theme = useXpcTheme();
+  const v = props.v === null ? 0 : Math.max(0, Math.min(1, props.v));
+  return (
+    <div role="progressbar" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={props.v === null ? undefined : Math.round(v * 100)} style={{ height: 8, borderRadius: 4, background: theme.fill.secondary, overflow: "hidden" }}>
+      <div style={{ width: (v * 100).toFixed(1) + "%", height: "100%", background: v >= 1 ? theme.text.success : theme.text.accent }} />
+    </div>
+  );
+}
+
+function GMarked(props: { segs: GuardSeg[] }) {
+  const theme = useXpcTheme();
+  return <>{props.segs.map((s, i) => s[1] ? <mark key={i} style={{ background: theme.fill.warningSubtle, color: theme.text.primary, borderRadius: 3, padding: "0 1px" }}>{s[0]}</mark> : <span key={i}>{s[0]}</span>)}</>;
+}
+
+// One phrase in chat runs the whole check (phrases, X searches, scoring, this card). A Page can't send chat messages itself,
+// so the button copies that one line; the owner pastes it and types nothing else.
+function GCheckCopies(props: { handle: string }) {
+  const theme = useXpcTheme();
+  const line = "Check for copies @" + (props.handle.replace(/^@/, "") || "me");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <CopyBox id="g-check-line" text={line} label="Check for copies" />
+      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Paste it into this chat. The bot does the rest for this account, using about 20 X reads."}</div>
+    </div>
+  );
+}
+
+function GuardCopycats(props: { handle: string; narrow: boolean }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const g = LOADED_GUARD;
+  const [open, setOpen] = useState<string>("");
+  const [form, setForm] = useState<string>("");
+  const [cform, setCform] = useState<string>("");
+  const [showOther, setShowOther] = useState<boolean>(false);
+  const cl = g && g.clones ? g.clones : null;
+  const th = g && g.thieves ? g.thieves : null;
+  const counted = th ? th.rows.filter((r) => r.c === 1) : [];
+  const look = th ? th.rows.filter((r) => r.c !== 1 && r.lk === 1) : [];
+  const other = th ? th.rows.filter((r) => r.c !== 1 && r.lk !== 1) : [];
+  const rep = th ? th.repeat.map((x) => x[0]) : [];
+  const order = [...counted].sort((a, b) => (rep.indexOf(b.h) >= 0 ? 1 : 0) - (rep.indexOf(a.h) >= 0 ? 1 : 0) || b.pct - a.pct);
+  const card = (r: GuardThief, k: string) => {
+    const first = r.first === "you" ? "Yours came first" : r.first === "them" ? "Theirs is older" : "Date unknown";
+    const f = th && th.forms ? th.forms.find((x) => x.h === r.h) : undefined;
+    return (
+      <div key={k} className="g-copy" style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <TextLink href={r.u}>{"@" + (r.h || "unknown") + " ↗"}</TextLink>
+          <GChip text={String(r.pct) + "% match"} tone={r.c === 1 ? "warn" : "muted"} />
+          <GChip text={r.lvl} tone="muted" />
+          {r.lang !== "" && <GChip text={"translated (" + r.lang + ")"} tone="muted" />}
+          {r.ih && <GChip text={r.ih} tone="warn" />}
+          <GChip text={first} tone={r.first === "you" ? "ok" : "muted"} />
+          {rep.indexOf(r.h) >= 0 && <GChip text="Copied you more than once" tone="warn" />}
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: props.narrow ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1fr)", gap: 10 }}>
+          <div style={{ ...s.box, padding: 10, gap: 4 }}>
+            <div style={s.small}>{"Yours · " + r.mt}{" · "}<TextLink href={r.mu}>open ↗</TextLink></div>
+            <div style={{ fontSize: 14, lineHeight: 1.5, color: theme.text.primary, overflowWrap: "anywhere" }}><GMarked segs={r.hm} /></div>
+          </div>
+          <div style={{ ...s.box, padding: 10, gap: 4 }}>
+            <div style={s.small}>{"Theirs · " + r.tt}{" · "}<TextLink href={r.u}>open ↗</TextLink></div>
+            <div style={{ fontSize: 14, lineHeight: 1.5, color: theme.text.primary, overflowWrap: "anywhere" }}><GMarked segs={r.ht} /></div>
+          </div>
+        </div>
+        {r.c !== 1 && r.w !== "" && <div style={s.small}>{"Not counted: " + r.w + "."}</div>}
+        {r.c === 1 && (
+          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+            <Button label={open === k ? "Hide evidence" : "Evidence"} variant="quiet" onClick={() => setOpen(open === k ? "" : k)} />
+            {f && <Button label={form === f.h ? "Hide report prep" : "Prepare report"} variant="quiet" onClick={() => setForm(form === f.h ? "" : f.h)} />}
+          </div>
+        )}
+        {open === k && <CopyBox id={"g-ev-" + k} text={r.ev} label="Copy evidence" />}
+      </div>
+    );
+  };
+  const fm = th && th.forms ? th.forms.find((x) => x.h === form) : undefined;
+  const links = g && g.links ? g.links : null;
+  const cpL: GuardLink = links ? links.copyright : { url: "", status: "unchecked", line: "Form link not checked yet" };
+  const impL: GuardLink = links ? links.impersonation : { url: "", status: "unchecked", line: "Form link not checked yet" };
+  return (
+    <div id="guard-copycats" data-xsec="Copycats" style={s.box}>
+      <div style={s.h}>Copycats</div>
+      <div style={s.body}>Accounts posing as you, and posts copying yours without credit. Review only: nothing is reported, blocked or muted for you.</div>
+      <GCheckCopies handle={props.handle} />
+      <div style={s.small}>{G_COVERAGE}</div>
+      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Clone accounts</div>
+      {cl ? (cl.rows.length ? cl.rows.map((r) => (
+        <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><TextLink href={r[4]}>{"@" + r[0] + " ↗"}</TextLink><span style={s.body}>{r[1]}</span><GChip text={r[2]} tone={r[2] === "Strong" ? "warn" : "muted"} /></div>
+          <div style={s.small}>{r[3]}</div>
+        </div>
+      )) : <div style={s.body}>{"No lookalike accounts in " + String(cl.checked) + " checked" + (cl.asOf ? " (" + cl.asOf + ")" : "") + "."}</div>) : <div style={s.body}>Not checked yet.</div>}
+      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with {impL.url ? <TextLink href={impL.url}>X's impersonation form ↗</TextLink> : "X's impersonation form (the bot checks the link first and sends it in chat)"}. {impL.line}</div>}
+      {cl && cl.rows.length > 0 && cl.forms && cl.forms.length > 0 && (
+        <div id="g-clone-report" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {cl.forms.map((f) => <Button key={f.h} label={(cform === f.h ? "Hide report prep: @" : "Prepare report: @") + f.h} variant="quiet" onClick={() => setCform(cform === f.h ? "" : f.h)} />)}
+          </div>
+          {(() => { const cf = cl.forms!.find((x) => x.h === cform); return cf ? (
+            <div id="g-clone-answers" style={{ ...s.box, gap: 6 }}>
+              <div style={s.h}>{"Report prep: @" + cf.h}</div>
+              <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_IMP_NOTE}</div>
+              {cf.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
+              <CopyBox id="g-clone-text" text={cf.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
+              {impL.url && <TextLink href={impL.url}>{"Open X's impersonation form ↗"}</TextLink>}
+            </div>
+          ) : null; })()}
+        </div>
+      )}
+      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Content thieves</div>
+      {th ? (
+        <>
+          <div style={s.body}>{th.thieves > 0 ? String(th.thieves) + " uncredited cop" + (th.thieves === 1 ? "y" : "ies") + " of " + String(th.posts) + " checked post" + (th.posts === 1 ? "" : "s") + ", from " + String(th.accounts) + " account" + (th.accounts === 1 ? "" : "s") + "." : "No uncredited copies in " + String(th.checked) + " search results for " + String(th.posts) + " post" + (th.posts === 1 ? "" : "s") + "."}{th.asOf ? " Checked " + th.asOf + "." : ""}</div>
+          {th.repeat.length > 0 && <div style={s.body}><strong>Copied you more than once: </strong>{th.repeat.map((x) => "@" + x[0] + " (" + String(x[1]) + ")").join(", ")}</div>}
+          {order.map((r, i) => card(r, "c" + i))}
+          {fm && (
+            <div id="g-report" style={{ ...s.box, gap: 6 }}>
+              <div style={s.h}>{"Report prep: @" + fm.h + " (" + String(fm.n) + " cop" + (fm.n === 1 ? "y" : "ies") + ")"}</div>
+              <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_SUBMIT}</div>
+              {fm.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
+              <CopyBox id="g-report-text" text={fm.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
+              {cpL.url ? <TextLink href={cpL.url}>{"Open X's copyright form ↗"}</TextLink> : <span style={s.small}>The form link isn't confirmed yet. Say <strong>Prepare report</strong> in chat and the bot checks it first.</span>}
+              <div style={s.small}>{cpL.line}</div>
+            </div>
+          )}
+          {look.length > 0 && (
+            <div id="g-look" style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
+              <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{"Worth a look (" + String(look.length) + ")"}</div>
+              <div style={s.small}>Not counted as copies: these repeat your whole post word for word with their own words added, on a line many accounts use, so it may be a saying or meme. Shown so nothing is hidden.</div>
+              {look.map((r, i) => card(r, "l" + i))}
+            </div>
+          )}
+          {other.length > 0 && <Button label={showOther ? "Hide not counted" : "Show " + String(other.length) + " not counted"} variant="quiet" onClick={() => setShowOther(!showOther)} />}
+          {showOther && other.map((r, i) => card(r, "o" + i))}
+        </>
+      ) : <div style={s.body}>Not checked yet.</div>}
+      <div style={s.small}>Options, off unless you ask: say <strong>also check photos</strong> (compares photos on copies the search found, including mirrored, cropped or filtered ones) or <strong>also check translations</strong> (the bot shows the extra X reads first).</div>
+    </div>
+  );
+}
+
+function GuardShield() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const sh = LOADED_GUARD && LOADED_GUARD.shield ? LOADED_GUARD.shield : null;
+  return (
+    <div id="guard-shield" data-xsec="Reply spam" style={s.box}>
+      <div style={s.h}>Reply spam</div>
+      {sh ? (
+        <>
+          <div style={s.body}>{String(sh.hide + sh.mute + sh.block) + " of " + String(sh.checked) + " replies look like spam: hide " + String(sh.hide) + ", mute " + String(sh.mute) + ", block " + String(sh.block) + "."}{sh.asOf ? " Checked " + sh.asOf + "." : ""}</div>
+          {sh.rows.map((r) => <div key={r[4]} style={s.small}><TextLink href={r[4]}>{"@" + r[0] + " ↗"}</TextLink>{" · " + r[3] + " · " + r[2]}</div>)}
+          <div style={s.small}>Nothing happens on its own. To act on this list, say <strong>Approve reply cleanup</strong> in chat. Accounts you follow and your own replies are always kept.</div>
+        </>
+      ) : <div style={s.body}>Not checked yet. Say <strong>Check my replies for spam</strong> in chat. It only shows a preview.</div>}
+    </div>
+  );
+}
+
+function GuardPayout() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p = LOADED_GUARD && LOADED_GUARD.payout ? LOADED_GUARD.payout : null;
+  if (!p) return <AnEmpty title="Payout readiness" text="Shows your progress toward X's creator payout requirements and older posts that might hold you back. Say Check my payout readiness in chat. Read-only." how="" />;
+  return (
+    <div id="g-payout" data-xsec="Payout" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>{p.line}</div>
+        {p.rows.map((r) => (
+          <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><strong style={{ fontSize: 14, color: theme.text.primary }}>{r[0]}</strong>{r[2] === 1 ? <GChip text="Met" tone="ok" /> : r[2] === 0 ? <GChip text="Not yet" tone="warn" /> : <GChip text="Not shown to the bot" tone="muted" />}</div>
+            <GBar v={r[3]} label={r[0]} />
+            <div style={s.small}>{r[1]}</div>
+          </div>
+        ))}
+        <div style={s.small}>X decides who qualifies, in Creator Studio, Original Content Rewards. <TextLink href={G_FORMS.orc}>X's requirements ↗</TextLink>{p.asOf ? " · As of " + p.asOf : ""}</div>
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Older posts that might hold you back</div>
+        <div style={s.small}>{"Each is a " + G_LIKELY.toLowerCase() + ". " + String(p.checked) + " posts checked."}</div>
+        {p.counts.length > 0 && <div style={s.body}>{p.counts.map((c) => c[0] + " " + String(c[1])).join(" · ")}</div>}
+        {p.causes.map((c) => (
+          <div key={c[0] + c[2]} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><GChip text={c[2]} tone="warn" /><GChip text={G_LIKELY} tone="muted" /><span style={s.small}>{c[1]}</span></div>
+            <div style={{ fontSize: 13.5, color: theme.text.primary, overflowWrap: "anywhere" }}>{c[4]}</div>
+            <div style={s.small}>{c[3]}{" "}<TextLink href={c[5]}>Why ↗</TextLink>{" · "}<TextLink href={"https://x.com/i/web/status/" + c[0]}>Open post ↗</TextLink></div>
+          </div>
+        ))}
+        {p.more > 0 && <div style={s.small}>{"And " + String(p.more) + " more in your notes file."}</div>}
+        {p.checks.map((c) => <div key={c[0]} style={s.small}><strong>{c[0] + ": "}</strong>{c[1]}</div>)}
+        <div style={s.small}>To clean any of these up, pick them in Pick as usual. Nothing is deleted from here. <TextLink href={G_FORMS.standards}>X's monetization standards ↗</TextLink></div>
+      </div>
+    </div>
+  );
+}
+
+function GuardReach() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const r = LOADED_GUARD && LOADED_GUARD.reach ? LOADED_GUARD.reach : null;
+  return (
+    <div id="g-reach" data-xsec="Before and after" style={s.box}>
+      <div style={s.h}>Before and after: your own result</div>
+      {r && r.ready && r.before && r.after ? (
+        <>
+          <div style={s.small}>{"Your " + String(r.window) + " days before your cleanup (" + r.before[0] + " to " + r.before[1] + ") against the " + String(r.window) + " days after (" + r.after[0] + " to " + r.after[1] + ")."}</div>
+          <table style={{ borderCollapse: "collapse", fontSize: 13.5, color: theme.text.primary }}>
+            <thead><tr>{["", "Before", "After", "Change", ""].map((h, i) => <th key={i} style={{ textAlign: i ? "right" : "left", padding: "4px 8px", color: theme.text.tertiary, fontWeight: 600 }}>{h}</th>)}</tr></thead>
+            <tbody>{r.rows.map((x) => <tr key={x[0]}><td style={{ padding: "4px 8px" }}>{x[0]}</td><td style={{ padding: "4px 8px", textAlign: "right" }}>{x[1]}</td><td style={{ padding: "4px 8px", textAlign: "right" }}>{x[2]}</td><td style={{ padding: "4px 8px", textAlign: "right" }}>{x[3]}</td><td style={{ padding: "4px 8px", textAlign: "right" }}>{x[4]}</td></tr>)}</tbody>
+          </table>
+          {r.also.length > 0 && <div style={s.small}>{"Also in this window: X changed " + r.also.map((x) => x[1] + " (" + x[0] + ")").join(", ") + ", so the cleanup isn't the only cause."}</div>}
+        </>
+      ) : <div style={s.body}>{r && r.wait ? r.wait : "Shows after a cleanup, once there's a week of numbers on each side."}</div>}
+      <div style={s.small}>Your own result from your own numbers. Not a promise: other accounts get different results, and what you post matters more.</div>
     </div>
   );
 }
@@ -2656,7 +2912,7 @@ function goalUndoApply(prev: { rules: Rules; pins: string[] }, cur: Rules, curPi
 
 // 1.2.50 accounts: a pill per X account (switches instantly from light summaries on this Page; full archives stay on the
 // bot's computer in each account's own folder), one account's summary view, the delete queue and the "For @handle" banner.
-type AccountSum = { posts?: number; del?: number; keep?: number; posts30?: number; health?: { n: number; top: string[]; line: string }; rules?: string; goals?: string[]; expiry?: string; run?: string; eta?: string };
+type AccountSum = { posts?: number; del?: number; keep?: number; posts30?: number; health?: { n: number; top: string[]; line: string }; rules?: string; goals?: string[]; expiry?: string; run?: string; eta?: string; guard?: { clones?: number; thieves?: number; payout?: string } };
 type QueueItem = { handle: string; status: string; remaining: number; finish: string; color?: string };
 type AccountQueue = { items: QueueItem[]; cap: number; used: number; paused: string; gap: number; line: string; more?: number };
 const PARALLEL_NOTICE = "Can't run deletes on two accounts at the same time; it raises the chance X locks your accounts for automation under its own rules.";
@@ -2838,6 +3094,7 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
           {line("Account health", health)}
           {line("Rules", s.rules ? s.rules : "No rules picked yet.")}
           {line("Goals", s.goals && s.goals.length ? s.goals.join(" · ") : "No goals set.")}
+          {s.guard && line("Copycats and payout", [s.guard.clones !== undefined ? pl(s.guard.clones, "clone account", "clone accounts") : "", s.guard.thieves !== undefined ? pl(s.guard.thieves, "copied post", "copied posts") : "", s.guard.payout || ""].filter((x) => x !== "").join(" · ") || "Not checked yet.")}
           {line("Archive", s.expiry ? s.expiry : "Archive is current.")}
         </>
       )}
@@ -2926,6 +3183,7 @@ export default function App() {
   const [coolOn, setCoolOn] = useState(LOADED_COOLING === true);
   const [politicalOn, setPoliticalOn] = useState(false);
   const [likesOn, setLikesOn] = useState(false);
+  const [likesBm, setLikesBm] = useState(false); // 1.2.51: bookmark before unlike (off by default; its own Approve)
   // Sign-in "Yes, send error reports". Off unless the owner turns it on. goStep only changes the step.
   // A page-pool or page-state EditCanvas remounts this component and drops useState. The window memo
   // (same map as picks) keeps the choice across that remount. Only a saved "1" comes back on. It is not
@@ -3197,7 +3455,7 @@ export default function App() {
   const uncheckedCount = LOADED_UNCHECKED;
   const spentSoFar = deletedSoFar * 0.01;
   const likesTotal = LOADED_LIKES;
-  const likesDays = days + Math.ceil(likesTotal / dailyCap(speed));
+  const likesDays = days + Math.ceil((likesOn && likesBm ? 2 : 1) * likesTotal / dailyCap(speed)); // 1.2.51: bookmark-first adds one action per like
   const bookmarksTotal = LOADED_BOOKMARKS;
   const bookmarkDays = (likesOn ? likesDays : days) + Math.ceil(Math.max(0, bookmarksTotal) / dailyCap(speed));
   const followingTotal = LOADED_FOLLOWING;
@@ -3209,6 +3467,45 @@ export default function App() {
   const [viewing, setViewing] = useState<string>("");
   const viewAcc = viewing !== "" && viewing !== loadedH ? acctRows.find((x) => acctNorm(x.handle) === viewing) : undefined;
   const viewOther = viewAcc !== undefined;
+  // 1.2.51 reading view (Expand) for Health, Analytics and Review: the same content, full width, bigger text, one section at a
+  // time if wanted. Nothing remounts, so picks and the Review checks stay as they are; Approve stays in the normal view only.
+  const [xv, setXv] = useState(false);
+  const [xsecs, setXsecs] = useState<string[]>([]);
+  const [xsel, setXsel] = useState("");
+  const xvBack = useRef<{ y: number; el: HTMLElement | null }>({ y: 0, el: null });
+  const xvClose = useRef<HTMLButtonElement | null>(null);
+  const xvOk = step === "health" || step === "analytics" || step === "review";
+  const openXv = () => { xvBack.current = { y: window.scrollY, el: document.activeElement as HTMLElement | null }; setXsel(""); setXv(true); };
+  const closeXv = () => {
+    setXv(false);
+    const b = xvBack.current;
+    setTimeout(() => {
+      window.scrollTo(0, b.y);
+      const back = b.el && b.el !== document.body && b.el.isConnected ? b.el : (Array.from(document.querySelectorAll(".xpc-xv-hide button")) as HTMLElement[]).find((e) => e.offsetParent !== null) || null;
+      if (back && back.focus) back.focus({ preventScroll: true });
+    }, 0);
+  };
+  useEffect(() => {
+    if (!xv) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") closeXv(); };
+    document.addEventListener("keydown", key);
+    const ov = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    setTimeout(() => { if (xvClose.current) xvClose.current.focus(); }, 0);
+    return () => { document.removeEventListener("keydown", key); document.body.style.overflow = ov; };
+  }, [xv]);
+  useEffect(() => { if (xv && !xvOk) setXv(false); }, [step]);
+  useEffect(() => {
+    if (!xv) { setXsecs([]); return; }
+    const t = setTimeout(() => {
+      const box = document.querySelector(".xpc-xv");
+      const out: string[] = [];
+      if (box) box.querySelectorAll("[data-xsec]").forEach((el) => { const l = el.getAttribute("data-xsec") || ""; if (l && !(el.parentElement && el.parentElement.closest("[data-xsec]")) && out.indexOf(l) < 0) out.push(l); });
+      setXsecs(out);
+      setXsel((v) => (out.indexOf(v) >= 0 ? v : ""));
+    }, 0);
+    return () => clearTimeout(t);
+  }, [xv, step, viewing]);
   const acctColorOf = (h: string): string => { const i = acctRows.findIndex((x) => acctNorm(x.handle) === acctNorm(h)); return acctColor(i >= 0 ? acctRows[i] : undefined, i >= 0 ? i : 0); };
   const loadedColor = acctColorOf(SIGNED_IN_HANDLE);
   // 1.2.49 Projected outcome (estimates): recomputed on every rule, Keep or goal change; "since your last change" compares with the snap before the latest edit.
@@ -3314,7 +3611,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((k) => {
       if (JSON.stringify(rules[k]) !== JSON.stringify(BASE[k])) diff[k] = rules[k];
     });
-    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0, b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined, g: goalLive.length ? goalLive : undefined };
+    const body = { v: 1, h: handleOf(SIGNED_IN_HANDLE), q: qaUnchanged ? activeQA : "", r: diff, k: pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, lb: likesOn && likesBm ? true : undefined, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: kind === "approve" ? matched : 0, n: countsExact ? matched : -1, x: kind === "export" ? 1 : 0, b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined, g: goalLive.length ? goalLive : undefined };
     return `XPC1.${toB64(JSON.stringify(body))}`;
   };
   const goalUse = (items: GoalItem[], d: string, k: string[]) => {
@@ -3333,7 +3630,7 @@ export default function App() {
     (Object.keys(BASE) as Array<keyof Rules>).forEach((key) => {
       if (JSON.stringify(a.rules[key]) !== JSON.stringify(BASE[key])) diff[key] = a.rules[key];
     });
-    return "XPC1." + toB64(JSON.stringify({ v: 1, h: handleOf(SIGNED_IN_HANDLE), q: "", r: diff, k: a.pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: 0, n: -1, x: 0, g: [d, ...k].filter(Boolean) }));
+    return "XPC1." + toB64(JSON.stringify({ v: 1, h: handleOf(SIGNED_IN_HANDLE), q: "", r: diff, k: a.pins, l: lane, p: speed, c: coolOn, s: lane === "fast" && limitUsd >= 0 ? limitUsd : undefined, lk: likesOn, lb: likesOn && likesBm ? true : undefined, bm: bookmarksOn, uf: unfollowOn, er: errorReports, a: 0, n: -1, x: 0, g: [d, ...k].filter(Boolean) }));
   };
   const goalUndo = () => {
     const u = goalUndoApply(goalPrev || { rules: BASE, pins: LOADED_KEPT }, rules, pins, goalItems, goalIds);
@@ -3592,6 +3889,21 @@ export default function App() {
   const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : STEP_META[step].heading;
   const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
+  const xvBar = (
+    <div className="xpc-xv-bar" role="toolbar" aria-label="Reading view">
+      <style>{".xpc-xv{position:fixed;inset:0;z-index:60;overflow:auto;background:" + theme.bg.base + ";padding:0 28px 64px;zoom:1.18;grid-column:1/-1}.xpc-xv-bar{position:sticky;top:0;z-index:3;background:" + theme.bg.base + ";padding:12px 0 10px;margin:0 0 18px;border-bottom:1px solid " + theme.border.default + ";display:flex;flex-direction:column;gap:8px}.xpc-xv-only{display:none}.xpc-xv .xpc-xv-only{display:block}.xpc-xv #rev-approve,.xpc-xv .xpc-xv-hide{display:none!important}.xpc-xv #acct-pills{margin:0}@media (max-width:700px){.xpc-xv{zoom:1.12;padding:0 14px 48px}}" + (xsel ? '.xpc-xv [data-xsec]:not([data-xsec] [data-xsec]):not([data-xsec="' + xsel.replace(/"/g, "") + '"]){display:none!important}' : "")}</style>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary, flex: 1, minWidth: 0 }}>{"Reading view · " + (viewOther ? "Account" : STEP_META[step].label) + " · @" + ((viewAcc ? viewAcc.handle : SIGNED_IN_HANDLE).replace(/^@/, "") || "you")}</div>
+        <button ref={xvClose} type="button" onClick={closeXv} aria-label="Close reading view" style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.primary, borderRadius: 8, padding: "6px 12px", fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>Close</button>
+      </div>
+      {xsecs.length > 1 && (
+        <div role="group" aria-label="Sections" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {["", ...xsecs].map((l) => <button key={l || "all"} type="button" aria-pressed={xsel === l} onClick={() => setXsel(l)} style={{ border: "1px solid " + (xsel === l ? theme.border.focus : theme.border.default), background: xsel === l ? theme.fill.accentSubtle : "transparent", color: theme.text.primary, borderRadius: 999, padding: "4px 10px", fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{l || "All"}</button>)}
+        </div>
+      )}
+      {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
+    </div>
+  );
   const railItems: Array<[string, string]> =
     step === "archive" || step === "health" || step === "analytics"
       ? []
@@ -4198,7 +4510,13 @@ export default function App() {
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
         {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
-        {viewAcc && <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />}
+        {viewAcc && (
+          <div className={xv ? "xpc-xv" : undefined} aria-label={xv ? "Reading view" : undefined}>
+            {xv && xvBar}
+            <div className="xpc-xv-hide" style={{ margin: "0 0 8px" }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>
+            <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />
+          </div>
+        )}
         <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
           <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
@@ -4243,7 +4561,8 @@ export default function App() {
             ))}
           </aside>
 
-          <main style={{ minWidth: 0 }}>
+          <main style={{ minWidth: 0 }} className={xv && !viewOther ? "xpc-xv" : undefined} aria-label={xv && !viewOther ? "Reading view" : undefined}>
+            {xv && !viewOther && xvBar}
             {step !== "archive" && setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
@@ -4277,10 +4596,12 @@ export default function App() {
             <div style={{ marginBottom: heading === "" ? 0 : 22 }}>
               {heading !== "" && <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>}
               {hint !== "" && <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>}
+              {xvOk && <div className="xpc-xv-hide" style={{ marginTop: 8 }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>}
               {step === "review" && (
                 <button
                   type="button"
                   onClick={() => scrollToId("rev-approve")}
+                  className="xpc-xv-hide"
                   style={{ marginTop: 8, background: "none", border: 0, padding: 0, color: theme.text.accent, fontSize: 13, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", textDecoration: "underline" }}
                 >
                   Jump to Approve
@@ -4391,6 +4712,7 @@ export default function App() {
 
             {step === "health" && (
               <div id="health" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <div data-xsec="Health checks" style={{ display: "contents" }}>
                   {LOADED_HEALTH ? (
                     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                       <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
@@ -4470,8 +4792,11 @@ export default function App() {
                   ) : (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say <strong>Run health check</strong> in chat. It's read-only and never deletes anything.</div>
                   )}
-                  <OutsideCard />
-                  <AnLimits toAnalytics={() => goStep("analytics")} />
+                  </div>
+                  <div data-xsec="Outside view" style={{ display: "contents" }}><OutsideCard /></div>
+                  <div data-xsec="Possible limits" style={{ display: "contents" }}><AnLimits toAnalytics={() => goStep("analytics")} /></div>
+                  <GuardCopycats handle={SIGNED_IN_HANDLE} narrow={narrow} />
+                  <GuardShield />
                   {projEl("proj-health")}
               </div>
             )}
@@ -4479,7 +4804,7 @@ export default function App() {
             {step === "analytics" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
                 {projEl("proj-analytics")}
-                <AnalyticsTab toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />
+                <AnalyticsTab xv={xv} toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />
               </div>
             )}
 
@@ -5061,7 +5386,7 @@ export default function App() {
                 )}
                 {projEl("proj-review")}
                 <GoalReviewCard items={goalItems} ids={goalIds} rules={rules} pins={pins} toGoals={toGoals} />
-                <div id="rev-totals">
+                <div id="rev-totals" data-xsec="Totals">
                   <div style={subhead}>Totals</div>
                   {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Pick." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
@@ -5143,7 +5468,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div id="rev-stranger">
+                <div id="rev-stranger" data-xsec="Stranger check">
                   <div style={subhead}>Worth a second look</div>
                   {LOADED_STRANGER && archiveReady ? (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
@@ -5179,7 +5504,7 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>{archiveReady ? "No second-look summary has been added for this archive yet." : "After your archive loads, a short summary of posts that may be worth a second look appears here."}</div>
                   )}
                 </div>
-                <div id="rev-pace">
+                <div id="rev-pace" data-xsec="How it runs">
                   <div style={subhead}>How it runs</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary, margin: "0 0 14px" }}>X Post Cleaner is free and runs in your browser at a safe pace. Want it faster? Turn on Fast with your own X developer key. X charges that key about $0.01 per delete, billed by X to you. We never charge you or take a cut.</div>
                   <div style={{ fontSize: 13, color: theme.text.secondary, margin: "-6px 0 12px" }}>{`X prices and limits last checked ${formatIsoDate(PRICES_CHECKED)}`}</div>
@@ -5256,7 +5581,7 @@ export default function App() {
                   )}
                 </div>
 
-                <div id="rev-sample">
+                <div id="rev-sample" data-xsec="Summary">
                   <div style={subhead}>Summary</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary }}>
                     {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${ranAlready ? `This cleanup already ran (see Done). With your current picks, ${matched.toLocaleString("en-US")} would be deleted and ${kept.toLocaleString("en-US")} would stay.` : `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.`}${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Pick shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
@@ -5285,7 +5610,7 @@ export default function App() {
                   </div>
                 </div>
 
-                <div id="rev-export" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div id="rev-export" data-xsec="Export and cooling-off" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <div>
                     <div style={subhead}>Export and cooling-off</div>
                     <div style={{ ...subhint, margin: 0 }}>Deletes are permanent. Download the list first; it has every link, date and the rule that matched.</div>
@@ -5308,12 +5633,14 @@ export default function App() {
                   {coolOn && <div style={{ fontSize: 13, color: theme.text.secondary }}>{`First batch starts ${finishDate(1)}. You can cancel or change rules until then. The wait adds one day, so the finish date is ${finishDate(days)}.`}</div>}
                 </div>
 
-                <div id="rev-more">
+                <div id="rev-more" data-xsec="More options">
                   <Section heading="More options" collapsible defaultOpen={false}>
                     <Toggle label="Remove my likes (unlike posts I liked)" value={likesOn} onChange={setLikesOn} />
                     <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Separate from deleting your posts. Off unless you turn it on. Runs in the Free browser lane at a slower, safe pace.</div>
                     {likesOn && (
                       <>
+                        <Toggle label="Bookmark them first" value={likesBm} onChange={setLikesBm} />
+                        <div id="likes-bm-note" style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Off unless you turn it on. Saves each liked post to your bookmarks before unliking it, so you can still find it. A post is unliked only after its bookmark is confirmed. It adds one action per like to the same daily limit and needs its own Approve in chat: say <strong>Approve bookmark before unlike</strong>.</div>
                         <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{likesTotal > 0 ? `With likes, done by ${finishDate(likesDays)}` : "The finish date shows once your like count loads."}</div>
                         <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from like.js, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
                         {LOADED_LIKE_YEARS && LOADED_LIKE_YEARS.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}><div style={{ fontSize: 13, color: theme.text.secondary }}>Likes by year of the liked post</div>{hRows(LOADED_LIKE_YEARS, theme.text.secondary)}</div>}
@@ -5329,6 +5656,7 @@ export default function App() {
                   </Section>
                 </div>
 
+                <div className="xpc-xv-only" role="note" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Approve isn't in the reading view. Close it to approve from the normal view, where the usual checks stay the same.</div>
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
                   <ForHandle id="for-approve" handle={SIGNED_IN_HANDLE} color={loadedColor} what="Approve deletes from this account only. Another account needs its own preview and Approve." />
                   {ranAlready && (

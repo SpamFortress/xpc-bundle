@@ -26,6 +26,11 @@ Open `https://x.com/i/web/status/{tweetId}` signed in → filled heart: Unlike �
 ## After
 Proof check now / 2d / 7d (the Proof pass section of XPC paced delete) on a sample or all, per size. Still-liked → XPC failed deletes with link and one retry. Daily one-liner: `Unliked N. F failed. L left. Done by <date>.`
 
+## Bookmark before unlike (1.2.51, optional, off by default)
+- Page: Review > More options > Remove my likes > "Bookmark them first" (picks code `lb`). In chat: "bookmark them first".
+- It needs its own Approve, separate from the unlike Approve: `guard likes-bookmark-preview --items <likes>` shows the count and the extra time (one more action per like on the same daily limit). Then the owner says "Approve bookmark before unlike", and `guard likes-bookmark-plan --signed-in @h` (lane likes-bookmark) runs.
+- Per like: open the post, then Bookmark, then reload-verify the bookmark. Only after that, Unlike. `guard likes-unlike-filter` passes only bookmarked or already-bookmarked ids. A failed bookmark holds that like (it is not unliked) and it goes to the failure tray.
+
 ## Never
 API/MCP unlike without its own Approve (a 403 drops back to Free) · raise the budget to go faster · touch posts in this lane · click a filled-heart toggle without reading its state
 - 1.2.49: likes-topic-preview skips likes on contest and giveaway posts (protected_skipped); never unlike them.

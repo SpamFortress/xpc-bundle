@@ -18,7 +18,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, date
 
-__version__ = "1.2.50"
+__version__ = "1.2.51"
 
 PACE_CAPS = {"steady": 100, "faster": 200, "fastest": 350}
 GLOBAL_CAP_DEFAULT = 350          # every browser action on every account, per local day
@@ -895,6 +895,13 @@ def summary(home, a, now=None):
     q = load_queue(home)
     it = [i for i in q["items"] if _hl(i["handle"]) == _hl(a["handle"]) and i["status"] in ("queued", "running")]
     out["run"] = it[0]["status"] if it else ""
+    try:  # 1.2.51: copycat counts and the payout line from this account's own guard files
+        import xpc_guard
+        g = xpc_guard.summary(sd)
+        if g:
+            out["guard"] = g
+    except Exception:
+        pass
     return out
 
 
