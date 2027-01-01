@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.52"
+__version__ = "1.2.53"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -15423,7 +15423,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 66  # 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 71  # 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -15771,7 +15771,7 @@ return {
         # 1.2.22: one short line per opt-in on the Page (plain words; Wayback says can help, never a guarantee; Fast pace: Pay Per Use, opt-in, cost first)
         assert "can help ask the Wayback Machine to exclude them. It's a request, not a guarantee" in at_f
         assert "Faster pace for these is opt-in and only for Pay Per Use keys. The cost for your list is shown first." in at_f
-        assert "$30" not in at_f
+        assert "$30/mo" not in at_f and "$30 a month" not in at_f  # 1.2.53: Payout Pace legitimately shows X $30 rollover minimum
         from importlib.machinery import SourceFileLoader
         _kit = SourceFileLoader("xpc_kit", os.path.join(os.path.dirname(os.path.abspath(__file__)), "xpc_kit.py")).load_module()
         _kit.selftest()
@@ -16555,6 +16555,7 @@ console.log("ok");
         assert all(w == w.lower() and n > 0 for w, n in _wc.items())
         assert all(_xr.valid_stop_code(c) for c in STOPPAGE_CODES)
         _xr.selftest()
+        import xpc_v1253 as _x53; _x53.selftest()
         import xpc_guard as _xg  # 1.2.51 guard tools (payout, reach, copycats, reply shield, bookmark-before-unlike)
         _xg.selftest()
         _dp = decode_picks("XPC1." + base64.urlsafe_b64encode(json.dumps({"v": 1, "h": "a", "q": "", "r": {}, "k": [], "l": "free", "p": "steady", "lk": True, "lb": True, "a": 0, "x": 0}).encode()).decode().rstrip("="))

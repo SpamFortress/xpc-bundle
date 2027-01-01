@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.52";
+const XPC_VERSION: string = "1.2.53";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -3419,7 +3419,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
   const [expFocus, setExpFocus] = useState<string>("");
   const jumpExp = (name: string) => { setExpFocus(name); setSub("experiments"); };
   const bodyFor = (sub: AnSub): ReactNode => {
-    if (sub === "payout") return <><GuardPayout /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "payout") return <><GuardPayout /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
     if (sub === "feed") return <><Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
@@ -3429,10 +3429,10 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
     }
     if (sub === "reach") return <><AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} /><Pass9AnalyticsExtras sub="reach" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><GuardReach /></>;
     if (sub === "posts") return <><AnPosts a={a} p={p} sel={p.id} onSel={setSel} /><Pass9AnalyticsExtras sub="posts" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
-    if (sub === "audience") return <><AnAudience a={a} p={p} /><Pass9AnalyticsExtras sub="audience" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
-    if (sub === "video") return <><AnVideo a={a} /><Pass9AnalyticsExtras sub="video" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "audience") return <><AnAudience a={a} p={p} /><V1253AudienceSafety /><Pass9AnalyticsExtras sub="audience" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "video") return <><AnVideo a={a} /><V1253VideoExpansion /><Pass9AnalyticsExtras sub="video" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "experiments") return <><Pass9ExperimentsV2 initialTest={expFocus} /><AnExperiments a={a} /></>;
-    return <><Pass9AnalyticsExtras sub="summary" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><AnSummary a={a} p={p} sel={p.id} onSel={setSel} toRules={props.toRules} /></>;
+    return <><V1253AnalyticsDeep /><Pass9AnalyticsExtras sub="summary" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><AnSummary a={a} p={p} sel={p.id} onSel={setSel} toRules={props.toRules} /></>;
   };
   const body = sub === "reach" && (!a || !p) ? <>{bodyFor(sub)}<GuardReach /></> : bodyFor(sub);
   // 1.2.51 reading view: every sub-tab stacked as its own section (the chips in the reading bar jump between them)
@@ -5603,6 +5603,238 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
 
 
 
+
+// ================================================================ 1.2.53 Pillars 1-3 & Video components
+type V1253Data = {
+  payoutPace?: { confidence: string; period: string; low: number; typical: number; high: number; disclaimer: string; rollover?: boolean; accruedUsd?: number; suppressedReason?: string; railNote: string; rolloffWarn?: boolean };
+  fixNext?: Array<{ title: string; impact: string; action: string }>;
+  unfollowSpikes?: Array<{ date: string; unfollows: number; post: string }>;
+  growthAttribution?: Array<{ date: string; netFollows: number; topPost: string }>;
+  rates?: { profileVisitRate: string; followThroughRate: string; verifiedShare: string; linkWith: number; linkWithout: number; pinnedUnderperforming?: boolean };
+  headerDrift?: { missing: string[]; added: string[] };
+  video1253?: { cutSuggestion: string; vsLast10: string; verticalVsHoriz: string; hook25: string; moments: string[]; youtubeStandIn: string; sponsorSummary: string; kickstartNote: string };
+  scanProgress?: { followingChecked: number; followingTotal: number; spamChecked: number; spamTotal: number };
+  perActionLimits?: Array<[string, string, string]>;
+  bookmarkTopics?: Array<[string, number]>;
+};
+const LOADED_1253: V1253Data | null = null;
+
+function V1253PayoutPace() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const pp = LOADED_1253?.payoutPace;
+  return (
+    <div style={s.box}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Payout Pace (1.2.53)</div>
+        <XPill text={pp ? pp.confidence : "Pace only"} tone={pp && pp.confidence.startsWith("Personal") ? "ok" : "warn"} />
+      </div>
+      {pp ? (
+        <>
+          <div style={s.small}>{pp.period + " · " + pp.railNote}</div>
+          {pp.suppressedReason ? (
+            <div style={s.body}>{"Dollar range suppressed: " + pp.suppressedReason}</div>
+          ) : pp.rollover ? (
+            <div style={s.body}>{"Likely to roll over (< $30 minimum) · Running accrued total: $" + (pp.accruedUsd || 0).toFixed(2)}</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13.5, fontVariantNumeric: "tabular-nums" }}>
+                <span style={{ color: theme.text.secondary }}>{"Low $" + pp.low}</span>
+                <strong style={{ color: theme.text.primary }}>{"$" + pp.typical + " typical"}</strong>
+                <span style={{ color: theme.text.secondary }}>{"High $" + pp.high}</span>
+              </div>
+              <XBar v={pp.high > 0 ? pp.typical / pp.high : 0.5} tone="info" label="Payout Pace range" />
+            </div>
+          )}
+          <div style={s.small}>{pp.disclaimer}</div>
+          {pp.rolloffWarn && <div style={{ fontSize: 12.5, color: theme.text.warning }}>90-day roll-off warning: older high-view days are approaching the 90-day drop-off edge.</div>}
+        </>
+      ) : (
+        <div style={s.small}>Not read yet. Read Analytics Verified filter + Pay Period view or Creator Studio 90-day counter, or add your latest OCR payout below (pre-Sep 2026 Revenue Sharing excluded from rate).</div>
+      )}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <GCopyBtn text="Add my latest Original Content Rewards payout amount and date" label="Add latest payout · Copy" />
+        <GCopyBtn text="Read my Analytics Verified filter and Creator Studio 90-day counter (read-only)" label="Read Verified pace · Copy" />
+      </div>
+    </div>
+  );
+}
+
+function V1253AnalyticsDeep() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const d = LOADED_1253;
+  const [rawOn, setRawOn] = useState(false);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>What to Fix Next (ranked)</div>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <Toggle value={rawOn} onChange={setRawOn} label="Show raw numbers" />
+            <GCopyBtn text="Export full analytics CSV locally" label="Export full analytics (CSV) · Copy" />
+          </div>
+        </div>
+        {d?.fixNext && d.fixNext.length > 0 ? d.fixNext.map((f, i) => (
+          <div key={f.title} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5 }}>
+            <strong style={{ color: theme.text.primary }}>{(i + 1) + ". " + f.title}</strong>
+            <div style={s.small}>{f.impact + " · " + f.action}</div>
+          </div>
+        )) : <div style={s.small}>Pulls top 3–5 concrete, data-backed fixes from your own numbers once Analytics CSV + archive are joined.</div>}
+        {rawOn && (
+          <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 12.5, color: theme.text.secondary }}>
+            {d?.rates ? "Profile-visit rate: " + d.rates.profileVisitRate + " · Follow-through rate: " + d.rates.followThroughRate + " · Verified share: " + d.rates.verifiedShare + " · External link median: " + d.rates.linkWith + " vs no-link " + d.rates.linkWithout + (d.rates.pinnedUnderperforming ? " · Pinned post underperforming recent originals." : "") : "Raw medians, 75th/90th percentiles, and multi-CSV history appear here once Analytics CSVs are loaded."}
+          </div>
+        )}
+        {d?.headerDrift && (d.headerDrift.missing.length > 0 || d.headerDrift.added.length > 0) && (
+          <div style={{ fontSize: 12.5, color: theme.text.warning }}>{"CSV header drift detected — missing: " + (d.headerDrift.missing.join(", ") || "none") + " · added: " + (d.headerDrift.added.join(", ") || "none") + ". Missing columns hide only their own tile."}</div>
+        )}
+      </div>
+      <div style={s.grid}>
+        <div style={s.box}>
+          <div style={s.h}>Unfollow-spike tracker</div>
+          {d?.unfollowSpikes && d.unfollowSpikes.length > 0 ? d.unfollowSpikes.map((u) => (
+            <div key={u.date} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13 }}>
+              <strong style={{ color: theme.text.primary }}>{u.date + " (−" + u.unfollows + " unfollows)"}</strong>
+              <div style={s.small}>{u.post}</div>
+            </div>
+          )) : <div style={s.small}>Matches daily Unfollows in Overview CSV against tweets.js to surface your worst unfollow days.</div>}
+        </div>
+        <div style={s.box}>
+          <div style={s.h}>Follower growth attribution</div>
+          {d?.growthAttribution && d.growthAttribution.length > 0 ? d.growthAttribution.map((g) => (
+            <div key={g.date} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13 }}>
+              <strong style={{ color: theme.text.primary }}>{g.date + " (+" + g.netFollows + " net follows)"}</strong>
+              <div style={s.small}>{g.topPost}</div>
+            </div>
+          )) : <div style={s.small}>Annotates net-follower spikes with the exact posts published that day.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function V1253VideoExpansion() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const v = LOADED_1253?.video1253;
+  return (
+    <div style={s.box}>
+      <div style={s.h}>Video deep dive & Other platforms (1.2.53)</div>
+      <div style={s.small}>Long-form chapters cut suggestions, vertical vs. horizontal, Hooks (start→25%), Moments viewers mention (5+ timestamps), Ads & revenue (sponsor fees separate), Episodes & clips, Sponsor ledger, Protect valuable videos + Kickstart Bonus, Series tracking, Vs last 10 similar videos, Editing export (.txt/.csv), and read-only YouTube stand-in retention.</div>
+      {v && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 5, borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13 }}>
+          <div><strong style={{ color: theme.text.primary }}>Suggested look: </strong><span style={{ color: theme.text.secondary }}>{v.cutSuggestion}</span></div>
+          <div><strong style={{ color: theme.text.primary }}>Vs last 10 similar: </strong><span style={{ color: theme.text.secondary }}>{v.vsLast10}</span></div>
+          <div><strong style={{ color: theme.text.primary }}>YouTube stand-in (read-only): </strong><span style={{ color: theme.text.secondary }}>{v.youtubeStandIn}</span></div>
+          <div><strong style={{ color: theme.text.primary }}>Sponsor & Kickstart: </strong><span style={{ color: theme.text.secondary }}>{v.sponsorSummary + " · " + v.kickstartNote}</span></div>
+        </div>
+      )}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+        <GCopyBtn text="Export video editing pack (.txt and .csv)" label="Editing export (.txt/.csv) · Copy" />
+        <GCopyBtn text="Connect YouTube Analytics (read-only) for cross-posted video retention" label="Connect YouTube (read-only) · Copy" />
+      </div>
+    </div>
+  );
+}
+
+function V1253AudienceSafety() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const sp = LOADED_1253?.scanProgress;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Resumable scans, Audience overlap & Observable bot/reply checks</div>
+        <div style={s.small}>
+          {sp ? "Following checked: " + sp.followingChecked.toLocaleString("en-US") + " of " + sp.followingTotal.toLocaleString("en-US") + " · Spam followers checked: " + sp.spamChecked.toLocaleString("en-US") + " of " + sp.spamTotal.toLocaleString("en-US") : "Saves cursor + local gzip scanned-ID dedup so no follower is double-paid across days. Fast-lane key targets up to 50,000 follower reads/day ($0.001/read)."}
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <GCopyBtn text="Scan the rest of my Following list from saved cursor" label="Scan the rest · Copy" />
+          <GCopyBtn text="Scan 300 more newest followers for observable spam signals" label="Scan 300 more · Copy" />
+          <GCopyBtn text="Scan 1,000 more newest followers (or paced Scan all with upfront read/day warning)" label="Scan 1,000 more · Copy" />
+          <GCopyBtn text="Check Audience overlap with similar accounts (sampled free / Fast-lane deeper)" label="Audience overlap · Copy" />
+        </div>
+        <div style={s.small}>Observable facts only (never guessing AI %): flags brand-new accounts with high followers & tiny posts/likes, flags stale/DM OAuth apps, checks NSFW reposts + sensitive-media setting, notes X thread.py Reply Was Pasted + Num Replies Last 24 Hours, and offers one-click Save proof pack on Copycats + interactive .html/.csv Interests export.</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <GCopyBtn text="Save Copycats proof pack (both URLs, UTC timestamps, full text, repeat count)" label="Save proof pack · Copy" />
+          <GCopyBtn text="Export interactive X Interests (.html + .csv) with Select all off-topic" label="Interests .html/.csv · Copy" />
+          <GCopyBtn text="Filter my @grok public replies for preview" label="@grok public replies · Copy" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function V1253RulesLanes() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const [laneTab, setLaneTab] = useState<"posts" | "likes" | "follows" | "bookmarks" | "dms" | "mutes">("posts");
+  const [likesOrder, setLikesOrder] = useState("deleted_first");
+  const [calcDel, setCalcDel] = useState("12000");
+  const [calcFol, setCalcFol] = useState("50000");
+  const dN = Math.max(0, parseInt(calcDel.replace(/[^0-9]/g, ""), 10) || 0);
+  const fN = Math.max(0, parseInt(calcFol.replace(/[^0-9]/g, ""), 10) || 0);
+  const dDays = (dN / 4800).toFixed(1);
+  const fDays = (fN / 50000).toFixed(1);
+  const fCost = (fN * 0.001).toFixed(2);
+  const tabs: Array<["posts" | "likes" | "follows" | "bookmarks" | "dms" | "mutes", string]> = [
+    ["posts", "Posts"], ["likes", "Likes"], ["follows", "Follows"], ["bookmarks", "Bookmarks"], ["dms", "DMs"], ["mutes", "Mutes & Lists"],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Cleanup lanes (1.2.53)</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {tabs.map(([id, lbl]) => (
+            <Button key={id} variant={laneTab === id ? "primary" : undefined} onClick={() => setLaneTab(id)} label={lbl} />
+          ))}
+        </div>
+        {laneTab === "posts" && <div style={s.small}>Flop rule & 50 lowest-engagement posts use archive or X connection counts only (never page-read counts). Free lane checks sign-in before every batch.</div>}
+        {laneTab === "likes" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={s.small}>X hard-caps unlikes at 1,000/24hrs (50/15min) for every tool. Pick your priority order first; finish date is shown up front.</div>
+            <Select value={likesOrder} onChange={(v: string) => setLikesOrder(v)} options={[
+              { value: "deleted_first", label: "1. Deleted/suspended accounts -> 2. Sensitive keywords -> 3. Oldest" },
+              { value: "sensitive_first", label: "1. Sensitive keywords -> 2. Deleted/suspended -> 3. Oldest" },
+              { value: "oldest_first", label: "Oldest likes first" },
+            ]} />
+            <GCopyBtn text={"Preview likes cleanup with priority order: " + likesOrder} label="Preview likes order · Copy" />
+          </div>
+        )}
+        {laneTab === "follows" && <div style={s.small}>Optional per-action safety cap defaults to ~800 unfollows/day (owner-adjustable up to X's published max). Uses resumable Top-20 vetted batches.</div>}
+        {laneTab === "bookmarks" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={s.small}>Bookmarks export & cleanup lane (DELETE bookmark 50/15min ≈ 4,800/day) with local HTML/JSON/CSV/MD backup and automatic topic grouping.</div>
+            <GCopyBtn text="Group my bookmarks by topic and preview cleanup" label="Group bookmarks by topic · Copy" />
+          </div>
+        )}
+        {laneTab === "dms" && (
+          <div style={{ fontSize: 13, color: theme.text.warning }}>
+            DM cleanup lane (300/15min, 1,500/24hrs): gated on checking X's new encrypted X Chat (effective Jan 1, 2027) before running any DM deletes.
+          </div>
+        )}
+        {laneTab === "mutes" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={s.small}>Mutes & Lists tidy-up (unmute 50/15min; remove list members 300/15min; leave lists 50/15min) — same preview → Approve → paced run flow.</div>
+            <GCopyBtn text="Preview mutes and lists tidy-up" label="Preview mutes & lists · Copy" />
+          </div>
+        )}
+      </div>
+
+      <div style={s.box}>
+        <div style={s.h}>Fast-lane speed, cost calculator & Per-action limits</div>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8 }}>
+          <Input value={calcDel} onChange={(v: string) => setCalcDel(v)} placeholder="Deletes count" />
+          <Input value={calcFol} onChange={(v: string) => setCalcFol(v)} placeholder="Follower reads count" />
+        </div>
+        <div style={s.body}>{dN.toLocaleString("en-US") + " deletes ≈ " + dDays + " days at X's max · " + fN.toLocaleString("en-US") + " follower reads ≈ " + fDays + " days (est. $" + fCost + " at $0.001/read, 50K/day goal)."}</div>
+        <div style={s.small}>Runs to X's real rate-limit headers (x-rate-limit-remaining/reset) with 24h hidden account-level limit guard, UTC-day no-double-paid-reads dedup, clearer 402/403/429 stop messages, accepts both media.write and media scopes, and warns if using legacy OAuth 1.0a (retires March 31, 2027 → OAuth 2.0 PKCE).</div>
+      </div>
+    </div>
+  );
+}
+
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
   if (!w.__xpcMemo) w.__xpcMemo = {};
@@ -7633,7 +7865,7 @@ export default function App() {
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
                 <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 6 }}>
-                  <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>Plain-English rule summary</div>
+                  <V1253RulesLanes /><div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>Plain-English rule summary</div>
                   <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>
                     {(hasDeleteScope(rules) ? "Your current rules match " + matched.toLocaleString("en-US") + " posts to delete and keep " + kept.toLocaleString("en-US") + " posts." : "No delete scope picked yet—choose what to remove below, or pick a quick cleanup.")
                     + (p9ProtectHelping ? " Posts that still help your goal stay protected." : "")
