@@ -3,7 +3,7 @@
 Everything here is per account: pass the account's own folder (`--state` or `--home H --handle @h`). An unknown handle is refused. Nothing here posts, reports, blocks, mutes or deletes on its own. Run every command as `python3 scripts/xpc_core.py guard <command>`.
 
 ## Payout readiness (read-only)
-1. Read the owner's own X connection for this account (`getUsersMe` with `subscription_type` and `verified_followers_count`), save it, then run `payout --me me.json --handle @h`. A read for another username is refused. If the read fails, ask for the plan and verified followers and pass `--plan` and `--verified-followers`.
+1. Read the owner's own X connection for this account (`getUsersMe` with `subscription_type`, `verified_followers_count`, and `active_follower_count`), save it, then run `payout --me me.json --handle @h`. A read for another username is refused. If the read fails, ask for the plan and verified followers and pass `--plan` and `--verified-followers`.
 2. The verified-impressions number can't be read by the bot. Say so: X shows it only in Creator Studio > Original Content Rewards. If the owner says "my verified impressions are N", pass `--verified-imp N` (optional; it only fills the bar).
 3. Older posts are flagged with the label "Likely cause, not a verdict": paid promotion without disclosure, sensitive content, asking for engagement, monetization talk, cross-posted or copied content, and Community Notes (only when a live read shows them). Never say a post "is" the reason. To clean any up, the owner picks them in Pick as usual.
 4. `page-edit` → one EditCanvas (LOADED_GUARD, under 17,500 B).
@@ -14,7 +14,7 @@ Everything here is per account: pass the account's own folder (`--state` or `--h
 ## Copycats (review only)
 **One phrase runs everything.** When the owner says "Check for copies @h" (the Page button copies exactly that), do all of this with no more questions:
 1. `copycat-queries --budget 20` (this saves guard/queries.json). The queries use the rarest phrases from anywhere in each post, newest posts first.
-2. Run each query with `connectors/x searchPostsAll` (post.fields created_at,conversation_id,entities,lang,referenced_posts; expansions author_id,referenced_posts,in_reply_to_user_id; user.fields username,name). Save each page as `guard/search/<post_id>.json`. Stay inside the daily read budget.
+2. Run each query with `connectors/x searchPostsAll` (post.fields created_at,conversation_id,entities,lang,note_tweet,referenced_posts; expansions author_id,referenced_posts,in_reply_to_user_id; user.fields username,name). Save each page as `guard/search/<post_id>.json`. Stay inside the daily read budget.
 3. `copycat-thieves --owner-id <id> --results guard/search`, then for clones `copycat-clones --owner me.json --candidates <user search pages>`.
 4. `page-edit`, then one line in chat: the counts and "see Health > Copycats".
 
@@ -46,3 +46,6 @@ Options, off unless the owner asks:
 
 ## Reply spam
 `shield-preview --replies <pages> --owner-id <id> [--following ids]` scores replies and keeps accounts the owner follows and the owner's own replies. The default action is hide, used only in the owner's own conversations. Mute and block happen only when the owner chooses them, and block only at score 6+. Acting needs the owner's own Approve in chat ("Approve reply cleanup"), then `shield-plan --signed-in @h`. The gate refuses a missing Approve, a Page-sourced Approve, the wrong account, a changed list, or block when block wasn't approved. Nothing happens automatically.
+
+### Coordinated reply-ring check (opt-in)
+When the owner says "Check for reply rings @h" (~10–15 X reads across recent threads), fetch recent replies across the owner's last 5–10 active threads and run `reply-rings --replies <pages> --owner-id <id> [--following ids]` (saves `guard/reply_rings.json`), then `page-edit`. Clusters accounts showing tight-window co-replies, high text/template similarity, mutual-reply amplification, or newly-active/verified-low-follower overlap. Always label results strictly as **signals, not proof**—nothing is hidden or muted until the owner approves in chat.

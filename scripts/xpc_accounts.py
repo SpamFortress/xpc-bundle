@@ -18,7 +18,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, date
 
-__version__ = "1.2.51"
+__version__ = "1.2.52"
 
 PACE_CAPS = {"steady": 100, "faster": 200, "fastest": 350}
 GLOBAL_CAP_DEFAULT = 350          # every browser action on every account, per local day

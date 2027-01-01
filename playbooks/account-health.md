@@ -111,3 +111,7 @@ After the cleanup's proof-pass checks finish (never during deletes or verificati
 
 Stop rule: stop when the last three runs agree (same verdict, and every shared bar moved less than 5 points, two runs in a row) or after 7 days, whichever comes first. The settled stop counts only when the agreeing runs cover at least 40 usable posts and 15 reply threads (from the basis line); otherwise it keeps going to day 7. Merged reports use mode "deep" and cumulative n, so the basis line reads "Deep scan: based on N posts and M reply threads (R X reads), Dec X–Y."
 
+
+
+## Active & verified followers (1 API call)
+When checking account health or audience, include `active_follower_count` and `verified_followers_count` in `getUsersMe` and record with `an-me --store <home>/state/analytics --me me.json` so Active followers (`X of Y · Z%`) and Verified followers show automatically.

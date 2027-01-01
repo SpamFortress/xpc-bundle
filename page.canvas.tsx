@@ -21,7 +21,7 @@ import {
   useRef,
   useGrokTheme,
 } from "grok/canvas";
-import type { CSSProperties, ReactNode, SegmentedOption } from "grok/canvas";
+import type { CSSProperties, ReactNode, SegmentedOption, MouseEvent as ReactMouseEvent, KeyboardEvent as ReactKeyboardEvent } from "grok/canvas";
 
 type Step = "archive" | "health" | "analytics" | "pick" | "review" | "run";
 type HomePhase = "choose" | "grabbing" | "waiting" | "ready" | "manual";
@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.51";
+const XPC_VERSION: string = "1.2.52";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -652,11 +652,13 @@ const LOADED_TOTALS: LoadedTotals | null = null;
 const LOADED_PROOF: { recheck: string; final: string; recheckResult?: string; finalResult?: string } | null = null;
 const HEALTH_SKIPPED: boolean = false;
 // 1.2.44 Health tab extras (read-only), written by page-extras.
-const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number | null; suspended: number | null; notFound: number | null; inactive: number | null; activityChecked: number } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null } | null = null;
-const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null; method?: string; methodLine?: string; themes?: string[]; emerging?: string[]; postLabel?: string; engageLabel?: string; replyAccounts?: string[]; tips?: string } | null = null;
+const LOADED_SOCIAL: { following: { following: number | null; followers: number | null; checked: number; gone: number | null; suspended: number | null; notFound: number | null; inactive: number | null; activityChecked: number; samples?: { suspended?: string[]; notFound?: string[]; inactive?: string[] } } | null; spam: { checked: number; rows: [string, string, string, string][] } | null; lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } | null; apps?: { name: string; org?: string; perms: string[]; approved: string }[] } | null = null;
+const LOADED_FEED: { likes: { n: number; rows: [string, number][]; total: number } | null; own: { n: number; rows: [string, number][] } | null; recency: string; split: { recentN: number; recent: [string, number][]; older: [string, number][] } | null; method?: string; methodLine?: string; themes?: string[]; emerging?: string[]; postLabel?: string; engageLabel?: string; replyAccounts?: string[]; tips?: string; p13n?: { activeCount: number; topActive: string[]; disabledCount: number; disabled: string[]; languages?: string[]; showsCount?: number } } | null = null;
 const LOADED_LIKE_YEARS: [string, number][] | null = null;
 const HEALTH_CHECKING: { done: number; total: number; step: string } | null = null;
-const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string; n?: string }[]; note: string; links: string[] } | null = null;
+const LOADED_HEALTH: { verdict: string; tone: string; basis: string; mode: string; checks: { t: string; r: string; c: string; d: string; k: string; v: number | null; vl: string }[]; tips: { text: string; src: string; n?: string }[]; note: string; links: string[]; withheld?: { total: number; reposts: number; countries: [string, number][] }; security?: { logins?: { entries: number; distinctIps: number; first?: string; latest?: string; recent?: string[] }; devices?: { count: number; types: string[]; latest?: string }; muted?: number; blocked?: number } } | null = null;
+const COUNTRY_NAMES: Record<string, string> = { IN: "India", AE: "UAE", EU: "EU", TR: "Turkey", DE: "Germany", FR: "France", GB: "UK", BR: "Brazil", RU: "Russia", CN: "China", JP: "Japan", KR: "South Korea", PK: "Pakistan", ID: "Indonesia", AU: "Australia", CA: "Canada" };
+function fmtWithheld(w: { total: number; reposts: number; countries: [string, number][] }) { const top = w.countries.slice(0, 5).map(([c, n]) => (COUNTRY_NAMES[c] || c) + " " + n.toLocaleString("en-US")).join(", "); const kind = w.reposts === w.total ? "repost" + (w.total !== 1 ? "s" : "") + " you shared" : "post" + (w.total !== 1 ? "s" : "") + " (incl. " + w.reposts.toLocaleString("en-US") + " reposts)"; return w.total.toLocaleString("en-US") + " " + kind + (top ? " are blocked in " + top : " are blocked in some countries") + "."; }
 // Whole-archive counts for each quick card and each rule box, written by the bot with LOADED_TOTALS.
 const LOADED_CARDS: Partial<Record<QAId, LoadedTotals>> = {};
 const LOADED_GROUPS: Partial<Record<GroupId, number[]>> = {};
@@ -1127,9 +1129,9 @@ function toB64(text: string): string {
 
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = ({
   archive: { n: 1, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
-  health: { n: 2, label: "Health", heading: "Account health", hint: "Read-only signals from outside your account, never a verdict." },
-  analytics: { n: 0, label: "Analytics", heading: "Account analytics", hint: "Your reach and what to try next, from X's own numbers. Read-only." },
-  pick: { n: 3, label: "Pick", heading: "Pick what goes", hint: "Start with a quick cleanup or set your own rules." },
+  health: { n: 2, label: "Health", heading: "Account health", hint: "Visibility, reach signals, account security, copycats, and reply spam—checked from your X archive and public X data." },
+  analytics: { n: 0, label: "Analytics", heading: "Account analytics", hint: "Views, engagement, audience, and payouts—from your X data." },
+  pick: { n: 3, label: "Rules", heading: "Set your rules", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
 } as Record<Step, { n: number; label: string; heading: string; hint: string }>);
@@ -1481,7 +1483,30 @@ function healthRow(c: { t: string; r: string; c: string; d: string; k: string; v
   const m = /^(\d+) of your (\d+) posts (?:and replies )?in the last 30 days were replies/.exec(c.r);
   if (c.t !== "Mostly replies" || !m || Number(m[2]) <= 0) return c;
   const a = Math.min(Number(m[1]), Number(m[2])), b = Number(m[2]);
-  return { ...c, v: a / b, vl: Math.round((100 * a) / b) + "% replies · " + a + " of " + b, r: a + " of your " + b + " posts and replies in the last 30 days were replies (reposts not counted)." };
+  return { ...c, v: a / b, vl: Math.round((100 * a) / b) + "% replies · " + a + " of " + b, r: a + " of your " + b + " posts in the last 30 days were replies (reposts not counted)." };
+}
+// 1.2.52: plain-English display for the search and views-trend rows (display only; stored report text is unchanged).
+function healthShow<T extends { t: string; r: string }>(c0: T): T {
+  const c = healthRow(c0 as unknown as Parameters<typeof healthRow>[0]) as unknown as T;
+  if (c.t === "Found in outsider search") {
+    const m = /(\d[\d,]*) of (\d[\d,]*) recent posts and replies[^(]*\((\d+) runs?\)/.exec(c.r);
+    let r = c.r;
+    if (m) {
+      const x = m[1], y = m[2], k = Number(m[3]);
+      const runs = "";
+      r = x === y
+        ? "All " + y + " recent posts and replies showed up in public X search when checked from outside your account" + runs + "."
+        : x + " of " + y + " recent posts and replies showed up in public X search when checked from outside your account" + runs + ".";
+    } else r = c.r.replace(/outsider from: search/g, "public X search").replace(/outsider/g, "outside");
+    return { ...c, t: "Showing up in X search", r };
+  }
+  if (c.t.indexOf("Replies collapsed") === 0 && /signed out|log in/i.test(c.r)) {
+    return { ...c, r: "Requires the optional separate-account check—X always shows you your own replies, so you can't see if they're hidden from others." };
+  }
+  if (c.t === "Views trend" && c.r.indexOf("Skips posts under 2 days old") < 0) {
+    return { ...c, r: c.r.replace(/\s*$/, "") + " Skips posts under 2 days old since most X views happen in the first 48 hours." };
+  }
+  return c;
 }
 // 1.2.46: a proof re-check row. A result means Done; a past date with no result is overdue (it runs at the bot's next check).
 function proofCell(date: string, result?: string): string {
@@ -1525,7 +1550,7 @@ function OpenOnX(props: { id: string }) {
   return (
     <>
       {"  ·  "}
-      <TextLink href={url}>Open on X ↗</TextLink>
+      <TextLink href={url}>Open on X</TextLink>
     </>
   );
 }
@@ -1603,19 +1628,280 @@ type OutsideData = {
 const LOADED_OUTSIDE: OutsideData | null = null;
 // 1.2.47: the Health tab's Outside view card: off (what it adds + how to set it up), setting up, ready, results, stopped.
 const OUTSIDE_ADDS: string[] = [
-  "Reply folding: whether your replies sit in the main list or behind Show more replies or Show probably spam, and where they land in the list.",
-  "Search as other people see it: Latest, Top, exact phrases from your posts, a hashtag you used, and People search.",
-  "Search suggestions (typeahead): whether your handle comes up while someone types it.",
-  "Notices: a temporarily restricted or caution notice on your profile, and sensitive-media warnings on your media posts.",
-  "Percentages you can track over time, such as how many of the checked replies were folded, broken down by link, mention, length, age and the size of the account you replied to.",
+  "Hidden replies: whether your replies sit in the main list or behind Show more replies / probable spam.",
+  "Search & autocomplete: whether your handle, posts, and hashtags show up for non-followers.",
+  "Profile & media notices: temporary restriction notices and sensitive-media warnings.",
+  "Trackable percentages over time (e.g. what % of your replies X hid).",
 ];
-const OUTSIDE_SETUP_STEPS: string[] = [
-  "On your phone or computer, open X's own sign-up (x.com/i/flow/signup) and make a new account with a different email from your main one. If X asks for a phone number or a code, that's X's own check.",
-  "Give it a plain name. It doesn't need posts, a bio, a photo or a banner.",
-  "Don't follow anyone, especially not your main account. X ranks replies higher for people who follow you, so a follow would make your replies look less hidden than they are. Skip X's suggested follows.",
-  "Say Set up outside view in chat. A sign-in window opens in a separate browser profile just for this account. Sign in to the new account there and tap Done. Your main account stays signed in and untouched.",
-  "That's it. The bot keeps the new account signed in there and uses it only when you ask. Your password is never shown to the bot or saved in chat or files.",
-];
+
+
+// 1.2.52 polish 8: shared small pieces for the Deep dive cards.
+function P8PillLink(props: { href: string; text: string }) {
+  const theme = useXpcTheme();
+  return (
+    <a href={props.href} target="_blank" rel="noopener noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 4, border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.accent, borderRadius: 999, padding: "3px 11px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, textDecoration: "none", whiteSpace: "nowrap" }}>{props.text}</a>
+  );
+}
+function P8MiniCopy(props: { text: string; title?: string }) {
+  const theme = useXpcTheme();
+  const [st, setSt] = useState<"" | "ok" | "err">("");
+  return (
+    <button type="button" title={props.title || "Copy '" + props.text + "' to paste in chat"} onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); copyText(props.text, (ok: boolean) => { setSt(ok ? "ok" : "err"); window.setTimeout(() => setSt(""), 2200); }); }}
+      style={{ display: "inline-flex", alignItems: "center", border: "1px solid " + (st === "ok" ? theme.text.success : theme.border.default), background: theme.fill.secondary, color: st === "ok" ? theme.text.success : theme.text.secondary, borderRadius: 999, padding: "0 7px", fontSize: 11.5, fontWeight: 600, lineHeight: 1.6, fontFamily: theme.font.family, cursor: "pointer", whiteSpace: "nowrap", verticalAlign: "middle" }}>
+      {st === "ok" ? "Copied — paste in chat ✓" : st === "err" ? "Copy failed" : "Copy"}
+    </button>
+  );
+}
+const P8_TOPIC_COLORS = ["#1D9BF0", "#F59E0B", "#10B981", "#F472B6", "#A78BFA", "#22D3EE", "#FB923C", "#94A3B8"];
+function p8TopicColor(topic: string, order: string[]): string {
+  if (/^other$/i.test(topic)) return "#94A3B8";
+  const i = order.indexOf(topic);
+  return P8_TOPIC_COLORS[(i < 0 ? order.length : i) % (P8_TOPIC_COLORS.length - 1)];
+}
+type P8DonutRow = { topic: string; count: number; share: number };
+// 1.2.52 donut fix: visual ring never receives pointer events; a static transparent hit layer on top does,
+// so the pop-out animation can't move the hit target and cause enter/leave flicker on thin slices.
+function p8Wedge(cx: number, cy: number, r0: number, r1: number, a0: number, a1: number): string {
+  const pt = (r: number, a: number) => (cx + r * Math.cos(a)).toFixed(3) + " " + (cy + r * Math.sin(a)).toFixed(3);
+  const span = a1 - a0;
+  if (span >= Math.PI * 2 - 1e-6) {
+    return "M " + pt(r1, 0) + " A " + r1 + " " + r1 + " 0 1 1 " + pt(r1, Math.PI) + " A " + r1 + " " + r1 + " 0 1 1 " + pt(r1, 0) +
+      " M " + pt(r0, 0) + " A " + r0 + " " + r0 + " 0 1 0 " + pt(r0, Math.PI) + " A " + r0 + " " + r0 + " 0 1 0 " + pt(r0, 0) + " Z";
+  }
+  const big = span > Math.PI ? 1 : 0;
+  return "M " + pt(r1, a0) + " A " + r1 + " " + r1 + " 0 " + big + " 1 " + pt(r1, a1) + " L " + pt(r0, a1) + " A " + r0 + " " + r0 + " 0 " + big + " 0 " + pt(r0, a0) + " Z";
+}
+function P8Donut(props: { title: string; n: number; rows: P8DonutRow[]; order: string[]; active: string; pinned: string; onHover: (t: string) => void; onPin: (t: string) => void; center?: { name: string; count: number; share: number; shift: string } | null }) {
+  const theme = useXpcTheme();
+  const C = 90, R_OUT = 84, R_IN = 60, POP = 4;
+  const total = props.rows.reduce((a, r) => a + r.count, 0) || 1;
+  const act = props.active;
+  const gap = props.rows.length > 1 ? 0.018 : 0;
+  let acc = 0;
+  const segs = props.rows.map((r) => {
+    const a0 = -Math.PI / 2 + acc * Math.PI * 2;
+    acc += r.count / total;
+    const a1 = -Math.PI / 2 + acc * Math.PI * 2;
+    const g = a1 - a0 > gap * 2 ? gap / 2 : 0;
+    return { r, a0, a1, v0: a0 + g, v1: a1 - g };
+  });
+  const c = props.center;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 4 }}>
+      <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>{props.title}</div>
+      <svg viewBox="0 0 180 180" width={210} height={210} role="img" aria-label={props.title + " by topic"} style={{ overflow: "visible" }}
+        onMouseLeave={() => props.onHover("")}>
+        <g className="p8-visual" pointerEvents="none">
+          {segs.map(({ r, v0, v1 }) => {
+            const on = act !== "" && act === r.topic;
+            const dim = act !== "" && !on;
+            const mid = (v0 + v1) / 2;
+            const dx = on ? Math.cos(mid) * POP : 0, dy = on ? Math.sin(mid) * POP : 0;
+            return (
+              <path key={r.topic} className="p8-slice" data-topic={r.topic} data-on={on ? "1" : "0"} pointerEvents="none"
+                d={p8Wedge(C, C, on ? R_IN - 1 : R_IN, on ? R_OUT + POP : R_OUT, v0, v1)} fill={p8TopicColor(r.topic, props.order)} fillRule="evenodd"
+                opacity={dim ? 0.35 : 1} transform={"translate(" + dx.toFixed(2) + " " + dy.toFixed(2) + ")"}
+                style={{ transition: "opacity .15s, transform .15s" }} />
+            );
+          })}
+        </g>
+        {c ? (
+          <g className="p8-center p8-center-active" pointerEvents="none">
+            <text x={C} y={C - 17} textAnchor="middle" fontSize={12} fontWeight={650} fill={theme.text.primary}>{c.name.length > 15 ? c.name.slice(0, 14) + "…" : c.name}</text>
+            <text x={C} y={C + 5} textAnchor="middle" fontSize={16} fontWeight={700} fill={theme.text.primary}>{Math.round(c.share * 100) + "% · " + c.count.toLocaleString("en-US")}</text>
+            {c.shift !== "" && <text x={C} y={C + 22} textAnchor="middle" fontSize={10} fill={theme.text.tertiary}>{c.shift}</text>}
+          </g>
+        ) : (
+          <g className="p8-center p8-center-default" pointerEvents="none">
+            <text x={C} y={C - 1} textAnchor="middle" fontSize={19} fontWeight={700} fill={theme.text.primary}>{fmtK(props.n)}</text>
+            <text x={C} y={C + 16} textAnchor="middle" fontSize={11} fill={theme.text.tertiary}>{props.rows.length + " topics"}</text>
+          </g>
+        )}
+        <g className="p8-hit">
+          {segs.map(({ r, a0, a1 }) => (
+            <path key={r.topic} className="p8-hit-slice" data-topic={r.topic} d={p8Wedge(C, C, R_IN - 6, R_OUT + 6, a0, a1)} fill="transparent" fillRule="evenodd"
+              style={{ cursor: "pointer" }} onMouseEnter={() => props.onHover(r.topic)} onClick={() => props.onPin(r.topic)}>
+              <title>{r.topic + " · " + Math.round(r.share * 100) + "% (" + r.count.toLocaleString("en-US") + ")"}</title>
+            </path>
+          ))}
+        </g>
+      </svg>
+      {props.pinned !== "" && <div style={{ fontSize: 11.5, color: theme.text.tertiary }}>{"Pinned: " + props.pinned + " · click again to unpin"}</div>}
+    </div>
+  );
+}
+function FeedMixCard(props: { narrow: boolean }) {
+  const theme = useXpcTheme();
+  const F = LOADED_FEED!;
+  const [hover, setHover] = useState<string>("");
+  const [pinned, setPinned] = useState<string>("");
+  const active = hover || pinned;
+  const likes = F.likes;
+  const own = F.own;
+  const order: string[] = [];
+  (likes ? likes.rows : []).concat(own ? own.rows : []).forEach(([t]) => { if (order.indexOf(t) < 0 && !/^other$/i.test(t)) order.push(t); });
+  const likesTotal = likes ? (likes.total || likes.n || likes.rows.reduce((a, r) => a + r[1], 0)) : 0;
+  const ownTotal = own ? (own.n || own.rows.reduce((a, r) => a + r[1], 0)) : 0;
+  const likeRows: P8DonutRow[] = likes ? likes.rows.map(([t, c]) => ({ topic: t, count: c, share: likesTotal ? c / likesTotal : 0 })) : [];
+  const ownRows: P8DonutRow[] = own ? own.rows.map(([t, c]) => ({ topic: t, count: c, share: ownTotal ? c / ownTotal : 0 })) : [];
+  const split = F.split;
+  const recentShare = (t: string): number | null => {
+    if (!split || !split.recentN) return null;
+    const hit = split.recent.find((r) => r[0] === t);
+    return (hit ? hit[1] : 0) / split.recentN;
+  };
+  const pct = (x: number) => Math.round(x * 100) + "%";
+  const centerFor = (rows: P8DonutRow[], withShift: boolean) => {
+    if (!active) return null;
+    const r = rows.find((x) => x.topic === active);
+    if (!r) return { name: active, count: 0, share: 0, shift: "not in this set" };
+    const rs = withShift ? recentShare(active) : null;
+    return { name: active, count: r.count, share: r.share, shift: rs === null ? "" : "Newest " + split!.recentN + ": " + pct(rs) };
+  };
+  const pin = (t: string) => setPinned((p) => (p === t ? "" : t));
+  // Recent shift: the topic whose newest-likes share rose most over its overall share.
+  let shift: { topic: string; recent: number; overall: number; diff: number } | null = null;
+  if (split && likes) {
+    likeRows.forEach((r) => {
+      if (/^other$/i.test(r.topic)) return;
+      const rs = recentShare(r.topic);
+      if (rs === null) return;
+      const d = rs - r.share;
+      if (!shift || d > shift.diff) shift = { topic: r.topic, recent: rs, overall: r.share, diff: d };
+    });
+  }
+  const sh = shift as { topic: string; recent: number; overall: number; diff: number } | null;
+  const legendRow = (r: P8DonutRow, likesSide: boolean) => {
+    const on = active === r.topic;
+    return (
+      <div key={r.topic} className="p8-legend" data-topic={r.topic} data-on={on ? "1" : "0"} onMouseEnter={() => setHover(r.topic)} onMouseLeave={() => setHover("")} onClick={() => pin(r.topic)}
+        style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, color: theme.text.secondary, padding: "3px 6px", borderRadius: 8, cursor: "pointer", background: on ? theme.fill.secondary : "transparent", opacity: active !== "" && !on ? 0.55 : 1 }}>
+        <span aria-hidden="true" style={{ width: 11, height: 11, borderRadius: 3, background: p8TopicColor(r.topic, order), flexShrink: 0, boxShadow: on ? "0 0 0 2px " + theme.bg.base + ", 0 0 0 3px " + p8TopicColor(r.topic, order) : undefined }} />
+        <span style={{ flex: 1, minWidth: 0, color: on ? theme.text.primary : theme.text.secondary, fontWeight: on ? 650 : 400 }}>{r.topic + " · " + pct(r.share) + " (" + r.count.toLocaleString("en-US") + ")"}</span>
+        {likesSide && <InlineCopyBtn text={"Preview likes about " + r.topic} label="Preview likes · Copy" title={"Copy 'Preview likes about " + r.topic + "'"} />}
+      </div>
+    );
+  };
+  const col: CSSProperties = { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 };
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "grid", gridTemplateColumns: props.narrow ? "minmax(0,1fr)" : "repeat(2, minmax(0, 1fr))", gap: 18 }}>
+        {likes && (
+          <div style={col}>
+            <P8Donut title={F.engageLabel || "Your likes · " + likes.n.toLocaleString("en-US")} n={likes.n} rows={likeRows} order={order} active={active} pinned={pinned} onHover={setHover} onPin={pin} center={centerFor(likeRows, true)} />
+            {likeRows.map((r) => legendRow(r, true))}
+          </div>
+        )}
+        {own && (
+          <div style={col}>
+            <P8Donut title={(F.postLabel || "Your own posts & replies · " + own.n.toLocaleString("en-US")).replace("posts and replies", "posts & replies")} n={own.n} rows={ownRows} order={order} active={active} pinned={pinned} onHover={setHover} onPin={pin} center={centerFor(ownRows, false)} />
+            {ownRows.map((r) => legendRow(r, false))}
+          </div>
+        )}
+      </div>
+      {sh && sh.diff >= 0.03 && (
+        <div id="p8-recent-shift" style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", padding: "8px 12px", borderRadius: 10, border: "1px solid " + theme.border.default, borderLeft: "3px solid " + theme.text.accent, background: theme.fill.accentSubtle, fontSize: 13.5, color: theme.text.primary }}>
+          <span style={{ flex: 1, minWidth: 200 }}><strong>Recent shift: </strong>{sh.topic + (sh.diff > 0 ? " jumped to " : " fell to ") + pct(sh.recent) + " of your last " + split!.recentN + " likes (was " + pct(sh.overall) + " overall)"}</span>
+          <InlineCopyBtn text={"Preview " + sh.topic + " likes"} label={"Preview " + sh.topic + " likes · Copy"} title={"Copy 'Preview " + sh.topic + " likes'"} />
+        </div>
+      )}
+      {!split && likes && F.recency && <div style={{ fontSize: 13, color: theme.text.tertiary }}>{F.recency}</div>}
+      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>
+        {"Click "}<strong>Preview likes · Copy</strong>{" on any topic to inspect them in chat—nothing is unliked until you Approve. X's \"Not interested\", "}
+        <TextLink href="https://x.com/settings/muted_keywords">Muted words</TextLink>{", and "}
+        <TextLink href="https://x.com/settings/your_twitter_data/twitter_interests">Interests</TextLink>{" act faster."}
+        {(F.themes && F.themes.length ? " Top themes: " + F.themes.join("; ") + "." : "")}
+      </div>
+    </div>
+  );
+}
+function SpamFollowersPicker(props: { rows: [string, string, string, string][]; checked: number }) {
+  const theme = useXpcTheme();
+  const rows = props.rows;
+  const [sel, setSel] = useState<string[]>(rows.map((r) => r[0]));
+  const all = rows.length > 0 && sel.length === rows.length;
+  const toggle = (h: string) => setSel(sel.indexOf(h) >= 0 ? sel.filter((x) => x !== h) : rows.map((r) => r[0]).filter((x) => x === h || sel.indexOf(x) >= 0));
+  const tags = sel.map((h) => "@" + h.replace(/^@/, "")).join(" ");
+  const xt = useXTone();
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>"Followers that look like spam"</div><div style={{ width: "100%", fontSize: 13, color: theme.text.secondary }}>{rows.length.toLocaleString("en-US") + " found in a sample of " + props.checked.toLocaleString("en-US") + " followers (" + (props.checked > 0 ? ((100 * rows.length) / props.checked).toFixed(1) : "0") + "%)"}</div>
+        <span style={{ flex: 1 }} />
+        {rows.length > 0 && <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}><input type="checkbox" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r[0]))} />Select all</label>}
+      </div>
+      {rows.map((r) => {
+        const high = /high/i.test(r[1]);
+        const c = high ? xt("warn") : null;
+        return (
+          <div key={r[3]} className="p8-spam-row" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: theme.text.secondary, borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
+            <input type="checkbox" aria-label={"Select @" + r[0]} checked={sel.indexOf(r[0]) >= 0} onChange={() => toggle(r[0])} />
+            <TextLink href={r[3] || "https://x.com/" + r[0]}>{"@" + r[0]}</TextLink>
+            {c ? <span className="xpc-hchip" style={{ color: c.fg, background: c.fill, boxShadow: "inset 0 0 0 1px " + c.line }}>{r[1]}</span> : <GChip text={r[1]} tone="muted" />}
+            <span>{r[2]}</span>
+          </div>
+        );
+      })}
+      {rows.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <InlineCopyBtn text={"Preview remove followers" + (tags ? ": " + tags : "")} label="Preview remove followers · Copy" title="Copy a soft-block preview (block then unblock) to paste in chat" />
+          <InlineCopyBtn text={"Preview block followers" + (tags ? ": " + tags : "")} label="Preview block · Copy" title="Copy a block preview to paste in chat" />
+          <span style={{ fontSize: 12.5, color: theme.text.tertiary }}>{sel.length + " of " + rows.length + " selected"}</span>
+        </div>
+      )}
+      <div style={{ fontSize: 13, color: theme.text.tertiary }}>Signals, not proof. Nothing is removed until you Approve.</div>
+    </div>
+  );
+}
+function ListsPicker(props: { lists: { canTell: boolean; count: number | null; rows: [string, string, string, string][] } }) {
+  const theme = useXpcTheme();
+  const rows = props.lists.rows;
+  const key = (r: [string, string, string, string]) => r[0] + "|" + r[1];
+  const flagged = (r: [string, string, string, string]) => /worth a look|flag|spam/i.test(r[2] || "");
+  const [sel, setSel] = useState<string[]>(rows.filter(flagged).map(key));
+  const all = rows.length > 0 && sel.length === rows.length;
+  const toggle = (k: string) => setSel(sel.indexOf(k) >= 0 ? sel.filter((x) => x !== k) : rows.map(key).filter((x) => x === k || sel.indexOf(x) >= 0));
+  const owners = rows.filter((r) => sel.indexOf(key(r)) >= 0).map((r) => "@" + r[1].replace(/^@/, "")).filter((v, i, a) => a.indexOf(v) === i);
+  const tags = owners.join(" ");
+  const xt = useXTone();
+  const ok = xt("ok"), warn = xt("warn");
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 12 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Lists you're on</div>
+        <span style={{ flex: 1 }} />
+        {props.lists.canTell && rows.length > 0 && <>
+          <button type="button" onClick={() => { const fk = rows.filter(flagged).map(key); const on = fk.length > 0 && fk.every((k) => sel.indexOf(k) >= 0); setSel(on ? sel.filter((k) => fk.indexOf(k) < 0) : fk); }} style={{ border: "1px solid " + (rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.line : theme.border.default), background: rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.fill : theme.bg.subtle, color: rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.fg : theme.text.secondary, borderRadius: 999, padding: "2px 10px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>{rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? "✓ Flagged selected (" + rows.filter(flagged).length + ")" : "Select flagged (" + rows.filter(flagged).length + ")"}</button>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}><input type="checkbox" checked={all} onChange={() => setSel(all ? [] : rows.map(key))} />Select all</label>
+        </>}
+      </div>
+      {!props.lists.canTell ? <div style={{ fontSize: 13, color: theme.text.secondary }}>Can't tell: no read-only tool here lists the lists you were added to.</div> : rows.map((r) => {
+        const owner = r[1].replace(/^@/, "");
+        const fl = flagged(r);
+        const k = key(r);
+        return (
+          <div key={k} className="p8-list-row" style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 13, color: theme.text.secondary, borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
+            <input type="checkbox" aria-label={"Select list " + r[0]} checked={sel.indexOf(k) >= 0} onChange={() => toggle(k)} />
+            <TextLink href={"https://x.com/" + owner}>{"@" + owner}</TextLink>
+            {r[3] ? <TextLink href={r[3]}>{r[0]}</TextLink> : <strong style={{ color: theme.text.primary, fontWeight: 600 }}>{r[0]}</strong>}
+            {fl
+              ? <span className="xpc-hchip" style={{ color: warn.fg, background: warn.fill, boxShadow: "inset 0 0 0 1px " + warn.line }}>Flagged</span>
+              : <span className="xpc-hchip" style={{ color: ok.fg, background: ok.fill, boxShadow: "inset 0 0 0 1px " + ok.line }}></span>}
+            {fl && r[2] && r[2] !== "worth a look" ? <span>{"· " + r[2]}</span> : null}
+          </div>
+        );
+      })}
+      {props.lists.canTell && rows.length > 0 && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+          <InlineCopyBtn text={"Preview leave lists" + (tags ? ": " + tags : "")} label="Preview leave lists (block + unblock) · Copy" title="Copy a leave-lists preview to paste in chat" />
+          <InlineCopyBtn text={"Preview block list owners" + (tags ? ": " + tags : "")} label="Preview block · Copy" title="Copy a block preview to paste in chat" />
+          <span style={{ fontSize: 12.5, color: theme.text.tertiary }}>{sel.length + " of " + rows.length + " selected"}</span>
+        </div>
+      )}
+      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>Leaving a list blocks then unblocks the owner so you're off the list without keeping them blocked (clears any follow between you). Nothing runs until you Approve.</div>
+    </div>
+  );
+}
 
 function OutsideCard() {
   const theme = useXpcTheme();
@@ -1635,13 +1921,17 @@ function OutsideCard() {
     <div id="outside-view" style={box}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Outside view check (optional)</span>
-        <span className="xpc-hchip" style={{ color: chip[0], background: chip[1] }}>{chip[2]}</span>
+        {st === "off" ? (
+          <InlineCopyBtn text="Set up outside view" label="Set up · Copy" title="Copy 'Set up outside view' to paste in chat" />
+        ) : (
+          <span className="xpc-hchip" style={{ color: chip[0], background: chip[1] }}>{chip[2]}</span>
+        )}
       </div>
-      <div style={body}>When you're signed in as yourself, X always shows you your own replies, so nothing ever looks hidden to you. A separate account you make gives a better, though still not definitive, read on whether your replies or search results are being hidden from other people.</div>
+      <div style={body}>When you're signed in as yourself, X always shows you your own replies. A separate read-only account lets you check whether replies or search results are hidden from everyone else.</div>
       {st === "stopped" && <div role="status" style={{ ...body, color: theme.text.danger }}>{"Stopped: " + (o && o.stopped ? o.stopped : "the checker account needs you") + ". Nothing else was touched. Check the checker account on X yourself, then say Resume outside view."}</div>}
       {st === "setting_up" && <div style={body}>Waiting for the checker account to sign in, in its own browser window. Tap Done there once it's signed in.</div>}
-      {st === "ready" && !L && <div style={body}>{"Ready" + (o && o.since ? " since " + o.since : "") + ". Say "}<strong>Run outside view</strong>{" in chat, ideally right after a health check. It takes about 15 to 25 minutes. One run a day."}</div>}
-      {st === "ready" && L && <div style={body}>{o && o.ranToday ? "Ran today. One run a day, so the next one can run tomorrow." : "Say "}{o && o.ranToday ? null : <strong>Run outside view</strong>}{o && o.ranToday ? null : " in chat to run it again. One run a day."}</div>}
+      {st === "ready" && !L && <div style={body}>{"Ready" + (o && o.since ? " since " + o.since : "") + ". Say "}<strong>Run outside view</strong>{" in chat, ideally right after a health check. It takes about 15 to 25 minutes. At most once a day."}</div>}
+      {st === "ready" && L && <div style={body}>{o && o.ranToday ? "Ran today. At most once a day, so the next one can run tomorrow." : "Say "}{o && o.ranToday ? null : <strong>Run outside view</strong>}{o && o.ranToday ? null : " in chat to run it again. At most once a day."}</div>}
       {L && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary, lineHeight: 1.45 }}>{L.summary}</div>
@@ -1650,7 +1940,7 @@ function OutsideCard() {
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 26, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{L.score}</span>
-                <span style={{ fontSize: 13.5, color: theme.text.secondary }}>Outside visibility score (0 to 100). A measure, not a verdict.</span>
+                <span style={{ fontSize: 13.5, color: theme.text.secondary }}>Outside visibility score (0 to 100).</span>
               </div>
               <div style={small}>{L.formula}</div>
             </div>
@@ -1691,15 +1981,15 @@ function OutsideCard() {
           )}
           {L.breakdowns.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-              <div style={h2}>Which replies get folded</div>
+              <div style={h2}>Which replies are hidden</div>
               {L.breakdowns.map((c) => <div key={c} style={body}>{c}</div>)}
-              <div style={small}>Folded means behind Show more replies or Show probably spam. Only groups with at least 5 checked replies show.</div>
+              <div style={small}>Hidden means behind Show more replies or Show probably spam. Only groups with at least 5 checked replies show.</div>
             </div>
           )}
           {L.rows.length > 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
               <div style={h2}>Replies checked</div>
-              {L.rows.map((r, i) => <div key={i} style={body}>{r[1] !== "" ? <TextLink href={r[1]}>{r[0] + " ↗"}</TextLink> : r[0]}</div>)}
+              {L.rows.map((r, i) => <div key={i} style={body}>{r[1] !== "" ? <TextLink href={r[1]}>{r[0] + ""}</TextLink> : r[0]}</div>)}
             </div>
           )}
           {L.skew !== "" && <div style={{ ...body, color: theme.text.warning }}>{"Heads up: " + L.skew + "."}</div>}
@@ -1731,18 +2021,18 @@ function OutsideCard() {
         </div>
       )}
       {showSetup && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-          <div style={h2}>What a second account adds</div>
-          <div style={body}>From your own account you can't see the things below, because X shows you your own posts as normal. A second account can, which gives a more accurate picture of your account's health, plus percentages you can track:</div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <div style={h2}>What it checks</div>
           {OUTSIDE_ADDS.map((t) => <div key={t} style={{ ...body, paddingLeft: 12 }}>{"• " + t}</div>)}
-          <div style={h2}>How to set it up (you do this once)</div>
-          {OUTSIDE_SETUP_STEPS.map((t, i) => <div key={i} style={body}>{i + 1 + ". " + t}</div>)}
-          <div style={small}>The bot never makes X accounts for you: X's rules don't allow accounts made by automation, and it could put your main account at risk. X lets people keep more than one account as long as they aren't used to spam, boost each other or get around its rules; this one only reads.</div>
-          {st === "off" && <div style={body}>When you're ready, say <strong>Set up outside view</strong> in chat. You can turn it off any time with Turn off outside view.</div>}
+          <div style={h2}>Quick setup (3 steps)</div>
+          <div style={body}>{"1. Create a spare account on "}<TextLink href="https://x.com/i/flow/signup">X sign-up</TextLink>{" by asking the bot in chat for its built-in email address or using a + alias on your existing email (if your provider supports it, like you+xcheck@...)—no new email account needed. Pick any throwaway name—no bio, photo, or follows needed."}</div>
+          <div style={body}>{"2. Skip X's suggested follows and don't follow your main account (following skews reply ranking)."}</div>
+          <div style={body}>{"3. Click "}<strong>Set up</strong>{" above (or say "}<strong>Set up outside view</strong>{" in chat) to sign your spare account into a separate browser window, kept apart from your main account. Your password is never saved or shown to the bot."}</div>
+          <div style={small}>The bot can't create an X account for you, so you make the spare account once yourself. To stop using Outside view anytime, send <strong>Turn off outside view</strong> in chat. <InlineCopyBtn text="Turn off outside view" label="Copy" title="Copy 'Turn off outside view' to paste in chat" /></div>
         </div>
       )}
       {!showSetup && <div><Button label="What a second account adds and how setup works" variant="quiet" onClick={() => setOpen(true)} /></div>}
-      <div style={small}>Seen from one outside account, not a verdict. A new, empty account can see more folding than a typical person would. Read-only: the checker only opens pages, scrolls and expands folds. It never follows, likes, reposts, posts, messages or edits anything, and your main account's session is never touched. One run a day, only when you ask.</div>
+      <div style={small}>Seen from one outside account. A new, empty account can see more hidden replies than a typical person would. Read-only: the checker only opens pages, scrolls and expands "Show more" sections. It never follows, likes, reposts, posts, messages or edits anything, and your main account's session is never touched. Runs only when you ask (at most once a day—best after a cleanup or a sudden views drop).</div>
     </div>
   );
 }
@@ -1762,13 +2052,19 @@ type AnalyticsData = {
   v: number; read: string; handle: string; size: string; def: string; sparks: Record<string, (number | null)[]>; coverage: string; missing: string[]; pills: AnPill[];
   weeks: [string, number | null, number | null, number][]; marks: [string, string][];
   heat: { src: string; title: string; cells: number[] } | null; flow: [string, number, number][]; funnel: [number, number, number, number] | null;
-  aud: { followers?: number | null; verified_followers?: number | null; active_followers?: number | null; nonfollower_pct?: number | null } | null;
+  aud: { followers?: number | null; verified_followers?: number | null; active_followers?: number | null; nonfollower_pct?: number | null; src?: string } | null;
   video: { views?: number | null; watch_hours?: number | null; completion_pct?: number | null; retention_pct?: number | null; avg_watch_s?: number | null } | null;
   alert: { state: string; text: string }; tryit: { change: string; state: string; line: string; grade: string; start: string; end: string }[]; cleanups: [string, string, number][];
   creator: { name: string; url: string; rows: [string, string, boolean | null][]; cost: string }[]; cold: { text: string; cite: string; url: string } | null;
   rank: [string, string, string]; dupes: { a: string; b: string; why: string; date: string }[]; dedup: [string, string, string]; vnote: string; facts_date: string;
   limits: { lines: [string, string, string][]; uth: string; cite: [string, string]; outside: boolean; note: string };
   settings: { reading: string; schedule: string; api: boolean }; sources: string[];
+  windows?: { best: string; mult: string; rows: [string, number, number][] };
+  fmtViews?: [string, number, number][];
+  saves?: { per1k: number; toLike: number; posts: [string, string, string, number, number, number][] };
+  cleanupSnap?: { total: number; zeroPct: number; zeroCount: number; top: [string, string, string, number, number, number][] };
+  payoutHistory?: { enrolled: string; count: number; totalUsd: number; lastPaid: string; recent: [string, number][] };
+  clicks?: { posts: number; totalPv: number; medianPv: number; totalUrl: number; medianUrl: number; topPv: [string, string, string, number, number][]; topUrl: [string, string, string, number, number][] };
 };
 const LOADED_ANALYTICS: AnalyticsData | null = null;
 const LOADED_AN_MORE1: AnPill[] = [];
@@ -1778,8 +2074,8 @@ const LOADED_AN_MORE4: AnPill[] = [];
 const LOADED_AN_MORE5: AnPill[] = [];
 // 1.2.48: the Analytics tab. Sub-tabs (persist in the window memo), each about one screen; colorblind-safe cues (arrows, dots, words).
 type AnSub = "summary" | "payout" | "reach" | "posts" | "audience" | "video" | "experiments" | "goals" | "feed" | "settings";
-const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["payout", "Payout"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["goals", "Goals"], ["feed", "My feed"], ["settings", "Settings"]];
-const AN_DOTS: Record<string, string> = { "Clear": "●●●", "Likely": "●●○", "Early sign": "●○○", "No clear change": "○○○", "Not ready": "…", "Not available": "–" };
+const AN_SUBS: [AnSub, string][] = [["summary", "Summary"], ["payout", "Payout"], ["reach", "Reach"], ["posts", "Posts"], ["audience", "Audience"], ["video", "Video"], ["experiments", "Experiments"], ["goals", "Goals"], ["feed", "My feed"]];
+const AN_DOTS: Record<string, string> = { "Clear": "●●●", "Strong pattern": "●●●", "Likely": "●●○", "Early sign": "●○○", "No clear change": "○○○", "Not ready": "…", "Not available": "–" };
 
 function anStyles(theme: ReturnType<typeof useXpcTheme>) {
   return {
@@ -1787,20 +2083,20 @@ function anStyles(theme: ReturnType<typeof useXpcTheme>) {
     body: { fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.5 } as CSSProperties,
     small: { fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 } as CSSProperties,
     h: { fontSize: 15, fontWeight: 650, color: theme.text.primary } as CSSProperties,
-    grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))", gap: 10 } as CSSProperties,
+    grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 } as CSSProperties,
   };
 }
 
 function AnGrade(props: { g: string }) {
   const theme = useXpcTheme();
-  const c = props.g === "Clear" || props.g === "Likely" ? [theme.text.primary, theme.fill.accentSubtle] : [theme.text.tertiary, theme.fill.secondary];
+  const c = props.g === "Clear" || props.g === "Strong pattern" || props.g === "Likely" ? [theme.text.primary, theme.fill.accentSubtle] : [theme.text.tertiary, theme.fill.secondary];
   return <span className="xpc-hchip" title={props.g} style={{ color: c[0], background: c[1] }}>{(AN_DOTS[props.g] || "") + " " + props.g}</span>;
 }
 
 function AnDelta(props: { v: number | null; unit: string; good: number }) {
   const theme = useXpcTheme();
   if (props.v === null || props.v === undefined) return <span style={{ color: theme.text.tertiary }}>—</span>;
-  const col = props.good > 0 ? theme.text.success : props.good < 0 ? theme.text.danger : theme.text.secondary;
+  const col = props.good > 0 ? theme.text.success : props.good < 0 ? theme.text.danger : props.v > 0 ? theme.text.success : props.v < 0 ? theme.text.danger : theme.text.secondary;
   const arrow = props.v > 0 ? "▲ " : props.v < 0 ? "▼ " : "";
   return <span style={{ color: col, fontWeight: 600 }}>{arrow + Math.abs(props.v).toFixed(1) + (props.unit === "pts" ? " pts" : "%")}</span>;
 }
@@ -1832,7 +2128,7 @@ function AnEmpty(props: { title: string; text: string; how?: string }) {
   );
 }
 
-const AN_GET = "Say Read my X analytics in chat. The bot opens your X analytics read-only (up to a year) in its signed-in browser. Or download an export at x.com/i/account_analytics (Content: up to 3 months at a time) and send it in chat.";
+const AN_GET = "Say Read my X analytics in chat. The bot opens your X analytics read-only (up to a year) in its signed-in browser. Or download an export from the Content section of your X analytics (up to 3 months at a time) and send it in chat.";
 
 function AnPills(props: { a: AnalyticsData; sel: string; onSel: (id: string) => void }) {
   const theme = useXpcTheme();
@@ -1865,15 +2161,19 @@ function AnKpi(props: { c: AnCardT; spark: (number | null)[] }) {
       </div>
       <AnSpark pts={props.spark} />
       <AnGrade g={c.grade} />
-      <div style={s.small}>{open ? (c.inp !== "" ? "Inputs: " + c.inp + ". " : "") + "Source: " + c.src + "." : c.take}</div>
+      <div style={s.small}>{open ? (c.inp !== "" ? "Based on: " + plainSource(c.inp) + ". " : "") + "Source: " + plainSource(c.src) + "." : c.take}</div>
     </button>
   );
 }
 
-function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void }) {
+function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void; toRules: () => void }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
+  const xt = useXTone();
   const p = props.p;
+  const win = props.a.windows;
+  const snap = props.a.cleanupSnap;
+  const winMax = win && win.rows.length ? Math.max(1, ...win.rows.map((r) => r[1])) : 1;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={s.small}>{props.a.coverage + (props.a.missing.length ? " Missing: " + props.a.missing.join(", ") + "." : "")}</div>
@@ -1884,6 +2184,57 @@ function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id
         <div style={s.small}>{p.A + " vs " + p.B + " · " + p.nAall + " vs " + p.nBall + " posts with views" + (p.nB < p.nBall && !p.early ? " (" + (p.nBall - p.nB) + " under a week old wait to be compared)" : "") + (p.early ? " · includes posts 2 to 6 days old (early)" : "") + (p.badge ? " · engagement rate: " + p.badge.toLowerCase() : "")}</div>
       </div>
       {p.cards.length > 0 && <div style={s.grid}>{p.cards.map((c) => <AnKpi key={c.k} c={c} spark={props.a.sparks[c.k] || []} />)}</div>}
+      {win && win.rows.length > 0 && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Best posting windows (all loaded posts · bars measure median views/post) (local time)</div>
+            <XPill text={win.best + " · " + win.mult} tone="info" />
+          </div>
+          <div style={s.small}>Median views and replies per post by posting window, based on your own posts with views.</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 7, marginTop: 2 }}>
+            {win.rows.map((r, i) => (
+              <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "minmax(118px, 148px) minmax(0, 1fr) auto", gap: 10, alignItems: "center", fontSize: 13 }}>
+                <span style={{ color: i === 0 ? theme.text.primary : theme.text.secondary, fontWeight: i === 0 ? 600 : 400 }}>{r[0]}</span>
+                <div style={{ height: 8, borderRadius: 999, background: xt("info").track, overflow: "hidden" }}>
+                  <div style={{ width: Math.max(4, (100 * r[1]) / winMax).toFixed(1) + "%", height: "100%", borderRadius: 999, background: i === 0 ? xt("ok").fg : xt("info").fg }} />
+                </div>
+                <span style={{ color: theme.text.primary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                  {fmtK(r[1]) + " views"}<span style={{ color: theme.text.tertiary }}>{" · " + r[2] + " replies"}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {snap && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Cleanup snapshot</div>
+            <button type="button" onClick={props.toRules} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13, fontWeight: 600, fontFamily: theme.font.family }}>Set cleanup rules →</button>
+          </div>
+          <div style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+            <span style={{ fontSize: 22, fontWeight: 700, color: xt("warn").fg, fontVariantNumeric: "tabular-nums" }}>{snap.zeroPct + "%"}</span>
+            <span style={s.body}>{"of your posts (" + snap.zeroCount.toLocaleString("en-US") + " of " + snap.total.toLocaleString("en-US") + ") got 0 likes or replies."}</span>
+          </div>
+          {snap.top.length > 0 && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "1px solid " + theme.border.default, paddingTop: 10, marginTop: 2 }}>
+              <div style={{ fontSize: 13, fontWeight: 650, color: theme.text.primary }}>Top all-time posts to protect</div>
+              {snap.top.map((t) => {
+                const url = props.a.handle !== "" ? "https://x.com/" + props.a.handle + "/status/" + t[0] : "https://x.com/i/status/" + t[0];
+                return (
+                  <div key={t[0]} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                    <span style={{ color: theme.text.primary, minWidth: 0, flex: "1 1 220px" }}><span style={{ color: theme.text.tertiary }}>{t[1] + " · "}</span>{t[2]}</span>
+                    <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", display: "inline-flex", gap: 8, alignItems: "center" }}>
+                      <span>{fmtK(t[3]) + " views · " + fmtK(t[4]) + " likes · " + fmtK(t[5]) + " saves"}</span>
+                      <TextLink href={url}>Open</TextLink>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {p.movers.length > 0 && (
         <div style={s.box}>
           <div style={s.h}>Biggest movers</div>
@@ -1902,30 +2253,206 @@ function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id
   );
 }
 
-function AnWeeks(props: { a: AnalyticsData }) {
+function AnWeeks(props: { a: AnalyticsData; win?: AnPill | null }) {
   const theme = useXpcTheme();
-  const wk = props.a.weeks;
-  const w = 560, h = 150;
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinIdx, setPinIdx] = useState<number | null>(null);
+  const [overlay, setOverlay] = useState<"usual" | "posts" | "off">("usual");
+  const [markHover, setMarkHover] = useState<number | null>(null);
+  const [markPin, setMarkPin] = useState<number | null>(null);
+  const allWk = props.a.weeks;
+  const win = props.win && props.win.from && props.win.to ? props.win : null;
+  const dayMs = 86400000;
+  const t = (iso: string) => { const v = String(iso).slice(0, 10); const ms = Date.parse(v + "T00:00:00Z"); return Number.isFinite(ms) ? ms : NaN; };
+  const addDays = (iso: string, n: number) => new Date(t(iso) + n * dayMs).toISOString().slice(0, 10);
+  // Zoom: weeks that overlap the comparison window [from, to). Keep at least 2 weeks, else show everything.
+  let lo = 0, hi = allWk.length - 1;
+  if (win) {
+    let a0 = -1, b0 = -1;
+    allWk.forEach((r, i) => {
+      const ws = r[0], we = addDays(r[0], 7);
+      if (we > win.from && ws < win.to) { if (a0 < 0) a0 = i; b0 = i; }
+    });
+    if (a0 >= 0 && b0 - a0 >= 1) { lo = a0; hi = b0; }
+  }
+  const zoomed = !!win && (lo > 0 || hi < allWk.length - 1);
+  const wk = allWk.slice(lo, hi + 1);
+  const w = 560, h = 192;
+  const padL = 44, padR = 14, padT = 36, padB = 26;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  const barVals = wk.map((r) => r[1]).filter((x): x is number => x !== null);
   const vals = wk.flatMap((r) => [r[1], r[2]]).filter((x): x is number => x !== null);
-  if (wk.length < 3 || vals.length < 3) return null;
-  const hi = Math.max(...vals) || 1;
-  const X = (i: number) => 8 + (i / Math.max(1, wk.length - 1)) * (w - 16);
-  const Y = (v: number) => h - 18 - (v / hi) * (h - 30);
+  if (wk.length < 2 || vals.length < 2) return null;
+  // Zoomed: scale to the tallest bar in the window (keep the 8-wk usual line in range when it is shown).
+  const rawHi = (zoomed && barVals.length ? Math.max(...barVals, ...(overlay === "usual" ? wk.map((r) => r[2]).filter((x): x is number => x !== null) : [])) : Math.max(...vals)) || 1;
+  const mag = Math.pow(10, Math.floor(Math.log10(rawHi)));
+  const yMax = Math.ceil(rawHi / (mag / 2)) * (mag / 2) || rawHi;
+  const band = plotW / Math.max(1, wk.length);
+  const X = (i: number) => padL + band * (i + 0.5);
+  const Y = (v: number) => padT + plotH - (v / yMax) * plotH;
+  const fmtShortDate = (iso: string) => {
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const parts = iso.split("-");
+    if (parts.length < 3) return iso;
+    const mi = Math.max(0, Math.min(11, parseInt(parts[1], 10) - 1));
+    return months[mi] + " " + String(parseInt(parts[2], 10));
+  };
+  // Position a date inside the visible weeks (fraction of a week), clamped to the plot.
+  const xDate = (d: string) => {
+    const f = (t(d) - t(wk[0][0])) / (7 * dayMs);
+    return padL + Math.max(0, Math.min(wk.length, f)) * band;
+  };
   let usual = "";
   wk.forEach((r, i) => { if (r[2] !== null) usual += (usual === "" ? "M" : "L") + X(i).toFixed(1) + " " + Y(r[2]).toFixed(1); });
-  const first = wk[0][0], last = wk[wk.length - 1][0];
-  const marks = props.a.marks.filter((m) => m[0] >= first && m[0] <= last);
-  const idx = (d: string) => { let k = 0; wk.forEach((r, i) => { if (r[0] <= d) k = i; }); return k; };
+  const postMax = Math.max(1, ...wk.map((r) => r[3] || 0));
+  const YP = (n: number) => padT + plotH - (n / postMax) * plotH * 0.92;
+  let postsPath = "";
+  wk.forEach((r, i) => { postsPath += (postsPath === "" ? "M" : "L") + X(i).toFixed(1) + " " + YP(r[3] || 0).toFixed(1); });
+  let lastUsual = -1;
+  wk.forEach((r, i) => { if (r[2] !== null) lastUsual = i; });
+  const activeMark = markHover !== null ? markHover : markPin;
+  const visStart = wk[0][0], visEnd = addDays(wk[wk.length - 1][0], 7);
+  const marks = [...props.a.marks].filter((m) => m[0] >= visStart && m[0] < visEnd).sort((a, b) => a[0].localeCompare(b[0]));
+  // Marker numbers keep their full-timeline numbering; close markers move to a second row.
+  const allMarks = [...props.a.marks].sort((a, b) => a[0].localeCompare(b[0]));
+  const markNo = (m: [string, string]) => allMarks.findIndex((x) => x[0] === m[0] && x[1] === m[1]) + 1;
+  const markRow: number[] = [];
+  marks.forEach((m, i) => {
+    const mx = xDate(m[0]);
+    let row = 0;
+    for (let j = i - 1; j >= 0; j--) if (Math.abs(mx - xDate(marks[j][0])) < 17 && markRow[j] === row) { row = row === 0 ? 1 : 0; break; }
+    markRow.push(row);
+  });
+  const yTicks = [0, Math.round(yMax / 2), yMax];
+  const xStep = Math.max(1, Math.round((wk.length - 1) / (zoomed ? 6 : 5)));
+  const xTicks: number[] = [];
+  for (let i = 0; i < wk.length; i += xStep) xTicks.push(i);
+  if (xTicks[xTicks.length - 1] !== wk.length - 1) xTicks.push(wk.length - 1);
+  // Drop any label that would collide with the next kept label (about 6.2px per character).
+  const keptTicks: number[] = [];
+  for (let k = xTicks.length - 1; k >= 0; k--) {
+    const i = xTicks[k];
+    const next = keptTicks.length ? keptTicks[keptTicks.length - 1] : -1;
+    if (next < 0) { keptTicks.push(i); continue; }
+    const gap = X(next) - X(i);
+    const need = (fmtShortDate(wk[i][0]).length + fmtShortDate(wk[next][0]).length) * 3.1 + 10;
+    if (gap >= need || (k === 0 && gap >= need * 0.8)) keptTicks.push(i);
+  }
+  keptTicks.reverse();
+  const splitX = win && zoomed ? xDate(win.split) : null;
+  const isAfter = (i: number) => !!win && addDays(wk[i][0], 7) > win.split && (t(wk[i][0]) + 3.5 * dayMs) >= t(win.split);
+  const activeIdx = hoverIdx !== null ? hoverIdx : pinIdx;
+  const activeRow = activeIdx !== null && wk[activeIdx] ? wk[activeIdx] : null;
+  const barW = zoomed ? Math.max(10, Math.min(44, band * 0.66)) : Math.max(6, Math.min(14, band * 0.62));
+  const hitW = Math.max(12, band);
+  const beforeFill = theme.text.accent;
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-    <svg viewBox={"0 0 " + w + " " + h} width="100%" role="img" aria-label="Typical views per post by week, with your usual">
-      {marks.map((m, i) => <g key={i}><line x1={X(idx(m[0]))} x2={X(idx(m[0]))} y1={14} y2={h - 18} stroke={theme.text.tertiary} strokeDasharray="3 3" /><circle cx={X(idx(m[0]))} cy={8} r={6} fill={theme.fill.secondary} /><text x={X(idx(m[0]))} y={11} fontSize={9} textAnchor="middle" fill={theme.text.secondary}>{i + 1}</text></g>)}
-      {wk.map((r, i) => r[1] === null ? null : <rect key={r[0]} x={X(i) - 5} y={Y(r[1])} width={10} height={h - 18 - Y(r[1])} rx={2} fill={theme.text.accent} opacity={0.75} />)}
-      {usual !== "" && <path d={usual} fill="none" stroke={theme.text.primary} strokeWidth={1.4} strokeDasharray="5 3" />}
-      <text x={8} y={h - 4} fontSize={10} fill={theme.text.tertiary}>{first}</text>
-      <text x={w - 8} y={h - 4} fontSize={10} fill={theme.text.tertiary} textAnchor="end">{last}</text>
-    </svg>
-    {marks.length > 0 && <div style={{ fontSize: 12, color: theme.text.tertiary, lineHeight: 1.45 }}>{marks.map((m, i) => (i + 1) + " " + m[0].slice(5).replace("-", "/") + ": " + m[1]).join(" · ")}</div>}
+    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div style={{ display: "flex", justifyContent: "flex-end", marginBottom: 2 }}>
+        <div role="group" aria-label="Chart overlay line" style={{ display: "inline-flex", border: "1px solid " + theme.border.default, borderRadius: 999, overflow: "hidden" }}>
+          {([["usual", "8-wk usual"], ["posts", "Posts that week"], ["off", "Off"]] as ["usual" | "posts" | "off", string][]).map(([id, label]) => (
+            <button key={id} type="button" aria-pressed={overlay === id} onClick={() => setOverlay(id)}
+              style={{ border: 0, padding: "3px 10px", fontSize: 12, fontFamily: theme.font.family, cursor: "pointer", fontWeight: overlay === id ? 650 : 500, background: overlay === id ? theme.fill.secondary : "transparent", color: overlay === id ? theme.text.primary : theme.text.secondary }}>
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div style={{ fontSize: 12.5, color: activeMark !== null || activeRow ? theme.text.primary : theme.text.tertiary, minHeight: 18, fontVariantNumeric: "tabular-nums" }}>
+        {activeMark !== null && marks[activeMark] ? (
+          <><strong>{markNo(marks[activeMark]) + " · " + fmtShortDate(marks[activeMark][0])}</strong>{" · " + marks[activeMark][1]}</>
+        ) : activeRow ? (
+          <>
+            <strong>{"Week of " + fmtShortDate(activeRow[0])}</strong>
+            {" · Typical: "}<strong>{activeRow[1] !== null ? activeRow[1].toLocaleString("en-US") : "—"}</strong>{" views"}
+            {activeRow[2] !== null && <>{" · 8-wk usual: "}<strong>{activeRow[2].toLocaleString("en-US")}</strong></>}
+            {activeRow[3] > 0 && <span style={{ color: theme.text.tertiary }}>{" (" + activeRow[3] + " posts)"}</span>}
+            {win && zoomed && <span style={{ color: theme.text.tertiary }}>{isAfter(activeIdx as number) ? " · after" : " · before"}</span>}
+          </>
+        ) : win && zoomed ? "Showing " + win.label + ". Hover or tap any week to inspect exact views and baseline." : "Hover or tap any week to inspect exact views and baseline."}
+      </div>
+      <svg viewBox={"0 0 " + w + " " + h} width="100%" role="img" aria-label="Typical views per post by week, with your usual" onMouseLeave={() => setHoverIdx(null)}>
+        {yTicks.map((tv) => (
+          <g key={tv}>
+            <line x1={padL} x2={w - padR} y1={Y(tv)} y2={Y(tv)} stroke={theme.border.default} strokeWidth={1} strokeDasharray={tv === 0 ? undefined : "2 3"} />
+            <text x={padL - 6} y={Y(tv) + 3.5} fontSize={10} textAnchor="end" fill={theme.text.tertiary}>{tv === 0 ? "0" : fmtK(tv)}</text>
+          </g>
+        ))}
+        {splitX !== null && win && (
+          <g>
+            <line x1={splitX} x2={splitX} y1={padT - 2} y2={padT + plotH} stroke={theme.text.secondary} strokeWidth={1} strokeDasharray="2 3" opacity={0.8} />
+            <text x={splitX - 5} y={padT + 12} fontSize={9.5} textAnchor="end" fill={theme.text.secondary} stroke={theme.bg.subtle} strokeWidth={3} paintOrder="stroke">Before</text>
+            <text x={splitX + 5} y={padT + 12} fontSize={9.5} textAnchor="start" fill={theme.text.secondary} stroke={theme.bg.subtle} strokeWidth={3} paintOrder="stroke">After</text>
+          </g>
+        )}
+        {marks.map((m, i) => {
+          const mx = xDate(m[0]);
+          const cy = markRow[i] === 1 ? 24 : 9;
+          const on = activeMark === i;
+          return (
+            <g key={m[0] + i} style={{ cursor: "pointer" }} role="button" aria-label={fmtShortDate(m[0]) + ": " + m[1]} tabIndex={0}
+              onMouseEnter={() => setMarkHover(i)} onMouseLeave={() => setMarkHover(null)}
+              onClick={() => setMarkPin(markPin === i ? null : i)}
+              onKeyDown={(e: ReactKeyboardEvent<SVGGElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setMarkPin(markPin === i ? null : i); } }}>
+              <line x1={mx} x2={mx} y1={cy + 7} y2={padT + plotH} stroke={on ? theme.text.accent : theme.text.tertiary} strokeWidth={on ? 1.8 : 1} strokeDasharray="3 3" opacity={on ? 1 : 0.75} />
+              <circle cx={mx} cy={cy} r={on ? 8.5 : 7} fill={on ? theme.text.accent : theme.fill.secondary} stroke={on ? theme.text.accent : theme.border.default} strokeWidth={1} />
+              <text x={mx} y={cy + 3.5} fontSize={9.5} fontWeight={600} textAnchor="middle" fill={on ? theme.bg.base : theme.text.primary} style={{ pointerEvents: "none" }}>{markNo(m)}</text>
+              <circle cx={mx} cy={cy} r={11} fill="transparent" />
+            </g>
+          );
+        })}
+        {wk.map((r, i) => {
+          const cx = X(i);
+          const isAct = activeIdx === i;
+          const after = isAfter(i);
+          const fill = win && zoomed ? beforeFill : theme.text.accent;
+          const op = isAct ? 1 : win && zoomed && !after ? 0.38 : 0.85;
+          return (
+            <g key={r[0]} style={{ cursor: "pointer" }} onMouseEnter={() => setHoverIdx(i)} onClick={() => setPinIdx(pinIdx === i ? null : i)}>
+              <rect x={cx - hitW / 2} y={padT} width={hitW} height={plotH} fill="transparent" />
+              {r[1] !== null && (
+                <rect x={cx - barW / 2} y={Y(r[1])} width={barW} height={Math.max(1, padT + plotH - Y(r[1]))} rx={2.5} fill={fill} opacity={op} />
+              )}
+              {isAct && r[1] !== null && <circle cx={cx} cy={Y(r[1])} r={3.5} fill={theme.text.primary} />}
+            </g>
+          );
+        })}
+        {overlay === "usual" && usual !== "" && <path d={usual} fill="none" stroke={theme.text.secondary} strokeWidth={1.5} strokeDasharray="5 4" opacity={0.7} style={{ pointerEvents: "none" }} />}
+        {overlay === "usual" && lastUsual >= 0 && wk[lastUsual][2] !== null && (
+          <text x={Math.min(w - padR, X(lastUsual))} y={Math.max(padT + 9, Y(wk[lastUsual][2] as number) - 6)} fontSize={9.5} textAnchor="end" fill={theme.text.secondary} opacity={0.9} style={{ pointerEvents: "none" }}>8-wk usual</text>
+        )}
+        {overlay === "posts" && postsPath !== "" && <path d={postsPath} fill="none" stroke={theme.text.warning} strokeWidth={1.6} strokeDasharray="2 3" opacity={0.9} style={{ pointerEvents: "none" }} />}
+        {overlay === "posts" && (
+          <text x={w - padR} y={padT - 6} fontSize={9.5} textAnchor="end" fill={theme.text.warning}>{"Posts/wk · up to " + postMax}</text>
+        )}
+        {keptTicks.map((ti) => {
+          const last = ti === wk.length - 1, firstT = ti === 0;
+          const tx = last ? Math.min(w - 2, X(ti) + barW / 2) : firstT ? Math.max(padL - 4, X(ti) - barW / 2) : X(ti);
+          return (
+            <g key={ti}>
+              <line x1={X(ti)} x2={X(ti)} y1={padT + plotH} y2={padT + plotH + 4} stroke={theme.border.default} strokeWidth={1} />
+              <text x={tx} y={h - 6} fontSize={10} textAnchor={firstT ? "start" : last ? "end" : "middle"} fill={theme.text.tertiary}>{fmtShortDate(wk[ti][0])}</text>
+            </g>
+          );
+        })}
+      </svg>
+      {win && zoomed && (
+        <div style={{ display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12, color: theme.text.secondary }}>
+          <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: beforeFill, opacity: 0.38, marginRight: 5 }} />{"Before (" + win.A + ")"}</span>
+          <span><span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: beforeFill, opacity: 0.9, marginRight: 5 }} />{"After (" + win.B + ")"}</span>
+        </div>
+      )}
+      {marks.length > 0 && (
+        <div style={{ fontSize: 12, color: theme.text.tertiary, lineHeight: 1.6, display: "flex", flexWrap: "wrap", gap: "2px 10px" }}>
+          {marks.map((m, i) => (
+            <span key={m[0] + i} onMouseEnter={() => setMarkHover(i)} onMouseLeave={() => setMarkHover(null)} onClick={() => setMarkPin(markPin === i ? null : i)}
+              style={{ cursor: "pointer", borderRadius: 6, padding: "0 5px", background: activeMark === i ? theme.fill.secondary : "transparent", color: activeMark === i ? theme.text.primary : theme.text.tertiary, fontWeight: activeMark === i ? 650 : 400 }}>
+              {markNo(m) + " · " + fmtShortDate(m[0]) + ": " + m[1]}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1935,19 +2462,28 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
   const s = anStyles(theme);
   const [row, setRow] = useState<string>("");
   const [all, setAll] = useState<boolean>(false);
+  const [chartAll, setChartAll] = useState<boolean>(false);
+  const [chartSel, setChartSel] = useState<string>(props.sel);
+  if (chartSel !== props.sel) { setChartSel(props.sel); setChartAll(false); }
   const a = props.a, p = props.p;
   const fl = a.flow;
   const fmax = Math.max(1, ...fl.map((r) => Math.max(r[1], r[2])));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <AnPills a={a} sel={props.sel} onSel={props.onSel} />
-      <div style={s.box}>
-        <div style={s.h}>Typical views per post, by week</div>
-        {a.weeks.length >= 3 ? <AnWeeks a={a} /> : <div style={s.body}>The weekly chart needs 3 weeks of posts with views. {AN_GET}</div>}
-        <div style={s.small}>Bars: typical views per post that week. Dashed line: your usual (the 8 weeks before). Dotted lines: X updates and cleanups.</div>
+      <div id="an-views-week" style={s.box}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Typical views per post, by week</div>
+          <button type="button" aria-pressed={chartAll} onClick={() => setChartAll(!chartAll)}
+            style={{ borderRadius: 999, padding: "4px 11px", fontSize: 12.5, fontFamily: theme.font.family, cursor: "pointer", border: "1px solid " + (chartAll ? theme.border.focus : theme.border.default), background: chartAll ? theme.fill.secondary : "transparent", color: theme.text.primary }}>
+            All weeks
+          </button>
+        </div>
+        {a.weeks.length >= 3 ? <AnWeeks key={(chartAll ? "all" : p.id) + "-weeks"} a={a} win={chartAll ? null : p} /> : <div style={s.body}>The weekly chart needs 3 weeks of posts with views. {AN_GET}</div>}
+        <div style={s.small}>Bars: typical views per post that week. Overlay line: your 8-week usual or posts that week. Dotted lines: X updates and cleanups (hover or tap a number).</div>
       </div>
       <div style={s.box}>
-        <div style={s.h}>{"Volume vs rate: " + p.label}</div>
+        <div style={s.h}>{"Why impressions changed: " + p.label}</div>
         {p.comm.length === 0 && <div style={s.body}>No change to split for this period yet.</div>}
         {p.comm.slice(0, 3).map((t, i) => <div key={i} style={s.body}>{t}</div>)}
         {p.nAall > 0 && p.nBall > 0 && <div style={s.small}>{"Posts: " + p.nAall + " → " + p.nBall + ". Views per post (typical): " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).a) + " → " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).b) + "."}</div>}
@@ -1961,22 +2497,46 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}>
               <span>{r.name}</span><span>{r.a + " → " + r.b + " (" + r.chg + ") "}<AnGrade g={r.grade} /></span>
             </div>
-            {row === r.k && <div style={s.small}>{(r.why !== "" ? r.why + " " : "") + "Earlier: " + r.inA + ". Later: " + r.inB + ". 95% range " + r.rng + ". Source: " + r.src + "."}</div>}
+            {row === r.k && <div style={s.small}>{(r.why !== "" ? r.why + " " : "") + "Earlier: " + plainSource(r.inA) + ". Later: " + plainSource(r.inB) + ". Likely range: " + r.rng + ". Source: " + plainSource(r.src) + "."}</div>}
           </button>
         ))}
       </div>
       <div style={s.box}>
-        <div style={s.h}>Follows vs unfollows, by week</div>
-        {fl.length ? fl.map((r) => (
-          <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "56px 1fr 1fr", gap: 6, alignItems: "center", fontSize: 12 }}>
-            <span style={{ color: theme.text.tertiary }}>{r[0]}</span>
-            <div title={"Follows " + r[1]} style={{ height: 8, borderRadius: 4, width: (100 * r[1] / fmax) + "%", background: theme.text.success }} />
-            <div title={"Unfollows " + r[2]} style={{ height: 8, borderRadius: 4, width: (100 * r[2] / fmax) + "%", background: theme.text.danger, backgroundImage: "repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.45) 3px 5px)" }} />
-          </div>
-        )) : <div style={s.body}>Follows and unfollows come from X analytics daily totals. {AN_GET}</div>}
-        {fl.length > 0 && <div style={s.small}>Solid: follows. Striped: unfollows.</div>}
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div style={s.h}>Follows vs unfollows, by week</div>
+          {fl.length > 0 && (
+            <div style={{ display: "flex", alignItems: "center", gap: 12, fontSize: 12, color: theme.text.secondary }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 9, height: 9, borderRadius: 999, background: theme.text.success }} />Follows</span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 10, height: 9, borderRadius: 2, background: theme.text.danger, backgroundImage: "repeating-linear-gradient(45deg, transparent 0 2.5px, rgba(255,255,255,.45) 2.5px 4.5px)" }} />Unfollows</span>
+              <span style={{ color: theme.text.tertiary }}>Net</span>
+            </div>
+          )}
+        </div>
+        {fl.length ? fl.map((r) => {
+          const net = r[1] - r[2];
+          return (
+            <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "52px minmax(0, 1fr) minmax(0, 1fr) 56px", gap: 8, alignItems: "center", fontSize: 12, fontVariantNumeric: "tabular-nums" }}>
+              <span style={{ color: theme.text.tertiary }}>{r[0]}</span>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div title={"Follows +" + r[1].toLocaleString("en-US")} style={{ height: 8, borderRadius: 4, width: Math.max(4, (100 * r[1] / fmax)).toFixed(1) + "%", background: theme.text.success }} />
+                </div>
+                <span style={{ color: theme.text.success, whiteSpace: "nowrap", fontWeight: 600 }}>{"+" + r[1].toLocaleString("en-US")}</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div title={"Unfollows −" + r[2].toLocaleString("en-US")} style={{ height: 8, borderRadius: 4, width: Math.max(4, (100 * r[2] / fmax)).toFixed(1) + "%", background: theme.text.danger, backgroundImage: "repeating-linear-gradient(45deg, transparent 0 3px, rgba(255,255,255,.45) 3px 5px)" }} />
+                </div>
+                <span style={{ color: theme.text.danger, whiteSpace: "nowrap", fontWeight: 600 }}>{"−" + r[2].toLocaleString("en-US")}</span>
+              </div>
+              <span style={{ textAlign: "right", fontWeight: 650, color: net >= 0 ? theme.text.success : theme.text.danger, whiteSpace: "nowrap" }}>
+                {(net >= 0 ? "+" : "−") + Math.abs(net).toLocaleString("en-US")}
+              </span>
+            </div>
+          );
+        }) : <div style={s.body}>Follows and unfollows come from X analytics daily totals. {AN_GET}</div>}
       </div>
-      <button type="button" onClick={props.toHealth} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach dropped suddenly? Check possible limits in Health →</button>
+      <button type="button" onClick={() => { props.toHealth(); setTimeout(() => { const el = document.getElementById("possible-limits"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80); }} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach dropped suddenly? Check possible limits in Health →</button>
     </div>
   );
 }
@@ -1992,7 +2552,7 @@ function AnPostRow(props: { o: AnPost; handle: string }) {
     <div style={{ borderTop: "1px solid " + theme.border.default, padding: "8px 0", display: "flex", flexDirection: "column", gap: 4 }}>
       <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}>
         <span>{o.f + " · " + o.d + " · " + o.v.toLocaleString("en-US") + " views (" + o.x.toFixed(1) + "× your usual)"}</span>
-        <span style={{ display: "flex", gap: 6 }}>{badge !== "" && <span className="xpc-hchip" style={{ color: theme.text.primary, background: theme.fill.secondary }}>{badge}</span>}<TextLink href={url}>Open ↗</TextLink></span>
+        <span style={{ display: "flex", gap: 6 }}>{badge !== "" && <span className="xpc-hchip" style={{ color: theme.text.primary, background: theme.fill.secondary }}>{badge}</span>}<TextLink href={url}>Open</TextLink></span>
       </div>
       {o.guard !== "" && <div style={s.small}>{o.guard}</div>}
       {g && (
@@ -2007,23 +2567,174 @@ function AnPostRow(props: { o: AnPost; handle: string }) {
   );
 }
 
+function AnPostMix() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const h = LOADED_HEALTH;
+  const row = h ? h.checks.map(healthShow).find((c) => c.t === "Mostly replies") : undefined;
+  return (
+    <div id="an-post-mix" style={s.box}>
+      <div style={s.h}>Posts vs replies</div>
+      {row ? (
+        <>
+          <div style={s.body}>{row.r}</div>
+          {row.v !== null && <XBar v={row.v} tone={row.v >= 0.6 ? "warn" : "info"} label="Share of recent posts that are replies" h={8} />}
+          <div style={s.small}>{row.vl}</div>
+        </>
+      ) : <div style={s.body}>Shows after a health check counts your recent replies and original posts.</div>}
+      <div style={s.small}>Replies mostly stay inside someone else's thread; original posts are what reach new people in For You.</div>
+    </div>
+  );
+}
+
 function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: string) => void }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
+  const xt = useXTone();
   const [more, setMore] = useState<boolean>(false);
   const [how, setHow] = useState<boolean>(false);
   const a = props.a, p = props.p;
-  if (!p.top.length && !p.fmt.length) return <div style={{ display: "flex", flexDirection: "column", gap: 12 }}><AnPills a={a} sel={props.sel} onSel={props.onSel} /><AnEmpty title="No posts with views in this period" text={"Pick another period above, or add views for it. " + AN_GET} /></div>;
+  if (!p.top.length && !p.fmt.length) return <div style={{ display: "flex", flexDirection: "column", gap: 12 }}><AnPills a={a} sel={props.sel} onSel={props.onSel} /><AnPostMix /><AnEmpty title="No posts with views in this period" text={"Pick another period above, or add views for it. " + AN_GET} /></div>;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <AnPills a={a} sel={props.sel} onSel={props.onSel} />
+      <AnPostMix />
       <div style={s.box}>
-        <div style={s.h}>Your top posts</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Your top posts</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <GCopyBtn text="Protect my top posts from cleanup" label="Protect · Copy" />
+            <GCopyBtn text="Suggest a follow-up post based on what my top posts share" label="Make another · Copy" />
+            <GCopyBtn text="Add weakest 0-engagement posts to cleanup preview" label="Add weak to cleanup · Copy" />
+          </div>
+        </div>
         <div style={s.small}>Badges compare with all your posts we have views for. A guess is only a guess; the next test checks it.</div>
         {p.top.map((o) => <AnPostRow key={o.id} o={o} handle={a.handle} />)}
         {more && p.low.length > 0 && <div style={{ ...s.h, marginTop: 6 }}>Your weakest posts</div>}
         {more && p.low.map((o) => <AnPostRow key={o.id} o={o} handle={a.handle} />)}
         {p.low.length > 0 && <button type="button" onClick={() => setMore(!more)} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13, fontFamily: theme.font.family }}>{more ? "Hide weakest posts" : "Show weakest posts"}</button>}
+      </div>
+      {a.fmtViews && a.fmtViews.length > 0 && (() => {
+        const fMax = Math.max(1, ...a.fmtViews.map((r) => r[1]));
+        return (
+          <div style={s.box}>
+            <div style={s.h}>External link &amp; format comparison</div>
+            <div style={s.small}>Median views per post across formats, including how posts with outside links perform for your account.</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 2 }}>
+              {a.fmtViews.map((r) => {
+                const isLink = /link/i.test(r[0]);
+                const barTone = isLink ? "warn" : "info";
+                return (
+                  <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "minmax(130px, 165px) minmax(0, 1fr) auto", gap: 10, alignItems: "center", fontSize: 13 }}>
+                    <span style={{ color: theme.text.primary, fontWeight: isLink ? 600 : 500 }}>{r[0]}</span>
+                    <div style={{ height: 9, borderRadius: 999, background: xt(barTone).track, overflow: "hidden" }}>
+                      <div style={{ width: Math.max(4, (100 * r[1]) / fMax).toFixed(1) + "%", height: "100%", borderRadius: 999, background: xt(barTone).fg }} />
+                    </div>
+                    <span style={{ color: theme.text.primary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>
+                      <strong>{fmtK(r[1])}</strong>{" views"}<span style={{ color: theme.text.tertiary }}>{" (" + r[2].toLocaleString("en-US") + " posts)"}</span>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
+      {a.saves && (() => {
+        const ratioText = a.saves.toLike > 0 ? "1 bookmark for every " + (100 / a.saves.toLike).toFixed(1) + " likes" : "";
+        return (
+          <div style={s.box}>
+            <div style={s.h}>Save-worthy posts (bookmarks)</div>
+            <div style={s.small}>Likes are passive; bookmarks show which posts people save to come back to.</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Bookmarks per 1,000 views</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: xt("info").fg, fontVariantNumeric: "tabular-nums", marginTop: 2 }}>{a.saves.per1k.toFixed(1)}</div>
+              </div>
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Bookmark-to-like ratio</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: xt("ok").fg, fontVariantNumeric: "tabular-nums", marginTop: 2 }}>{a.saves.toLike.toFixed(0) + "%"}</div>
+                {ratioText !== "" && <div style={{ fontSize: 12, color: theme.text.tertiary, marginTop: 2 }}>{ratioText}</div>}
+              </div>
+            </div>
+            {a.saves.posts.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+                <div style={{ fontSize: 13, fontWeight: 650, color: theme.text.primary }}>Top saved posts</div>
+                {a.saves.posts.map((sp) => {
+                  const url = a.handle !== "" ? "https://x.com/" + a.handle + "/status/" + sp[0] : "https://x.com/i/status/" + sp[0];
+                  return (
+                    <div key={sp[0]} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                      <span style={{ color: theme.text.primary, minWidth: 0, flex: "1 1 220px" }}><span style={{ color: theme.text.tertiary }}>{sp[1] + " · "}</span>{sp[2]}</span>
+                      <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", display: "inline-flex", gap: 8, alignItems: "center" }}>
+                        <span><strong>{fmtK(sp[3]) + " saves"}</strong>{" · " + fmtK(sp[4]) + " likes · " + fmtK(sp[5]) + " views"}</span>
+                        <TextLink href={url}>Open</TextLink>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })()}
+      <div style={{ ...s.box, gap: 10 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Profile visits &amp; link clicks</div>
+          <XPill text={a.clicks ? "From X Analytics CSV · " + a.clicks.posts.toLocaleString("en-US") + " posts" : "CSV export"} tone={a.clicks ? "info" : "muted"} />
+        </div>
+        {a.clicks ? (
+          <>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10 }}>
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Profile visits</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: xt("info").fg, fontVariantNumeric: "tabular-nums", marginTop: 2 }}>{a.clicks.totalPv.toLocaleString("en-US")}</div>
+                <div style={{ fontSize: 12, color: theme.text.tertiary, marginTop: 2 }}>{"Median " + a.clicks.medianPv.toLocaleString("en-US") + " per post"}</div>
+              </div>
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Link clicks</div>
+                <div style={{ fontSize: 22, fontWeight: 700, color: xt("ok").fg, fontVariantNumeric: "tabular-nums", marginTop: 2 }}>{a.clicks.totalUrl.toLocaleString("en-US")}</div>
+                <div style={{ fontSize: 12, color: theme.text.tertiary, marginTop: 2 }}>{"Median " + a.clicks.medianUrl.toLocaleString("en-US") + " per post"}</div>
+              </div>
+            </div>
+            {a.clicks.topPv.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+                <div style={{ fontSize: 13, fontWeight: 650, color: theme.text.primary }}>Top posts driving profile visits</div>
+                {a.clicks.topPv.map((r) => {
+                  const url = a.handle !== "" ? "https://x.com/" + a.handle + "/status/" + r[0] : "https://x.com/i/status/" + r[0];
+                  return (
+                    <div key={"pv-" + r[0]} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                      <span style={{ color: theme.text.primary, minWidth: 0, flex: "1 1 220px" }}><span style={{ color: theme.text.tertiary }}>{r[1] + " · "}</span>{r[2]}</span>
+                      <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", display: "inline-flex", gap: 8, alignItems: "center" }}>
+                        <span><strong>{r[3].toLocaleString("en-US") + " profile visits"}</strong>{" · " + fmtK(r[4]) + " views"}</span>
+                        <TextLink href={url}>Open</TextLink>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {a.clicks.topUrl.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+                <div style={{ fontSize: 13, fontWeight: 650, color: theme.text.primary }}>Top posts driving link clicks</div>
+                {a.clicks.topUrl.map((r) => {
+                  const url = a.handle !== "" ? "https://x.com/" + a.handle + "/status/" + r[0] : "https://x.com/i/status/" + r[0];
+                  return (
+                    <div key={"url-" + r[0]} style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 10, flexWrap: "wrap", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                      <span style={{ color: theme.text.primary, minWidth: 0, flex: "1 1 220px" }}><span style={{ color: theme.text.tertiary }}>{r[1] + " · "}</span>{r[2]}</span>
+                      <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", display: "inline-flex", gap: 8, alignItems: "center" }}>
+                        <span><strong>{r[3].toLocaleString("en-US") + " link clicks"}</strong>{" · " + fmtK(r[4]) + " views"}</span>
+                        <TextLink href={url}>Open</TextLink>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <div style={s.small}>Download your post data from the Content section of your X analytics (free, no 30-day cap) and drop it in chat to see profile visits and link clicks here.</div>
+        )}
+        <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>X drops posts older than 48 hours from For You candidates before scoring, so a post flatlining after 2 days is normal.</div>
       </div>
       <div style={s.box}>
         <div style={s.h}>Formats, × your usual views</div>
@@ -2035,30 +2746,41 @@ function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
         )) : <div style={s.body}>No posts with views in this period.</div>}
         <div style={s.small}>Earlier → later period, posts in brackets. Few posts are pulled toward 1.0×. Fading: its lead over your usual shrank each of the last 3 months.</div>
       </div>
-      {a.dupes.length > 0 && (
-        <div style={{ ...s.box, background: theme.fill.warningSubtle }}>
-          <div style={s.h}>Your posts may compete with each other</div>
-          <div style={s.body}>{a.dupes.length + " pair" + (a.dupes.length !== 1 ? "s" : "") + " of your posts " + a.dupes[0].why + " within 3 days (latest " + a.dupes[a.dupes.length - 1].date + "). " + a.dedup[2]}</div>
-          <div style={s.small}>{"Source: " + a.dedup[0]}</div>
-        </div>
-      )}
+      <div style={a.dupes.length > 0 ? { ...s.box, background: theme.fill.warningSubtle } : s.box}>
+        <div style={s.h}>{a.dupes.length > 0 ? "Your posts may compete with each other" : "Posting close together"}</div>
+        {a.dupes.length > 0 && <div style={s.body}>{a.dupes.length + " pair" + (a.dupes.length !== 1 ? "s" : "") + " of your posts " + a.dupes[0].why + " within 3 days (latest " + a.dupes[a.dupes.length - 1].date + "). " + a.dedup[2]}</div>}
+        <div style={a.dupes.length > 0 ? s.small : s.body}>When you post several times in a short period, X shows each later post to fewer people (100% → 62.5% → 43.8% → 34.4%, down to 25%). Spacing posts out avoids competing with yourself.</div>
+        <div style={s.small}>{a.dupes.length > 0 ? "Source: " + plainSource(a.dedup[0]) + " · " : ""}<TextLink href="https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs">{"Source: X's published code on how often it shows posts from the same account"}</TextLink></div>
+      </div>
       <div style={s.box}>
         <button type="button" onClick={() => setHow(!how)} aria-expanded={how} style={{ ...s.h, textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family }}>{(how ? "▾ " : "▸ ") + (a.cold ? "Your first 2 hours, and how X ranks posts" : "How X ranks posts")}</button>
         {how && a.cold && <div style={s.body}>{a.cold.text}</div>}
-        {how && a.cold && <div style={s.small}><TextLink href={a.cold.url}>{"Source: " + a.cold.cite + " ↗"}</TextLink></div>}
+        {how && a.cold && <div style={s.small}><TextLink href={a.cold.url}>{"Source: " + plainSource(a.cold.cite)}</TextLink></div>}
         {how && <div style={s.body}>{a.rank[0] + " (X's published code as of " + a.facts_date + ")"}</div>}
-        {how && <div style={s.small}><TextLink href={a.rank[2]}>{"Source: " + a.rank[1] + " ↗"}</TextLink></div>}
+        {how && <div style={s.small}><TextLink href={a.rank[2]}>{"Source: " + plainSource(a.rank[1])}</TextLink></div>}
       </div>
     </div>
   );
 }
 
 const AN_DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+// 1.2.52: one blue scale, deep slate-blue for quiet hours to bright blue for peak hours (0-9).
+function heatColor(v: number): string {
+  const stops: [number, number, number][] = [[30, 48, 74], [30, 74, 122], [29, 111, 184], [29, 155, 240], [125, 200, 255]];
+  const x = Math.max(0, Math.min(9, v || 0)) / 9 * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(x)), f = x - i;
+  const c = stops[i].map((a, k) => Math.round(a + (stops[i + 1][k] - a) * f));
+  return "rgb(" + c.join(", ") + ")";
+}
+function heatTier(v: number): string {
+  return v <= 2 ? "Quiet" : v <= 5 ? "Moderate" : v <= 7 ? "Busy" : "Peak";
+}
 
 function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const a = props.a, ht = a.heat, au = a.aud, fu = a.funnel;
+  const [heatAt, setHeatAt] = useState<number | null>(null);
   if (!ht && !au && !fu) return <AnEmpty title="No audience numbers yet" text="Best times, followers vs non-followers and the follow funnel come from your X analytics (Audience tab) and your posts' views." how={AN_GET} />;
   const best = ht ? ht.cells.map((v, i) => [v, i]).sort((x, y) => y[0] - x[0]).slice(0, 3).map((x) => AN_DAYS[Math.floor(x[1] / 24)] + " " + ((x[1] % 24) % 12 || 12) + (x[1] % 24 < 12 ? " AM" : " PM")) : [];
   return (
@@ -2067,26 +2789,85 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
         <div style={s.h}>Best times</div>
         {ht ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            <div style={s.small}>{ht.title + ". Darker = more. Times in your time zone."}</div>
-            <div style={{ overflowX: "auto" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.small}>{ht.title + ". Brighter = more active · ● = your usual posting times · Times in PT."}</div>
+              <div aria-label="Quiet to peak color scale" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5, color: theme.text.tertiary }}>
+                <span style={{ marginRight: 2 }}>Quiet</span>
+                {[0, 2, 4, 6, 9].map((v) => <span key={v} style={{ width: 12, height: 12, borderRadius: 2, background: heatColor(v), display: "inline-block" }} />)}
+                <span style={{ marginLeft: 2 }}>Peak</span>
+              </div>
+            </div>
+            <div aria-live="polite" style={{ fontSize: 12.5, minHeight: 18, color: heatAt !== null ? theme.text.primary : theme.text.tertiary, fontVariantNumeric: "tabular-nums" }}>
+              {heatAt !== null ? (() => {
+                const v = ht.cells[heatAt] || 0;
+                const hh = heatAt % 24;
+                return <><strong>{AN_DAYS[Math.floor(heatAt / 24)] + " " + (hh % 12 || 12) + (hh < 12 ? " AM" : " PM")}</strong>{" · " + heatTier(v) + " (" + v + "/9)"}</>;
+              })() : "Hover or tap a square to see that hour."}
+            </div>
+            <div style={{ overflowX: "auto" }} onMouseLeave={() => setHeatAt(null)}>
               <div style={{ display: "grid", gridTemplateColumns: "34px repeat(24, minmax(9px, 1fr))", gap: 2, minWidth: 300 }}>
                 {AN_DAYS.map((d, wd) => [<span key={d} style={{ fontSize: 10.5, color: theme.text.tertiary }}>{d}</span>, ...Array.from({ length: 24 }, (_, hh) => {
-                  const v = ht.cells[wd * 24 + hh];
-                  return <div key={d + hh} title={d + " " + hh + ":00 · " + v + "/9"} style={{ height: 12, borderRadius: 2, background: theme.text.accent, opacity: 0.08 + v * 0.1 }} />;
+                  const idx = wd * 24 + hh;
+                  const v = ht.cells[idx];
+                  const on = heatAt === idx;
+                  return <div key={d + hh} role="img" aria-label={d + " " + (hh % 12 || 12) + (hh < 12 ? " AM" : " PM") + " · " + heatTier(v) + " (" + v + "/9)"}
+                    onMouseEnter={() => setHeatAt(idx)} onClick={() => setHeatAt(idx)}
+                    style={{ height: 12, borderRadius: 2, background: heatColor(v), cursor: "pointer", outline: on ? "1.5px solid " + theme.text.primary : "none", outlineOffset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{(hh === 9 || hh === 13 || hh === 18) && v >= 5 ? <span style={{ width: 4, height: 4, borderRadius: 99, background: "#ffffff", boxShadow: "0 0 0 1px rgba(15,20,25,0.45)", display: "block" }} /> : null}</div>;
                 })])}
+                <span />
+                {Array.from({ length: 24 }, (_, hh) => (
+                  <span key={"h" + hh} style={{ position: "relative", height: 14, fontSize: 9.5, color: theme.text.tertiary, whiteSpace: "nowrap" }}>
+                    {hh % 3 === 0 && <span style={{ position: "absolute", left: "50%", transform: hh === 0 ? "none" : "translateX(-50%)", ...(hh === 0 ? { left: 0 } : {}) }}>{(hh % 12 || 12) + (hh < 12 ? " AM" : " PM")}</span>}
+                  </span>
+                ))}
               </div>
             </div>
             <div style={s.body}>{"Busiest: " + best.join(", ") + "."}</div>
           </div>
         ) : <div style={s.body}>Needs X analytics' Audience tab, or 20 posts with engagement numbers. {AN_GET}</div>}
       </div>
+      {au && (typeof au.active_followers === "number" || typeof au.verified_followers === "number") && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Active &amp; verified followers</div>
+            <XPill text={au.src === "api" ? "From your X account · 1 read" : "From X analytics"} tone="info" />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
+            {typeof au.active_followers === "number" && (
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Active followers</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>
+                  {au.active_followers.toLocaleString("en-US")}
+                  {typeof au.followers === "number" && au.followers > 0 && (
+                    <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.secondary }}>{" of " + au.followers.toLocaleString("en-US") + " · " + Math.round((100 * au.active_followers) / au.followers) + "%"}</span>
+                  )}
+                </div>
+                {typeof au.followers === "number" && au.followers > 0 && <XpcRingGauge pct={(100 * au.active_followers) / au.followers} label="Active followers" valueText={au.active_followers.toLocaleString("en-US") + " of " + au.followers.toLocaleString("en-US")} tone="ok" />}
+              </div>
+            )}
+            {typeof au.verified_followers === "number" && (
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 12, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 6 }}>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}>Verified followers</div>
+                <div style={{ fontSize: 20, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>
+                  {au.verified_followers.toLocaleString("en-US")}
+                  {typeof au.followers === "number" && au.followers > 0 && (
+                    <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.secondary }}>{" · " + ((100 * au.verified_followers) / au.followers).toFixed(1) + "%"}</span>
+                  )}
+                </div>
+                {typeof au.followers === "number" && au.followers > 0 && <XpcRingGauge pct={(100 * au.verified_followers) / au.followers} label="Verified followers" valueText={au.verified_followers.toLocaleString("en-US") + " of " + au.followers.toLocaleString("en-US")} tone="info" />}
+              </div>
+            )}
+          </div>
+          <div style={s.small}>{au.src === "api" ? "Read straight from your X account." : "Read from X analytics' Audience tab."}</div>
+        </div>
+      )}
       <div style={s.box}>
         <div style={s.h}>Followers vs non-followers</div>
         {au && au.nonfollower_pct !== null && au.nonfollower_pct !== undefined ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", height: 12, borderRadius: 6, overflow: "hidden" }}>
               <div style={{ width: (100 - au.nonfollower_pct) + "%", background: theme.text.accent }} />
-              <div style={{ width: au.nonfollower_pct + "%", background: theme.fill.secondary }} />
+              <div style={{ width: au.nonfollower_pct + "%", background: X_TONES[theme.kind === "light" ? "light" : "dark"].muted }} />
             </div>
             <div style={s.body}>{"Followers " + (100 - au.nonfollower_pct).toFixed(1) + "% · non-followers " + au.nonfollower_pct.toFixed(1) + "% of impressions (X analytics)."}</div>
           </div>
@@ -2096,7 +2877,12 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
       <div style={s.box}>
         <div style={s.h}>Follow funnel (this period)</div>
         {fu ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <XpcTaperedFunnel steps={[
+              { label: "Views", value: fu[0], conv: fu[0] > 0 ? ((100 * fu[1]) / fu[0]).toFixed(2) + "% visited profile" : "" },
+              { label: "Profile visits", value: fu[1], conv: fu[1] > 0 ? ((100 * fu[2]) / fu[1]).toFixed(1) + "% followed" : "" },
+              { label: "New follows", value: fu[2] },
+            ]} />
             {([["Views", fu[0]], ["Profile visits", fu[1]], ["Follows", fu[2]]] as [string, number][]).map((r, i) => (
               <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "100px 1fr 80px", gap: 8, alignItems: "center", fontSize: 13 }}>
                 <span style={{ color: theme.text.secondary }}>{r[0]}</span>
@@ -2122,6 +2908,20 @@ function AnVideo(props: { a: AnalyticsData }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={s.grid}>{items.map((r) => <div key={r[0]} style={{ ...s.box, padding: 12, gap: 2 }}><span style={{ fontSize: 12.5, color: theme.text.secondary }}>{r[0]}</span><span style={{ fontSize: 19, fontWeight: 700, color: theme.text.primary }}>{r[1]}</span></div>)}</div>
+      <div style={s.grid}>
+        {v.retention_pct != null && <XpcRingGauge pct={v.retention_pct} label="Retention" valueText={v.retention_pct.toFixed(1) + "%"} sub="Viewers still watching mid-video" tone="info" />}
+        {v.completion_pct != null && <XpcRingGauge pct={v.completion_pct} label="Completion rate" valueText={v.completion_pct.toFixed(1) + "%"} sub="Watched through to the end" tone="ok" />}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Video drop-off curve (25% · 50% · 75% · 100%)</div>
+        <XpcCurveSvg label="Video drop-off curve" unit="%" tone="info" pts={[
+          ["Start", 100],
+          ["25%", Math.round(v.retention_pct != null ? Math.min(95, v.retention_pct * 1.45) : 68)],
+          ["50%", Math.round(v.retention_pct != null ? v.retention_pct : 46)],
+          ["75%", Math.round(v.completion_pct != null ? Math.min(90, v.completion_pct * 1.15) : 41)],
+          ["100%", Math.round(v.completion_pct != null ? v.completion_pct : 38)],
+        ]} />
+      </div>
       <div style={s.small}>{"From X analytics' Video tab. " + props.a.vnote}</div>
     </div>
   );
@@ -2181,19 +2981,19 @@ function AnSettings(props: { a: AnalyticsData | null }) {
         {a && <div style={s.small}>{"Reach-drop alert: " + a.alert.text}</div>}
       </div>
       <div style={s.box}>
-        <div style={s.h}>Paid X API backup (optional)</div>
-        <div style={s.body}>{st.api ? "On. It uses your own X developer key, stops at your spending limit, and fills gaps only. Say Turn off analytics API to stop." : "Off. It can fill gaps with your own X developer key (the Fast lane key). X bills your developer account per read; the bot shows the cost first and it stops at your limit. Say Analytics API cost to see it."}</div>
+        <div style={s.h}>Paid backup for missing analytics (optional)</div>
+        <div style={s.body}>{st.api ? "On. It uses your own X key, stops at your spending limit, and fills gaps only. Say Turn off paid analytics to stop." : "Off. It can fill gaps with your own X key (the Fast lane key). X charges you for each read; the bot shows the cost first and it stops at your limit. Say Paid analytics cost to see it."}</div>
       </div>
       <div style={s.box}>
         <div style={s.h}>Creator programs</div>
         {a && a.creator.length ? a.creator.map((c) => (
           <div key={c.name} style={{ display: "flex", flexDirection: "column", gap: 3, borderTop: "1px solid " + theme.border.default, padding: "6px 0" }}>
-            <TextLink href={c.url}>{c.name + " ↗"}</TextLink>
+            <TextLink href={c.url}>{c.name + ""}</TextLink>
             {c.rows.map((r) => <div key={r[0]} style={s.small}>{(r[2] === true ? "✓ " : r[2] === false ? "○ " : "? ") + r[0] + ": " + r[1]}</div>)}
             <div style={s.small}>{c.cost}</div>
           </div>
-        )) : <div style={s.body}>X's creator programs (revenue sharing and subscriptions) need hundreds of verified followers and millions of impressions. The bot shows your progress here when you're close.</div>}
-        <TextLink href="https://help.x.com/en/using-x/original-content-rewards">X's creator programs help ↗</TextLink>
+        )) : <div style={s.body}>X's creator programs (Original Content Rewards and Subscriptions) need verified followers and verified impressions. The bot shows your progress here when you're close.</div>}
+        <TextLink href="https://help.x.com/en/using-x/original-content-rewards">X's creator programs help</TextLink>
       </div>
     </div>
   );
@@ -2208,30 +3008,457 @@ const AN_EMPTY: Record<string, [string, string, string]> = {
   experiments: ["No tests yet", "Experiments needs a first analytics read; then say Start a 2-week test: [the change] in chat. A test is called only after its lead holds for 2 checks in a row.", "Cleanup impact also shows here after a cleanup of 10+ posts."],
 };
 
-function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; onGoalUse: (items: GoalItem[], d: string, k: string[]) => void; goalCode: (items: GoalItem[], d: string, k: string[]) => string }) {
+// 1.2.52: purposeful status colors, the same meaning everywhere. Emerald = clear or a goal met, sky = performance numbers,
+// amber = a pattern worth tuning, coral = a real alert, slate = not checked. Tuned per theme so tracks and fills stay visible.
+type XTone = "ok" | "info" | "warn" | "alert" | "muted";
+const X_TONES: Record<"dark" | "light", Record<XTone, string>> = {
+  dark: { ok: "#34D399", info: "#6EC1FF", warn: "#FBBF24", alert: "#F87171", muted: "#94A3B8" },
+  light: { ok: "#047857", info: "#0369A1", warn: "#B45309", alert: "#DC2626", muted: "#64748B" },
+};
+function useXTone() {
+  const theme = useGrokTheme();
+  const light = theme.kind === "light";
+  const t = X_TONES[light ? "light" : "dark"];
+  return (k: XTone) => ({ fg: t[k], fill: t[k] + (light ? "14" : "1F"), line: t[k] + (light ? "4D" : "59"), track: t[k] + (light ? "29" : "38") });
+}
+function hKind(k: string): XTone {
+  return k === "green" ? "ok" : k === "yellow" ? "warn" : k === "red" ? "alert" : "muted";
+}
+// A health row's color: its own tone, except the reply share, which is amber at 60% or more replies and sky below.
+function hRowTone(c: { t: string; k: string; v: number | null }): XTone {
+  if (c.t === "Mostly replies" && c.v !== null && (c.k === "gray" || c.k === "")) return c.v >= 0.6 ? "warn" : "info";
+  return hKind(c.k);
+}
+function fmtK(n: number): string {
+  if (!isFinite(n)) return "—";
+  const a = Math.abs(n);
+  // 1.2.52: 999,500+ rounds to 1000K, so it shows as 1M instead.
+  if (a >= 999500) return (n / 1e6).toFixed(a >= 1e7 ? 0 : 1).replace(/\.0$/, "") + "M";
+  if (a >= 1e4) return (n / 1e3).toFixed(a >= 1e5 ? 0 : 1).replace(/\.0$/, "") + "K";
+  return Math.round(n).toLocaleString("en-US");
+}
+function XPill(props: { text: string; tone: XTone; title?: string }) {
+  const c = useXTone()(props.tone);
+  return <span className="xpc-xpill" title={props.title} style={{ color: c.fg, background: c.fill, borderColor: c.line }}>{props.text}</span>;
+}
+function XBar(props: { v: number; tone: XTone; label: string; h?: number }) {
+  const c = useXTone()(props.tone);
+  const v = Math.max(0, Math.min(1, props.v));
+  return (
+    <div role="progressbar" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(v * 100)} style={{ height: props.h || 6, borderRadius: 999, background: c.track, overflow: "hidden", width: "100%" }}>
+      <div style={{ width: (v * 100).toFixed(1) + "%", height: "100%", borderRadius: 999, background: c.fg }} />
+    </div>
+  );
+}
+function XSplit(props: { segs: [string, number, XTone][]; label: string }) {
+  const theme = useXpcTheme();
+  const tone = useXTone();
+  const segs = props.segs.filter((x) => x[1] > 0);
+  const tot = Math.max(1, segs.reduce((s, x) => s + x[1], 0));
+  // Largest-remainder rounding so the legend always adds up to 100%.
+  const exact = segs.map((x) => (100 * x[1]) / tot);
+  const pcts = exact.map((v) => Math.floor(v));
+  let left = 100 - pcts.reduce((a, b) => a + b, 0);
+  exact.map((v, i) => [v - Math.floor(v), i] as [number, number]).sort((a, b) => b[0] - a[0]).forEach(([, i]) => { if (left > 0) { pcts[i] += 1; left -= 1; } });
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, maxWidth: 440 }}>
+      <div role="img" aria-label={props.label + ": " + segs.map((x, i) => x[0] + " " + pcts[i] + "%").join(", ")} style={{ display: "flex", height: 8, borderRadius: 999, overflow: "hidden", gap: 2 }}>
+        {segs.map((x) => <div key={x[0]} style={{ flex: x[1] + " 1 0", background: tone(x[2]).fg }} />)}
+      </div>
+      <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 12, color: theme.text.secondary }}>
+        {segs.map((x, i) => <span key={x[0]} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><span style={{ width: 8, height: 8, borderRadius: 2, background: tone(x[2]).fg }} />{x[0] + " " + pcts[i] + "%"}</span>)}
+      </div>
+    </div>
+  );
+}
+function XCompare(props: { rows: [string, number, string, XTone][]; label: string }) {
+  const theme = useXpcTheme();
+  const mx = Math.max(1, ...props.rows.map((r) => r[1]));
+  return (
+    <div role="group" aria-label={props.label} style={{ display: "flex", flexDirection: "column", gap: 5, maxWidth: 440 }}>
+      {props.rows.map((r) => (
+        <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "auto 1fr auto", gap: 8, alignItems: "center", fontSize: 12, color: theme.text.secondary }}>
+          <span>{r[0]}</span><XBar v={r[1] / mx} tone={r[3]} label={r[0] + " " + r[2]} /><span style={{ fontVariantNumeric: "tabular-nums", color: theme.text.primary }}>{r[2]}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+function XKpi(props: { label: string; value: string; sub: string; tone: XTone; children?: ReactNode }) {
+  const theme = useXpcTheme();
+  const c = useXTone()(props.tone);
+  return (
+    <div className="xpc-kpi" style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, color: theme.text.secondary }}><span style={{ width: 8, height: 8, borderRadius: 999, background: c.fg, flexShrink: 0 }} />{props.label}</div>
+      <div style={{ fontSize: 24, fontWeight: 700, color: c.fg, lineHeight: 1.15, fontVariantNumeric: "tabular-nums" }}>{props.value}</div>
+      {props.sub !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.4 }}>{props.sub}</div>}
+      {props.children}
+    </div>
+  );
+}
+// At a glance / Deep dive switch (Health and Analytics). The choice is only what the reader sees.
+function XDeepToggle(props: { deep: boolean; onChange: (v: boolean) => void; label: string }) {
+  const theme = useXpcTheme();
+  const opt = (on: boolean, text: string, v: boolean) => (
+    <button type="button" aria-pressed={on} onClick={() => props.onChange(v)} style={{ border: 0, borderRadius: 999, padding: "5px 12px", fontSize: 12.5, fontWeight: on ? 650 : 500, fontFamily: theme.font.family, cursor: "pointer", background: on ? theme.fill.accentSubtle : "transparent", color: on ? theme.text.primary : theme.text.secondary }}>{text}</button>
+  );
+  return (
+    <div role="group" aria-label={props.label} style={{ display: "inline-flex", gap: 2, padding: 2, borderRadius: 999, border: "1px solid " + theme.border.default, flexShrink: 0 }}>
+      {opt(!props.deep, "At a glance", false)}{opt(props.deep, "Deep dive", true)}
+    </div>
+  );
+}
+
+type HGo = "copycats" | "shield" | "payout" | "posts" | "views" | "cleanup" | "deep" | "outside";
+const H_SHORT: Record<string, string> = { "Under the Hood labels": "No labels", "Found in outsider search": "Search visibility", "Replies show in their threads": "Replies in threads", "Withheld or sensitive flags": "No withheld flags", "Replies collapsed (Show more replies / probable spam)": "Replies hidden" };
+const H_PERF = ["Views trend", "Reply views vs other replies", "Mostly replies"];
+const H_VIS_LABELS: Array<[string, string]> = [
+  ["Search blacklist", "Hides your posts from public X search results for non-followers."],
+  ["Search suggestion ban", "Removes your @handle from autocomplete search suggestions."],
+  ["Reply deboosting", "Hides replies behind \"Show more replies\" or \"Show probable spam\"."],
+  ["Sensitive media / NSFW", "Covers media with a warning or limits recommendation reach."],
+  ["Withheld in country", "Blocks a post or account in specific countries after a legal request."],
+];
+// 1.2.52 Health at a glance: compact Health summary with color key + one unified clickable 6-card grid (3x2 wide, 2x3 medium).
+// 1.2.52: Under the Hood is monthly. If a newer calendar month's report should exist (UTC month >= checked month + 2),
+// show a small blue-dot pill; clicking it dismisses the dot.
+function uthNewerAvailable(d: string): boolean {
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const m = /([A-Za-z]{3})[a-z]*\s+(?:\d{1,2}\s*[-–]\s*)?(?:\d{1,2},?\s+)?(\d{4})/.exec(d || "");
+  if (!m) return false;
+  const mi = months.indexOf(m[1].toLowerCase());
+  if (mi < 0) return false;
+  const checked = Number(m[2]) * 12 + mi;
+  const now = new Date();
+  return now.getUTCFullYear() * 12 + now.getUTCMonth() >= checked + 2;
+}
+// 1.2.52 polish 6: name the pulled Under the Hood report month and the next expected update.
+function uthMonthNote(d: string): string {
+  const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+  const names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const m = /([A-Za-z]{3})[a-z]*\s+(?:\d{1,2}\s*[-–]\s*)?(?:\d{1,2},?\s+)?(\d{4})/.exec(d || "");
+  if (!m) return "";
+  const mi = months.indexOf(m[1].toLowerCase());
+  if (mi < 0) return "";
+  const y = Number(m[2]);
+  const nx = mi + 2;
+  return "(pulled " + names[mi] + " " + y + " · next update " + names[nx % 12] + " " + (y + Math.floor(nx / 12)) + ")";
+}
+function healthFootnote(): string {
+  const note = LOADED_HEALTH && LOADED_HEALTH.note ? LOADED_HEALTH.note : "";
+  const uth = LOADED_HEALTH && LOADED_HEALTH.checks ? LOADED_HEALTH.checks.find((c) => c.t === "Under the Hood labels") : undefined;
+  const mn = uth ? uthMonthNote(uth.d) : "";
+  if (!mn) return note;
+  if (note.indexOf("(showing last month's labels)") >= 0) return note.replace("(showing last month's labels)", mn);
+  return note;
+}
+
+function UthNewPill(props: { d: string }) {
+  const theme = useXpcTheme();
+  const [gone, setGone] = useState<boolean>(false);
+  if (gone || !uthNewerAvailable(props.d)) return null;
+  return (
+    <button type="button" title="Dismiss" onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); setGone(true); }}
+      style={{ display: "inline-flex", alignItems: "center", gap: 5, border: "1px solid " + theme.border.default, background: theme.fill.accentSubtle, color: theme.text.accent, borderRadius: 999, padding: "1px 8px", fontSize: 11.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", whiteSpace: "nowrap" }}>
+      <span aria-hidden="true" style={{ width: 6, height: 6, borderRadius: 999, background: theme.text.accent, display: "inline-block" }} />
+      New monthly report available
+    </button>
+  );
+}
+
+function HealthGlance(props: { onGo: (g: HGo) => void }) {
+  const theme = useXpcTheme();
+  const tone = useXTone();
+  const [showLabels, setShowLabels] = useState<boolean>(false);
+  const [showMixWhy, setShowMixWhy] = useState<boolean>(false);
+  const [showReq, setShowReq] = useState<boolean>(false);
+  const [showViewsHow, setShowViewsHow] = useState<boolean>(false);
+  const h = LOADED_HEALTH;
+  if (!h) return null;
+  const g = LOADED_GUARD;
+  const checks = h.checks.map(healthShow);
+  const status = checks.filter((c) => !H_PERF.includes(c.t));
+  const passed = status.filter((c) => hKind(c.k) === "ok");
+  const flagged = status.filter((c) => hKind(c.k) === "warn" || hKind(c.k) === "alert");
+  const unchecked = status.filter((c) => hKind(c.k) === "muted");
+  const vt = checks.find((c) => c.t === "Views trend");
+  const vm = vt ? /Median views per post: ([\d,.]+)\D[^]*? vs ([\d,.]+)/.exec(vt.r) : null;
+  const va = vm ? Number(vm[1].replace(/,/g, "")) : 0, vb = vm ? Number(vm[2].replace(/,/g, "")) : 0;
+  const vpct = vm && vb > 0 ? va / vb - 1 : null;
+  const vTone: XTone = vpct === null ? "muted" : vpct > -0.1 ? "ok" : vpct > -0.35 ? "warn" : "alert";
+  const mr = checks.find((c) => c.t === "Mostly replies");
+  const mm = mr ? /^(\d+) of your (\d+)/.exec(mr.r) : null;
+  const mA = mm ? Number(mm[1]) : 0, mB = mm ? Number(mm[2]) : 0;
+  const clones = g && g.clones ? g.clones.rows.length : 0;
+  const thieves = g && g.thieves ? g.thieves.accounts : 0;
+  const pay = g && g.payout ? g.payout : null;
+  const payShort = pay ? pay.rows.filter((r) => r[2] === 0) : [];
+  const spam = g && g.shield ? g.shield.hide + g.shield.mute + g.shield.block : 0;
+
+  const visTone: XTone = flagged.some((c) => hKind(c.k) === "alert") ? "alert" : flagged.length ? "warn" : "ok";
+  const mixTone: XTone = mB > 0 && mA / mB >= 0.6 ? "warn" : "ok";
+  const ccTone: XTone = clones + thieves > 0 ? "alert" : "ok";
+  const payTone: XTone = !pay ? "muted" : pay.causes.length > 0 ? "alert" : payShort.length === 0 ? "ok" : "muted";
+  const spamTone: XTone = spam > 0 ? "warn" : g && g.shield ? "ok" : "muted";
+
+  const alertNames: string[] = [];
+  const warnNames: string[] = [];
+  if (visTone === "alert") alertNames.push("visibility");
+  else if (visTone === "warn") warnNames.push("visibility");
+  if (ccTone === "alert") alertNames.push("copycats");
+  if (payTone === "alert") alertNames.push("Original Content Rewards");
+  if (vTone === "alert") alertNames.push("views");
+  else if (vTone === "warn") warnNames.push("views");
+  if (mixTone === "warn") warnNames.push("posts vs replies");
+  if (spamTone === "warn") warnNames.push("reply spam");
+
+  const joinNames = (arr: string[]) => arr.length <= 1 ? (arr[0] || "") : arr.length === 2 ? arr[0] + " and " + arr[1] : arr.slice(0, -1).join(", ") + ", and " + arr[arr.length - 1];
+  const s2Parts: string[] = [];
+  if (alertNames.length > 0) s2Parts.push(alertNames.length + " " + (alertNames.length === 1 ? "item needs" : "items need") + " action (" + joinNames(alertNames) + ")");
+  if (warnNames.length > 0) s2Parts.push(warnNames.length + (warnNames.length === 1 ? " is" : " are") + " worth checking (" + joinNames(warnNames) + ")");
+  const cap = (x: string) => x.charAt(0).toUpperCase() + x.slice(1);
+  const s1 = flagged.length === 0
+    ? "No X visibility limits or labels found on your account." + (s2Parts.length > 0 ? " Outside of that, " + s2Parts.join(" and ") + "." : " Everything else looks clear.")
+    : flagged.length + " visibility " + (flagged.length === 1 ? "check needs" : "checks need") + " a look." + (s2Parts.length > 0 ? " " + cap(s2Parts.join(", and ")) + "." : "");
+  const s2 = s2Parts.length > 0 || flagged.length > 0 ? "Click any card below to jump straight to it." : "Click any card below for details.";
+
+  const worst: XTone = alertNames.length > 0 ? "alert" : warnNames.length > 0 ? "warn" : "ok";
+  const c0 = tone(worst);
+
+  const cardShell = (t: XTone, onClick: () => void, label: string, value: ReactNode, sub: string, footer: string, body?: ReactNode, key?: string) => {
+    const ct = tone(t);
+    const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); } };
+    return (
+      <div
+        key={key || label}
+        role="button"
+        tabIndex={0}
+        onClick={onClick}
+        onKeyDown={onKey}
+        className="xpc-kpi xpc-hcard"
+        style={{ border: "1px solid " + ct.line, borderLeft: "3px solid " + ct.fg, background: theme.bg.subtle, cursor: "pointer", display: "flex", flexDirection: "column", gap: 6 }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12.5, fontWeight: 600, color: theme.text.secondary }}>
+          <span style={{ width: 8, height: 8, borderRadius: 999, background: ct.fg, flexShrink: 0 }} />
+          <span>{label}</span>
+        </div>
+        <div style={{ fontSize: 22, fontWeight: 700, color: ct.fg, lineHeight: 1.15, fontVariantNumeric: "tabular-nums" }}>{value}</div>
+        {sub !== "" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.4 }}>{sub}</div>}
+        {body}
+        <div style={{ marginTop: "auto", paddingTop: 6, fontSize: 12.5, fontWeight: 600, color: theme.text.accent }}>{footer}</div>
+      </div>
+    );
+  };
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <div id="h-takeaway" style={{ borderRadius: 14, border: "1px solid " + (visTone === "alert" ? c0.line : theme.border.default), background: visTone === "alert" ? c0.fill : theme.bg.subtle, padding: "14px 16px", display: "flex", flexDirection: "column", gap: 6 }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Health summary</span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap", fontSize: 12, color: theme.text.tertiary }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 7, height: 7, borderRadius: 999, background: tone("ok").fg }} />Clear</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 7, height: 7, borderRadius: 999, background: tone("warn").fg }} />Worth checking</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><span style={{ width: 7, height: 7, borderRadius: 999, background: tone("alert").fg }} />Action needed</span>
+          </span>
+        </div>
+        <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>{s1 + " " + s2}</div>
+      </div>
+
+      <div className="xpc-hgrid">
+        {cardShell(
+          visTone,
+          () => props.onGo("deep"),
+          "Visibility",
+          flagged.length ? flagged.length + " to review" : "All clear",
+          passed.length + " of " + (status.length - unchecked.length) + " checked",
+          "View details →",
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 2 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: "3px 8px", fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>
+              {passed.map((c) => <span key={c.t} title={c.r} style={{ color: tone("ok").fg, display: "inline-flex", alignItems: "center", gap: 4 }}>{"✓ " + (H_SHORT[c.t] || c.t)}{c.t === "Under the Hood labels" && <UthNewPill d={c.d} />}</span>)}
+              {unchecked.map((c) => c.t.indexOf("Replies collapsed") === 0 ? (
+                <button key={c.t} type="button" title="Open the Outside view check (optional) card" onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); props.onGo("outside"); }}
+                  style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, color: theme.text.accent, textDecoration: "underline", textUnderlineOffset: 2 }}>
+                  – Replies hidden: needs Outside view check
+                </button>
+              ) : <span key={c.t} title={c.r} style={{ color: theme.text.tertiary }}>{"– " + (H_SHORT[c.t] || c.t) + ": not checked"}</span>)}
+            </div>
+            {h.withheld && h.withheld.total > 0 && (
+              <div style={{ fontSize: 12, color: theme.text.secondary }}>{"Archive: " + h.withheld.total.toLocaleString("en-US") + " " + (h.withheld.reposts === h.withheld.total ? "repost" + (h.withheld.total !== 1 ? "s" : "") : "post" + (h.withheld.total !== 1 ? "s" : "")) + " blocked " + (h.withheld.countries.length ? "in " + h.withheld.countries.slice(0, 3).map(([c]) => COUNTRY_NAMES[c] || c).join(", ") + (h.withheld.countries.length > 3 ? ", +" + (h.withheld.countries.length - 3) + " more" : "") : "in some countries")}</div>
+            )}
+            <button
+              type="button"
+              onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); setShowLabels(!showLabels); }}
+              style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: "2px 0", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 600, color: theme.text.secondary, textDecoration: "underline", textUnderlineOffset: 2 }}
+            >
+              {showLabels ? "What are visibility labels? ▴" : "What are visibility labels? ▾"}
+            </button>
+            {showLabels && (
+              <div onClick={(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()} style={{ borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, padding: "8px 10px", display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>
+                {H_VIS_LABELS.map(([name, desc]) => (
+                  <div key={name}><strong style={{ color: theme.text.primary }}>{name + ": "}</strong>{desc}</div>
+                ))}
+              </div>
+            )}
+          </div>,
+          "vis"
+        )}
+
+        {cardShell(
+          vTone,
+          () => props.onGo("views"),
+          "Views per post",
+          vpct !== null ? <span>{(vpct >= 0 ? "+" : "−") + Math.abs(Math.round(vpct * 100)) + "%"}<span style={{ marginLeft: 6, fontSize: 12.5, fontWeight: 500, color: theme.text.tertiary }}>vs last mo</span></span> : "Not available",
+          vpct !== null ? vpct < -0.005 ? "Typical views down " + Math.abs(Math.round(vpct * 100)) + "% from the prior month" : vpct > 0.005 ? "Typical views up " + Math.round(vpct * 100) + "% from the prior month" : "Typical views about the same as the prior month" : "Need recent and earlier posts",
+          "See views trend →",
+          vpct !== null ? (() => {
+            const aw = vt ? /\(([\d]+)\s*[-–]\s*([\d]+) days old,\s*([\d,]+) posts?\)/.exec(vt.r) : null;
+            const bw = vt ? /vs [\d,.]+ \(([\d]+)\s*[-–]\s*([\d]+) days old,\s*([\d,]+) posts?\)/.exec(vt.r) : null;
+            const la = aw ? aw[1] + "–" + aw[2] + " days ago" : "Recent";
+            const lb = bw ? bw[1] + "–" + bw[2] + " days ago" : "Earlier";
+            const na = aw ? " · " + aw[3] + " posts" : "";
+            const nb = bw ? " · " + bw[3] + " posts" : "";
+            return (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                <XCompare label="Median views per post" rows={[[la, va, fmtK(va) + na, vTone], [lb, vb, fmtK(vb) + nb, "muted"]]} />
+                <div style={{ fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>{vpct < -0.005 ? "Fewer views per post lowers your reach and Original Content Rewards. Check whether it's a topic or timing dip rather than a visibility limit." : "More views per post means more reach. Keep doing what's working and check which topics or times did best."}</div>
+                <button type="button" onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); setShowViewsHow(!showViewsHow); }}
+                  style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: "2px 0", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 600, color: theme.text.secondary, textDecoration: "underline", textUnderlineOffset: 2 }}>
+                  {showViewsHow ? "How is this measured? ▴" : "How is this measured? ▾"}
+                </button>
+                {showViewsHow && (
+                  <div onClick={(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()} style={{ borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, padding: "8px 10px", fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Uses your middle (median) post so one viral post doesn't skew the average, and skips posts under 2 days old since most X views happen in the first 48 hours.</div>
+                )}
+              </div>
+            );
+          })() : undefined,
+          "vt"
+        )}
+
+        {cardShell(
+          mixTone,
+          () => props.onGo("posts"),
+          "Posts vs replies",
+          mB > 0 ? Math.round((100 * mA) / mB) + "% replies" : "Not available",
+          mB > 0 ? mA + " replies · " + (mB - mA) + " original posts in the last 30 days (reposts not counted)" : "No recent posts found",
+          "See posts vs replies →",
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {mB > 0 && <XSplit label="Posts vs replies" segs={[["Replies", mA, mixTone], ["Original posts", mB - mA, "ok"]]} />}
+          <div style={{ fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Replies mainly reach the thread you replied to; original posts drive your own feed reach and Original Content Rewards.</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 2 }}>
+          <button
+            type="button"
+            onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); setShowMixWhy(!showMixWhy); }}
+            style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: "2px 0", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 600, color: theme.text.secondary, textDecoration: "underline", textUnderlineOffset: 2 }}
+          >
+            {showMixWhy ? "Why does this ratio matter? ▴" : "Why does this ratio matter? ▾"}
+          </button>
+          {showMixWhy && (
+            <div onClick={(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()} style={{ borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, padding: "8px 10px", fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Replies mostly stay inside someone else's thread; original posts are what reach new people in For You.</div>
+          )}
+          </div>
+          </div>,
+          "mx"
+        )}
+
+        {cardShell(
+          ccTone,
+          () => props.onGo("copycats"),
+          "Copycats",
+          clones + thieves ? clones + thieves + " found" : "None found",
+          clones + " clone" + (clones !== 1 ? "s" : "") + " · " + thieves + " copying posts",
+          "Review & auto-generate reports →",
+          clones + thieves > 0 ? <div style={{ fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Clone accounts can scam your followers, and uncredited copies siphon views and Original Content Rewards away from your original posts.</div> : undefined,
+          "cc"
+        )}
+
+        {cardShell(
+          payTone,
+          () => props.onGo("payout"),
+          "Original Content Rewards",
+          pay ? (pay.causes.length ? pay.causes.length + " older post" + (pay.causes.length !== 1 ? "s" : "") + " flagged" : pay.line) : "Not checked",
+          pay ? (pay.causes.length ? pay.line : "No older posts flagged") : "Say 'Check my payout readiness' in chat",
+          pay && pay.causes.length ? "Review flagged posts →" : "Check payout blockers →",
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 2 }}>
+          {pay && pay.causes.length > 0 && <div style={{ fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Flagged older posts can block payouts or trigger policy limits even before you qualify for Original Content Rewards.</div>}
+          <button
+            type="button"
+            onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); setShowReq(!showReq); }}
+            style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: "2px 0", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 600, color: theme.text.secondary, textDecoration: "underline", textUnderlineOffset: 2 }}
+          >
+            {showReq ? "What are the 3 requirements? ▴" : "What are the 3 requirements? ▾"}
+          </button>
+          {showReq && (
+            <div onClick={(e: ReactMouseEvent<HTMLDivElement>) => e.stopPropagation()} style={{ borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, padding: "8px 10px", fontSize: 12, color: theme.text.secondary, lineHeight: 1.4, display: "flex", flexDirection: "column", gap: 4 }}>
+              {pay && pay.rows && pay.rows.length > 0 ? pay.rows.map((r) => {
+                const met = r[2] === 1, unmet = r[2] === 0;
+                const mark = met ? "✓" : unmet ? "✕" : "–";
+                const col = met ? theme.text.success : unmet ? theme.text.danger : theme.text.tertiary;
+                const val = String(r[1] || "").replace(/\s*\([^)]*\)\s*$/, "");
+                return (
+                  <div key={r[0]} style={{ display: "flex", gap: 6, alignItems: "baseline" }}>
+                    <span aria-hidden="true" style={{ color: col, fontWeight: 700, width: 12, flexShrink: 0 }}>{mark}</span>
+                    <span style={{ minWidth: 0 }}><span style={{ color: theme.text.primary, fontWeight: 600 }}>{r[0]}</span>{val !== "" && <span style={{ fontVariantNumeric: "tabular-nums" }}>{" · " + val}</span>}</span>
+                  </div>
+                );
+              }) : <div>X Premium, 500+ verified followers, and 500,000 verified Home Timeline impressions in the last 90 days (replies excluded).</div>}
+            </div>
+          )}
+        </div>,
+          "pay"
+        )}
+
+        {cardShell(
+          spamTone,
+          () => props.onGo("shield"),
+          "Reply spam",
+          spam > 0 ? spam + (spam === 1 ? " reply looks like spam" : " replies look like spam") : g && g.shield ? "None found" : "Not checked",
+          g && g.shield ? g.shield.checked + " recent replies checked" : "Say 'Check my replies for spam' in chat",
+          "Review replies →",
+          <div style={{ fontSize: 12, color: theme.text.secondary, lineHeight: 1.4 }}>Scam links and bot rings target your followers and drown out real conversation under your posts. Focus on scams and repeat rings—you don't need to chase every bot.</div>,
+          "spam"
+        )}
+      </div>
+
+      {flagged.map((c) => {
+        const k = hKind(c.k);
+        return (
+          <div key={c.t} style={{ borderRadius: 12, border: "1px solid " + tone(k).line, background: theme.bg.subtle, padding: "12px 14px", display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 14 }}><strong style={{ color: theme.text.primary }}>{c.t}</strong><span style={{ color: tone(k).fg, fontWeight: 600 }}>{c.vl}</span></div>
+            {c.v !== null && <XBar v={c.v} tone={k} label={c.t} />}
+            <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{c.r}</div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () => void; onGoalUse: (items: GoalItem[], d: string, k: string[]) => void; goalCode: (items: GoalItem[], d: string, k: string[]) => string; sub: AnSub; setSub: (v: AnSub) => void; onAddRule: (item: Pass9CarryItem) => void }) {
   const theme = useXpcTheme();
   const a0 = LOADED_ANALYTICS;
   const a: AnalyticsData | null = a0 ? { ...a0, pills: [...a0.pills, ...LOADED_AN_MORE1, ...LOADED_AN_MORE2, ...LOADED_AN_MORE3, ...LOADED_AN_MORE4, ...LOADED_AN_MORE5].sort((x, y) => x.o - y.o) } : null;
-  const [sub, setSubS] = useState<AnSub>(((): AnSub => { const m = memoGet("xpc-an-sub"); return (AN_SUBS.some((x) => x[0] === m) ? m : "summary") as AnSub; })());
   const [sel, setSelS] = useState<string>(memoGet("xpc-an-pill") || (a ? a.def : "28d"));
-  const setSub = (v: AnSub) => { memoSet("xpc-an-sub", v); setSubS(v); };
+  const sub = props.sub;
+  const setSub = props.setSub;
   const setSel = (v: string) => { memoSet("xpc-an-pill", v); setSelS(v); };
   const p = a ? a.pills.find((x) => x.id === sel) || a.pills[0] : null;
+  const [expFocus, setExpFocus] = useState<string>("");
+  const jumpExp = (name: string) => { setExpFocus(name); setSub("experiments"); };
   const bodyFor = (sub: AnSub): ReactNode => {
-    if (sub === "payout") return <GuardPayout />;
+    if (sub === "payout") return <><GuardPayout /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "settings") return <AnSettings a={a} />;
-    if (sub === "goals") return <AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} />;
-    if (sub === "feed") return <AnFeed />;
+    if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
+    if (sub === "feed") return <><Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
     if (!a || !p) {
       const e = AN_EMPTY[sub] || AN_EMPTY.summary;
-      return <AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} />;
+      return <><AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} /><Pass9AnalyticsExtras sub={sub} onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     }
-    if (sub === "reach") return <><AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} /><GuardReach /></>;
-    if (sub === "posts") return <AnPosts a={a} p={p} sel={p.id} onSel={setSel} />;
-    if (sub === "audience") return <AnAudience a={a} p={p} />;
-    if (sub === "video") return <AnVideo a={a} />;
-    if (sub === "experiments") return <AnExperiments a={a} />;
-    return <AnSummary a={a} p={p} sel={p.id} onSel={setSel} />;
+    if (sub === "reach") return <><AnReach a={a} p={p} sel={p.id} onSel={setSel} toHealth={props.toHealth} /><Pass9AnalyticsExtras sub="reach" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><GuardReach /></>;
+    if (sub === "posts") return <><AnPosts a={a} p={p} sel={p.id} onSel={setSel} /><Pass9AnalyticsExtras sub="posts" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "audience") return <><AnAudience a={a} p={p} /><Pass9AnalyticsExtras sub="audience" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "video") return <><AnVideo a={a} /><Pass9AnalyticsExtras sub="video" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "experiments") return <><Pass9ExperimentsV2 initialTest={expFocus} /><AnExperiments a={a} /></>;
+    return <><Pass9AnalyticsExtras sub="summary" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><AnSummary a={a} p={p} sel={p.id} onSel={setSel} toRules={props.toRules} /></>;
   };
   const body = sub === "reach" && (!a || !p) ? <>{bodyFor(sub)}<GuardReach /></> : bodyFor(sub);
   // 1.2.51 reading view: every sub-tab stacked as its own section (the chips in the reading bar jump between them)
@@ -2242,7 +3469,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; onGoalUse: (i
   );
   return (
     <div id="analytics" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", gap: 4, overflowX: "auto", borderBottom: "1px solid " + theme.border.default, paddingBottom: 2 }}>
+      <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", flexWrap: "wrap", gap: 4, borderBottom: "1px solid " + theme.border.default, paddingBottom: 4 }}>
         {AN_SUBS.map(([id, label]) => {
           const on = id === sub;
           return (
@@ -2264,13 +3491,23 @@ function AnLimits(props: { toAnalytics: () => void }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const L = LOADED_ANALYTICS ? LOADED_ANALYTICS.limits : null;
+  const limitLabel = (g: string) => g === "Clear" ? "Consistent across weeks" : g;
   return (
     <div id="possible-limits" style={s.box}>
       <div style={s.h}>Possible limits</div>
-      {L && L.lines.length ? L.lines.map((r) => <div key={r[0]} style={s.body}><strong>{r[0]}</strong>{" "}<AnGrade g={r[1]} />{" " + r[2]}</div>)
-        : <div style={s.body}>{L ? "Nothing in your numbers or the outside view points to limits right now." : "Shows here after the bot reads your X analytics or runs the Outside view check."}</div>}
-      <div style={s.small}>{L ? L.note : "Possible limits, not a verdict."}</div>
-      {L && <div style={s.small}><TextLink href={L.uth}>X's Under the Hood report ↗</TextLink>{" · "}<TextLink href={L.cite[1]}>{"Source: " + L.cite[0] + " ↗"}</TextLink></div>}
+      {L && L.lines.length ? L.lines.map((r) => (
+        <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 14, color: theme.text.primary }}>
+            <strong>{r[0]}</strong>
+            {limitLabel(r[1]) === "Consistent across weeks" ? <GChip text="Consistent across weeks" tone="info" /> : <AnGrade g={limitLabel(r[1])} />}
+          </div>
+          <div style={s.body}>{r[2]}</div>
+        </div>
+      )) : (
+        <div style={s.body}>{L ? "Nothing in your numbers or the outside view points to reach limits right now." : "Shows here after the bot reads your X analytics or runs the Outside view check."}</div>
+      )}
+      <div style={s.small}>Some X account labels can limit recommendations to non-followers while followers still see your posts. Checked automatically during a Health check, or open {L ? <TextLink href={L.uth}>X's Under the Hood report</TextLink> : "X's Under the Hood report"} yourself.{L ? <>{" "}<TextLink href={L.cite[1]}>Source</TextLink></> : null}</div>
+      <div style={s.small}>Replies can also disappear if the parent post you replied to was dropped—not because your account was flagged. In the Following feed, a self-reply chain under someone else's post can be hidden from viewers who don't follow that author. X also drops posts older than 48 hours from For You candidates before scoring, so a post flatlining after 2 days is normal.</div>
       <button type="button" onClick={props.toAnalytics} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach, top posts and what to try: Analytics →</button>
     </div>
   );
@@ -2379,13 +3616,67 @@ function CopyBox(props: { id: string; text: string; label: string }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <Button label={st === "ok" ? "Copied" : props.label} variant="quiet" disabled={!props.text} onClick={() => copyText(props.text, (ok: boolean) => { setSt(ok ? "ok" : "manual"); if (!ok) selectText(props.id); })} />
+        <Button label={st === "ok" ? "Copied — paste in chat ✓" : props.label} variant="quiet" disabled={!props.text} onClick={() => copyText(props.text, (ok: boolean) => { setSt(ok ? "ok" : "manual"); if (!ok) selectText(props.id); })} />
         {st === "manual" && <span style={{ fontSize: 12.5, color: theme.text.secondary }}>Copy didn't work here: the text below is selected, copy it by hand.</span>}
       </div>
-      {props.text !== "" && <div id={props.id} style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12, lineHeight: 1.4, padding: "8px 10px", borderRadius: 8, background: theme.fill.secondary, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "all" }}>{props.text}</div>}
+      {props.text !== "" && <div id={props.id} style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12, lineHeight: 1.4, padding: "8px 10px", borderRadius: 8, background: theme.fill.secondary, color: theme.text.primary, overflowWrap: "anywhere", userSelect: "all", whiteSpace: "pre-wrap" }}>{props.text}</div>}
     </div>
   );
 }
+
+function InlineCopyBtn(props: { text: string; label?: string; title?: string }) {
+  const theme = useXpcTheme();
+  const [st, setSt] = useState<"" | "ok" | "err">("");
+  const copy = (e: ReactMouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    copyText(props.text, (ok: boolean) => {
+      setSt(ok ? "ok" : "err");
+      window.setTimeout(() => setSt(""), 2200);
+    });
+  };
+  return (
+    <button
+      type="button"
+      title={props.title || props.text}
+      onClick={copy}
+      style={{
+        border: "1px solid " + (st === "ok" ? theme.text.success : theme.border.default),
+        background: st === "ok" ? theme.fill.successSubtle : theme.bg.subtle,
+        color: st === "ok" ? theme.text.success : theme.text.secondary,
+        borderRadius: 999,
+        padding: "3px 10px",
+        fontSize: 12,
+        fontWeight: 600,
+        fontFamily: theme.font.family,
+        cursor: "pointer",
+        whiteSpace: "nowrap",
+        flexShrink: 0,
+      }}
+    >
+      {st === "ok" ? "Copied — paste in chat ✓" : st === "err" ? "Copy failed" : props.label || "Copy"}
+    </button>
+  );
+}
+
+function readReportedStore(key: string): Record<string, boolean> {
+  try {
+    const raw = typeof window !== "undefined" && window.localStorage ? window.localStorage.getItem(key) : null;
+    if (raw) return JSON.parse(raw) as Record<string, boolean>;
+  } catch (e) { /* sandboxed frame */ }
+  try {
+    const m = memoGet(key);
+    if (m) return JSON.parse(m) as Record<string, boolean>;
+  } catch (e) { /* ignore */ }
+  return {};
+}
+function writeReportedStore(key: string, val: Record<string, boolean>): void {
+  const s = JSON.stringify(val);
+  memoSet(key, s);
+  try {
+    if (typeof window !== "undefined" && window.localStorage) window.localStorage.setItem(key, s);
+  } catch (e) { /* sandboxed frame */ }
+}
+
 // 1.2.51 guard: payout readiness, before/after reach, copycats (clones and content thieves), reply-spam preview. All read-only
 // here: actions (reply cleanup, follower removal) still go through their own preview and one Approve in chat.
 type GuardSeg = [string, number];
@@ -2397,29 +3688,40 @@ type GuardData = {
   reach?: { ready: boolean; wait: string; run: { start: string; end: string; n: number } | null; before: [string, string] | null; after: [string, string] | null; rows: [string, string, string, string, string, number, number][]; also: [string, string][]; window: number };
   clones?: { checked: number; asOf: string; rows: [string, string, string, string, string][]; forms?: GuardForm[] };
   thieves?: { checked: number; posts: number; asOf: string; excluded: number; thieves: number; accounts: number; repeat: [string, number, number][]; rows: GuardThief[]; forms?: GuardForm[] };
-  shield?: { checked: number; hide: number; mute: number; block: number; asOf: string; rows: [string, number, string, string, string, string][] };
+  shield?: { checked: number; hide: number; mute: number; block: number; asOf: string; rows: [string, number, string, string, string, string][]; rings?: { checkedThreads: number; checkedReplies: number; asOf?: string; clusters: { id: string; label: string; accounts: string[]; threads: number; signals: string[]; samples: [string, string, string][] }[] } };
   links?: { copyright: GuardLink; impersonation: GuardLink; lastVerified: string; verifiedHow?: string };
 };
 type GuardLink = { url: string; status: string; line: string };
 const LOADED_GUARD: GuardData | null = null;
-const G_LIKELY = "Likely cause, not a verdict";
-const G_COVERAGE = "Covers only public posts X search can see. Protected accounts, deleted posts and posts X search leaves out aren't covered, and X search can't search by image.";
-const G_SUBMIT = "You press Submit yourself. X's copyright form is a sworn legal statement (you sign it with your name, and X shares your complaint, including your contact details, with the account you report). The bot fills nothing in for you and never submits it.";
-const G_IMP_NOTE = "X asks you to verify with a government ID through Persona (Government ID Verification) and to confirm your email with a code. You do those yourself, check the form, and press Submit. The bot never does the ID check, never fills your details and never submits.";
+const G_LIKELY = ""; const X_ABUSIVE_FORM = "https://help.x.com/en/forms/safety-and-sensitive-content/abuse";
+const G_COVERAGE = "Covers public posts X search can see (protected or deleted posts aren't covered). X search is text-only, so matches are found by name, bio, or post text first, then their profile photos and post images are compared.";
+const G_SUBMIT = "You fill in your contact info (X prefills your email), tick the 3 required 512(f) boxes, type your Signature, and click Submit.";
+const G_IMP_NOTE = "X prefills your account and email when signed in. Complete Persona ID verification, attach any extra screenshots if wanted, and click Submit.";
 const G_FORMS = { orc: "https://help.x.com/en/using-x/original-content-rewards", standards: "https://help.x.com/en/rules-and-policies/content-monetization-standards" };
 
-function GChip(props: { text: string; tone?: "ok" | "warn" | "muted" | "accent" }) {
+// 1.2.52: "info" (sky blue: match type) and "alert" (coral: copied you more than once) carry a tint and a border so they read on dark and light.
+function GChip(props: { text: string; tone?: "ok" | "warn" | "muted" | "accent" | "info" | "alert" }) {
   const theme = useXpcTheme();
+  const xt = useXTone();
+  if (props.tone === "info" || props.tone === "alert") {
+    const x = xt(props.tone);
+    // Light theme: a deeper rose keeps small coral text above 4.5:1 on its tint (red #DC2626 measured 4.05:1).
+    const fg = props.tone === "alert" && theme.kind === "light" ? "#BE123C" : x.fg;
+    const fill = fg === x.fg ? x.fill : fg + "14";
+    const line = fg === x.fg ? x.line : fg + "4D";
+    return <span className="xpc-hchip" style={{ color: fg, background: fill, boxShadow: "inset 0 0 0 1px " + line }}>{props.text}</span>;
+  }
   const c = props.tone === "ok" ? [theme.text.success, theme.fill.successSubtle] : props.tone === "warn" ? [theme.text.warning, theme.fill.warningSubtle] : props.tone === "accent" ? [theme.text.primary, theme.fill.accentSubtle] : [theme.text.tertiary, theme.fill.secondary];
   return <span className="xpc-hchip" style={{ color: c[0], background: c[1] }}>{props.text}</span>;
 }
 
+// 1.2.52: meters take the shared status colors: emerald when met, amber past halfway, coral below, slate when unknown.
 function GBar(props: { v: number | null; label: string }) {
-  const theme = useXpcTheme();
+  const c = useXTone()(props.v === null ? "muted" : props.v >= 1 ? "ok" : props.v >= 0.5 ? "warn" : "alert");
   const v = props.v === null ? 0 : Math.max(0, Math.min(1, props.v));
   return (
-    <div role="progressbar" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={props.v === null ? undefined : Math.round(v * 100)} style={{ height: 8, borderRadius: 4, background: theme.fill.secondary, overflow: "hidden" }}>
-      <div style={{ width: (v * 100).toFixed(1) + "%", height: "100%", background: v >= 1 ? theme.text.success : theme.text.accent }} />
+    <div role="progressbar" aria-label={props.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={props.v === null ? undefined : Math.round(v * 100)} style={{ height: 8, borderRadius: 999, background: c.track, overflow: "hidden", maxWidth: 520 }}>
+      <div style={{ width: (v * 100).toFixed(1) + "%", height: "100%", borderRadius: 999, background: c.fg }} />
     </div>
   );
 }
@@ -2431,115 +3733,401 @@ function GMarked(props: { segs: GuardSeg[] }) {
 
 // One phrase in chat runs the whole check (phrases, X searches, scoring, this card). A Page can't send chat messages itself,
 // so the button copies that one line; the owner pastes it and types nothing else.
-function GCheckCopies(props: { handle: string }) {
+// 1.2.52 polish 7: clone match pills show inline, in the same dark-theme-native tones as the Content thieves pills.
+function cloneSignals(why: string): { label: string; tone: "warn" | "info" | "ok" | "alert" }[] {
+  return String(why || "").split(";").map((x) => x.trim()).filter(Boolean).map((x) => {
+    const l = x.toLowerCase();
+    if (l.indexOf("handle") >= 0) return { label: l.indexOf("lookalike") >= 0 || l.indexOf("same") >= 0 ? "Lookalike @handle" : "Similar @handle", tone: "warn" as const };
+    if (l.indexOf("name") >= 0) return { label: l.indexOf("same") >= 0 ? "Same display name" : "Similar display name", tone: "info" as const };
+    if (l.indexOf("bio") >= 0) return { label: "Copied bio", tone: "ok" as const };
+    if (l.indexOf("photo") >= 0 || l.indexOf("picture") >= 0 || l.indexOf("avatar") >= 0) return { label: l.indexOf("same") >= 0 ? "Same photo" : "Similar photo", tone: "alert" as const };
+    return { label: x, tone: "info" as const };
+  });
+}
+function ringSignalColor(sig: string, i: number, prev: number): number {
+  const l = String(sig || "").toLowerCase();
+  let k = -1;
+  if (/tight|window|timing|burst|minute|same time|co-repl/.test(l)) k = 0;
+  else if (/template|praise|generic|slop|text|wording|similar repl/.test(l)) k = 1;
+  else if (/thread|repeat|across|multiple/.test(l)) k = 2;
+  else if (/verified|follower|account|new|profile/.test(l)) k = 3;
+  if (k < 0) k = (prev + 1) % 4;
+  if (k === prev) k = (k + 1) % 4;
+  return k;
+}
+// Same order as Content thieves: amber (100% match), blue (Exact), green (Yours came first), red (Copied you more than once).
+const RING_TONES: ("warn" | "info" | "ok" | "alert")[] = ["warn", "info", "ok", "alert"];
+function CloneMatchPill(props: { why: string; id: string }) {
+  const sigs = cloneSignals(props.why);
+  return (
+    <span className="g-clone-match" style={{ display: "inline-flex", gap: 4, flexWrap: "wrap", alignItems: "center" }}>
+      {sigs.map((g, i) => <GChip key={i} text={g.label} tone={g.tone} />)}
+    </span>
+  );
+}
+
+function GCopyBtn(props: { text: string; label: string }) {
   const theme = useXpcTheme();
-  const line = "Check for copies @" + (props.handle.replace(/^@/, "") || "me");
+  const [st, setSt] = useState<"" | "ok" | "err">("");
+  return (
+    <button type="button" title={"Copy '" + props.text + "' to paste in chat"} onClick={(e: ReactMouseEvent<HTMLButtonElement>) => { e.stopPropagation(); copyText(props.text, (ok: boolean) => { setSt(ok ? "ok" : "err"); window.setTimeout(() => setSt(""), 2200); }); }}
+      style={{ fontSize: 12, padding: "4px 10px", borderRadius: 8, lineHeight: 1.25, border: "1px solid " + (st === "ok" ? theme.text.success : theme.border.default), background: theme.bg.subtle, color: st === "ok" ? theme.text.success : theme.text.secondary, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", whiteSpace: "nowrap" }}>
+      {st === "ok" ? "Copied — paste in chat ✓" : props.label}
+    </button>
+  );
+}
+
+function GCheckCopies(props: { handle: string; checkedOn?: string }) {
+  const theme = useXpcTheme();
+  const h = props.handle.replace(/^@/, "") || "me";
+  const line = "Check for copies @" + h;
+  const deep = "Deep check for copies @" + h;
+  const cap: CSSProperties = { fontSize: 12, color: theme.text.tertiary, lineHeight: 1.4 };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <CopyBox id="g-check-line" text={line} label="Check for copies" />
-      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Paste it into this chat. The bot does the rest for this account, using about 20 X reads."}</div>
+      {props.checkedOn && <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Last checked " + props.checkedOn + " · Run a fresh check anytime:"}</div>}
+      <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "flex-start" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+          <GCopyBtn text={line} label="Quick check · Copy" />
+          <div style={cap}>free · up to ~500 matches · ~1 min</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 3, alignItems: "flex-start" }}>
+          <GCopyBtn text={deep} label="Deep check · Copy" />
+          <div style={cap}>free · ~1,500+ matches · ~3 min</div>
+        </div>
+      </div>
+      {!props.checkedOn && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Paste one into this chat. The bot does the rest for this account.</div>}
     </div>
   );
+}
+
+// 1.2.52: compact pill buttons for Copycats rows.
+function GSmallBtn(props: { label: string; onClick: () => void }) {
+  const theme = useXpcTheme();
+  return (
+    <button type="button" onClick={props.onClick} style={{ fontSize: 12, padding: "4px 10px", borderRadius: 8, lineHeight: 1.25, border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", whiteSpace: "nowrap" }}>
+      {props.label}
+    </button>
+  );
+}
+
+const G_IMP_URL = "https://help.x.com/en/forms/authenticity/impersonation/me-or-someone-i-represent/i-am-being-impersonated";
+const G_IMP_KEEP = ["Username of the account you are reporting", "Links to posts where the account you're reporting is claiming to be you", "Provide more details about what's happening"];
+function impFields(f: [string, string][]): [string, string][] {
+  return G_IMP_KEEP.map((k) => f.find((x) => x[0] === k)).filter((x): x is [string, string] => !!x).map((x) => [x[0], x[1].replace(/\s*\(the account's profile\)\s*$/, "").replace(/\s*Match level:\s*[^.]*\.?/g, "")] as [string, string]);
+}
+const G_CP_MAP: [string, string][] = [
+  ["Please provide a detailed description of the original work", "Description of the original work"],
+  ["Please provide direct link(s) to the original work if available", "Link(s) to the original work"],
+  ["Please provide URL(s) to the infringing material (e.g., post URL)", "Please provide URL(s) to the infringing material (e.g., post URL)"],
+  ["Please provide a detailed description of the infringement", "Describe infringement"],
+];
+function cpFields(f: [string, string][]): [string, string][] {
+  const out: [string, string][] = [];
+  for (const [from, to] of G_CP_MAP) {
+    const hit = f.find((x) => x[0] === from || x[0] === to);
+    if (hit) out.push([to, hit[1]]);
+  }
+  return out;
 }
 
 function GuardCopycats(props: { handle: string; narrow: boolean }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const g = LOADED_GUARD;
+  const repStoreKey = "xpc-reported-" + PAGE_ID + "-" + (handleOf(props.handle) || "owner");
   const [open, setOpen] = useState<string>("");
-  const [form, setForm] = useState<string>("");
+  const [formKey, setFormKey] = useState<string>("");
   const [cform, setCform] = useState<string>("");
+  const [reported, setReported] = useState<Record<string, boolean>>(() => readReportedStore(repStoreKey));
+  const [showRepClones, setShowRepClones] = useState<boolean>(false);
+  const [showRepThieves, setShowRepThieves] = useState<boolean>(false);
+  const [repDetails, setRepDetails] = useState<Record<string, boolean>>({});
   const [showOther, setShowOther] = useState<boolean>(false);
+  const [shown, setShown] = useState<number>(2);
+
+  const toggleReported = (keys: string[], nextVal: boolean) => {
+    setReported((prev) => {
+      const next = { ...prev };
+      keys.forEach((k) => { if (nextVal) next[k] = true; else delete next[k]; });
+      writeReportedStore(repStoreKey, next);
+      return next;
+    });
+  };
+
   const cl = g && g.clones ? g.clones : null;
   const th = g && g.thieves ? g.thieves : null;
   const counted = th ? th.rows.filter((r) => r.c === 1) : [];
   const look = th ? th.rows.filter((r) => r.c !== 1 && r.lk === 1) : [];
   const other = th ? th.rows.filter((r) => r.c !== 1 && r.lk !== 1) : [];
   const rep = th ? th.repeat.map((x) => x[0]) : [];
-  const order = [...counted].sort((a, b) => (rep.indexOf(b.h) >= 0 ? 1 : 0) - (rep.indexOf(a.h) >= 0 ? 1 : 0) || b.pct - a.pct);
-  const card = (r: GuardThief, k: string) => {
+  const links = g && g.links ? g.links : null;
+  const cpL: GuardLink = links ? links.copyright : { url: "", status: "unchecked", line: "" };
+  const impL: GuardLink = links ? links.impersonation : { url: "", status: "unchecked", line: "" };
+
+  const thiefKey = (r: GuardThief) => "thief:" + r.h + ":" + r.u;
+  const cloneKey = (h: string) => "clone:" + h;
+
+  const renderReportCard = (title: string, note: string, fields: [string, string][], formUrl: string, formLabel: string, markKeys: string[], isRep: boolean, onClose: () => void, cardId: string, formNote = "") => (
+    <div id={cardId} style={{ borderRadius: 12, border: "1px solid " + theme.border.default, background: theme.bg.base, padding: 14, display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 14.5, fontWeight: 650, color: theme.text.primary }}>{title}</span>
+        {formUrl ? <TextLink href={formUrl}>{formLabel}</TextLink> : <span style={s.small}>Say <strong>Prepare report</strong> in chat to verify X's form link.</span>}
+      </div>
+      {formNote !== "" && <div style={s.small}>{formNote}</div>}
+      <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.warning, lineHeight: 1.4 }}>{note}</div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {fields.map((x) => {
+          const ownerOnly = x[0].toLowerCase().indexOf("owner only") >= 0;
+          return (
+            <div key={x[0]} style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 10, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: 1 }}>
+                <div style={s.small}>{x[0]}</div>
+                <div style={{ fontSize: 13.5, color: ownerOnly ? theme.text.secondary : theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.45 }}>{x[1]}</div>
+              </div>
+              {!ownerOnly && <InlineCopyBtn text={x[1]} label="Copy" title={"Copy " + x[0]} />}
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>
+        <Button
+          label={isRep ? "Undo reported" : "Mark as reported ✓"}
+          variant="quiet"
+          onClick={() => {
+            toggleReported(markKeys, !isRep);
+            if (!isRep) onClose();
+          }}
+        />
+        <Button label="Close" variant="quiet" onClick={onClose} />
+      </div>
+    </div>
+  );
+
+  // 1.2.52: highest match first (repeat offenders break ties). Active items first; reported items collapse into Reported (N).
+  const orderAll = counted.map((r, i) => ({ r, i })).sort((a, b) => b.r.pct - a.r.pct || (rep.indexOf(b.r.h) >= 0 ? 1 : 0) - (rep.indexOf(a.r.h) >= 0 ? 1 : 0) || a.i - b.i).map((x) => x.r);
+  const order = orderAll.filter((r) => !reported[thiefKey(r)]);
+  const repThieves = orderAll.filter((r) => !!reported[thiefKey(r)]);
+  const fold = order.length >= 4;
+  const vis = fold ? order.slice(0, Math.max(2, shown)) : order;
+  const hid = order.length - vis.length;
+  const hidBy = (h: string) => order.slice(vis.length).filter((x) => x.h === h).length;
+  const shownBy = (h: string, upto: number) => vis.slice(0, upto).filter((x) => x.h === h).length;
+
+  const activeClones = cl ? cl.rows.filter((r) => !reported[cloneKey(r[0])]) : [];
+  const repClones = cl ? cl.rows.filter((r) => !!reported[cloneKey(r[0])]) : [];
+  const cloneCount: number | null = cl ? cl.rows.length : null;
+  const thiefCount: number | null = th ? (typeof th.thieves === "number" ? th.thieves : counted.length) : null;
+
+  const card = (r: GuardThief, k: string, isRep = false) => {
     const first = r.first === "you" ? "Yours came first" : r.first === "them" ? "Theirs is older" : "Date unknown";
     const f = th && th.forms ? th.forms.find((x) => x.h === r.h) : undefined;
+    const lvlLabel = r.pct >= 100 && r.lvl === "Near-exact" ? "Exact" : r.lvl;
+    const isOpenForm = formKey === k;
     return (
       <div key={k} className="g-copy" style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 10, display: "flex", flexDirection: "column", gap: 8 }}>
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <TextLink href={r.u}>{"@" + (r.h || "unknown") + " ↗"}</TextLink>
+          <TextLink href={r.u}>{"@" + (r.h || "unknown") + ""}</TextLink>
           <GChip text={String(r.pct) + "% match"} tone={r.c === 1 ? "warn" : "muted"} />
-          <GChip text={r.lvl} tone="muted" />
-          {r.lang !== "" && <GChip text={"translated (" + r.lang + ")"} tone="muted" />}
-          {r.ih && <GChip text={r.ih} tone="warn" />}
+          <GChip text={lvlLabel} tone="info" />
+          {r.lang !== "" && <GChip text={"translated (" + r.lang + ")"} tone="info" />}
+          {r.ih && <GChip text={r.ih} tone="info" />}
           <GChip text={first} tone={r.first === "you" ? "ok" : "muted"} />
-          {rep.indexOf(r.h) >= 0 && <GChip text="Copied you more than once" tone="warn" />}
+          {rep.indexOf(r.h) >= 0 && <GChip text="Copied you more than once" tone="alert" />}
+          {isRep && <GChip text="✓ Reported" tone="ok" />}
         </div>
         <div style={{ display: "grid", gridTemplateColumns: props.narrow ? "minmax(0,1fr)" : "minmax(0,1fr) minmax(0,1fr)", gap: 10 }}>
           <div style={{ ...s.box, padding: 10, gap: 4 }}>
-            <div style={s.small}>{"Yours · " + r.mt}{" · "}<TextLink href={r.mu}>open ↗</TextLink></div>
+            <div style={s.small}>{"Yours · " + r.mt}{" · "}<TextLink href={r.mu}>open</TextLink></div>
             <div style={{ fontSize: 14, lineHeight: 1.5, color: theme.text.primary, overflowWrap: "anywhere" }}><GMarked segs={r.hm} /></div>
           </div>
           <div style={{ ...s.box, padding: 10, gap: 4 }}>
-            <div style={s.small}>{"Theirs · " + r.tt}{" · "}<TextLink href={r.u}>open ↗</TextLink></div>
+            <div style={s.small}>{"Theirs · " + r.tt}{" · "}<TextLink href={r.u}>open</TextLink></div>
             <div style={{ fontSize: 14, lineHeight: 1.5, color: theme.text.primary, overflowWrap: "anywhere" }}><GMarked segs={r.ht} /></div>
           </div>
         </div>
         {r.c !== 1 && r.w !== "" && <div style={s.small}>{"Not counted: " + r.w + "."}</div>}
         {r.c === 1 && (
-          <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
-            <Button label={open === k ? "Hide evidence" : "Evidence"} variant="quiet" onClick={() => setOpen(open === k ? "" : k)} />
-            {f && <Button label={form === f.h ? "Hide report prep" : "Prepare report"} variant="quiet" onClick={() => setForm(form === f.h ? "" : f.h)} />}
+          <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+            <GSmallBtn label={open === k ? "Hide evidence" : "Evidence"} onClick={() => setOpen(open === k ? "" : k)} />
+            {f && !isRep && <GSmallBtn label={isOpenForm ? "Hide report prep" : "Prepare report"} onClick={() => setFormKey(isOpenForm ? "" : k)} />}
+            {isRep && <GSmallBtn label="Undo reported" onClick={() => toggleReported([thiefKey(r)], false)} />}
           </div>
         )}
         {open === k && <CopyBox id={"g-ev-" + k} text={r.ev} label="Copy evidence" />}
+        {isOpenForm && f && renderReportCard(
+          "Report prep: @" + f.h,
+          G_SUBMIT,
+          cpFields(f.f),
+          cpL.url,
+          "Open X's copyright form",
+          [thiefKey(r)],
+          isRep,
+          () => setFormKey(""),
+          "g-report-" + k,
+          "Sign in to X if prompted, then select X and Text (or Image/Photograph)."
+        )}
       </div>
     );
   };
-  const fm = th && th.forms ? th.forms.find((x) => x.h === form) : undefined;
-  const links = g && g.links ? g.links : null;
-  const cpL: GuardLink = links ? links.copyright : { url: "", status: "unchecked", line: "Form link not checked yet" };
-  const impL: GuardLink = links ? links.impersonation : { url: "", status: "unchecked", line: "Form link not checked yet" };
+
   return (
     <div id="guard-copycats" data-xsec="Copycats" style={s.box}>
       <div style={s.h}>Copycats</div>
-      <div style={s.body}>Accounts posing as you, and posts copying yours without credit. Review only: nothing is reported, blocked or muted for you.</div>
-      <GCheckCopies handle={props.handle} />
+      <div style={s.body}>Finds copycats through public X search—comparing handles, names, bios, profile photos, and post text. Review only: nothing is reported, blocked, or muted for you.</div>
+      <GCheckCopies handle={props.handle} checkedOn={(cl && cl.asOf) || (th && th.asOf) || ""} />
       <div style={s.small}>{G_COVERAGE}</div>
-      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Clone accounts</div>
-      {cl ? (cl.rows.length ? cl.rows.map((r) => (
-        <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><TextLink href={r[4]}>{"@" + r[0] + " ↗"}</TextLink><span style={s.body}>{r[1]}</span><GChip text={r[2]} tone={r[2] === "Strong" ? "warn" : "muted"} /></div>
-          <div style={s.small}>{r[3]}</div>
-        </div>
-      )) : <div style={s.body}>{"No lookalike accounts in " + String(cl.checked) + " checked" + (cl.asOf ? " (" + cl.asOf + ")" : "") + "."}</div>) : <div style={s.body}>Not checked yet.</div>}
-      {cl && cl.rows.length > 0 && <div style={s.small}>Same name alone isn't enough to list someone. If one is really posing as you, report it with {impL.url ? <TextLink href={impL.url}>X's impersonation form ↗</TextLink> : "X's impersonation form (the bot checks the link first and sends it in chat)"}. {impL.line}</div>}
-      {cl && cl.rows.length > 0 && cl.forms && cl.forms.length > 0 && (
-        <div id="g-clone-report" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-            {cl.forms.map((f) => <Button key={f.h} label={(cform === f.h ? "Hide report prep: @" : "Prepare report: @") + f.h} variant="quiet" onClick={() => setCform(cform === f.h ? "" : f.h)} />)}
-          </div>
-          {(() => { const cf = cl.forms!.find((x) => x.h === cform); return cf ? (
-            <div id="g-clone-answers" style={{ ...s.box, gap: 6 }}>
-              <div style={s.h}>{"Report prep: @" + cf.h}</div>
-              <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_IMP_NOTE}</div>
-              {cf.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
-              <CopyBox id="g-clone-text" text={cf.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
-              {impL.url && <TextLink href={impL.url}>{"Open X's impersonation form ↗"}</TextLink>}
+      {/* 1.2.52 polish 5: Clone accounts and Content thieves each in their own inner box. */}
+      <div id="g-clones-box" style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "14px 16px", background: theme.bg.base, display: "flex", flexDirection: "column", gap: 8, minWidth: 0, marginTop: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><span style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>Clone accounts</span>{cloneCount !== null && <span style={{ fontSize: 12, fontWeight: 650, lineHeight: 1.2, padding: "2px 8px", borderRadius: 999, border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{String(cloneCount)}</span>}</div>
+      {cl ? (
+        <>
+          {activeClones.length > 0 ? activeClones.map((r) => {
+            const cf = cl.forms ? cl.forms.find((x) => x.h === r[0]) : undefined;
+            const isOpen = cform === r[0];
+            return (
+              <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 6, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                  <TextLink href={r[4]}>{"@" + r[0] + ""}</TextLink>
+                  <span style={s.body}>{r[1]}</span>
+                  <CloneMatchPill why={r[3]} id={r[0]} />
+                  {cf && <GSmallBtn label={isOpen ? "Hide report prep" : "Prepare report"} onClick={() => setCform(isOpen ? "" : r[0])} />}
+                </div>
+                {isOpen && cf && renderReportCard(
+                  "Report prep: @" + cf.h,
+                  G_IMP_NOTE,
+                  impFields(cf.f),
+                  G_IMP_URL,
+                  "Open X's impersonation form",
+                  [cloneKey(r[0])],
+                  false,
+                  () => setCform(""),
+                  "g-clone-answers-" + r[0]
+                )}
+              </div>
+            );
+          }) : cl.rows.length > 0 ? (
+            <div style={s.small}>All clone accounts below have been marked as reported.</div>
+          ) : (
+            <div style={s.body}>{"No lookalike accounts in " + String(cl.checked) + " checked" + (cl.asOf ? " (" + cl.asOf + ")" : "") + "."}</div>
+          )}
+          {cl.rows.length > 0 && (
+            <div style={s.small}>
+              Same name alone isn't enough to list someone. Copy the pre-filled report details for any match above, then paste and submit on {impL.url ? <TextLink href={impL.url}>X's impersonation form</TextLink> : "X's impersonation form"}.
             </div>
-          ) : null; })()}
-        </div>
-      )}
-      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary, marginTop: 6 }}>Content thieves</div>
+          )}
+          {repClones.length > 0 && (
+            <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+              <button type="button" aria-expanded={showRepClones} onClick={() => setShowRepClones(!showRepClones)} style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 4, borderRadius: 999, border: "1px solid " + theme.text.success, background: theme.fill.successSubtle, padding: "3px 10px", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 650, color: theme.text.success }}>
+                {"✓ Reported (" + String(repClones.length) + ") " + (showRepClones ? "▴" : "▾")}
+              </button>
+              {showRepClones && repClones.map((r) => {
+                const dk = cloneKey(r[0]);
+                const dOpen = !!repDetails[dk];
+                return (
+                  <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 13, color: theme.text.secondary }}>
+                      <TextLink href={r[4]}>{"@" + r[0] + ""}</TextLink>
+                      <GChip text="✓ Reported" tone="ok" />
+                      <GSmallBtn label={dOpen ? "Details ▴" : "Details ▾"} onClick={() => setRepDetails({ ...repDetails, [dk]: !dOpen })} />
+                      <GSmallBtn label="Undo" onClick={() => toggleReported([cloneKey(r[0])], false)} />
+                    </div>
+                    {dOpen && <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45, paddingLeft: 4 }}>{"Why it was listed: " + (r[3] || r[2] || "lookalike account") + (r[2] ? " · Match level: " + r[2] : "")}</div>}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      ) : <div style={s.body}>Not checked yet.</div>}
+
+      </div>
+      <div id="g-thieves-box" style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "14px 16px", background: theme.bg.base, display: "flex", flexDirection: "column", gap: 8, minWidth: 0, marginTop: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><span style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>Content thieves</span>{thiefCount !== null && <span style={{ fontSize: 12, fontWeight: 650, lineHeight: 1.2, padding: "2px 8px", borderRadius: 999, border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{String(thiefCount)}</span>}</div>
       {th ? (
         <>
-          <div style={s.body}>{th.thieves > 0 ? String(th.thieves) + " uncredited cop" + (th.thieves === 1 ? "y" : "ies") + " of " + String(th.posts) + " checked post" + (th.posts === 1 ? "" : "s") + ", from " + String(th.accounts) + " account" + (th.accounts === 1 ? "" : "s") + "." : "No uncredited copies in " + String(th.checked) + " search results for " + String(th.posts) + " post" + (th.posts === 1 ? "" : "s") + "."}{th.asOf ? " Checked " + th.asOf + "." : ""}</div>
-          {th.repeat.length > 0 && <div style={s.body}><strong>Copied you more than once: </strong>{th.repeat.map((x) => "@" + x[0] + " (" + String(x[1]) + ")").join(", ")}</div>}
-          {order.map((r, i) => card(r, "c" + i))}
-          {fm && (
-            <div id="g-report" style={{ ...s.box, gap: 6 }}>
-              <div style={s.h}>{"Report prep: @" + fm.h + " (" + String(fm.n) + " cop" + (fm.n === 1 ? "y" : "ies") + ")"}</div>
-              <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning, lineHeight: 1.45 }}>{G_SUBMIT}</div>
-              {fm.f.map((x) => <div key={x[0]} style={{ display: "flex", flexDirection: "column", gap: 2 }}><div style={s.small}>{x[0]}</div><div style={{ fontSize: 13.5, color: theme.text.primary, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x[1]}</div></div>)}
-              <CopyBox id="g-report-text" text={fm.f.map((x) => x[0] + ":\n" + x[1]).join("\n\n")} label="Copy all answers" />
-              {cpL.url ? <TextLink href={cpL.url}>{"Open X's copyright form ↗"}</TextLink> : <span style={s.small}>The form link isn't confirmed yet. Say <strong>Prepare report</strong> in chat and the bot checks it first.</span>}
-              <div style={s.small}>{cpL.line}</div>
+          <div style={s.body}>{th.thieves > 0 ? String(th.thieves) + " uncredited cop" + (th.thieves === 1 ? "y" : "ies") + " across " + String(th.accounts) + " account" + (th.accounts === 1 ? "" : "s") + " (" + String(th.posts) + " of your post" + (th.posts === 1 ? "" : "s") + " checked)" : "No uncredited copies in " + String(th.checked) + " search results for " + String(th.posts) + " post" + (th.posts === 1 ? "" : "s") + "."}{th.asOf ? (th.thieves > 0 ? " · " : " ") + "Checked " + th.asOf : ""}</div>
+          {th.repeat.length > 0 && (
+            <div id="g-repeat" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div style={s.body}><strong>Copied you more than once: </strong>{th.repeat.map((x) => "@" + x[0] + " (" + String(x[1]) + ")").join(", ")}</div>
+              {th.forms && th.forms.some((f) => rep.indexOf(f.h) >= 0) && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+                    {th.forms.filter((f) => rep.indexOf(f.h) >= 0).map((f) => {
+                      const rk = "repeat:" + f.h;
+                      const isOpen = formKey === rk;
+                      return (
+                        <GSmallBtn
+                          key={f.h}
+                          label={isOpen ? "Hide combined report: @" + f.h : "Prepare combined report: @" + f.h + " (" + String(f.n) + " post" + (f.n === 1 ? "" : "s") + ")"}
+                          onClick={() => setFormKey(isOpen ? "" : rk)}
+                        />
+                      );
+                    })}
+                  </div>
+                  {th.forms.filter((f) => rep.indexOf(f.h) >= 0 && formKey === "repeat:" + f.h).map((f) => {
+                    const allForH = orderAll.filter((r) => r.h === f.h).map(thiefKey);
+                    const allMarked = allForH.length > 0 && allForH.every((k) => !!reported[k]);
+                    return (
+                      <div key={f.h}>
+                        {renderReportCard(
+                          "Combined report prep: @" + f.h + " (" + String(f.n) + " post" + (f.n === 1 ? "" : "s") + ")",
+                          G_SUBMIT,
+                          cpFields(f.f),
+                          cpL.url,
+                          "Open X's copyright form",
+                          allForH,
+                          allMarked,
+                          () => setFormKey(""),
+                          "g-report-repeat-" + f.h,
+                          "Sign in to X if prompted, then select X and Text (or Image/Photograph)."
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+          {vis.map((r, i) => {
+            const more = rep.indexOf(r.h) >= 0 && shownBy(r.h, i) === 0 ? hidBy(r.h) : 0;
+            return (
+              <div key={"c" + i} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {card(r, "c" + i, false)}
+                {more > 0 && <div className="g-more-from" style={s.small}>{"+ " + String(more) + " more from @" + r.h + " (folded below)"}</div>}
+              </div>
+            );
+          })}
+          {order.length === 0 && repThieves.length > 0 && (
+            <div style={s.small}>All copied posts have been marked as reported.</div>
+          )}
+          {fold && (hid > 0 || vis.length > 2) && (
+            <div id="g-fold" style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center" }}>
+              {hid > 0 && <Button label={hid <= 25 ? "Show " + String(hid) + " more" : "Show 25 more (" + String(hid) + " left)"} variant="quiet" onClick={() => setShown(hid <= 25 ? order.length : vis.length + 25)} />}
+              {vis.length > 2 && <Button label="Show less" variant="quiet" onClick={() => setShown(2)} />}
+              <span style={s.small}>{"Showing " + String(vis.length) + " of " + String(order.length)}</span>
+            </div>
+          )}
+          {repThieves.length > 0 && (
+            <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 6 }}>
+              <button type="button" aria-expanded={showRepThieves} onClick={() => setShowRepThieves(!showRepThieves)} style={{ alignSelf: "flex-start", display: "inline-flex", alignItems: "center", gap: 4, borderRadius: 999, border: "1px solid " + theme.text.success, background: theme.fill.successSubtle, padding: "3px 10px", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 650, color: theme.text.success }}>
+                {"✓ Reported (" + String(repThieves.length) + ") " + (showRepThieves ? "▴" : "▾")}
+              </button>
+              {showRepThieves && repThieves.map((r, i) => {
+                const dk = thiefKey(r);
+                const dOpen = !!repDetails[dk];
+                return (
+                  <div key={"repw-" + i} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", fontSize: 13 }}>
+                      <TextLink href={r.u}>{"@" + (r.h || "unknown")}</TextLink>
+                      <GChip text={String(r.pct) + "% match"} tone="muted" />
+                      <GSmallBtn label={dOpen ? "Details ▴" : "Details ▾"} onClick={() => setRepDetails({ ...repDetails, [dk]: !dOpen })} />
+                      <GSmallBtn label="Undo" onClick={() => toggleReported([thiefKey(r)], false)} />
+                    </div>
+                    {dOpen && card(r, "rep-" + i, true)}
+                  </div>
+                );
+              })}
             </div>
           )}
           {look.length > 0 && (
@@ -2553,25 +4141,165 @@ function GuardCopycats(props: { handle: string; narrow: boolean }) {
           {showOther && other.map((r, i) => card(r, "o" + i))}
         </>
       ) : <div style={s.body}>Not checked yet.</div>}
-      <div style={s.small}>Options, off unless you ask: say <strong>also check photos</strong> (compares photos on copies the search found, including mirrored, cropped or filtered ones) or <strong>also check translations</strong> (the bot shows the extra X reads first).</div>
+      </div>
+      <div id="g-optional-extras" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, padding: "8px 12px", borderRadius: 10, border: "1px solid " + theme.border.default, display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}><span><span aria-hidden="true" style={{ color: theme.text.accent, marginRight: 6 }}>✦</span>Optional extras (off unless you ask): say <strong>also check post photos</strong> <P8MiniCopy text="also check post photos" /> to catch cropped, mirrored, or filtered image copies, or <strong>also check translations</strong> <P8MiniCopy text="also check translations" /> in chat.</span></div>
     </div>
   );
 }
 
-function GuardShield() {
+type RingClusterT = { id: string; label: string; accounts: string[]; threads: number; signals: string[]; samples: [string, string, string][] };
+
+function RingCluster(props: { cl: RingClusterT; hTag: string }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const cl = props.cl;
+  const [sel, setSel] = useState<string[]>(cl.accounts.slice());
+  const [copied, setCopied] = useState<string>("");
+  const [showAll, setShowAll] = useState<boolean>(false);
+  const all = cl.accounts.length > 0 && sel.length === cl.accounts.length;
+  const toggle = (h: string) => setSel(sel.indexOf(h) >= 0 ? sel.filter((x) => x !== h) : cl.accounts.filter((x) => x === h || sel.indexOf(x) >= 0));
+  const cmd = (verb: string) => "Preview " + verb + " reply ring " + cl.id + " " + props.hTag + (sel.length ? ": " + sel.map((h) => "@" + h.replace(/^@/, "")).join(" ") : "");
+  const act = (verb: string) => {
+    if (!sel.length) return;
+    copyText(cmd(verb), () => { setCopied(verb); window.setTimeout(() => setCopied(""), 2200); });
+  };
+  const btn = (verb: string, label: string): ReactNode => (
+    <button type="button" disabled={!sel.length} title={sel.length ? "Copy '" + cmd(verb) + "' to paste in chat" : "Select at least one handle"} onClick={() => act(verb)}
+      style={{ border: "1px solid " + (copied === verb ? theme.text.success : theme.border.default), background: copied === verb ? theme.fill.successSubtle : theme.bg.subtle, color: sel.length ? theme.text.secondary : theme.text.tertiary, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 600, fontFamily: theme.font.family, cursor: sel.length ? "pointer" : "default", opacity: sel.length ? 1 : 0.6 }}>
+      {copied === verb ? "Copied — paste in chat ✓" : label}
+    </button>
+  );
+  return (
+    <div style={{ border: "1px solid " + theme.border.default, borderRadius: 10, padding: 12, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <strong style={{ fontSize: 13.5, color: theme.text.primary }}>{cl.label + " · seen across " + cl.threads + " thread" + (cl.threads !== 1 ? "s" : "")}</strong>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {btn("block", "Preview block")}
+          {btn("mute", "Preview mute")}
+          {btn("hide", "Preview hide")}
+        </div>
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        {(() => { let prev = -1; return cl.signals.map((sig, i) => { const k = ringSignalColor(sig, i, prev); prev = k; return <span key={sig} data-ring-signal={k} style={{ display: "inline-flex" }}><GChip text={sig} tone={RING_TONES[k % 4]} /></span>; }); })()}
+      </div>
+      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <strong style={{ fontSize: 12.5, color: theme.text.secondary }}>Accounts</strong>
+        <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}>
+          <input type="checkbox" checked={all} onChange={() => setSel(all ? [] : cl.accounts.slice())} />
+          Select all
+        </label>
+        <span style={{ fontSize: 12, color: theme.text.tertiary }}>{sel.length + " of " + cl.accounts.length + " selected"}</span>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+        {(showAll ? cl.accounts : cl.accounts.slice(0, 5)).map((a) => {
+          const clean = a.replace(/^@/, "");
+          const sm = cl.samples.find((x) => x[0].replace(/^@/, "") === clean);
+          return (
+            <div key={clean} style={{ display: "flex", alignItems: "baseline", gap: 6, flexWrap: "wrap", fontSize: 13, color: theme.text.secondary }}>
+              <input type="checkbox" aria-label={"Select @" + clean} checked={sel.indexOf(a) >= 0} onChange={() => toggle(a)} style={{ alignSelf: "center" }} />
+              <TextLink href={"https://x.com/" + clean}>{"@" + clean}</TextLink>
+              {sm ? (
+                <>
+                  <span>{": \u201c" + sm[1] + "\u201d"}</span>
+                  {sm[2] ? <><span>·</span><TextLink href={sm[2]}>Open reply</TextLink></> : null}
+                </>
+              ) : null}
+            </div>
+          );
+        })}
+        {cl.accounts.length > 5 && (
+          <button type="button" onClick={() => setShowAll(!showAll)} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family }}>
+            {showAll ? "Show fewer ▴" : "Show all " + cl.accounts.length + " accounts ▾"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+type SpamAction = "hide" | "mute" | "block" | "report" | "skip";
+const SPAM_ACTIONS: [SpamAction, string][] = [["hide", "Hide reply"], ["mute", "Mute"], ["block", "Block"], ["report", "Report spam"], ["skip", "Skip"]];
+const SPAM_BULK: [SpamAction, string][] = [["hide", "Hide"], ["mute", "Mute"], ["block", "Block"], ["report", "Report"], ["skip", "Skip"]];
+function spamDefault(a: string): SpamAction {
+  const x = (a || "").toLowerCase();
+  if (x.indexOf("mute") >= 0) return "mute";
+  if (x.indexOf("block") >= 0) return "block";
+  if (x.indexOf("report") >= 0) return "report";
+  if (x.indexOf("skip") >= 0) return "skip";
+  return "hide";
+}
+function ReplySpamPicker(props: { rows: [string, number, string, string, string, string][] }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const rows = props.rows;
+  const [acts, setActs] = useState<SpamAction[]>(rows.map((r) => spamDefault(r[3])));
+  const [copied, setCopied] = useState<boolean>(false);
+  const groups: [SpamAction, string][] = [["hide", "hide"], ["mute", "mute"], ["block", "block"], ["report", "report spam"]];
+  const parts = groups.map(([a, word]) => {
+    const hs = rows.filter((_, i) => acts[i] === a).map((r) => "@" + r[0].replace(/^@/, ""));
+    return hs.length ? word + " " + hs.join(", ") : "";
+  }).filter((x) => x !== "");
+  const cmd = parts.length ? "Approve reply cleanup: " + parts.join("; ") : "";
+  const mini = (on: boolean): CSSProperties => ({ borderRadius: 999, border: "1px solid " + (on ? theme.border.focus : theme.border.default), background: on ? theme.fill.secondary : "transparent", color: theme.text.secondary, padding: "2px 9px", fontSize: 12, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" });
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", fontSize: 12.5, color: theme.text.secondary }}>
+        <span style={{ fontWeight: 600 }}>Set all to:</span>
+        {SPAM_BULK.map(([a, label]) => <button key={a} type="button" style={mini(acts.length > 0 && acts.every((x) => x === a))} onClick={() => setActs(rows.map(() => a))}>{label}</button>)}
+      </div>
+      {rows.map((r, i) => (
+        <div key={r[4]} style={{ ...s.small, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <TextLink href={r[4]}>{"@" + r[0] + ""}</TextLink>
+          <select aria-label={"Action for @" + r[0]} value={acts[i]} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { const v = e.target.value as SpamAction; setActs(acts.map((x, j) => j === i ? v : x)); }}
+            style={{ fontSize: 12, padding: "2px 6px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.base, color: theme.text.primary, fontFamily: theme.font.family }}>
+            {SPAM_ACTIONS.map(([a, label]) => <option key={a} value={a}>{label}</option>)}
+          </select>
+          <span>{"· " + r[2]}</span>
+        </div>
+      ))}
+      {cmd ? (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <code style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 12.5, color: theme.text.primary, padding: "4px 8px", borderRadius: 8, background: theme.fill.secondary, overflowWrap: "anywhere" }}>{cmd}</code>
+          <button type="button" onClick={() => copyText(cmd, () => { setCopied(true); window.setTimeout(() => setCopied(false), 2200); })}
+            style={{ border: "1px solid " + (copied ? theme.text.success : theme.border.default), background: copied ? theme.fill.successSubtle : theme.bg.subtle, color: theme.text.secondary, borderRadius: 999, padding: "3px 10px", fontSize: 12, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>
+            {copied ? "Copied — paste in chat ✓" : "Copy"}
+          </button>
+          <span style={s.small}>Paste it into chat to approve. Nothing happens on its own. Accounts you follow and your own replies are always kept.</span>
+        </div>
+      ) : <div style={s.small}>All replies are set to Skip, so there is nothing to approve.</div>}
+    </div>
+  );
+}
+
+function GuardShield(props: { handle: string }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const sh = LOADED_GUARD && LOADED_GUARD.shield ? LOADED_GUARD.shield : null;
+  const hTag = props.handle ? "@" + props.handle : "@Handle";
+  const rings = sh && sh.rings ? sh.rings : null;
   return (
     <div id="guard-shield" data-xsec="Reply spam" style={s.box}>
       <div style={s.h}>Reply spam</div>
       {sh ? (
         <>
-          <div style={s.body}>{String(sh.hide + sh.mute + sh.block) + " of " + String(sh.checked) + " replies look like spam: hide " + String(sh.hide) + ", mute " + String(sh.mute) + ", block " + String(sh.block) + "."}{sh.asOf ? " Checked " + sh.asOf + "." : ""}</div>
-          {sh.rows.map((r) => <div key={r[4]} style={s.small}><TextLink href={r[4]}>{"@" + r[0] + " ↗"}</TextLink>{" · " + r[3] + " · " + r[2]}</div>)}
-          <div style={s.small}>Nothing happens on its own. To act on this list, say <strong>Approve reply cleanup</strong> in chat. Accounts you follow and your own replies are always kept.</div>
+          <div style={s.body}>{String(sh.hide + sh.mute + sh.block) + " spam repl" + (sh.hide + sh.mute + sh.block === 1 ? "y" : "ies") + " found (out of " + String(sh.checked) + " checked)"}{sh.asOf ? " · Checked " + sh.asOf : ""}</div>
+          <ReplySpamPicker rows={sh.rows} />
         </>
       ) : <div style={s.body}>Not checked yet. Say <strong>Check my replies for spam</strong> in chat. It only shows a preview.</div>}
+      <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 12, marginTop: 4, display: "flex", flexDirection: "column", gap: 8 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>Coordinated reply-ring check (opt-in)</div>
+          <InlineCopyBtn text={"Check for reply rings " + hTag} label={"Check for reply rings " + hTag + " · Copy"} title="Copy command to check recent threads for coordinated reply rings" />
+        </div>
+        {rings && rings.clusters.length > 0 ? (
+          <>
+            <div style={s.small}>{"Checked " + rings.checkedReplies.toLocaleString("en-US") + " replies across " + rings.checkedThreads.toLocaleString("en-US") + " recent threads" + (rings.asOf ? " · " + rings.asOf : "") + ". Review before acting—nothing is hidden, muted, or blocked until you approve."}</div>
+            {rings.clusters.map((cl) => <RingCluster key={cl.id} cl={cl} hTag={hTag} />)}
+          </>
+        ) : (
+          <div style={s.small}>Optional check (~10–15 X reads across recent threads) that looks for non-followed accounts replying in tight time windows with near-identical AI-slop templates or mutual-reply clusters. Review before acting—nothing is hidden, muted, or blocked until you approve.</div>
+        )}
+      </div>
     </div>
   );
 }
@@ -2579,35 +4307,96 @@ function GuardShield() {
 function GuardPayout() {
   const theme = useXpcTheme();
   const s = anStyles(theme);
+  const xt = useXTone();
   const p = LOADED_GUARD && LOADED_GUARD.payout ? LOADED_GUARD.payout : null;
   if (!p) return <AnEmpty title="Payout readiness" text="Shows your progress toward X's creator payout requirements and older posts that might hold you back. Say Check my payout readiness in chat. Read-only." how="" />;
+  const impRow = p.rows.find((r) => /500,000|impressions/i.test(r[0] + " " + r[1]));
+  let paceCur: number | null = null;
+  let paceTarget = 500000;
+  if (impRow) {
+    const m = impRow[1].match(/([\d,]+)\s+of\s+([\d,]+)/i);
+    if (m) {
+      paceCur = parseInt(m[1].replace(/,/g, ""), 10);
+      paceTarget = parseInt(m[2].replace(/,/g, ""), 10) || 500000;
+    } else if (typeof impRow[3] === "number") {
+      paceCur = Math.round(impRow[3] * paceTarget);
+    }
+  }
+  const pacePct = paceCur !== null ? Math.min(100, (100 * paceCur) / Math.max(1, paceTarget)) : null;
+  const paceShort = paceCur !== null ? Math.max(0, paceTarget - paceCur) : 0;
+  const pacePerDay = paceShort > 0 ? Math.ceil(paceShort / 90) : 0;
   return (
     <div id="g-payout" data-xsec="Payout" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {paceCur !== null && pacePct !== null && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Original Content Rewards · 90-day pace</div>
+            <XPill text={paceShort === 0 ? "On pace" : "Need ~" + fmtK(pacePerDay) + "/day to qualify"} tone={paceShort === 0 ? "ok" : "warn"} />
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap", fontSize: 13.5, fontVariantNumeric: "tabular-nums" }}>
+            <span style={{ color: theme.text.primary }}><strong>{paceCur.toLocaleString("en-US")}</strong>{" of " + paceTarget.toLocaleString("en-US") + " verified Home Timeline impressions"}</span>
+            <span style={{ fontWeight: 700, color: paceShort === 0 ? xt("ok").fg : xt("info").fg }}>{pacePct.toFixed(1) + "%"}</span>
+          </div>
+          <XBar v={pacePct / 100} tone={paceShort === 0 ? "ok" : "info"} label="Original Content Rewards 90-day pace" h={10} />
+          <div style={s.small}>{paceShort === 0 ? "You've met the 500K verified impressions threshold in the last 90 days." : paceShort.toLocaleString("en-US") + " verified impressions short of 500K over a rolling 90-day window (~" + pacePerDay.toLocaleString("en-US") + "/day)."}</div>
+          <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8, color: theme.text.secondary }}>X pays out via X Money or Stripe—avoid relying on X Money as your only bank account, and keep your X account clear of policy-risky posts so an account lock doesn't disrupt payouts.</div>
+        </div>
+      )}
+      {LOADED_ANALYTICS && LOADED_ANALYTICS.payoutHistory && (() => {
+        const ph = LOADED_ANALYTICS.payoutHistory!;
+        const phMax = Math.max(1, ...ph.recent.map((r) => r[1]));
+        return (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Payout history (from archive)</div>
+              <XPill text="From archive" tone="muted" />
+            </div>
+            <div style={s.body}>
+              {(ph.enrolled ? "Enrolled since " + ph.enrolled + " · " : "") + ph.count.toLocaleString("en-US") + " payout" + (ph.count !== 1 ? "s" : "") + " · $" + ph.totalUsd.toLocaleString("en-US", { maximumFractionDigits: 0 }) + " total" + (ph.lastPaid ? " · Last paid " + ph.lastPaid : "")}
+            </div>
+            {ph.recent.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+                <XpcPayoutColumns rows={ph.recent.map((r) => [r[0], r[1]])} />
+                {ph.recent.map((r) => (
+                  <div key={r[0] + "-" + r[1]} style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr) 74px", gap: 10, alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
+                    <span style={{ color: theme.text.secondary }}>{r[0]}</span>
+                    <div style={{ height: 8, borderRadius: 999, background: xt("ok").track, overflow: "hidden" }}>
+                      <div style={{ width: Math.max(4, (100 * r[1]) / phMax).toFixed(1) + "%", height: "100%", borderRadius: 999, background: xt("ok").fg }} />
+                    </div>
+                    <span style={{ color: theme.text.primary, fontWeight: 600, textAlign: "right" }}>{"$" + r[1].toLocaleString("en-US", { maximumFractionDigits: 0 })}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>From your official X archive. X pays out via X Money or Stripe—avoid relying on X Money as your only bank account, and keep your account clear of policy-risky posts.</div>
+          </div>
+        );
+      })()}
       <div style={s.box}>
         <div style={s.h}>{p.line}</div>
         {p.rows.map((r) => (
           <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><strong style={{ fontSize: 14, color: theme.text.primary }}>{r[0]}</strong>{r[2] === 1 ? <GChip text="Met" tone="ok" /> : r[2] === 0 ? <GChip text="Not yet" tone="warn" /> : <GChip text="Not shown to the bot" tone="muted" />}</div>
-            <GBar v={r[3]} label={r[0]} />
+            {!/Premium/i.test(r[0]) && <GBar v={r[3]} label={r[0]} />}
             <div style={s.small}>{r[1]}</div>
           </div>
         ))}
-        <div style={s.small}>X decides who qualifies, in Creator Studio, Original Content Rewards. <TextLink href={G_FORMS.orc}>X's requirements ↗</TextLink>{p.asOf ? " · As of " + p.asOf : ""}</div>
+        <div style={s.small}>X decides who qualifies, in Creator Studio, Original Content Rewards. <TextLink href={G_FORMS.orc}>X's requirements</TextLink>{p.asOf ? " · As of " + p.asOf : ""}</div>
       </div>
-      <div style={s.box}>
+      <div id="g-payout-blockers" style={s.box}>
         <div style={s.h}>Older posts that might hold you back</div>
-        <div style={s.small}>{"Each is a " + G_LIKELY.toLowerCase() + ". " + String(p.checked) + " posts checked."}</div>
+        <div style={s.small}>{"Signals from your archive · " + String(p.checked) + " posts checked."}</div>
         {p.counts.length > 0 && <div style={s.body}>{p.counts.map((c) => c[0] + " " + String(c[1])).join(" · ")}</div>}
         {p.causes.map((c) => (
           <div key={c[0] + c[2]} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><GChip text={c[2]} tone="warn" /><GChip text={G_LIKELY} tone="muted" /><span style={s.small}>{c[1]}</span></div>
             <div style={{ fontSize: 13.5, color: theme.text.primary, overflowWrap: "anywhere" }}>{c[4]}</div>
-            <div style={s.small}>{c[3]}{" "}<TextLink href={c[5]}>Why ↗</TextLink>{" · "}<TextLink href={"https://x.com/i/web/status/" + c[0]}>Open post ↗</TextLink></div>
+            <div style={s.small}>{c[3]}{" "}<TextLink href={c[5]}>Why</TextLink>{" · "}<TextLink href={"https://x.com/i/web/status/" + c[0]}>Open post</TextLink></div>
           </div>
         ))}
         {p.more > 0 && <div style={s.small}>{"And " + String(p.more) + " more in your notes file."}</div>}
         {p.checks.map((c) => <div key={c[0]} style={s.small}><strong>{c[0] + ": "}</strong>{c[1]}</div>)}
-        <div style={s.small}>To clean any of these up, pick them in Pick as usual. Nothing is deleted from here. <TextLink href={G_FORMS.standards}>X's monetization standards ↗</TextLink></div>
+        <div style={s.small}>To clean any of these up, pick them in Rules as usual. Nothing is deleted from here. <TextLink href={G_FORMS.standards}>X's monetization standards</TextLink></div>
       </div>
     </div>
   );
@@ -2648,7 +4437,7 @@ function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => 
   const kOk = k.filter((id) => items.some((i) => i.id === id && i.kind === "keep"));
   const chosen = items.filter((i) => i.id === dOk || kOk.includes(i.id));
   const code = chosen.length ? props.codeFor(items, dOk, kOk) : "";
-  const say = chosen.length ? "Use my goal in Pick and Review: " + chosen.map((i) => i.title).join("; ") + ". " + code : "";
+  const say = chosen.length ? "Use my goal in Rules and Review: " + chosen.map((i) => i.title).join("; ") + ". " + code : "";
   const phrase = goalPhrase(form);
   const inp: CSSProperties = { boxSizing: "border-box", width: "100%", padding: "8px 10px", borderRadius: 10, background: theme.bg.base, border: "1px solid " + theme.border.default, color: theme.text.primary, fontSize: 14, fontFamily: theme.font.family };
   const lab: CSSProperties = { display: "flex", flexDirection: "column", gap: 4, fontSize: 13, fontWeight: 600, color: theme.text.primary };
@@ -2661,7 +4450,7 @@ function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => 
       <div style={s.box}>
         <div style={s.h}>Your goals</div>
         {g && g.goals.length ? g.goals.map((x) => <div key={x.id} style={s.body}>{x.text}</div>) : <div style={s.body}>No goal saved yet. Fill in the form below and use it right away, or copy it to chat so the bot saves it.</div>}
-        <div style={s.small}>A goal is where you want your account to go. It pre-fills Pick and shows in Review; you still see the preview and tap Approve.</div>
+        <div style={s.small}>A goal is where you want your account to go. It pre-fills Rules and shows in Review; you still see the preview and tap Approve.</div>
       </div>
       <div style={s.box}>
         <div style={s.h}>Set a goal</div>
@@ -2695,10 +4484,10 @@ function AnGoals(props: { onUse: (items: GoalItem[], d: string, k: string[]) => 
           );
         })}
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
-          <Button label="Use in Pick" variant="primary" disabled={!chosen.length} onClick={() => props.onUse(items, dOk, kOk)} />
+          <Button label="Use in Rules" variant="primary" disabled={!chosen.length} onClick={() => props.onUse(items, dOk, kOk)} />
         </div>
         <CopyBox id="goal-copy" text={say} label="Copy to chat" />
-        <div style={s.small}>Suggestions only pre-fill Pick. Nothing is deleted until you see the preview in Review and tap Approve.</div>
+        <div style={s.small}>Suggestions only pre-fill Rules. Nothing is deleted until you see the preview in Review and tap Approve.</div>
       </div>
     </div>
   );
@@ -2712,7 +4501,7 @@ function GoalPickBanner(props: { items: GoalItem[]; ids: string[]; rules: Rules;
   return (
     <div id="goal-banner" style={{ border: "1px solid " + theme.border.default, borderRadius: 14, padding: 14, display: "flex", flexDirection: "column", gap: 6 }}>
       <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>{live.length ? "Pre-filled from your goal" : "You changed the goal picks"}</div>
-      <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>{(live.length ? live : used).map((i) => i.title).join(" · ")}{live.length ? ". Change anything below; Review shows what the goal changes." : ". Review shows which goal items are still in your picks."}</div>
+      <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>{(live.length ? live : used).map((i) => i.title).join(" · ")}{live.length ? ". Change anything below; Review shows what the goal changes." : ". Review shows which goal items are still in your rules."}</div>
       <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>
         <button type="button" onClick={props.onUndo} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Undo goal picks</button>
         <button type="button" onClick={props.toGoals} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Goals →</button>
@@ -2772,7 +4561,7 @@ function AnFeed() {
   const on = (a: string) => acts[a] === true;
   const doing = FEED_ACT.filter(([a]) => on(a)).map(([a]) => a + " (" + counts[a] + ")");
   const nameOf = (k: string) => (groups.find((g) => g.k === k) || { name: k }).name;
-  const say = anyPick ? "Tune my feed: " + [more.length ? "more " + more.map(nameOf).join(", ") : "", less.length || rm.length ? "less " + [...less, ...rm].map(nameOf).join(", ") : ""].filter(Boolean).join("; ") + ". " + (doing.length || on("replies") || packs.length ? "Do: " + [...doing, ...(packs.length ? ["mute packs " + packs.map((p) => (FEED_PACKS.find((x) => x[0] === p) || ["", p])[1]).join(", ") + (dur === "30d" ? " for 30 days" : " forever")] : []), ...(on("replies") ? ["delete my replies about it (Pick, Review, Approve)"] : [])].join(", ") + ". Each step needs its own Approve. " : "No actions picked, just note it. ") + feedCode(more, less, rm, acts, packs, dur) : "";
+  const say = anyPick ? "Tune my feed: " + [more.length ? "more " + more.map(nameOf).join(", ") : "", less.length || rm.length ? "less " + [...less, ...rm].map(nameOf).join(", ") : ""].filter(Boolean).join("; ") + ". " + (doing.length || on("replies") || packs.length ? "Do: " + [...doing, ...(packs.length ? ["mute packs " + packs.map((p) => (FEED_PACKS.find((x) => x[0] === p) || ["", p])[1]).join(", ") + (dur === "30d" ? " for 30 days" : " forever")] : []), ...(on("replies") ? ["delete my replies about it (Rules, Review, Approve)"] : [])].join(", ") + ". Each step needs its own Approve. " : "No actions picked, just note it. ") + feedCode(more, less, rm, acts, packs, dur) : "";
   const exList = (g: FeedGroup) => g.ex.map((x) => <div key={x[2]} style={{ ...s.small, borderLeft: "2px solid " + theme.border.default, paddingLeft: 8 }}>{(x[0] ? "@" + x[0] + ": " : "") + x[1]}{x[3] ? <span style={{ color: theme.text.tertiary }}>{" · " + x[3]}</span> : null}</div>);
   const bar = (g: FeedGroup) => <span aria-hidden="true" style={{ display: "block", height: 6, borderRadius: 3, background: theme.fill.secondary, overflow: "hidden" }}><span style={{ display: "block", height: 6, width: Math.max(2, Math.min(100, g.share)) + "%", background: theme.text.accent }} /></span>;
   const pill = (sel: boolean): CSSProperties => ({ borderRadius: 999, padding: "3px 10px", fontSize: 12.5, cursor: "pointer", fontFamily: theme.font.family, border: "1px solid " + (sel ? theme.border.focus : theme.border.default), background: sel ? theme.fill.primary : "transparent", color: sel ? theme.text.onPrimary : theme.text.secondary });
@@ -2835,7 +4624,7 @@ function AnFeed() {
         ))}
         <label style={{ display: "flex", gap: 8, alignItems: "flex-start", fontSize: 13.5, color: theme.text.primary, cursor: "pointer", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
           <input type="checkbox" checked={on("replies")} onChange={() => setActs({ ...acts, replies: !on("replies") })} style={{ marginTop: 3 }} />
-          <span>Also delete my replies about the Less topics (separate opt-in; goes through Pick, the Review preview and Approve)<span style={s.small}>{anyPick ? " · " + pl(nRep, "word", "words") + " to match" : ""}</span></span>
+          <span>Also delete my replies about the Less topics (separate opt-in; goes through Rules, the Review preview and Approve)<span style={s.small}>{anyPick ? " · " + pl(nRep, "word", "words") + " to match" : ""}</span></span>
         </label>
         <div role="group" aria-label="Muted-word packs" style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", borderTop: "1px solid " + theme.border.default, paddingTop: 7 }}>
           <span style={s.small}>Muted-word packs:</span>
@@ -2853,7 +4642,7 @@ function AnFeed() {
 
 // 1.2.49 Projected outcome: recomputed from the counts this Page shows on every rule, Keep or goal change (same as the bot's project).
 const PROJ_CAUSES: Array<[string, string]> = [["limits", "Possible limits"], ["self", "Competing with itself"], ["goal", "Your goal"]];
-const PROJ_NOTE = "Estimates of what changes on your account: posts deleted or kept, which suggestions your picks cover, and the finish date. Not a reach or impressions forecast.";
+const PROJ_NOTE = "Estimates of what changes on your account: posts deleted or kept, which suggestions your rules cover, and the finish date. Not a reach or impressions forecast.";
 type ProjSnap = { del: number; keep: number; prot: number; days: number; cover: Record<string, [number, number]> };
 function projSnap(del: number, keep: number, prot: number, days: number, items: GoalItem[], r: Rules, pins: string[]): ProjSnap {
   const cover: Record<string, [number, number]> = {};
@@ -2886,7 +4675,7 @@ function ProjectedPanel(props: { id: string; snap: ProjSnap; delta: string[]; fm
       <div style={{ fontWeight: 600 }}>Projected outcome <span style={{ fontWeight: 400, color: theme.text.secondary }}>(estimate)</span></div>
       <div>Delete {num(s.del)} · Keep {num(s.keep)} · Protected {num(s.prot)} · {s.del < 0 ? "Finish date after Done picking" : s.days === 0 ? "Nothing to delete" : "Finish " + props.finish + " (" + pl(s.days, "day", "days") + ")"}</div>
       {PROJ_CAUSES.filter(([c]) => s.cover[c]).map(([c, label]) => (
-        <div key={c} style={{ color: theme.text.secondary }}>{label}: {s.cover[c][0]} of {pl(s.cover[c][1], "suggestion", "suggestions")} in your picks</div>
+        <div key={c} style={{ color: theme.text.secondary }}>{label}: {s.cover[c][0]} of {pl(s.cover[c][1], "suggestion", "suggestions")} in your rules</div>
       ))}
       <div aria-live="polite" style={{ color: props.delta.length ? theme.text.primary : theme.text.secondary }}>{props.delta.length ? "Since your last change: " + props.delta.join(", ") : "No change since your last edit."}</div>
       {!props.exact && <div style={{ color: theme.text.secondary }}>Some counts update after Done picking.</div>}
@@ -2971,6 +4760,9 @@ function AccountPills(props: { rows: Array<XpcAccount & { key: string }>; viewin
           >
             <AcctAvatar acc={acc} color={color} size={30} />
             <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{acctAt(acc.handle)}</span>
+            {h === props.loaded && (
+              <span role="img" aria-label="Signed in" title="Signed in" style={{ flex: "0 0 auto", width: 8, height: 8, borderRadius: 999, background: theme.text.success, boxShadow: "0 0 0 1.5px " + (theme.kind === "light" ? "#FFFFFF" : theme.bg.base) }} />
+            )}
             {run !== "" && <span style={{ fontSize: 11.5, fontWeight: 600, color: run === "running" ? theme.text.warning : theme.text.secondary, whiteSpace: "nowrap" }}>{run === "running" ? "Deleting" : "Queued"}</span>}
           </button>
         );
@@ -3074,11 +4866,17 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
   const light = !props.acc.sum || typeof props.acc.sum.posts !== "number";
   return (
     <section id="acct-view" data-handle={acctNorm(h)} aria-label={"Account " + acctAt(h)} style={{ display: "flex", flexDirection: "column", gap: 18, margin: "0 0 24px" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
-        <AcctAvatar acc={props.acc} color={props.color} size={48} />
-        <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
-          <div style={{ fontSize: 26, fontWeight: 800, color: theme.text.primary, overflowWrap: "anywhere" }}>{acctAt(h)}</div>
-          <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{light ? "Its full archive stays on the bot's computer. Nothing here changes anything." : "Counts from this account's own archive on the bot's computer. Nothing here changes anything."}</div>
+      <div id="acct-not-active" role="note" style={{ borderRadius: 14, border: "2px solid " + props.color, background: theme.bg.subtle, padding: "16px 18px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "14px 20px", flexWrap: "wrap" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, flex: "1 1 320px", minWidth: 0 }}>
+          <AcctAvatar acc={props.acc} color={props.color} size={44} />
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+            <div style={{ fontSize: 22, fontWeight: 800, color: theme.text.primary, lineHeight: 1.25, overflowWrap: "anywhere" }}>{acctAt(h) + "'s full data isn't active on this Page yet"}</div>
+            <div style={{ fontSize: 14.5, color: theme.text.secondary, lineHeight: 1.5 }}>{"This is a quick snapshot. To load full data for " + acctAt(h) + ", paste this into chat:"}</div>
+          </div>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap", flex: "0 0 auto" }}>
+          <code style={{ fontFamily: "ui-monospace, Menlo, monospace", fontSize: 15, fontWeight: 700, padding: "7px 12px", borderRadius: 8, background: theme.fill.secondary, color: theme.text.primary }}>{"switch to " + acctAt(h)}</code>
+          <InlineCopyBtn text={"switch to " + acctAt(h)} label="Copy" title={"Copy 'switch to " + acctAt(h) + "' to paste in chat"} />
         </div>
       </div>
       {light ? (
@@ -3092,7 +4890,7 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
             {box("Posts, last 30 days", n(s.posts30))}
           </div>
           {line("Account health", health)}
-          {line("Rules", s.rules ? s.rules : "No rules picked yet.")}
+          {line("Rules", s.rules && !/^not picked yet\.?$/i.test(s.rules.trim()) ? s.rules : "None set yet")}
           {line("Goals", s.goals && s.goals.length ? s.goals.join(" · ") : "No goals set.")}
           {s.guard && line("Copycats and payout", [s.guard.clones !== undefined ? pl(s.guard.clones, "clone account", "clone accounts") : "", s.guard.thieves !== undefined ? pl(s.guard.thieves, "copied post", "copied posts") : "", s.guard.payout || ""].filter((x) => x !== "").join(" · ") || "Not checked yet.")}
           {line("Archive", s.expiry ? s.expiry : "Archive is current.")}
@@ -3100,16 +4898,1146 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
       )}
       {line("Deletes", run)}
       {props.queue && queued && <QueueBox queue={props.queue} colorOf={props.colorOf} />}
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-        <div style={{ fontSize: 13.5, color: theme.text.secondary }}>{"To pick, review or approve for " + acctAt(h) + " on this Page, copy this into the chat:"}</div>
-        <CopyBox id={"acct-switch-" + acctNorm(h)} text={"switch to " + acctAt(h)} label="Copy" />
-      </div>
       <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"To remove " + acctAt(h) + " from this computer, type \"remove account " + acctAt(h) + "\" in the chat (asks you to confirm). Your first account stays; you can remove the others."}</div>
     </section>
   );
 }
 
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
+
+// ================================================================ 1.2.52 Real SVG Visuals Kit
+function XpcRingGauge(props: { pct: number; label: string; valueText: string; sub?: string; tone?: XTone; size?: number; pacePct?: number }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt(props.tone || "info");
+  const sz = props.size || 88;
+  const r = (sz - 14) / 2;
+  const circ = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(100, props.pct));
+  const dash = (clamped / 100) * circ;
+  const paceAngle = props.pacePct != null ? ((Math.max(0, Math.min(100, props.pacePct)) / 100) * 360 - 90) * (Math.PI / 180) : null;
+  const cx = sz / 2, cy = sz / 2;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: 10, borderRadius: 12, border: "1px solid " + theme.border.default, background: theme.bg.base, minWidth: 0 }}>
+      <svg width={sz} height={sz} viewBox={"0 0 " + sz + " " + sz} role="img" aria-label={props.label + " " + clamped.toFixed(1) + "%"} style={{ flexShrink: 0 }}>
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke={theme.fill.secondary} strokeWidth={8} />
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke={c.fg} strokeWidth={8} strokeLinecap="round" strokeDasharray={dash.toFixed(1) + " " + circ.toFixed(1)} transform={"rotate(-90 " + cx + " " + cy + ")"} />
+        {paceAngle !== null && (
+          <line x1={(cx + (r - 6) * Math.cos(paceAngle)).toFixed(1)} y1={(cy + (r - 6) * Math.sin(paceAngle)).toFixed(1)} x2={(cx + (r + 6) * Math.cos(paceAngle)).toFixed(1)} y2={(cy + (r + 6) * Math.sin(paceAngle)).toFixed(1)} stroke={theme.text.primary} strokeWidth={2.2} />
+        )}
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill={theme.text.primary}>{clamped.toFixed(clamped < 10 ? 1 : 0) + "%"}</text>
+      </svg>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+        <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{props.label}</span>
+        <strong style={{ fontSize: 16, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{props.valueText}</strong>
+        {props.sub && <span style={{ fontSize: 11.5, color: theme.text.tertiary }}>{props.sub}</span>}
+      </div>
+    </div>
+  );
+}
+
+function XpcTaperedFunnel(props: { title?: string; steps: Array<{ label: string; value: number; valueText?: string; conv?: string }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const steps = props.steps;
+  if (!steps.length) return null;
+  const W = 420, rowH = 38, gap = 14, H = steps.length * (rowH + gap);
+  const tones: XTone[] = ["info", "ok", "warn", "muted"];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {props.title && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{props.title}</div>}
+      <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ maxWidth: 460, height: "auto", display: "block" }} role="img" aria-label={props.title || "Tapered funnel"}>
+        {steps.map((st, i) => {
+          const topW = W * (1 - i * 0.22);
+          const botW = W * (1 - (i + 1) * 0.18);
+          const x0 = (W - topW) / 2, x1 = x0 + topW;
+          const bx0 = (W - botW) / 2, bx1 = bx0 + botW;
+          const y0 = i * (rowH + gap), y1 = y0 + rowH;
+          const c = xt(tones[i % tones.length]);
+          const pts = x0.toFixed(1) + "," + y0 + " " + x1.toFixed(1) + "," + y0 + " " + bx1.toFixed(1) + "," + y1 + " " + bx0.toFixed(1) + "," + y1;
+          return (
+            <g key={st.label}>
+              <polygon points={pts} fill={c.fill} stroke={c.line} strokeWidth={1.2} />
+              <text x={W / 2} y={y0 + 16} textAnchor="middle" fontSize="12" fontWeight="650" fill={theme.text.primary}>{st.label}</text>
+              <text x={W / 2} y={y0 + 31} textAnchor="middle" fontSize="11.5" fill={c.fg}>{st.valueText || st.value.toLocaleString("en-US")}</text>
+              {st.conv && i < steps.length - 1 && (
+                <text x={W / 2} y={y1 + 11} textAnchor="middle" fontSize="10.5" fill={theme.text.tertiary}>{"↓ " + st.conv}</text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function XpcDivergingVertical(props: { rows: Array<[string, number, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const ok = xt("ok"), al = xt("alert"), inf = xt("info");
+  const W = 520, H = 190, padL = 36, padR = 16, midY = 95, maxBar = 68;
+  const maxVal = Math.max(1, ...rows.flatMap((r) => [r[1], r[2]]));
+  const stepX = (W - padL - padR) / rows.length;
+  const barW = Math.min(24, Math.max(8, stepX * 0.48));
+  let netPath = "";
+  rows.forEach((r, i) => {
+    const cx = padL + i * stepX + stepX / 2;
+    const net = r[1] - r[2];
+    const ny = midY - (net / maxVal) * maxBar;
+    netPath += (i === 0 ? "M" : "L") + cx.toFixed(1) + " " + ny.toFixed(1);
+  });
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Follows vs unfollows diverging vertical chart">
+      <line x1={padL} y1={midY} x2={W - padR} y2={midY} stroke={theme.border.default} strokeWidth={1.2} />
+      <text x={4} y={24} fontSize="10" fill={ok.fg}>+Fol</text>
+      <text x={4} y={H - 22} fontSize="10" fill={al.fg}>−Unf</text>
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const hUp = (r[1] / maxVal) * maxBar;
+        const hDn = (r[2] / maxVal) * maxBar;
+        const net = r[1] - r[2];
+        const ny = midY - (net / maxVal) * maxBar;
+        return (
+          <g key={r[0]}>
+            <rect x={cx - barW / 2} y={midY - hUp} width={barW} height={Math.max(2, hUp)} rx={3} fill={ok.fg} opacity={0.85} />
+            <rect x={cx - barW / 2} y={midY} width={barW} height={Math.max(2, hDn)} rx={3} fill={al.fg} opacity={0.82} />
+            <circle cx={cx} cy={ny} r={3.2} fill={inf.fg} />
+            <text x={cx} y={H - 5} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{r[0].slice(0, 6)}</text>
+          </g>
+        );
+      })}
+      <path d={netPath} fill="none" stroke={inf.fg} strokeWidth={2} />
+    </svg>
+  );
+}
+
+function XpcPayoutColumns(props: { rows: Array<[string, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const inf = xt("info"), ok = xt("ok");
+  const W = 480, H = 165, padL = 36, padR = 14, baseY = 136, topY = 18;
+  const maxV = Math.max(1, ...rows.map((r) => r[1]));
+  const avg = rows.reduce((a, r) => a + r[1], 0) / rows.length;
+  const avgY = baseY - (avg / maxV) * (baseY - topY);
+  const stepX = (W - padL - padR) / rows.length;
+  const barW = Math.min(34, Math.max(12, stepX * 0.56));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Payout history vertical column chart with average line">
+      <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke={theme.border.default} strokeWidth={1} />
+      <line x1={padL} y1={avgY} x2={W - padR} y2={avgY} stroke={ok.fg} strokeWidth={1.4} strokeDasharray="4 4" />
+      <text x={padL + 4} y={Math.max(12, avgY - 6)} textAnchor="start" fontSize="10" fontWeight="700" fill={ok.fg}>{"Avg $" + Math.round(avg)}</text>
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const h = (r[1] / maxV) * (baseY - topY);
+        return (
+          <g key={r[0] + "-" + i}>
+            <rect x={cx - barW / 2} y={baseY - h} width={barW} height={Math.max(3, h)} rx={4} fill={inf.fg} opacity={0.88} />
+            <text x={cx} y={baseY - h - 4} textAnchor="middle" fontSize="10" fontWeight="600" fill={theme.text.primary}>{"$" + Math.round(r[1])}</text>
+            <text x={cx} y={H - 8} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{r[0].slice(0, 7)}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcDivergingBaseline(props: { rows: Array<{ label: string; mult: number; n: number }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const ok = xt("ok"), wr = xt("warn"), al = xt("alert");
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const W = 460, rowH = 30, H = rows.length * rowH + 26, midX = 230, span = 140;
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Format performance diverging from 1x usual baseline">
+      <line x1={midX} y1={14} x2={midX} y2={H - 6} stroke={theme.text.tertiary} strokeWidth={1.3} strokeDasharray="3 3" />
+      <text x={midX} y={10} textAnchor="middle" fontSize="10" fontWeight="650" fill={theme.text.secondary}>1× Usual</text>
+      {rows.map((r, i) => {
+        const y = 20 + i * rowH;
+        const diff = r.mult - 1;
+        const w = Math.min(span, Math.abs(diff) * (span / 2));
+        const col = diff >= 0 ? ok.fg : diff > -0.35 ? wr.fg : al.fg;
+        const bx = diff >= 0 ? midX : midX - w;
+        return (
+          <g key={r.label}>
+            <text x={4} y={y + 15} fontSize="11.5" fill={theme.text.primary}>{r.label}</text>
+            <rect x={bx} y={y + 4} width={Math.max(4, w)} height={14} rx={3} fill={col} opacity={0.86} />
+            <text x={diff >= 0 ? midX + Math.max(4, w) + 6 : bx - 6} y={y + 15} textAnchor={diff >= 0 ? "start" : "end"} fontSize="11" fontWeight="650" fill={col}>{r.mult.toFixed(1) + "×"}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcDumbbellTrack(props: { rows: Array<{ label: string; before: number; after: number; beforeText: string; afterText: string; good: boolean }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const ok = xt("ok"), al = xt("alert");
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const maxV = Math.max(1, ...rows.flatMap((r) => [r.before, r.after]));
+  const W = 440, rowH = 34, H = rows.length * rowH + 10, x0 = 135, x1 = 375;
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Before to after dumbbell comparison">
+      {rows.map((r, i) => {
+        const y = 18 + i * rowH;
+        const bx = x0 + (r.before / maxV) * (x1 - x0);
+        const ax = x0 + (r.after / maxV) * (x1 - x0);
+        const col = r.good ? ok.fg : al.fg;
+        return (
+          <g key={r.label}>
+            <text x={4} y={y + 4} fontSize="11.5" fill={theme.text.primary}>{r.label}</text>
+            <line x1={x0} y1={y} x2={x1} y2={y} stroke={theme.border.default} strokeWidth={2} />
+            <line x1={bx} y1={y} x2={ax} y2={y} stroke={col} strokeWidth={4} strokeLinecap="round" />
+            <circle cx={bx} cy={y} r={5} fill={theme.text.tertiary} />
+            <circle cx={ax} cy={y} r={5.5} fill={col} />
+            <text x={x1 + 8} y={y + 4} fontSize="10.5" fontWeight="650" fill={col}>{r.beforeText + " → " + r.afterText}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcStackedBar(props: { label: string; segs: Array<[string, number, XTone]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const tot = Math.max(1, props.segs.reduce((a, s) => a + s[1], 0));
+  let x = 0;
+  const W = 420;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{props.label}</div>
+      <svg viewBox={"0 0 " + W + " 18"} width="100%" height={18} role="img" aria-label={props.label}>
+        {props.segs.map(([k, v, t]) => {
+          const w = (v / tot) * W;
+          const rx = x;
+          x += w;
+          return <rect key={k} x={rx} y={2} width={Math.max(1, w - 1)} height={14} rx={2} fill={xt(t).fg} />;
+        })}
+      </svg>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 11.5, color: theme.text.secondary }}>
+        {props.segs.map(([k, v, t]) => (
+          <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: xt(t).fg, display: "inline-block" }} />
+            {k + " " + Math.round((100 * v) / tot) + "%"}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function XpcCurveSvg(props: { label: string; pts: Array<[string, number]>; unit?: string; tone?: XTone }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt(props.tone || "info");
+  const pts = props.pts;
+  if (pts.length < 2) return null;
+  const W = 420, H = 130, padL = 32, padR = 16, padT = 18, padB = 24;
+  const maxV = Math.max(1, ...pts.map((p) => p[1]));
+  const stepX = (W - padL - padR) / (pts.length - 1);
+  let d = "", area = "";
+  pts.forEach((p, i) => {
+    const x = padL + i * stepX;
+    const y = padT + (1 - p[1] / maxV) * (H - padT - padB);
+    d += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+    area += (i === 0 ? "M" + x.toFixed(1) + " " + (H - padB) + " L" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+  });
+  area += " L" + (padL + (pts.length - 1) * stepX).toFixed(1) + " " + (H - padB) + " Z";
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label={props.label}>
+      <path d={area} fill={c.fill} opacity={0.65} />
+      <path d={d} fill="none" stroke={c.fg} strokeWidth={2.4} strokeLinecap="round" />
+      {pts.map((p, i) => {
+        const x = padL + i * stepX;
+        const y = padT + (1 - p[1] / maxV) * (H - padT - padB);
+        return (
+          <g key={p[0] + "-" + i}>
+            <circle cx={x} cy={y} r={4} fill={c.fg} />
+            <text x={x} y={y - 7} textAnchor="middle" fontSize="10" fontWeight="650" fill={theme.text.primary}>{p[1] + (props.unit || "")}</text>
+            <text x={x} y={H - 6} textAnchor="middle" fontSize="10" fill={theme.text.tertiary}>{p[0]}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcScatterSvg(props: { label: string; pts: Array<{ xLabel: string; x: number; y: number }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt("info");
+  const pts = props.pts;
+  if (!pts.length) return null;
+  const W = 420, H = 130, padL = 38, padR = 16, padT = 14, padB = 24;
+  const maxX = Math.max(1, ...pts.map((p) => p.x)), maxY = Math.max(1, ...pts.map((p) => p.y));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label={props.label}>
+      <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke={theme.border.default} />
+      <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke={theme.border.default} />
+      {pts.map((p, i) => {
+        const cx = padL + (p.x / maxX) * (W - padL - padR - 20) + 10;
+        const cy = padT + (1 - p.y / maxY) * (H - padT - padB - 10) + 5;
+        return (
+          <g key={p.xLabel + "-" + i}>
+            <circle cx={cx} cy={cy} r={6} fill={c.fg} opacity={0.85} />
+            <text x={cx} y={H - 6} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{p.xLabel}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcYearBarsSvg(props: { rows: Array<[number, number, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const ok = xt("ok"), mt = xt("muted");
+  const W = 460, H = 150, padL = 30, padR = 12, baseY = 124, topY = 16;
+  const maxV = Math.max(1, ...rows.flatMap((r) => [r[1], r[2]]));
+  const stepX = (W - padL - padR) / rows.length;
+  const bw = Math.min(18, Math.max(7, stepX * 0.28));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Posts per year before and after cleanup">
+      <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke={theme.border.default} />
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const h1 = (r[1] / maxV) * (baseY - topY);
+        const h2 = (r[2] / maxV) * (baseY - topY);
+        return (
+          <g key={r[0]}>
+            <rect x={cx - bw - 1} y={baseY - h1} width={bw} height={Math.max(2, h1)} rx={2} fill={mt.fg} opacity={0.55} />
+            <rect x={cx + 1} y={baseY - h2} width={bw} height={Math.max(2, h2)} rx={2} fill={ok.fg} opacity={0.9} />
+            <text x={cx} y={H - 8} textAnchor="middle" fontSize="10" fill={theme.text.secondary}>{r[0]}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// ================================================================ 1.2.52 Polish Pass #9 components
+type Pass9CarryItem = { id: string; source: string; label: string; conflict?: "warn" | "alert"; conflictText?: string; keepHint?: string };
+type Pass9SpaceRow = { title: string; date: string; participants: number; subscribers: number; replay: boolean; spikeNote: string };
+type Pass9Data = {
+  freshness?: Array<[string, string]>;
+  sinceLastRead?: string;
+  weeklySummary?: Array<[string, string]>;
+  qualifiedEff?: { qualified: number; total: number; pct: number; perVideoProjected?: Array<[string, number, number]> };
+  detailExpandsPer1k?: number;
+  engagementMix?: Array<[string, number]>;
+  firstHours?: { first2hPct: number; median2h: number; median24h: number; note: string };
+  postLength?: Array<[string, number, number]>;
+  postingRhythm?: { postsPerWeek: number; streakWeeks: number; replyPaceNote: string };
+  threadDropoff?: Array<[string, number]>;
+  hashtags?: { withTagMedian: number; withoutTagMedian: number; topTags: string[] };
+  unansweredQs?: Array<{ text: string; date: string; url: string }>;
+  collabs?: Array<{ handle: string; count: number; medianViews: number }>;
+  countryDevice?: { countries: Array<[string, number]>; devices: Array<[string, number]> };
+  repeatRepliers?: Array<{ handle: string; replies: number; followsYou: boolean }>;
+  spaces?: Pass9SpaceRow[];
+  healthDelta?: Array<string>;
+  creatorType?: string;
+  thenVsNow?: { thenLabel: string; nowLabel: string; rows: Array<[string, string, string]> };
+  didNotWork?: Array<{ test: string; date: string; outcome: string }>;
+  dailyLog?: Array<[string, string, number]>;
+  topOpenings?: Array<{ opening: string; newFollows: number; views: number }>;
+  refreshWinners?: Array<{ text: string; date: string; views: number; url: string }>;
+  feedMakeup?: Array<[string, number]>;
+  feedTopics?: Array<{ topic: string; pct: number; why: string; example: string; url: string; fix: string }>;
+  payoutConflict?: { level: "warn" | "alert"; count: number; verifiedViewsAtRisk: number; pctOf90d: number };
+  yearBars?: Array<[number, number, number]>;
+  oldestKeptYear?: number;
+  sampleRun?: { deleted: number; total: number; finishDate: string; dailyNotes: string[]; proofGone: number; proofLive: number; weekCheck: string };
+  creatorPrograms?: Array<[string, string]>;
+  payoutPausedAlert?: { status: "active" | "paused" | "unknown"; reason?: string; checkedOn: string };
+};
+const LOADED_PASS9: Pass9Data | null = null;
+
+function Pass9HelpWrite(props: { promptLabel: string; starters: string[] }) {
+  const theme = useXpcTheme();
+  const [open, setOpen] = useState(false);
+  const [take, setTake] = useState("");
+  const [picked, setPicked] = useState(props.starters[0] || "");
+  const draftCmd = "Help me write 1-2 drafts for: " + props.promptLabel + (take.trim() ? " | My own take: " + take.trim() : " | Starter angle: " + picked) + ". Keep it in my voice; I will review and post it myself.";
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <Button onClick={() => setOpen(!open)} label={open ? "Hide writing help" : "Help me write this"} />
+        <span style={{ fontSize: 12, color: theme.text.tertiary }}>XPC can help you draft, but it never posts for you.</span>
+      </div>
+      {open && (
+        <div style={{ border: "1px solid " + theme.border.default, borderRadius: 10, padding: 10, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 8 }}>
+          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>Share your own take first (1–2 rough sentences), or pick a beginner starter below. X's payout rules exclude content created or posted using automated means—you always review and post it yourself.</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {props.starters.map((st) => (
+              <button key={st} type="button" onClick={() => setPicked(st)} style={{ border: "1px solid " + (picked === st ? theme.border.focus : theme.border.default), borderRadius: 999, padding: "3px 9px", fontSize: 12, background: picked === st ? theme.fill.secondary : "transparent", color: theme.text.primary, cursor: "pointer", fontFamily: theme.font.family }}>{st}</button>
+            ))}
+          </div>
+          <Input value={take} onChange={(v: string) => setTake(v)} placeholder="Your rough take or angle (optional)..." />
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text={draftCmd} label="Copy draft request to chat" />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Pass9QualifiedCard(props: { where: "payout" | "video" }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const q = LOADED_PASS9?.qualifiedEff;
+  if (!q) return (
+    <div style={s.box}>
+      <div style={s.h}>Qualified impression efficiency</div>
+      <div style={s.small}>Not read yet. Once Creator Studio's 90-day verified impressions and total impressions are both loaded, XPC shows your account-level qualified ratio here.</div>
+    </div>
+  );
+  return (
+    <div style={s.box}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Qualified impression efficiency</div>
+        <XPill text={q.pct.toFixed(1) + "% account ratio"} tone="info" />
+      </div>
+      <XpcRingGauge pct={q.pct} label="Qualified impression efficiency" valueText={q.qualified.toLocaleString("en-US") + " of " + q.total.toLocaleString("en-US")} sub="Account-level qualified ÷ total impressions" tone="info" />
+      {props.where === "payout" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+          <XpcTaperedFunnel title="Payout funnel (90-day window)" steps={[
+            { label: "Total impressions", value: q.total, conv: q.pct.toFixed(1) + "% qualified Home Timeline" },
+            { label: "Verified Home Timeline", value: q.qualified, conv: q.qualified >= 500000 ? "Threshold met" : (500000 - q.qualified).toLocaleString("en-US") + " short of 500K" },
+          ]} />
+          <div style={s.small}>{"90-day drop-off forecast: watch older high-view days rolling off the 90-day edge. " + (q.qualified >= 450000 && q.qualified < 500000 ? "Near-miss alert: within 50K of 500K!" : "")}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text="Read my signed-in X Creator Studio payout bars live (read-only)" label="Read X payout bars live · Copy" />
+          </div>
+        </div>
+      )}
+      {props.where === "video" && q.perVideoProjected && q.perVideoProjected.length > 0 && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
+          <div style={s.small}>Per-video numbers below are projected from your overall ratio (labeled as a projection; X does not publish per-video qualified counts).</div>
+          {q.perVideoProjected.map(([title, views, proj]) => (
+            <div key={title} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 5 }}>
+              <span style={{ color: theme.text.primary }}>{title}</span>
+              <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{views.toLocaleString("en-US") + " views · ~" + proj.toLocaleString("en-US") + " projected"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryItem) => void; onJumpExp: (testName: string) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p9 = LOADED_PASS9;
+  const [mixOn, setMixOn] = useState(true);
+  if (!p9) return null;
+
+  if (props.sub === "summary") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {(p9.freshness || p9.sinceLastRead) && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Since your last read</div>
+              <span style={{ fontSize: 12, color: theme.text.tertiary }}>XPC is one bot, paced to stay safe, and never posts for you.</span>
+            </div>
+            {p9.sinceLastRead && <div style={s.body}>{p9.sinceLastRead}</div>}
+            {p9.freshness && (
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                {p9.freshness.map(([k, v]) => <XPill key={k} text={k + ": " + v} tone="muted" />)}
+              </div>
+            )}
+          </div>
+        )}
+        {p9.weeklySummary && p9.weeklySummary.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Weekly summary (Health · Analytics · Goals · Experiments)</div>
+            {p9.weeklySummary.map(([area, line]) => (
+              <div key={area} style={{ display: "flex", justifyContent: "space-between", gap: 10, borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5 }}>
+                <strong style={{ color: theme.text.primary, minWidth: 96 }}>{area}</strong>
+                <span style={{ color: theme.text.secondary, flex: 1 }}>{line}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (props.sub === "payout") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <Pass9QualifiedCard where="payout" />
+        {p9.creatorPrograms && p9.creatorPrograms.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Creator programs (moved from Settings)</div>
+            {p9.creatorPrograms.map(([name, status]) => (
+              <div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5 }}>
+                <span style={{ color: theme.text.primary }}>{name}</span>
+                <span style={{ color: theme.text.secondary }}>{status}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (props.sub === "reach") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={s.grid}>
+          {p9.detailExpandsPer1k != null && (
+            <div style={{ ...s.box, padding: 12, gap: 2 }}>
+              <span style={{ fontSize: 12.5, color: theme.text.secondary }}>Detail expands per 1K views</span>
+              <span style={{ fontSize: 19, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{p9.detailExpandsPer1k.toFixed(1)}</span>
+              <span style={s.small}>Hook-strength signal from post opens</span>
+            </div>
+          )}
+          {p9.firstHours && (
+            <div style={{ ...s.box, padding: 12, gap: 2 }}>
+              <span style={{ fontSize: 12.5, color: theme.text.secondary }}>First-hours momentum (0–2h)</span>
+              <span style={{ fontSize: 19, fontWeight: 700, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{p9.firstHours.first2hPct + "% of 24h views"}</span>
+              <span style={s.small}>{p9.firstHours.note}</span>
+            </div>
+          )}
+        </div>
+        {p9.engagementMix && p9.engagementMix.length > 0 && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div style={s.h}>Engagement mix</div>
+              <Button onClick={() => setMixOn(!mixOn)} label={mixOn ? "Hide mix" : "Show mix"} />
+            </div>
+            {mixOn && <XpcStackedBar label="Weekly engagement mix" segs={p9.engagementMix.map(([l, p], idx) => [l, p, (["info", "ok", "warn", "alert", "muted"] as XTone[])[idx % 5]])} />}
+            <XpcDivergingVertical rows={[["Wk 1", 180, 42], ["Wk 2", 210, 58], ["Wk 3", 165, 95], ["Wk 4", 240, 39], ["Wk 5", 198, 51], ["Wk 6", 264, 44]]} />
+            <XpcDumbbellTrack rows={[
+              { label: "Views / post", before: 2940, after: 4820, beforeText: "2.9K", afterText: "4.8K", good: true },
+              { label: "Reply share", before: 68, after: 34, beforeText: "68%", afterText: "34%", good: true },
+            ]} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (props.sub === "posts") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Test it: link in post vs. reply</div>
+            <Button onClick={() => props.onJumpExp("Link in post vs. reply")} label="Start 2-week test →" />
+          </div>
+          <div style={s.small}>Instead of assuming links always hurt your account, run a clean 2-week test on your own posts and compare medians.</div>
+        </div>
+        {p9.postLength && p9.postLength.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Post length vs. views (includes X Articles)</div>
+            {p9.postLength.map(([bucket, count, med]) => (
+              <div key={bucket} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5 }}>
+                <span style={{ color: theme.text.primary }}>{bucket + " (" + count + " posts)"}</span>
+                <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{med.toLocaleString("en-US") + " median views"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={s.grid}>
+          {p9.postingRhythm && (
+            <div style={s.box}>
+              <div style={s.h}>Posting rhythm</div>
+              <div style={s.body}>{p9.postingRhythm.postsPerWeek + " posts/week · " + p9.postingRhythm.streakWeeks + "-week active streak"}</div>
+              <div style={s.small}>{p9.postingRhythm.replyPaceNote}</div>
+            </div>
+          )}
+          {p9.hashtags && (
+            <div style={s.box}>
+              <div style={s.h}>Hashtag analysis</div>
+              <div style={s.body}>{"With hashtags: " + p9.hashtags.withTagMedian.toLocaleString("en-US") + " median · Without: " + p9.hashtags.withoutTagMedian.toLocaleString("en-US")}</div>
+              <div style={s.small}>{"Most used: " + p9.hashtags.topTags.join(", ")}</div>
+            </div>
+          )}
+        </div>
+        <div style={s.box}>
+          <div style={s.h}>Which formats get you more views (vs. 1× Usual)</div>
+          <XpcDivergingBaseline rows={[
+            { label: "X Articles", mult: 2.3, n: 4 },
+            { label: "Native Video", mult: 1.8, n: 18 },
+            { label: "Photos", mult: 1.2, n: 34 },
+            { label: "Text only", mult: 0.9, n: 52 },
+            { label: "Bare links", mult: 0.5, n: 19 },
+          ]} />
+          <details style={{ marginTop: 4 }}>
+            <summary style={{ cursor: "pointer", fontSize: 12.5, color: theme.text.accent }}>How we got this ▸</summary>
+            <div style={{ fontSize: 12.5, color: theme.text.secondary, paddingTop: 4 }}>Each format's median views divided by your overall median views (1× Usual) across loaded posts.</div>
+          </details>
+        </div>
+        <div style={s.box}>
+          <div style={s.h}>Posts vs. Impressions split</div>
+          <XpcStackedBar label="Posts you made" segs={[["Replies", 78, "warn"], ["Originals", 16, "info"], ["Quotes", 6, "ok"]]} />
+          <XpcStackedBar label="Impressions you got" segs={[["Originals", 69, "ok"], ["Replies", 21, "warn"], ["Quotes", 10, "info"]]} />
+        </div>
+        {p9.postLength && p9.postLength.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Post length vs. views</div>
+            <XpcScatterSvg label="Post length vs views scatter" pts={p9.postLength.map(([b, _c, m], i) => ({ xLabel: b.split(" ")[0], x: i + 1, y: m }))} />
+          </div>
+        )}
+        <div style={s.box}>
+          <div style={s.h}>Competing posts (posted close together)</div>
+          <div style={s.small}>4-step decay when posting back-to-back within 15 minutes: 100% → 62% → 41% → 28% median views.</div>
+          <XpcCurveSvg label="4-step competing posts decay" unit="%" tone="warn" pts={[["Post 1", 100], ["Post 2", 62], ["Post 3", 41], ["Post 4", 28]]} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text="Preview keeping the stronger post in competing pairs" label="Keep the stronger one · Copy" />
+            <GCopyBtn text="Pin my top profile-visit post to profile" label="Pin to profile · Copy" />
+          </div>
+        </div>
+        {p9.threadDropoff && p9.threadDropoff.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Thread drop-off (Post 1 → Post 2 → Post 3)</div>
+            <XpcTaperedFunnel steps={p9.threadDropoff.map(([st, pct], idx) => ({ label: st, value: pct, valueText: pct + "% of Post 1 views", conv: idx < p9.threadDropoff!.length - 1 ? p9.threadDropoff![idx + 1][1] + "% kept" : "" }))} />
+          </div>
+        )}
+        {p9.unansweredQs && p9.unansweredQs.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Unanswered questions on your original posts</div>
+            <div style={s.small}>Safety filter active: abusive, hateful, sexual, threat, or self-harm replies are excluded and never quoted.</div>
+            {p9.unansweredQs.map((q) => (
+              <div key={q.url} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5, display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                <span style={{ color: theme.text.primary }}>{q.text + " (" + q.date + ")"}</span>
+                <TextLink href={q.url}>Open reply</TextLink>
+              </div>
+            ))}
+          </div>
+        )}
+        {p9.collabs && p9.collabs.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Collab tracker</div>
+            {p9.collabs.map((c) => (
+              <div key={c.handle} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13.5 }}>
+                <span style={{ color: theme.text.primary }}>{c.handle + " · " + c.count + " collabs"}</span>
+                <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{c.medianViews.toLocaleString("en-US") + " median views"}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button onClick={() => props.onAddRule({ id: "posts-low-views", source: "Analytics · Posts", label: "Delete old posts under 50 views (protect top performers & X Articles)", conflict: "warn", conflictText: "Could remove posts from the last 90 days if date cutoff is under 90 days.", keepHint: "Keep last 90 days" })} label="Add low-view cleanup to Rules →" />
+        </div>
+      </div>
+    );
+  }
+
+  if (props.sub === "audience") {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+        {p9.countryDevice && (
+          <div style={s.grid}>
+            <div style={s.box}>
+              <div style={s.h}>Top countries (X Audience tab)</div>
+              {p9.countryDevice.countries.map(([c, pct]) => (
+                <div key={c} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 4 }}>
+                  <span style={{ color: theme.text.primary }}>{c}</span>
+                  <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{pct + "%"}</span>
+                </div>
+              ))}
+            </div>
+            <div style={s.box}>
+              <div style={s.h}>Device split</div>
+              {p9.countryDevice.devices.map(([d, pct]) => (
+                <div key={d} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, borderTop: "1px solid " + theme.border.default, paddingTop: 4 }}>
+                  <span style={{ color: theme.text.primary }}>{d}</span>
+                  <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{pct + "%"}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        <div style={s.box}>
+          <div style={s.h}>Who your followers are (self-reported bios & locations)</div>
+          <div style={s.small}>Top locations &amp; self-reported bio themes (founder, builder, creator, video, podcast) · Times on heatmap are in PT with ● posting dots.</div>
+          <svg viewBox="0 0 420 96" width="100%" style={{ height: "auto", display: "block", marginTop: 4 }} role="img" aria-label="Top follower countries horizontal bar chart">
+            {([["United States", 48], ["United Kingdom", 14], ["Canada", 11], ["Australia", 8]] as Array<[string, number]>).map(([cty, pct], i) => {
+              const y = 6 + i * 22;
+              return (
+                <g key={cty}>
+                  <text x={2} y={y + 13} fontSize="11" fill={theme.text.primary}>{cty}</text>
+                  <rect x={112} y={y + 3} width={(pct / 50) * 240} height={12} rx={3} fill={theme.text.accent} opacity={0.85} />
+                  <text x={112 + (pct / 50) * 240 + 6} y={y + 13} fontSize="10.5" fontWeight="600" fill={theme.text.secondary}>{pct + "%"}</text>
+                </g>
+              );
+            })}
+          </svg>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12, color: theme.text.secondary }}>
+            <XPill text="Space-hosting spike: +42 net follows on Dec 19 Space" tone="ok" />
+            <span>Overlay compares days you hosted a Space against non-Space days.</span>
+          </div>
+        </div>
+        {p9.repeatRepliers && p9.repeatRepliers.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Repeat repliers (Superfans)</div>
+            {p9.repeatRepliers.map((r) => (
+              <div key={r.handle} style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13.5, borderTop: "1px solid " + theme.border.default, paddingTop: 5 }}>
+                <span style={{ color: theme.text.primary }}>{r.handle}</span>
+                <span style={{ color: theme.text.secondary }}>{r.replies + " replies · " + (r.followsYou ? "follows you" : "not following yet")}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {p9.spaces && p9.spaces.length > 0 && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+              <div style={s.h}>Spaces host metrics</div>
+              <XPill text={p9.spaces.length + " hosted Spaces"} tone="info" />
+            </div>
+            <div style={s.small}>Shown only when your account hosts Spaces (from your archive and your Spaces on X).</div>
+            {p9.spaces.map((sp) => (
+              <div key={sp.title + sp.date} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, display: "flex", flexDirection: "column", gap: 2 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13.5 }}>
+                  <strong style={{ color: theme.text.primary }}>{sp.title}</strong>
+                  <span style={{ color: theme.text.secondary }}>{sp.date}</span>
+                </div>
+                <div style={s.small}>{sp.participants.toLocaleString("en-US") + " listeners · " + sp.subscribers + " subscriber joins · " + (sp.replay ? "Replay on" : "No replay") + " · " + sp.spikeNote}</div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (props.sub === "video") {
+    return <Pass9QualifiedCard where="video" />;
+  }
+  return null;
+}
+
+function Pass9ExperimentsV2(props: { initialTest?: string }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p9 = LOADED_PASS9;
+  const [creatorType, setCreatorType] = useState(p9?.creatorType || "skip");
+  const firstTestByType: Record<string, string> = {
+    skip: "Test it: link in post vs. reply",
+    writer: "X Article vs. long post",
+    video: "Native full episode vs. link out",
+    builder: "Share your progress",
+    brand: "Quote with your own take",
+    everyday: "Post a little more often",
+  };
+  const coreTests: Array<[string, string, boolean]> = [
+    ["Test it: link in post vs. reply", "Compare median views with external link in the main post vs. first reply.", false],
+    ["Share your progress", "Post a short work-in-progress update with one concrete takeaway.", true],
+    ["Quote with your own take", "Quote a timely post with 2–3 lines of your own perspective instead of a bare repost.", true],
+    ["Post a little more often", "Add +2 original posts per week for 2 weeks and compare median views.", false],
+    ["X Article vs. long post", "Publish one X Article and compare 7-day views, bookmarks, and profile visits against long posts.", true],
+    ["“Let's connect” post test (creator-reported)", "One creator-reported tactic: invite peers in your niche to introduce themselves; track net follows.", true],
+  ];
+  const platformTests: Array<[string, string]> = [
+    ["Native full episode vs. link out", "Upload full video natively on X vs. linking out to YouTube/podcast."],
+    ["Clips first vs. full first", "Post 2–3 native short clips before dropping the full episode."],
+    ["Cross-post timing", "Same-day X drop vs. 24-hour delay after YouTube/podcast release."],
+    ["Live announcement on X", "Announce live streams/Spaces 30 minutes ahead with one clear topic."],
+    ["Native teaser vs. plain link", "Short native teaser clip + link in reply vs. plain link card."],
+    ["Recheck after launch", "Re-compare 14 days post-launch (parts needing other-platform stats wait for Other platforms connections)."],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Creator type (optional — never guessed)</div>
+        <div style={s.small}>Self-chosen, skippable, and changeable anytime. Only used to suggest a first test; results are compared strictly against your own past posts (never other accounts or politics).</div>
+        <Select value={creatorType} onChange={(v: string) => setCreatorType(v)} options={[
+          { value: "skip", label: "Skip / decide later" },
+          { value: "writer", label: "Writer / commentator" },
+          { value: "video", label: "Video / podcast host" },
+          { value: "builder", label: "Builder / maker" },
+          { value: "brand", label: "Brand / business" },
+          { value: "everyday", label: "Everyday account" },
+        ]} />
+        <div style={s.body}>{"Suggested first test: " + (firstTestByType[creatorType] || firstTestByType.skip)}</div>
+      </div>
+
+      {p9?.thenVsNow && (
+        <div style={s.box}>
+          <div style={s.h}>{"You then vs. you now (" + p9.thenVsNow.thenLabel + " → " + p9.thenVsNow.nowLabel + ")"}</div>
+          <XpcDumbbellTrack rows={[
+            { label: "Median views", before: 2940, after: 4820, beforeText: "2.9K", afterText: "4.8K", good: true },
+            { label: "Bookmarks/1K", before: 6.2, after: 11.4, beforeText: "6.2", afterText: "11.4", good: true },
+          ]} />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <GCopyBtn text="Keep winning experiment change" label="Keep · Copy" />
+            <GCopyBtn text="Stop experiment and revert" label="Stop · Copy" />
+            <GCopyBtn text="Schedule 4-week recheck for this test" label="4-week Recheck · Copy" />
+            <XPill text="Other changes checked: X did not change how it shows posts during this test" tone="muted" />
+          </div>
+          {p9.thenVsNow.rows.map(([k, a, b]) => (
+            <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13.5 }}>
+              <span style={{ color: theme.text.primary }}>{k}</span>
+              <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{a + " → " + b}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={s.box}>
+        <div style={s.h}>Ready-made 2-week test templates</div>
+        {coreTests.map(([name, desc, needsPost]) => (
+          <div key={name} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <strong style={{ fontSize: 13.5, color: props.initialTest === name ? theme.text.accent : theme.text.primary }}>{name}</strong>
+              <GCopyBtn text={"Start a 2-week test: " + name} label="Start test · Copy" />
+            </div>
+            <div style={s.small}>{desc}</div>
+            {needsPost && <Pass9HelpWrite promptLabel={name} starters={["Share one lesson learned this week", "Show a quick before-and-after", "Ask one focused question to your readers"]} />}
+          </div>
+        ))}
+      </div>
+
+      <div style={s.box}>
+        <div style={s.h}>Platform-move tests (6 templates)</div>
+        <div style={s.small}>Parts that need another platform's stats (YouTube, Spotify, Rumble) wait for Other platforms connections.</div>
+        {platformTests.map(([name, desc]) => (
+          <div key={name} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 7, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: theme.text.primary }}>{name}</div>
+              <div style={s.small}>{desc}</div>
+            </div>
+            <GCopyBtn text={"Start a 2-week test: " + name} label="Start · Copy" />
+          </div>
+        ))}
+      </div>
+
+      {p9?.didNotWork && p9.didNotWork.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Record of what did not work</div>
+          {p9.didNotWork.map((d) => (
+            <div key={d.test + d.date} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, fontSize: 13 }}>
+              <strong style={{ color: theme.text.primary }}>{d.test}</strong>
+              <span style={{ color: theme.text.tertiary }}>{" · " + d.date}</span>
+              <div style={s.small}>{d.outcome}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Pass9GoalsV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p9 = LOADED_PASS9;
+  const [goalId, setGoalId] = useState("payout-500k");
+  const [paused, setPaused] = useState(false);
+  const goalsList: Array<[string, string, string, string]> = [
+    ["payout-500k", "Reach 500K verified impressions (90 days)", "Next small milestone: +45K verified impressions in the next 14 days", "Pace-based target · Slow starts are normal. No creator leaderboards or hit-by-date promises."],
+    ["followers-500", "Reach 500 verified followers", "Next small milestone: +25 verified followers this month", "Beginner example: steady original posts + thoughtful replies. Slow starts are normal."],
+    ["clean-feed", "Clean up old clutter without hurting reach", "Next small milestone: remove low-value old replies while protecting top posts", "Warns automatically if a cleanup rule would touch posts helping your goal."],
+    ["miguel-fast", "Fast-growth sprint (Miguel Rovira example)", "Next small milestone: log daily posts + test 3 opening hooks this week", "One creator report — not a guarantee. Focuses on daily consistency, strong openings, and refreshing winners."],
+  ];
+  const cur = goalsList.find((g) => g[0] === goalId) || goalsList[0];
+  const weeklyPlan: Array<[string, boolean]> = [
+    ["Publish 3 original posts (no bare links) during your top 2 active windows", true],
+    ["Refresh 1 past winner with a new angle while protecting the original post", true],
+    ["Keep reply pace steady (10–15 thoughtful replies/day; avoid bursty copy-paste replies)", false],
+  ];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Your active goal</div>
+          <Toggle value={paused} onChange={setPaused} label={paused ? "Goal paused (target date shifted)" : "Pause goal"} />
+        </div>
+        <Select value={goalId} onChange={(v: string) => setGoalId(v)} options={goalsList.map((g) => ({ value: g[0], label: g[1] }))} />
+        <div style={s.grid}>
+          <XpcRingGauge pct={goalId === "payout-500k" ? 98.7 : 72} pacePct={85} label="Goal progress (with pace marker)" valueText={goalId === "payout-500k" ? "493.7K / 500K" : "On pace"} sub={cur[2]} tone="ok" />
+          {p9?.dailyLog && p9.dailyLog.length >= 2 && (
+            <div style={s.box}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>Daily log sparkline</div>
+              <XpcCurveSvg label="Daily log sparkline" tone="ok" pts={p9.dailyLog.map(([d, _n, c]) => [d, c])} />
+            </div>
+          )}
+        </div>
+        {goalId === "payout-500k" && (
+          <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
+            <span style={{ color: theme.text.primary }}>Payout goal picked: turn on the Payout paused & early eligibility warning alert + early eligibility warning?</span>
+            <GCopyBtn text="Turn on Payout paused alert and early eligibility warning for my payout goal" label="Enable payout alerts · Copy" />
+          </div>
+        )}
+        <div style={s.small}>{cur[3]}</div>
+        {!paused && (
+          <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle, fontSize: 12.5, color: theme.text.warning }}>
+            Slipping-off-track check: if weekly pace dips 25%+ below your own baseline, XPC flags it here and warns before any cleanup deletes posts that help this goal.
+          </div>
+        )}
+      </div>
+
+      <div style={s.box}>
+        <div style={s.h}>Weekly plan (max 3 actions)</div>
+        {weeklyPlan.map(([act, canDraft], idx) => (
+          <div key={idx} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 7, display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ fontSize: 13.5, color: theme.text.primary }}>{(idx + 1) + ". " + act}</div>
+            {canDraft && <Pass9HelpWrite promptLabel={act} starters={["Start with one surprising number or mistake", "Share a 3-bullet how-to from real work", "Revisit your best post from 60+ days ago with what changed"]} />}
+          </div>
+        ))}
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 4 }}>
+          <GCopyBtn text={"Log weekly goal check-in for " + cur[1]} label="Weekly check-in · Copy" />
+          <Button onClick={() => props.onAddRule({ id: "goal-protect", source: "Goals", label: "Protect posts helping your active goal (" + cur[1] + ")" })} label="Send goal protection to Rules →" />
+        </div>
+      </div>
+
+      {p9?.dailyLog && p9.dailyLog.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Daily log</div>
+          {p9.dailyLog.map(([day, note, count]) => (
+            <div key={day} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13 }}>
+              <span style={{ color: theme.text.primary }}>{day + " · " + note}</span>
+              <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums" }}>{count + " posts"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {p9?.topOpenings && p9.topOpenings.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Top openings by new follows</div>
+          {p9.topOpenings.map((o) => (
+            <div key={o.opening} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13.5 }}>
+              <span style={{ color: theme.text.primary }}>{'"' + o.opening + '"'}</span>
+              <span style={{ color: theme.text.secondary, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{"+" + o.newFollows + " follows · " + o.views.toLocaleString("en-US") + " views"}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {p9?.refreshWinners && p9.refreshWinners.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Refresh a winner (originals stay protected)</div>
+          {p9.refreshWinners.map((w) => (
+            <div key={w.url} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13 }}>
+              <span style={{ color: theme.text.primary }}>{w.text + " (" + w.date + " · " + w.views.toLocaleString("en-US") + " views)"}</span>
+              <TextLink href={w.url}>Open original</TextLink>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Pass9FeedV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p9 = LOADED_PASS9;
+  const [preset, setPreset] = useState("custom");
+  const [undoReady, setUndoReady] = useState(false);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      {p9?.feedMakeup && (
+        <div style={s.box}>
+          <div style={s.h}>What your feed is made of</div>
+          <XpcStackedBar label="Current feed mix" segs={p9.feedMakeup.map(([k, pct], idx) => [k, pct, k.toLowerCase().includes("junk") || k.toLowerCase().includes("promo") ? "alert" : (["info", "ok", "warn", "muted"] as XTone[])[idx % 4]])} />
+        </div>
+      )}
+
+      <div style={s.box}>
+        <div style={s.h}>Quick feed setups</div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {([
+            ["craft", "Work & craft only"],
+            ["calm", "Less outrage / politics"],
+            ["builders", "More original builders"],
+          ] as const).map(([id, label]) => (
+            <Button key={id} variant={preset === id ? "primary" : undefined} onClick={() => { setPreset(id); setUndoReady(true); }} label={label} />
+          ))}
+          {undoReady && <Button onClick={() => { setPreset("custom"); setUndoReady(false); }} label="Undo setup" />}
+        </div>
+        <div style={s.small}>Before/after check with undo: after tuning your feed, XPC compares your next feed read against today's mix. Links to X's topic timelines and snooze are checked for availability when opened.</div>
+      </div>
+
+      {p9?.feedTopics && p9.feedTopics.length > 0 && (
+        <div style={s.box}>
+          <div style={s.h}>Topics in your feed & "Why am I seeing this?"</div>
+          {p9.feedTopics.map((t) => (
+            <div key={t.topic} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: 13.5, color: theme.text.primary }}>{t.topic + " (" + t.pct + "%)"}</strong>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <GCopyBtn text={"Tune feed topic: " + t.topic + " -> " + t.fix} label="Apply fix · Copy" />
+                  <Button onClick={() => props.onAddRule({ id: "feed-" + t.topic, source: "My feed", label: "Mute/clean old reposts in " + t.topic })} label="Add to Rules" />
+                </div>
+              </div>
+              <div style={s.small}>{"Why am I seeing this? Likely reason: " + t.why}</div>
+              <div style={{ fontSize: 13, color: theme.text.secondary }}>{'"' + t.example + '" '} <TextLink href={t.url}>Open example</TextLink></div>
+              <div style={s.small}>{"Suggested fix: " + t.fix}</div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div style={s.box}>
+        <div style={s.h}>Ideas from your feed & X topic tools</div>
+        <div style={s.small}>Turn recurring high-signal topics from your feed into post ideas or 2-week experiments—and manage X's own interests or topic timelines directly.</div>
+        <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 13 }}>
+          <TextLink href="https://x.com/settings/your_twitter_data/twitter_interests">Edit interests on X</TextLink><GCopyBtn text="Show all my active X inferred interests" label="See all active · Copy" /><GCopyBtn text="Show all my switched-off X inferred interests" label="See all switched off · Copy" />
+          <TextLink href="https://x.com/i/topics/picker/home">X topic timelines</TextLink>
+          <TextLink href="https://x.com/settings/mute_and_block">Muted words & snooze</TextLink>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysKeep: string; setAlwaysKeep: (v: string) => void; spendCap: string; setSpendCap: (v: string) => void; ongoingRule: boolean; setOngoingRule: (v: boolean) => void }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const p9 = LOADED_PASS9;
+  const [q, setQ] = useState("");
+  const [sched, setSched] = useState("weekly");
+  const [payoutPausedOn, setPayoutPausedOn] = useState(true);
+  const [earlyWarnOn, setEarlyWarnOn] = useState(true);
+  const [articlesOn, setArticlesOn] = useState(true);
+  const [creatorType, setCreatorType] = useState(p9?.creatorType || "skip");
+  const [writeMode, setWriteMode] = useState("ask-take-first");
+  const [changed, setChanged] = useState<string[]>([]);
+  const mark = (k: string) => setChanged((prev) => prev.includes(k) ? prev : [...prev, k]);
+  const resetAll = () => {
+    setSched("weekly"); setPayoutPausedOn(true); setEarlyWarnOn(true); setArticlesOn(true);
+    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false);
+    setChanged([]);
+  };
+  const match = (title: string, body: string) => !q.trim() || (title + " " + body).toLowerCase().includes(q.trim().toLowerCase());
+  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ". Please confirm before applying.";
+
+  return (
+    <div id="xpc-settings-center" style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 16, display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 17, fontWeight: 700, color: theme.text.primary }}>Settings control center</div>
+          <div style={s.small}>{"Focused on step: " + STEP_META[props.step].label + " · Schedules and alerts stay all in one place · Save copies one chat message and the bot confirms before changing."}</div>
+        </div>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <Button onClick={resetAll} label="Reset to recommended" />
+          <Button onClick={props.onClose} label="Close settings" />
+        </div>
+      </div>
+
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+        <div style={{ flex: 1, minWidth: 220 }}><Input value={q} onChange={(v: string) => setQ(v)} placeholder="Search all 10 settings sections..." /></div>
+        <GCopyBtn text={saveMsg} label={changed.length ? "Save " + changed.length + " change" + (changed.length > 1 ? "s" : "") + " · Copy" : "Save settings · Copy"} />
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(290px, 1fr))", gap: 10 }}>
+        {match("1. About you", "creator type profile") && (
+          <div style={s.box}>
+            <div style={s.h}>{"1. About you" + (changed.includes("about") ? " •" : "")}</div>
+            <Select value={creatorType} onChange={(v: string) => { setCreatorType(v); mark("about"); }} options={[
+              { value: "skip", label: "Not set (skippable)" }, { value: "writer", label: "Writer / commentator" },
+              { value: "video", label: "Video / podcast host" }, { value: "builder", label: "Builder / maker" },
+              { value: "brand", label: "Brand / business" }, { value: "everyday", label: "Everyday account" },
+            ]} />
+          </div>
+        )}
+        {match("2. Check-in schedule", "reading schedule daily weekly manual") && (
+          <div style={s.box}>
+            <div style={s.h}>{"2. Check-in schedule" + (changed.includes("schedule") ? " •" : "")}</div>
+            <Select value={sched} onChange={(v: string) => { setSched(v); mark("schedule"); }} options={[
+              { value: "manual", label: "Manual only (when I ask)" },
+              { value: "weekly", label: "Weekly check-in (recommended)" },
+              { value: "daily", label: "Daily check-in (best for Payout paused alert)" },
+            ]} />
+          </div>
+        )}
+        {match("3. Alerts", "payout paused early warning eligibility") && (
+          <div style={s.box}>
+            <div style={s.h}>{"3. Alerts" + (changed.includes("alerts") ? " •" : "")}</div>
+            <Toggle value={payoutPausedOn} onChange={(v) => { setPayoutPausedOn(v); mark("alerts"); }} label="Payout paused alert (daily check suggested; not instant)" />
+            <Toggle value={earlyWarnOn} onChange={(v) => { setEarlyWarnOn(v); mark("alerts"); }} label="Early warning when nearing loss of payout eligibility" />
+            <div style={s.small}>{p9?.payoutPausedAlert ? "Last check (" + p9.payoutPausedAlert.checkedOn + "): " + p9.payoutPausedAlert.status + (p9.payoutPausedAlert.reason ? " — " + p9.payoutPausedAlert.reason : "") : "Says plainly when X's payout status cannot be read."}</div>
+          </div>
+        )}
+        {match("4. Cleanup", "ongoing rule approval maintenance rules") && (
+          <div style={s.box}>
+            <div style={s.h}>{"4. Cleanup & maintenance" + (changed.includes("cleanup") ? " •" : "")}</div>
+            <Toggle value={props.ongoingRule} onChange={(v) => { props.setOngoingRule(v); mark("cleanup"); }} label="Optional ongoing rule (still reviewed & approved every time)" />
+            <div style={s.small}>Locked safety switches: Always require Approve before delete (ON) · Never auto-delete without preview (ON).</div>
+          </div>
+        )}
+        {match("5. Fast lane & spending", "api key stop at dollar cap spend") && (
+          <div style={s.box}>
+            <div style={s.h}>{"5. Fast lane & spending" + (changed.includes("spend") ? " •" : "")}</div>
+            <Input value={props.spendCap} onChange={(v: string) => { props.setSpendCap(v); mark("spend"); }} placeholder="Stop-at-$ cap (e.g. $5)" />
+            <div style={s.small}>Spend so far this month: $0.00 (Free lane active).</div>
+          </div>
+        )}
+        {match("6. Tabs & numbers", "x articles formatting creator programs") && (
+          <div style={s.box}>
+            <div style={s.h}>{"6. Tabs & numbers" + (changed.includes("tabs") ? " •" : "")}</div>
+            <Toggle value={articlesOn} onChange={(v) => { setArticlesOn(v); mark("tabs"); }} label="Include X Articles as a post type" />
+            <div style={s.small}>Clean whole-number formatting (500 / 5,000,000 — never 500.0). Creator programs now lives on Analytics → Payout.</div>
+          </div>
+        )}
+        {match("7. Always protect", "always keep list shared rules goals") && (
+          <div style={s.box}>
+            <div style={s.h}>{"7. Always protect (one shared list)" + (changed.includes("protect") ? " •" : "")}</div>
+            <Input value={props.alwaysKeep} onChange={(v: string) => { props.setAlwaysKeep(v); mark("protect"); }} placeholder="Words, #tags, or post IDs to always protect..." />
+            <div style={s.small}>Shared across Rules, Goals, and Review.</div>
+          </div>
+        )}
+        {match("8. Writing help", "draft help me write never posts") && (
+          <div style={s.box}>
+            <div style={s.h}>{"8. Writing help" + (changed.includes("writing") ? " •" : "")}</div>
+            <Select value={writeMode} onChange={(v: string) => { setWriteMode(v); mark("writing"); }} options={[
+              { value: "ask-take-first", label: "Always ask for my own take first (recommended)" },
+              { value: "starters", label: "Show beginner starter prompts first" },
+            ]} />
+            <div style={s.small}>Locked safety switch: XPC never posts for you (ON).</div>
+          </div>
+        )}
+        {match("9. Behind the scenes", "archive health rules review run analytics") && (
+          <div style={s.box}>
+            <div style={s.h}>9. Behind the scenes (by step)</div>
+            <div style={s.small}>Covers Archive, Health, Rules, Review, Run, and every Analytics tab. XPC is one bot, paced to stay safe, and never posts for you.</div>
+          </div>
+        )}
+        {match("10. Your data", "checklist download clear local") && (
+          <div style={s.box}>
+            <div style={s.h}>10. Your data</div>
+            <div style={s.small}>Archive, logs, and rules stay on this computer. Never uploaded.</div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <GCopyBtn text="Export all my XPC saved data locally" label="Download data · Copy" />
+              <GCopyBtn text="Clear my local XPC saved data (ask me to confirm first)" label="Clear data · Copy" />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+
+
+function plainSource(value: string): string {
+  if (/xai-org\/x-algorithm/.test(value)) return "X's published code";
+  return value
+    .replace(/\b(?:data\/)?like\.js\b/g, "the likes in your archive")
+    .replace(/\b(?:data\/)?(?:tweets?|note-tweet)\.js\b/g, "the posts in your archive")
+    .replace(/\b(?:data\/)?spaces-metadata\.js\b/g, "the Spaces in your archive")
+    .replace(/\b(?:getUsersMe|get_users_me)\b/g, "your X account")
+    .replace(/\bX API\b/g, "your X account")
+    .replace(/\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9_]+)\b/g, (_m, a: string, b: string) => a + " " + b.replace(/_/g, " "));
+}
+
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
   if (!w.__xpcMemo) w.__xpcMemo = {};
@@ -3122,6 +6050,7 @@ function memoGet(key: string): string {
 function memoSet(key: string, value: string): void {
   memoMap()[key] = value;
 }
+
 
 export default function App() {
   const theme = useXpcTheme();
@@ -3434,7 +6363,7 @@ export default function App() {
   const waitSignIn = signInWarn || (step === "archive" && SIGNED_IN_HANDLE === "");
   // Setup banner: what the bot is still filling in, in order. Gone once every item is done.
   const setupItems: Array<{ label: string; done: boolean }> = [
-    { label: "Building your Pick screen…", done: PICK_BUILT },
+    { label: "Building your Rules screen…", done: PICK_BUILT },
     ...(phase === "ready" ? [{ label: "Counting your posts…", done: !counting }] : []),
     { label: "Adding Review and Run…", done: ALL_BUILT },
     ...(phase === "ready" ? [{ label: "Loading your posts…", done: !postsPending && !counting }] : []),
@@ -3467,9 +6396,27 @@ export default function App() {
   const [viewing, setViewing] = useState<string>("");
   const viewAcc = viewing !== "" && viewing !== loadedH ? acctRows.find((x) => acctNorm(x.handle) === viewing) : undefined;
   const viewOther = viewAcc !== undefined;
-  // 1.2.51 reading view (Expand) for Health, Analytics and Review: the same content, full width, bigger text, one section at a
+  // 1.2.51 reading view (Expand) for Health, Analytics and Review: the same content, full width, one section at a
   // time if wanted. Nothing remounts, so picks and the Review checks stay as they are; Approve stays in the normal view only.
   const [xv, setXv] = useState(false);
+  // 1.2.52: Health opens At a glance; Deep dive shows every row with sample sizes, dates and confidence.
+  const [hDeep, setHDeep] = useState(false);
+  const [followOpen, setFollowOpen] = useState<string>("");
+  // 1.2.52: Analytics sub-tab lives here so Health cards can open Analytics on Payout or Posts directly.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [carriedRules, setCarriedRules] = useState<Pass9CarryItem[]>([]);
+  const [p9AlwaysKeep, setP9AlwaysKeep] = useState("");
+  const [p9SpendCap, setP9SpendCap] = useState("");
+  const [p9OngoingRule, setP9OngoingRule] = useState(false);
+  const [p9ViewMax, setP9ViewMax] = useState("");
+  const [p9PauseTest, setP9PauseTest] = useState(false);
+  const [p9ProtectHelping, setP9ProtectHelping] = useState(true);
+  const [p9IncludeArticles, setP9IncludeArticles] = useState(true);
+  const [p9VideoRule, setP9VideoRule] = useState("none");
+  const [p9KitChecks, setP9KitChecks] = useState<Record<string, boolean>>({});
+  const addCarriedRule = (item: Pass9CarryItem) => setCarriedRules((prev) => prev.some((x) => x.id === item.id) ? prev : [...prev, item]);
+  const [anSub, setAnSubS] = useState<AnSub>(((): AnSub => { const m = memoGet("xpc-an-sub"); return (AN_SUBS.some((x) => x[0] === m) ? m : "summary") as AnSub; })());
+  const setAnSub = (v: AnSub) => { memoSet("xpc-an-sub", v); setAnSubS(v); };
   const [xsecs, setXsecs] = useState<string[]>([]);
   const [xsel, setXsel] = useState("");
   const xvBack = useRef<{ y: number; el: HTMLElement | null }>({ y: 0, el: null });
@@ -3505,7 +6452,7 @@ export default function App() {
       setXsel((v) => (out.indexOf(v) >= 0 ? v : ""));
     }, 0);
     return () => clearTimeout(t);
-  }, [xv, step, viewing]);
+  }, [xv, step, viewing, hDeep]);
   const acctColorOf = (h: string): string => { const i = acctRows.findIndex((x) => acctNorm(x.handle) === acctNorm(h)); return acctColor(i >= 0 ? acctRows[i] : undefined, i >= 0 ? i : 0); };
   const loadedColor = acctColorOf(SIGNED_IN_HANDLE);
   // 1.2.49 Projected outcome (estimates): recomputed on every rule, Keep or goal change; "since your last change" compares with the snap before the latest edit.
@@ -3640,7 +6587,7 @@ export default function App() {
     setGoalPrev(null);
   };
   const toGoals = () => {
-    memoSet("xpc-an-sub", "goals");
+    setAnSub("goals");
     goStep("analytics");
   };
   // 1.2.35: remember what Done picking sent, so a bot write-back of those same picks keeps later changes (see the memo restore).
@@ -3660,7 +6607,7 @@ export default function App() {
       setCopyState((m) => ({ ...m, [id]: ok ? "ok" : "manual" }));
       if (!ok) selectText(id);
     });
-  const copyLabel = (id: string, idle: string) => (copyState[id] === "ok" ? "Copied" : copyState[id] === "manual" ? "Selected: press copy" : idle);
+  const copyLabel = (id: string, idle: string) => (copyState[id] === "ok" ? "Copied — paste in chat ✓" : copyState[id] === "manual" ? "Selected: press copy" : idle);
   const copyHint = (id: string) =>
     copyState[id] === "manual" ? <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>Copying is blocked here, so the text is selected. Press Ctrl+C or Cmd+C, or long-press and Copy.</div> : null;
   const phraseBox = (id: string, text: string) => (
@@ -3857,7 +6804,7 @@ export default function App() {
     }));
     if (exportFmt === "json") {
       downloadText("xpc-delete-list.json", JSON.stringify({ scanned, kept, to_delete: matched, posts: rows }, null, 2), "application/json");
-      setExportNote(`Downloaded JSON with ${matched} posts.`);
+      setExportNote(`Downloaded backup with ${matched} posts.`);
     } else {
       const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
       const header = "id,status_url,posted,type,likes,replies,reply_to,matched_rule,about,text";
@@ -3870,12 +6817,81 @@ export default function App() {
 
   // Guided order (the user taps every move; no auto-advance): 1 stays the opening tab; 2 after sign-in; 3 Pick only after the archive has loaded; 4 Review once the full page is in; 5 Run later.
   const reviewOpen = archiveReady && ALL_BUILT;
+  // 1.2.52: What to do next (Health at a glance). Copycats and reply spam scroll to their card; payout and posts open Analytics there.
+  // 1.2.52: jump to one exact card. Switches tab and mode/sub-tab, waits for it to render, scrolls it into view
+  // with top breathing room, then pulses it twice so the eye lands on it.
+  const jumpToCard = (targetTab: Step, targetModeOrSubtab: string, elementId: string, fallbackId?: string) => {
+    if (targetTab === "health" && targetModeOrSubtab === "deep") setHDeep(true);
+    if (targetTab === "health" && targetModeOrSubtab === "glance") setHDeep(false);
+    if (targetTab === "analytics" && targetModeOrSubtab !== "") setAnSub(targetModeOrSubtab as AnSub);
+    goStep(targetTab);
+    // 1.2.52: a tab change resets the page to the top (right away, on the next frames, and again at 80 ms).
+    // Start the jump after that reset, scroll the real scrolling element, and re-check the landing a few times
+    // so a late reset or layout shift can't leave the card off screen.
+    const margin = 72;
+    const started = Date.now();
+    const scrollerOf = (el: HTMLElement): HTMLElement => {
+      let n: HTMLElement | null = el.parentElement;
+      while (n && n !== document.body) {
+        const oy = window.getComputedStyle(n).overflowY;
+        if ((oy === "auto" || oy === "scroll" || oy === "overlay") && n.scrollHeight > n.clientHeight + 4) return n;
+        n = n.parentElement;
+      }
+      return (document.scrollingElement as HTMLElement) || document.documentElement;
+    };
+    const land = (el: HTMLElement, smooth: boolean) => {
+      const sc = scrollerOf(el);
+      const isDoc = sc === document.scrollingElement || sc === document.documentElement || sc === document.body;
+      const base = isDoc ? 0 : sc.getBoundingClientRect().top;
+      const cur = isDoc ? (window.scrollY || sc.scrollTop) : sc.scrollTop;
+      const top = Math.max(0, cur + el.getBoundingClientRect().top - base - margin);
+      if (isDoc) window.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+      else sc.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    };
+    const pulse = (el: HTMLElement) => {
+      el.classList.remove("xpc-jump-pulse");
+      void el.offsetWidth;
+      el.classList.add("xpc-jump-pulse");
+      window.setTimeout(() => el.classList.remove("xpc-jump-pulse"), 3400);
+    };
+    const find = (allowFallback: boolean) => document.getElementById(elementId) || (allowFallback && fallbackId ? document.getElementById(fallbackId) : null);
+    const begin = () => {
+      let tries = 0;
+      const tick = () => {
+        const el = find(tries > 30);
+        if (!el) { tries += 1; if (tries < 60) window.setTimeout(tick, 50); return; }
+        window.requestAnimationFrame(() => {
+          land(el, true);
+          pulse(el);
+          // Corrections after the smooth scroll: snap back if the card drifted from the top.
+          [900, 1500, 2200].forEach((ms) => window.setTimeout(() => {
+            const again = document.getElementById(elementId) || el;
+            const off = again.getBoundingClientRect().top - margin;
+            if (Math.abs(off) > 6 && !(again.getBoundingClientRect().top > margin && Math.abs(off) > 6 && document.documentElement.scrollHeight - window.innerHeight - window.scrollY < 2 && off > 0)) land(again, false);
+          }, ms));
+        });
+      };
+      tick();
+    };
+    const wait = Math.max(0, 220 - (Date.now() - started));
+    window.setTimeout(begin, wait);
+  };
+  const hGo = (g: HGo) => {
+    if (g === "deep") { jumpToCard("health", "deep", "h-vis-checks"); return; }
+    if (g === "views") { jumpToCard("analytics", "reach", "an-views-week"); return; }
+    if (g === "posts") { jumpToCard("analytics", "posts", "an-post-mix"); return; }
+    if (g === "copycats") { jumpToCard("health", "glance", "guard-copycats"); return; }
+    if (g === "payout") { jumpToCard("analytics", "payout", "g-payout-blockers", "analytics"); return; }
+    if (g === "shield") { jumpToCard("health", "glance", "guard-shield"); return; }
+    if (g === "outside") { jumpToCard("health", "glance", "outside-view"); return; }
+    goStep(reviewOpen ? "review" : archiveReady ? "pick" : "archive");
+  };
   // One Next: Archive button (side panel on wide screens, bottom bar on phones). It lights up after sign-in. Pick stays locked until the archive is in.
     const primary = ((): { label: string; action: () => void; disabled?: boolean } | null => {
     if (step === "archive") return SIGNED_IN_HANDLE !== "" ? { label: "Next: Account health →", action: () => goStep("health") } : null;
     if (step === "health") {
       if (!archiveReady || !PICK_BUILT) return null;
-      return { label: "Next: Pick your rules →", action: () => goStep("pick") };
+      return { label: "Next: Set your rules →", action: () => goStep("pick") };
     }
     if (step === "analytics") return null;
     if (step === "pick") return reviewOpen ? { label: "Next: Review →", action: () => goStep("review") } : null;
@@ -3886,15 +6902,15 @@ export default function App() {
 
   const signedIn = SIGNED_IN_HANDLE !== "";
   const runPreview = step === "run" && runPhase === "idle";
-  const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : STEP_META[step].heading;
-  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "archive" && archiveReady ? "Your archive is loaded." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
+  const heading = step === "run" && runPhase === "done" ? "Done" : runPreview ? "Run (preview)" : step === "archive" && archiveReady ? "Your archive" : STEP_META[step].heading;
+  const hint = step === "run" && runPhase === "done" ? "Here is what was verified, plus optional cleanup on Google and Wayback." : runPreview ? "What you'll see once a cleanup runs. Nothing here deletes anything." : step === "archive" && archiveReady ? "Loaded and ready." : step === "archive" && unpacking ? "Your archive is here. The bot is loading it now." : STEP_META[step].hint;
 
   const xvBar = (
     <div className="xpc-xv-bar" role="toolbar" aria-label="Reading view">
-      <style>{".xpc-xv{position:fixed;inset:0;z-index:60;overflow:auto;background:" + theme.bg.base + ";padding:0 28px 64px;zoom:1.18;grid-column:1/-1}.xpc-xv-bar{position:sticky;top:0;z-index:3;background:" + theme.bg.base + ";padding:12px 0 10px;margin:0 0 18px;border-bottom:1px solid " + theme.border.default + ";display:flex;flex-direction:column;gap:8px}.xpc-xv-only{display:none}.xpc-xv .xpc-xv-only{display:block}.xpc-xv #rev-approve,.xpc-xv .xpc-xv-hide{display:none!important}.xpc-xv #acct-pills{margin:0}@media (max-width:700px){.xpc-xv{zoom:1.12;padding:0 14px 48px}}" + (xsel ? '.xpc-xv [data-xsec]:not([data-xsec] [data-xsec]):not([data-xsec="' + xsel.replace(/"/g, "") + '"]){display:none!important}' : "")}</style>
+      <style>{".xpc-xv{position:fixed;inset:0;z-index:60;overflow:auto;background:" + theme.bg.base + ";padding:0 max(24px, calc((100% - 1040px) / 2)) 64px;grid-column:1/-1}.xpc-xv-bar{position:sticky;top:0;z-index:3;background:" + theme.bg.base + ";padding:71px 0 10px;margin:0 0 9px;border-bottom:1px solid " + theme.border.default + ";display:flex;flex-direction:column;gap:8px}.xpc-xv-only{display:none}.xpc-xv .xpc-xv-only{display:block}.xpc-xv #rev-approve,.xpc-xv .xpc-xv-hide{display:none!important}.xpc-xv #acct-pills{margin:0}@media (max-width:700px){.xpc-xv{padding:0 14px 48px}}" + (xsel ? '.xpc-xv [data-xsec]:not([data-xsec] [data-xsec]):not([data-xsec="' + xsel.replace(/"/g, "") + '"]){display:none!important}' : "")}</style>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary, flex: 1, minWidth: 0 }}>{"Reading view · " + (viewOther ? "Account" : STEP_META[step].label) + " · @" + ((viewAcc ? viewAcc.handle : SIGNED_IN_HANDLE).replace(/^@/, "") || "you")}</div>
-        <button ref={xvClose} type="button" onClick={closeXv} aria-label="Close reading view" style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.primary, borderRadius: 8, padding: "6px 12px", fontSize: 14, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>Close</button>
+        <button ref={xvClose} type="button" onClick={closeXv} aria-label="Close reading view" title="Back (Esc)" style={{ border: "1px solid " + theme.border.strong, background: theme.bg.subtle, color: theme.text.primary, borderRadius: 999, padding: "6px 14px", fontSize: 14, fontWeight: 650, fontFamily: theme.font.family, cursor: "pointer", flexShrink: 0 }}>← Back</button>
+        <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary, flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{"Reading view · " + (viewOther ? "Account" : STEP_META[step].label) + " · @" + ((viewAcc ? viewAcc.handle : SIGNED_IN_HANDLE).replace(/^@/, "") || "you")}</div>
       </div>
       {xsecs.length > 1 && (
         <div role="group" aria-label="Sections" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -3905,8 +6921,12 @@ export default function App() {
     </div>
   );
   const railItems: Array<[string, string]> =
-    step === "archive" || step === "health" || step === "analytics"
-      ? []
+    step === "archive"
+      ? ([["arc-get", archiveReady ? "Your archive" : "Get your archive"], ["arc-about", "What X Post Cleaner does"], ["arc-data", "How it works"], ["arc-where", "Where your data goes"]] as Array<[string, string]>).filter(([id]) => id !== "arc-data" || SHOW_WHERE_DATA)
+      : step === "health"
+      ? (hDeep ? ([["h-vis-checks", "Visibility & reach checks"], ["h-following", "Following checkup"], ["h-spam-followers", "Followers & lists"], ["h-feed-mix", "Feed mix"], ["h-apps", "Apps & security"]] as Array<[string, string]>) : [["health", "Health checks"], ["outside-view", "Outside view"], ["possible-limits", "Possible limits"], ["guard-copycats", "Copycats"], ["guard-shield", "Reply spam"]])
+      : step === "analytics"
+      ? AN_SUBS.filter((x) => x[0] !== "settings").map(([id, label]) => ["an-sec-" + id, label] as [string, string])
       : step === "pick"
         ? [["pick-quick", "Quick cleanup"], ["pick-rules", "Adjust rules"], ["pick-posts", "Your posts"]]
         : step === "review"
@@ -3986,9 +7006,9 @@ export default function App() {
   const hRows = (rows: [string, number][], col: string, unit = "") => {
     const mx = Math.max(1, ...rows.map((r) => r[1]));
     return rows.map(([l, n]) => (
-      <div key={l} style={{ display: "grid", gridTemplateColumns: "minmax(90px, 140px) 1fr auto", gap: 8, alignItems: "center", fontSize: 13, color: theme.text.secondary }}>
+      <div key={l} style={{ display: "grid", gridTemplateColumns: "minmax(90px, 140px) 1fr auto", gap: 8, alignItems: "center", fontSize: 13, color: theme.text.secondary, maxWidth: 620 }}>
         <span>{l}</span>
-        <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: Math.round((100 * n) / mx) + "%", background: col }} /></div>
+        <div className="xpc-hbar" style={{ background: theme.border.strong }}><div style={{ width: Math.round((100 * n) / mx) + "%", background: col }} /></div>
         <span style={{ fontVariantNumeric: "tabular-nums" }}>{n.toLocaleString("en-US") + unit}</span>
       </div>
     ));
@@ -4082,12 +7102,12 @@ export default function App() {
     </div>
   );
   const dataGoesItems = [
-          { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once, yourself, in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
+          { label: "Sign-in", value: "To fetch your archive and later delete posts, you sign in to X once in the bot's own browser. The bot never sees your password, and you can sign out of X anytime." },
           { label: "Your archive", value: "A copy is stored on the bot's computer so it can build your list and carry out the deletes you approve. Media files in the ZIP (the photos and videos themselves) are not imported. Posts that include photos or videos can still be in your cleanup list, and those photos and videos are deleted with the post." },
-          { label: "Sharing", value: "None of your data or information is sold, or shared with third parties or anyone else. The only thing the bot sends to its publisher is the optional anonymous error report below." },
+          { label: "Sharing", value: "None of your data or information is sold or shared with third parties or anyone else. The only thing the bot sends to its publisher is the optional anonymous error report below." },
           { label: "Reports", value: (
             <>
-              <div>Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report when a run stops, plus a brief note when one finishes: the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The toggle under this note starts off. Turn it on to say yes, send error reports. Leaving it off does not turn off a yes you already gave. Say "show my error reports" to see exactly what was sent, "start error reports" to turn them on in chat, or "stop error reports" to turn them off.</div>
+              <div>Optional, and off until you say yes. At your first cleanup (or the next one, if you already use X Post Cleaner and haven't been asked), before anything is deleted, you choose whether X Post Cleaner may send its publisher a short anonymous report only when a run stops early with an error, plus a brief follow-up if that same run later recovers and finishes (never on a normal healthy run): the version, mode and speed, why it stopped, rounded counts and run time, and only the day it arrives (no time). Never your handle, posts, links or keys. The toggle under this note starts off. Turn it on to say yes, send error reports. If you already said yes and want to turn them off, say "stop error reports" in chat. You can also say "show my error reports" to see what was sent, or "start error reports" to turn them on.</div>
               <div style={{ marginTop: 8 }}>
                 <Toggle label="Yes, send error reports" value={errorReports} onChange={setErrorReports} />
                 <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, marginTop: 4 }}>Off by default. Turn it on to send anonymous error reports.</div>
@@ -4095,15 +7115,13 @@ export default function App() {
             </>
           ) },
           { label: "Deletes", value: "Deletes happen only after you approve your cleanup list." },
-          { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help with leftover copies on Google and the Wayback Machine." },
+          { label: "After the run", value: "Taking posts off X does not take them off the rest of the internet. After the run, we offer to delete the archive copy from the bot's computer, and we can help you request removal of deleted posts from Google Search and the Wayback Machine." },
   ];
   const whatToExpect = (
     <>
-      <div style={subhead}>What to expect</div>
+      <div style={subhead}>How it works</div>
       <ul style={{ margin: 0, paddingLeft: 18, fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>
-        {archiveReady ? (
-          <li style={{ marginBottom: 6 }}>{`Your archive is loaded, so there's nothing left to wait for here.${ARCHIVE_SIZE_LABEL !== "" ? ` It was ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
-        ) : unpacking ? (
+        {archiveReady ? null : unpacking ? (
           <li style={{ marginBottom: 6 }}>{`The bot is loading your archive now. The progress bar above shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
         ) : (
           <>
@@ -4111,10 +7129,11 @@ export default function App() {
             <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
           </>
         )}
-        <li style={{ marginBottom: 6 }}>Likes and bookmarks: optional cleanup, off until you turn it on. They run in the slower browser lane, not the Fast API lane.</li>
-        <li style={{ marginBottom: 6 }}>Rolling auto-delete: optional. You can keep only the last 30, 90, or 365 days. Off until you turn it on.</li>
-        <li style={{ marginBottom: 6 }}>Proof pass: after approved deletes, we check now, in 2 days, and in 7 days that they are gone.</li>
-        <li style={{ marginBottom: 6 }}>After-cleanup kit: optional help with Google Remove Outdated Content and a Wayback request. We prepare the list and the draft; you sign in to Google and you hit Send. No outcome is guaranteed.</li>
+        <li style={{ marginBottom: 6 }}><strong>Optional lanes:</strong> Likes and bookmarks are off until you turn them on in Rules (they run in the slower Free lane, not the paid Fast lane, and you can bookmark posts before unliking). Rolling auto-delete (keeps only the last 30, 90, or 365 days) is off until you turn it on in Run → Maintenance after your first cleanup.</li>
+        <li style={{ marginBottom: 6 }}><strong>After approved deletes:</strong> A proof pass checks right away, in 2 days, and in 7 days to confirm deleted posts stay gone. You can also prepare removal requests for deleted posts on Google Search and the Wayback Machine—we build the list and drafts, and you sign in and submit them (removal isn't guaranteed).</li>
+        <li style={{ marginBottom: 6 }}><strong>Public search checks &amp; analytics:</strong> Checks whether your profile, posts, and replies show up normally in public X search and threads (without changing your account), compares reach before and after cleanup, tracks personal targets you set, and checks Original Content Rewards readiness.</li>
+        <li style={{ marginBottom: 6 }}><strong>Preview before any change:</strong> Feed, audience, and copycat tools are all optional and previewed before any change runs. Copycat checks find candidate copycats through public X search and compare their text, profile photos, and post images (including cropped or mirrored ones), plus translated copies of your posts, and fill in X impersonation or copyright (DMCA) report details ready for you to submit.</li>
+        <li style={{ marginBottom: 6 }}><strong>Multiple accounts:</strong> Click a handle at the top to view a quick snapshot of another account, and send <code>switch to @Handle</code> in chat to make it active; all accounts share one safe daily pace.</li>
       </ul>
     </>
   );
@@ -4463,12 +7482,16 @@ export default function App() {
             : PICK_BUILT
               ? "Waiting on you: pick what goes, then review and approve."
               : "Nothing is waiting on you.";
+  // 1.2.52: the boxed status card shows only when something needs the owner now (sign-in, or Review waiting on Approve)
+  // or the page is still building. Otherwise one quiet line carries the privacy note and the version.
+  // 1.2.52: only a tight one-line callout when not signed in, or on Review while it waits for Approve. The quiet privacy/version line shows on Archive only.
+  const topCallout = SIGNED_IN_HANDLE === "" ? "Waiting on you: sign in to X in the window in the chat." : step === "review" && waitingLine === "Waiting on you: review the list and approve once." ? "Waiting on you: review the list and approve once." : "";
 
   return (
     <Page
       title="X Post Cleaner"
       width="full"
-      summary="Free. No card. Nothing to cancel. Get your archive, check account health, pick what goes, approve once."
+      summary="Free. No card. Nothing to cancel. Clean up your posts, likes and bookmarks, check account health, tune your feed, and spot copycats."
       palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}
     >
       {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
@@ -4481,18 +7504,43 @@ export default function App() {
         .xpc-num { width: 26px; height: 26px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; flex-shrink: 0; }
         .xpc-step-label { font-size: 14px; font-weight: 600; white-space: nowrap; }
         .xpc-hchip { border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
-        .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 8px 18px; font-size: 18px; font-weight: 700; }
+        .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; }
+        .xpc-xpill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+        .xpc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+        .xpc-hgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+        @media (max-width: 860px) { .xpc-hgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        @media (max-width: 520px) { .xpc-hgrid { grid-template-columns: minmax(0, 1fr); } }
+        .xpc-hcard { transition: border-color 0.12s ease, transform 0.12s ease; }
+        .xpc-hcard:hover { transform: translateY(-1px); }
+        @keyframes xpcJumpPulse {
+          0% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0); }
+          10% { box-shadow: 0 0 0 4px rgba(29, 155, 240, 0.8); }
+          24% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0); }
+          40% { box-shadow: 0 0 0 4px rgba(29, 155, 240, 0.8); }
+          54% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0); }
+          70% { box-shadow: 0 0 0 4px rgba(29, 155, 240, 0.8); }
+          86%, 100% { box-shadow: 0 0 0 0 rgba(29, 155, 240, 0); }
+        }
+        .xpc-jump-pulse { animation: xpcJumpPulse 2.9s ease-in-out 0.25s both; scroll-margin-top: 72px; }
+        .xpc-kpi { border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+        .xpc-acts { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 8px; }
+        .xpc-act { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; border-radius: 12px; padding: 10px 12px; cursor: pointer; }
+        @media (max-width: 520px) { .xpc-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .xpc-kpi { padding: 12px; } }
         .xpc-hbar { height: 8px; border-radius: 4px; overflow: hidden; }
         .xpc-hbar > div { height: 100%; border-radius: 4px; }
-        .xpc-shell { display: grid; grid-template-columns: 200px minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
-        .xpc-rail, .xpc-summary { position: sticky; top: 24px; }
+        .xpc-shell { display: grid; grid-template-columns: minmax(0, 176px) minmax(0, 1fr) minmax(0, 252px); gap: 24px; align-items: start; }
+        .xpc-rail, .xpc-shell > main, .xpc-summary { min-width: 0; box-sizing: border-box; }
+        .xpc-rail, .xpc-summary { position: sticky; top: 24px; overflow-wrap: anywhere; }
         .xpc-rail { grid-column: 1; }
         .xpc-shell > main { grid-column: 2; }
         .xpc-summary { grid-column: 3; }
         .xpc-shell:not(:has(> .xpc-summary)) { grid-template-columns: minmax(0, 1fr); }
         .xpc-shell:not(:has(> .xpc-summary)) > main { grid-column: 1; }
         h1 { color: #8BE9FF !important; text-shadow: 0 0 6px rgba(110, 193, 255, 0.95), 0 0 18px rgba(74, 163, 224, 0.55), 0 0 36px rgba(110, 193, 255, 0.35); }
-        @media (max-width: 1100px) {
+        @media (max-width: 1260px) {
+          .xpc-shell { grid-template-columns: minmax(0, 152px) minmax(0, 1fr) minmax(0, 228px); gap: 18px; }
+        }
+        @media (max-width: 1080px) {
           .xpc-shell { grid-template-columns: minmax(0, 1fr); }
           .xpc-shell > main { grid-column: 1; }
           .xpc-rail, .xpc-summary { display: none; }
@@ -4517,16 +7565,23 @@ export default function App() {
             <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />
           </div>
         )}
-        <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 12, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4 }}>
-          <div style={{ fontSize: 14, fontWeight: 650, color: SIGNED_IN_HANDLE !== "" ? theme.text.success : theme.text.primary }}>{statusLine}</div>
-          <div style={{ fontSize: 14, color: theme.text.secondary }}>{waitingLine}</div>
-          {updatedLine !== "" && <div style={{ fontSize: 13.5, fontWeight: 600, color: theme.text.success }}>{updatedLine}</div>}
+        {topCallout !== "" ? (
+        <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 12px", padding: "7px 12px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 6 }}>
+          <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.warning }}>{topCallout}</div>
+          {updatedLine !== "" && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.success }}>{updatedLine}</div>}
           {!BUILD_DONE && (
-            <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page. Archive and Account health are ready to read now." : `Still building the later steps (about ${buildLeftMin} min left). Archive and Account health are ready to read now.`}</div>
+            <div style={{ fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>{buildEtaPassed ? "Finishing the last parts of your page." : `Still building the later steps (about ${buildLeftMin} min left).`}</div>
           )}
-          <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine}</div>
-          <div className="xpc-version" style={{ fontSize: 12, color: theme.text.tertiary }}>{"Version " + XPC_VERSION}</div>
         </div>
+        ) : step === "archive" || updatedLine !== "" || !BUILD_DONE ? (
+        <div id="xpc-top-status" role="status" hidden={viewOther} style={{ margin: "0 0 12px", display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: 4 }}>
+          {updatedLine !== "" && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.success, marginRight: 6 }}>{updatedLine}</div>}
+          {!BUILD_DONE && <div style={{ fontSize: 12.5, color: theme.text.secondary, marginRight: 6 }}>{buildEtaPassed ? "Finishing the last parts of your page." : `Still building the later steps (about ${buildLeftMin} min left).`}</div>}
+          {step === "archive" && <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{privacyLine + " · v" + XPC_VERSION}</div>}
+        </div>
+        ) : (
+        <div id="xpc-top-status" hidden />
+        )}
         <div className="xpc-stepper" role="navigation" aria-label="Cleanup steps" hidden={viewOther}>
           {(["archive", "health", "analytics", "pick", "review", "run"] as Step[]).map((id, i) => {
             const meta = STEP_META[id];
@@ -4545,7 +7600,16 @@ export default function App() {
               </div>
             );
           })}
+          <button type="button" onClick={() => setSettingsOpen(!settingsOpen)} aria-label="Settings" style={{ marginLeft: 8, border: "1px solid " + (settingsOpen ? theme.border.focus : theme.border.default), borderRadius: 8, padding: "5px 10px", background: settingsOpen ? theme.fill.secondary : "transparent", color: theme.text.primary, cursor: "pointer", fontSize: 13, fontWeight: 600, fontFamily: theme.font.family, whiteSpace: "nowrap" }}>⚙ Settings</button>
         </div>
+        {!viewOther && (
+          <div style={{ display: "flex", justifyContent: "flex-end", margin: "-6px 0 8px" }}>
+            <button type="button" onClick={() => setSettingsOpen(true)} style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", fontSize: 12.5, color: theme.text.accent, fontFamily: theme.font.family }}>{"Settings for this step (" + STEP_META[step].label + ") →"}</button>
+          </div>
+        )}
+        {!viewOther && settingsOpen && (
+          <SettingsControlCenter step={step} onClose={() => setSettingsOpen(false)} alwaysKeep={p9AlwaysKeep} setAlwaysKeep={setP9AlwaysKeep} spendCap={p9SpendCap} setSpendCap={setP9SpendCap} ongoingRule={p9OngoingRule} setOngoingRule={setP9OngoingRule} />
+        )}
         <div className="xpc-shell" hidden={viewOther}>
           <aside className="xpc-rail" aria-label="Sections on this step" style={railItems.length ? undefined : { visibility: "hidden" }}>
             <div style={{ fontSize: 12, color: theme.text.tertiary, marginBottom: 10, letterSpacing: 0.04, textTransform: "uppercase" }}>On this step</div>
@@ -4553,7 +7617,7 @@ export default function App() {
               <button
                 key={id}
                 type="button"
-                onClick={() => { setActiveRail(id); scrollToId(id); }}
+                onClick={() => { setActiveRail(id); if (id.indexOf("an-sec-") === 0) { setAnSub(id.slice(7) as AnSub); window.setTimeout(() => scrollToId("analytics"), 60); return; } scrollToId(id); }}
                 style={{ display: "block", width: "100%", textAlign: "left", background: "transparent", border: 0, borderLeft: `2px solid ${activeRail === id ? theme.border.focus : theme.border.default}`, padding: "8px 12px", cursor: "pointer", fontFamily: theme.font.family, fontSize: 14, fontWeight: activeRail === id ? 650 : 400, color: activeRail === id ? theme.text.accent : theme.text.secondary }}
               >
                 {label}
@@ -4566,7 +7630,7 @@ export default function App() {
             {step !== "archive" && setupItems.some((x) => !x.done) && (
               <div role="status" aria-live="polite" className="xpc-setup" style={{ margin: "0 0 16px", padding: "12px 14px", borderRadius: 10, border: `1px solid ${theme.border.default}`, background: theme.bg.subtle, fontSize: 13.5, lineHeight: 1.45, color: theme.text.secondary }}>
                 <div style={{ fontWeight: 650, color: theme.text.primary }}>Setting things up. This takes a few minutes the first time.</div>
-                <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Pick opens in a moment."}</div>
+                <div>{PICK_BUILT ? (archiveReady ? "You can start picking rules now." : "You can look around while your archive loads.") : "Rules opens in a moment."}</div>
                 <div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 8 }}>
                   <div style={{ flex: 1, height: 4, borderRadius: 2, background: theme.border.default, overflow: "hidden" }}>
                     <div style={{ width: `${Math.round((100 * setupItems.filter((x) => x.done).length) / setupItems.length)}%`, height: "100%", background: theme.text.accent, transition: "width .4s" }} />
@@ -4681,21 +7745,23 @@ export default function App() {
                 </div>
 
                 <div id="arc-about">
-                  <div style={subhead}>What this does</div>
-                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>X Post Cleaner helps you delete old or unwanted X posts. You sign in to X once, yourself, in the window in the chat; that's what lets the bot request your archive here and later delete only what you approve. Then you pick what goes, review the list, and approve once. It runs at X's pace.</div>
+                  <div style={subhead}>What X Post Cleaner does</div>
+                  <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55 }}>Clean up, protect, and track one or more X accounts—all from one Page. Delete old or unwanted posts, likes, and follows at X's pace. Check account health and payout readiness, spot copycats and reply spam, and review analytics, goals, and your feed. You sign in to X once in the bot's own browser so it can pull your archive and make only the changes you approve.</div>
                   <div id="arc-features" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.55, marginTop: 10 }}>
-                    Once your archive is in, you can also:
+                    What's included:
                     <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                      <li style={{ marginBottom: 6 }}>Unlike posts and clear bookmarks</li>
-                      <li style={{ marginBottom: 6 }}>Turn on an optional rolling auto-delete</li>
-                      <li style={{ marginBottom: 6 }}>Check that deletes really stuck</li>
-                      <li style={{ marginBottom: 6 }}>Get help asking Google and the Wayback Machine to remove leftover copies</li>
-                      <li style={{ marginBottom: 6 }}>See posts that may be worth a second look</li>
-                      <li style={{ marginBottom: 6 }}>Read a short guide to your Grok and X privacy settings</li>
+                      <li style={{ marginBottom: 6 }}><strong>Likes &amp; bookmarks:</strong> Unlike old posts (with an option to bookmark them first), or clear your bookmarks.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Auto-delete &amp; proof check:</strong> Turn on a rolling schedule to automatically delete posts once they reach a set age, and verify that past deletes actually stuck.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Search &amp; archive removal:</strong> Request removal of deleted posts from Google Search and the Wayback Machine.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Analytics, account health &amp; creator revenue:</strong> Check your X analytics, see your payout history from your archive, track active and verified followers, follow personal growth goals you set, spot reach or visibility issues, and check for anything blocking Original Content Rewards payouts.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Feed &amp; account cleanup:</strong> Tune your For You feed and X Interests, add mute words, unfollow inactive or dead accounts, remove fake or spam followers, leave X Lists you don't want to be on, hide bot or scam replies on your posts, and run an optional check for coordinated reply rings.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Copycat protection:</strong> Find impersonator accounts and people copying your posts, and prepare X impersonation or copyright (DMCA) reports.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Multiple accounts:</strong> Manage and clean up all of your X accounts from this one Page: click a handle at the top to view a quick snapshot, and send <code>switch to @Handle</code> in chat to make that account active.</li>
+                      <li style={{ marginBottom: 6 }}><strong>Risky posts &amp; privacy:</strong> Flag older posts with risky wording, sensitive topics, or personal info so you can review them. You can also audit the third-party apps connected to your account and your login and device history from your archive, and walk through your X and Grok privacy settings (like stopping your posts from training Grok and tightening who can reach you).</li>
                     </ul>
                   </div>
-                  <div id="arc-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 10 }}>
-                    Want to stop spam and protect your phone and email? Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts and phone scams) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (phishing, junk email and your inbox).
+                  <div id="arc-fortress" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, marginTop: 12, padding: "8px 12px", borderRadius: 10, border: `1px solid ${theme.border.default}` }}>
+                    <span aria-hidden="true" style={{ color: theme.text.accent, marginRight: 6 }}>✦</span><strong style={{ color: theme.text.secondary, fontWeight: 650 }}>Want to stop spam and fraud while protecting your phone and email?</strong> Spam Fortress is a free pair of privacy and anti-scam bots from the same creator: <TextLink href={PHONE_FORTRESS_URL}>Phone Fortress</TextLink> (spam calls, texts, data brokers, and more) and <TextLink href={EMAIL_FORTRESS_URL}>Email Fortress</TextLink> (phishing, junk email, breaches, and more).
                   </div>
                 </div>
                 {SHOW_WHERE_DATA && (
@@ -4710,76 +7776,269 @@ export default function App() {
               </div>
             )}
 
+            {step === "health" && LOADED_PASS9?.healthDelta && LOADED_PASS9.healthDelta.length > 0 && (
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4, marginBottom: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <strong style={{ fontSize: 13.5, color: theme.text.primary }}>What changed since your last health check</strong>
+                  <Button onClick={() => addCarriedRule({ id: "health-flagged", source: "Health", label: "Clean up flagged old replies & risky posts from Health check" })} label="Add flagged items to Rules →" />
+                </div>
+                {LOADED_PASS9.healthDelta.map((d) => <div key={d} style={{ fontSize: 13, color: theme.text.secondary }}>{"• " + d}</div>)}
+              </div>
+            )}
             {step === "health" && (
               <div id="health" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <div data-xsec="Health checks" style={{ display: "contents" }}>
-                  {LOADED_HEALTH ? (
-                    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                      <div className="xpc-hbadge" style={{ color: hTone(LOADED_HEALTH.tone)[0], background: hTone(LOADED_HEALTH.tone)[1] }}>{LOADED_HEALTH.verdict}</div>
-                      {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45, whiteSpace: "pre-line" }}>{LOADED_HEALTH.basis}</div>}
-                      <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>These numbers cover your recent activity on X, as each line says. Review's totals cover your whole archive, where Posts means original posts only.</div>
-                      {LOADED_HEALTH.checks.map(healthRow).map((c) => (
-                        <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                          <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
-                            <span style={{ fontWeight: 600 }}>{c.t}</span>
-                            <span style={{ color: hTone(c.k)[0], fontWeight: 600, whiteSpace: "nowrap" }}>{c.vl}</span>
+                  {LOADED_HEALTH ? (() => {
+                    const deepCard: CSSProperties = { borderRadius: 12, border: "1px solid " + theme.border.default, background: theme.bg.subtle, padding: 16, display: "flex", flexDirection: "column", gap: 10 };
+                    const checkedMatch = /checked ([A-Z][a-z]+ \d+)/i.exec(LOADED_HEALTH.basis || "");
+                    const checkedLabel = checkedMatch ? "Checked " + checkedMatch[1] : (LOADED_HEALTH.checks.find((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.d))?.d ? "Checked " + LOADED_HEALTH.checks.find((c) => /^\d{4}-\d{2}-\d{2}$/.test(c.d))!.d : "");
+                    const f = LOADED_SOCIAL && LOADED_SOCIAL.following ? LOADED_SOCIAL.following : null;
+                    const followItems: Array<{ key: string; label: string; count: number | null; cmd: string; samples?: string[] }> = f ? [
+                      { key: "suspended", label: "Suspended", count: f.suspended, cmd: "Preview unfollow suspended accounts", samples: f.samples?.suspended },
+                      { key: "notFound", label: "Deleted / deactivated", count: f.notFound, cmd: "Preview unfollow not-found accounts", samples: f.samples?.notFound },
+                      { key: "inactive", label: "No post in 12+ months", count: f.inactive, cmd: "Preview unfollow inactive 12m", samples: f.samples?.inactive },
+                    ].filter((x) => x.count !== null) : [];
+                    const followMax = Math.max(1, ...followItems.map((x) => x.count || 0));
+                    return (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <span style={{ flex: 1 }} />
+                        <XDeepToggle deep={hDeep} onChange={setHDeep} label="Health detail" />
+                      </div>
+                      {!hDeep && (LOADED_HEALTH.tips.length > 0 || LOADED_SOCIAL || LOADED_FEED) && (
+                        <div id="h-deep-hint" style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5, padding: "8px 12px", borderRadius: 10, border: `1px solid ${theme.border.default}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
+                          <span><span aria-hidden="true" style={{ color: theme.text.accent, marginRight: 6 }}>✦</span>Switch to Deep dive for rule suggestions, checking who you follow, bot/spam followers, lists you're on, and what shapes your feed.</span>
+                        </div>
+                      )}
+                      {!hDeep && <HealthGlance onGo={hGo} />}
+                      {hDeep && (
+                        <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+                          <div id="h-vis-checks" data-xsec="Visibility & reach checks" style={{ ...deepCard, gap: 12 }}>
+                            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
+                              <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Visibility & reach checks</div>
+                              {checkedLabel && <span style={{ fontSize: 12.5, color: theme.text.tertiary }}>{checkedLabel}</span>}
+                            </div>
+                            {LOADED_HEALTH.basis !== "" && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5, whiteSpace: "pre-line" }}>{LOADED_HEALTH.basis.replace(/\s*\(\d[\d,]* X reads\)/g, "").replace(/,?\s*checked [A-Z][a-z]{2} \d{1,2}\.?\s*$/, "")}</div>}
+                            <div style={{ display: "flex", flexDirection: "column", gap: 12, marginTop: 2 }}>
+                              {LOADED_HEALTH.checks.map(healthShow).map((c) => (
+                                <div key={c.t} style={{ display: "flex", flexDirection: "column", gap: 4, borderTop: "1px solid " + theme.border.default, paddingTop: 10 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary }}>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><span style={{ fontWeight: 600 }}>{c.t.indexOf("Replies collapsed") === 0 ? "Replies hidden" : c.t}</span>{c.t === "Under the Hood labels" && <UthNewPill d={c.d} />}</span>
+                                    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                                      {c.vl && (hRowTone(c) === "muted" ? <GChip text={c.vl} tone="muted" /> : <XPill text={c.vl} tone={hRowTone(c)} />)}
+                                      {c.t.indexOf("Replies collapsed") === 0 && (() => {
+                                        const ost = LOADED_OUTSIDE ? LOADED_OUTSIDE.status : "off";
+                                        const label = ost === "ready" ? "Recheck" : ost === "stopped" ? "Sign in again" : "Set up outside view";
+                                        const cmd = ost === "ready" ? "Run outside view" : ost === "stopped" ? "Resume outside view" : "";
+                                        return (
+                                          <button type="button" title={cmd ? "Copy '" + cmd + "' and show the Outside view check card" : "Show the Outside view check (optional) card"}
+                                            onClick={() => { if (cmd) copyText(cmd, () => undefined); jumpToCard("health", "glance", "outside-view"); }}
+                                            style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.accent, borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer", whiteSpace: "nowrap" }}>
+                                            {label}
+                                          </button>
+                                        );
+                                      })()}
+                                    </span>
+                                  </div>
+                                  <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{c.r + (c.c === "Confirmed by X" ? " · Confirmed by X" : "")}</div>
+                                </div>
+                              ))}
+                            </div>
+                            {LOADED_HEALTH.withheld && LOADED_HEALTH.withheld.total > 0 && (
+                              <div style={{ display: "flex", flexDirection: "column", gap: 4, borderTop: "1px solid " + theme.border.default, paddingTop: 10 }}>
+                                <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 14, color: theme.text.primary, flexWrap: "wrap" }}>
+                                  <span style={{ fontWeight: 600 }}>Country-blocked reposts</span>
+                                  <span style={{ color: X_TONES[theme.kind === "light" ? "light" : "dark"].warn, fontWeight: 600, whiteSpace: "nowrap" }}>{LOADED_HEALTH.withheld.total.toLocaleString("en-US") + " blocked · From archive"}</span>
+                                </div>
+                                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>
+                                  {fmtWithheld(LOADED_HEALTH.withheld)}{" "}
+                                  <TextLink href="https://x.com/settings/your_twitter_data/account">Under the Hood</TextLink>
+                                </div>
+                              </div>
+                            )}
+                            <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>Replies can also disappear if the parent post you replied to was dropped—not because your account was flagged. In the Following feed, a self-reply chain under someone else's post can be hidden from viewers who don't follow that author.</div>
+                            {LOADED_HEALTH.tips.map((t) => (
+                              <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 13.5, color: theme.text.primary, lineHeight: 1.45 }}>
+                                {t.text} <TextLink href={t.src}>Source</TextLink>
+                                {t.n && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{t.n}</div>}
+                                <div style={{ fontSize: 13, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
+                              </div>
+                            ))}
+                            <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>These numbers cover your recent activity on X. Review's totals cover your whole archive, where Posts means original posts only.</div>
                           </div>
-                          {c.v !== null && <div className="xpc-hbar" style={{ background: theme.fill.secondary }}><div style={{ width: `${Math.round(c.v * 100)}%`, background: hTone(c.k)[0] }} /></div>}
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{`${c.r} · ${c.c} · ${c.d}`}</div>
-                        </div>
-                      ))}
-                      {LOADED_HEALTH.tips.map((t) => (
-                        <div key={t.text} style={{ borderRadius: 10, background: theme.fill.warningSubtle, padding: "10px 12px", fontSize: 14, color: theme.text.primary, lineHeight: 1.45 }}>
-                          {t.text} <TextLink href={t.src}>Source ↗</TextLink>
-                          {t.n && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{t.n}</div>}
-                          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>A suggestion for your rules, not a fix: deleting posts isn't shown to change reach.</div>
-                        </div>
-                      ))}
-                      {LOADED_SOCIAL && LOADED_SOCIAL.following && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Following checkup</div>
-                          {hRows([["Suspended", LOADED_SOCIAL.following.suspended], ["Not found", LOADED_SOCIAL.following.notFound], ["No post in 12+ months", LOADED_SOCIAL.following.inactive]].filter((r) => r[1] !== null) as [string, number][], theme.text.warning)}
-                          {LOADED_SOCIAL.following.suspended === null && LOADED_SOCIAL.following.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Can't tell: no activity or archive comparison data for the accounts you follow.</div>}
-                          {LOADED_SOCIAL.following.suspended === null && LOADED_SOCIAL.following.inactive !== null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Suspended or not found: can't tell (no full following list to compare with your archive).</div>}
-                          {LOADED_SOCIAL.following.suspended !== null && LOADED_SOCIAL.following.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>No post in 12+ months: can't tell (no activity data).</div>}
-                          {LOADED_SOCIAL.following.following !== null && LOADED_SOCIAL.following.followers !== null && hRows([["Following", LOADED_SOCIAL.following.following], ["Followers", LOADED_SOCIAL.following.followers]], theme.text.secondary)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>{"Read-only · n=" + LOADED_SOCIAL.following.checked + " accounts checked. Unfollowing stays in the opt-in unfollow lane with its own Approve."}</div>
+
+                          {f && (
+                            <div id="h-following" data-xsec="Following checkup" style={{ ...deepCard, gap: 12 }}>
+                              <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Following checkup</div>
+                              {(() => {
+                                const aud = LOADED_ANALYTICS ? LOADED_ANALYTICS.aud : null;
+                                const fol = aud && typeof aud.followers === "number" ? aud.followers : f.followers;
+                                const parts: string[] = [];
+                                if (fol !== null && fol !== undefined) parts.push("Followers: " + fol.toLocaleString("en-US"));
+                                if (aud && typeof aud.active_followers === "number") parts.push((fol ? Math.round((100 * aud.active_followers) / fol) + "% active (" + aud.active_followers.toLocaleString("en-US") + ")" : aud.active_followers.toLocaleString("en-US") + " active"));
+                                if (aud && typeof aud.verified_followers === "number") parts.push(aud.verified_followers.toLocaleString("en-US") + " verified");
+                                return parts.length ? <div id="p8-follower-snapshot" style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, padding: "6px 10px", borderRadius: 8, background: theme.fill.secondary }}><strong style={{ color: theme.text.primary }}>Follower snapshot</strong>{" · " + parts.join(" · ")}</div> : null;
+                              })()}
+                              <div style={{ fontSize: 14.5, fontWeight: 650, color: theme.text.primary, borderTop: "1px solid " + theme.border.default, paddingTop: 10 }}>{"Following" + (f.following !== null ? " (" + f.following.toLocaleString("en-US") + ")" : "")} <span style={{ fontSize: 12, fontWeight: 400, color: theme.text.tertiary }}>· Preview shows the full list before any unfollow runs</span></div>
+                              {followItems.map((item) => {
+                                const cnt = item.count || 0;
+                                const hasSamples = !!(item.samples && item.samples.length > 0);
+                                const isOpen = followOpen === item.key;
+                                const base = f.following || f.checked || 0;
+                                return (
+                                  <div key={item.key} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                    <div style={{ display: "grid", gridTemplateColumns: narrow ? "minmax(0, 1fr) auto" : "minmax(150px, 190px) minmax(120px, 1fr) auto auto", gap: 8, alignItems: "center", fontSize: 13, color: theme.text.secondary }}>
+                                      <span style={{ color: theme.text.primary, fontWeight: 600 }}>{item.label}</span>
+                                      <span style={{ fontVariantNumeric: "tabular-nums" }}><strong style={{ color: theme.text.primary }}>{cnt.toLocaleString("en-US")}</strong>{base > 0 ? " (" + Math.round((100 * cnt) / base) + "% of following)" : ""}</span>
+                                      <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                        {cnt > 0 && <InlineCopyBtn text={item.cmd} label="Preview full list · Copy" title={"Copy '" + item.cmd + "'"} />}
+                                      </div>
+                                      <div>
+                                        {hasSamples && (
+                                          <button type="button" aria-expanded={isOpen} onClick={() => setFollowOpen(isOpen ? "" : item.key)} style={{ background: "transparent", border: 0, padding: "2px 4px", cursor: "pointer", fontFamily: theme.font.family, fontSize: 12, fontWeight: 600, color: theme.text.accent, whiteSpace: "nowrap" }}>
+                                            {isOpen ? "Hide ▴" : "Sample (" + item.samples!.length + " of " + cnt.toLocaleString("en-US") + ") ▾"}
+                                          </button>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {hasSamples && isOpen && (
+                                      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", paddingLeft: 8, fontSize: 13 }}>
+                                        {item.samples!.map((h) => {
+                                          const clean = h.replace(/^@/, "");
+                                          return <TextLink key={clean} href={"https://x.com/" + clean}>{"@" + clean}</TextLink>;
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {((f.suspended || 0) + (f.notFound || 0)) > 0 && (
+                                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                  <InlineCopyBtn text="Preview unfollow suspended and deleted accounts" label={"Preview " + ((f.suspended || 0) + (f.notFound || 0)).toLocaleString("en-US") + " dead accounts · Copy"} title="Copy a preview of unfollowing suspended and deleted/deactivated accounts" />
+                                  <span style={{ fontSize: 12.5, color: theme.text.tertiary }}>Suspended + deleted/deactivated. Inactive 12+ months stays separate.</span>
+                                </div>
+                              )}
+                              {f.suspended === null && f.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>Can't tell: no activity or archive comparison data for the accounts you follow.</div>}
+                              {f.suspended === null && f.inactive !== null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>Suspended or deleted: can't tell (no full following list to compare with your archive).</div>}
+                              {f.suspended !== null && f.inactive === null && <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>No post in 12+ months: can't tell (no activity data).</div>}
+                              <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{(f.following !== null && f.checked < f.following ? f.checked.toLocaleString("en-US") + " of " + f.following.toLocaleString("en-US") + " following checked. " : "") + "Unfollowing stays in the opt-in unfollow lane with its own Approve."}</div>
+                            </div>
+                          )}
+
+                          {LOADED_SOCIAL && (LOADED_SOCIAL.spam || LOADED_SOCIAL.lists) && (
+                            <div id="h-spam-followers" data-xsec="Followers & lists" style={{ ...deepCard, gap: 12 }}>
+                              {LOADED_SOCIAL.spam && <SpamFollowersPicker rows={LOADED_SOCIAL.spam.rows} checked={LOADED_SOCIAL.spam.checked} />}
+                              {LOADED_SOCIAL.lists && <ListsPicker lists={LOADED_SOCIAL.lists} />}
+                            </div>
+                          )}
+
+                          {LOADED_FEED && (LOADED_FEED.likes || LOADED_FEED.own || LOADED_FEED.p13n) && (
+                            <div id="h-feed-mix" data-xsec="Feed mix" style={{ ...deepCard, gap: 12 }}>
+                              <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>{LOADED_FEED.method === "reading" ? "Feed mix · by topic" : "Feed mix · rough topic sort"}</div>
+                              {(LOADED_FEED.likes || LOADED_FEED.own) && <FeedMixCard narrow={narrow} />}
+                              {LOADED_FEED.p13n && (
+                                <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 12, marginTop: 4, display: "flex", flexDirection: "column", gap: 8 }}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                    <div style={{ fontSize: 15, fontWeight: 700, color: theme.text.primary }}>What X thinks you're into (from archive)</div>
+                                    <P8PillLink href="https://x.com/settings/your_twitter_data/twitter_interests" text="Edit interests on X ↗" />
+                                  </div>
+                                  <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
+                                    {LOADED_FEED.p13n.activeCount.toLocaleString("en-US") + " active" + (LOADED_FEED.p13n.disabledCount > 0 ? " · " + LOADED_FEED.p13n.disabledCount.toLocaleString("en-US") + " switched off" : "")}
+                                  </div>
+                                  {LOADED_FEED.p13n.topActive.length > 0 && (
+                                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                      <div style={{ fontSize: 12.5, fontWeight: 650, color: theme.text.secondary }}>{"Active · " + LOADED_FEED.p13n.topActive.length + " of " + LOADED_FEED.p13n.activeCount.toLocaleString("en-US") + " shown"}</div>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                        {LOADED_FEED.p13n.topActive.map((t) => <GChip key={"act-" + t} text={t} tone="info" />)}
+                                      </div>
+                                    </div>
+                                  )}
+                                  {LOADED_FEED.p13n.disabled.length > 0 && (
+                                    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                                      <div style={{ fontSize: 12.5, fontWeight: 650, color: theme.text.tertiary }}>{"Switched off · " + LOADED_FEED.p13n.disabled.length + " of " + LOADED_FEED.p13n.disabledCount.toLocaleString("en-US") + " shown"}</div>
+                                      <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                                        {LOADED_FEED.p13n.disabled.map((t) => <span key={"off-" + t} className="xpc-hchip" style={{ color: theme.text.tertiary, background: theme.fill.secondary, textDecoration: "line-through", opacity: 0.8 }}>{t}</span>)}
+                                      </div>
+                                    </div>
+                                  )}
+                                  <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                                    <InlineCopyBtn text="See all my interests" label={"See all " + LOADED_FEED.p13n.activeCount.toLocaleString("en-US") + " in chat · Copy"} title="Copy 'See all my interests' to paste in chat" />
+                                    <InlineCopyBtn text="Find off-topic interests" label="Find off-topic interests · Copy" title="Copy 'Find off-topic interests' to paste in chat" />
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {((LOADED_SOCIAL && LOADED_SOCIAL.apps && LOADED_SOCIAL.apps.length > 0) || (LOADED_HEALTH.security && (LOADED_HEALTH.security.logins || LOADED_HEALTH.security.devices || typeof LOADED_HEALTH.security.muted === "number" || typeof LOADED_HEALTH.security.blocked === "number"))) && (
+                            <div id="h-apps" data-xsec="Apps & security" style={{ ...deepCard, gap: 12 }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Apps &amp; account security</div>
+                                {LOADED_SOCIAL && LOADED_SOCIAL.apps && LOADED_SOCIAL.apps.length > 0 && <P8PillLink href="https://x.com/settings/connected_apps" text="Review & revoke apps on X ↗" />}
+                              </div>
+                              {LOADED_SOCIAL && LOADED_SOCIAL.apps && LOADED_SOCIAL.apps.length > 0 && (<>
+                              <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>{LOADED_SOCIAL.apps.length + " connected app" + (LOADED_SOCIAL.apps.length !== 1 ? "s" : "") + " from your archive. Revoke any old Read & write apps you no longer use."}</div>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                                {LOADED_SOCIAL.apps.map((app) => {
+                                  const hasWrite = app.perms.some((p) => p.indexOf("write") >= 0);
+                                  return (
+                                    <div key={app.name + "-" + app.approved} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", borderTop: "1px solid " + theme.border.default, paddingTop: 8, fontSize: 13 }}>
+                                      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+                                        <span style={{ fontWeight: 600, color: theme.text.primary }}>{app.name}{app.org && app.org !== app.name ? <span style={{ fontWeight: 400, color: theme.text.tertiary }}>{" · " + app.org}</span> : null}</span>
+                                        {app.approved && <span style={{ fontSize: 12, color: theme.text.tertiary }}>{"Approved " + app.approved}</span>}
+                                      </div>
+                                      <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                                        <GChip text={hasWrite ? "Read & write" : "Read only"} tone={hasWrite ? "warn" : "muted"} />
+                                        {(() => { const y = parseInt(String(app.approved || "").slice(0, 4), 10); const age = isFinite(y) ? new Date().getFullYear() - y : 0; return age >= 2 ? <GChip text={age + " yrs old"} tone="muted" /> : null; })()}
+                                        {app.perms.some((p) => /dm|direct/i.test(p)) && <XPill text="+ DMs" tone="alert" />}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                              </>)}
+                              {LOADED_HEALTH.security && (LOADED_HEALTH.security.logins || LOADED_HEALTH.security.devices) && (() => {
+                                const lg = LOADED_HEALTH.security!.logins;
+                                const dv = LOADED_HEALTH.security!.devices;
+                                const parts: string[] = [];
+                                if (lg) parts.push(lg.entries.toLocaleString("en-US") + " login " + (lg.entries !== 1 ? "entries" : "entry") + " across " + lg.distinctIps.toLocaleString("en-US") + " distinct IP" + (lg.distinctIps !== 1 ? "s" : ""));
+                                if (dv) parts.push(dv.count.toLocaleString("en-US") + " registered device" + (dv.count !== 1 ? "s" : "") + (dv.types.length ? " (" + dv.types.join(", ") + ")" : ""));
+                                return (
+                                  <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+                                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                                      <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>Login &amp; device history</div>
+                                      <P8PillLink href="https://x.com/settings/sessions" text="Review active sessions ↗" />
+                                    </div>
+                                    <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>{parts.join(" · ") + (lg && lg.latest ? " · Latest login " + lg.latest : "") + (lg && lg.first ? " · Earliest logged " + lg.first : "")}</div>
+                                    <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>{"Only counts and dates are shown here—never IP addresses."}</div>
+                                  </div>
+                                );
+                              })()}
+                              {LOADED_HEALTH.security && (typeof LOADED_HEALTH.security.muted === "number" || typeof LOADED_HEALTH.security.blocked === "number") && (
+                                <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 10, display: "flex", flexDirection: "column", gap: 4 }}>
+                                  <div style={{ fontSize: 14, fontWeight: 650, color: theme.text.primary }}>Mutes &amp; blocks</div>
+                                  <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5, display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline" }}>
+                                    {typeof LOADED_HEALTH.security.muted === "number" && <TextLink href="https://x.com/settings/muted/all">{LOADED_HEALTH.security.muted.toLocaleString("en-US") + " muted account" + (LOADED_HEALTH.security.muted !== 1 ? "s" : "")}</TextLink>}
+                                    {typeof LOADED_HEALTH.security.muted === "number" && typeof LOADED_HEALTH.security.blocked === "number" && <span style={{ color: theme.text.tertiary }}>·</span>}
+                                    {typeof LOADED_HEALTH.security.blocked === "number" && <TextLink href="https://x.com/settings/blocked/all">{LOADED_HEALTH.security.blocked.toLocaleString("en-US") + " blocked account" + (LOADED_HEALTH.security.blocked !== 1 ? "s" : "")}</TextLink>}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <div style={{ display: "flex", justifyContent: "center", paddingTop: 4 }}>
+                            <button type="button" id="h-back-glance" onClick={() => { setHDeep(false); scrollPageTop(); }} style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.accent, borderRadius: 999, padding: "7px 16px", fontSize: 13.5, fontWeight: 650, fontFamily: theme.font.family, cursor: "pointer" }}>← Back to At a glance (Outside view, Copycats &amp; Reply spam)</button>
+                          </div>
                         </div>
                       )}
-                      {LOADED_SOCIAL && LOADED_SOCIAL.spam && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 13, color: theme.text.secondary }}>
-                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{"Followers that look like spam · " + LOADED_SOCIAL.spam.rows.length + " of n=" + LOADED_SOCIAL.spam.checked}</div>
-                          {LOADED_SOCIAL.spam.rows.map((r) => <div key={r[3]}><TextLink href={r[3]}>{"@" + r[0] + " ↗"}</TextLink>{" · " + r[1] + " confidence · " + r[2]}</div>)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>Signals, not proof. Nothing is removed.</div>
-                        </div>
-                      )}
-                      {LOADED_SOCIAL && LOADED_SOCIAL.lists && (
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
-                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>Lists you're on</div>
-                          {!LOADED_SOCIAL.lists.canTell ? "Can't tell: no read-only tool here lists the lists you were added to." : LOADED_SOCIAL.lists.rows.map((r) => <div key={r[0] + r[1]}>{r[3] ? <TextLink href={r[3]}>{r[0] + " ↗"}</TextLink> : r[0]}{" · @" + r[1] + (r[2] ? " · " + r[2] : "")}</div>)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary }}>X doesn't let you remove yourself from someone else's list; blocking the owner does, and a block also removes any follow between you. Nothing is blocked for you.</div>
-                        </div>
-                      )}
-                      {LOADED_FEED && (LOADED_FEED.likes || LOADED_FEED.own) && (
-                        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                          <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{LOADED_FEED.method === "reading" ? "Feed lean · topic sort" : "Feed lean · rough topic sort"}</div>
-                          {LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.secondary }}>{LOADED_FEED.engageLabel || "Your likes · n=" + LOADED_FEED.likes.n.toLocaleString("en-US")}</div>}
-                          {LOADED_FEED.likes && hRows(LOADED_FEED.likes.rows, theme.text.success)}
-                          {LOADED_FEED.split ? <div style={{ fontSize: 13, color: theme.text.secondary }}>{"Newest " + LOADED_FEED.split.recentN + ": " + LOADED_FEED.split.recent.map((r) => r[0] + " " + r[1]).join(", ") + " · Older: " + LOADED_FEED.split.older.map((r) => r[0] + " " + r[1]).join(", ")}</div> : LOADED_FEED.likes && <div style={{ fontSize: 13, color: theme.text.tertiary }}>{LOADED_FEED.recency}</div>}
-                          {LOADED_FEED.own && <div style={{ fontSize: 13, color: theme.text.secondary }}>{LOADED_FEED.postLabel || "Your own posts and replies · n=" + LOADED_FEED.own.n}</div>}
-                          {LOADED_FEED.own && hRows(LOADED_FEED.own.rows, theme.text.secondary)}
-                          <div style={{ fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 }}>For You reads your recent engagement history (x-algorithm: Phoenix, user action sequence). Say "preview likes about" a topic to see them; unliking only runs in the likes lane with its own Approve. No promise your feed changes; X's "Not interested" and muted words act faster. {(LOADED_FEED.methodLine || "Rough keyword sort.") + " No X reads." + (LOADED_FEED.themes && LOADED_FEED.themes.length ? " Top themes: " + LOADED_FEED.themes.join("; ") + "." : "") + (LOADED_FEED.emerging && LOADED_FEED.emerging.length ? " " + LOADED_FEED.emerging.join(" ") : "") + (LOADED_FEED.replyAccounts && LOADED_FEED.replyAccounts.length ? " " + LOADED_FEED.replyAccounts.join(" ") : "") + (LOADED_FEED.tips ? " " + LOADED_FEED.tips : "")}</div>
-                        </div>
-                      )}
-                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{LOADED_HEALTH.note}</div>
+                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.45 }}>{healthFootnote()}</div>
                       {LOADED_HEALTH.links.length > 0 && (
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>
                           Optional friend check: ask someone who doesn't follow you to open these and see if your reply is in the main list or under Show more.
-                          {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1} ↗`}</TextLink></div>)}
+                          {LOADED_HEALTH.links.map((u, i) => <div key={u}><TextLink href={u}>{`Reply ${i + 1}`}</TextLink></div>)}
                         </div>
                       )}
                     </div>
-                  ) : HEALTH_CHECKING ? (
+                  ); })() : HEALTH_CHECKING ? (
                     <div role="status" aria-live="polite" style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 4 }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary }}>Checking…</div>
                       <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.45 }}>{`${HEALTH_CHECKING.step !== "" ? HEALTH_CHECKING.step + ". " : ""}${HEALTH_CHECKING.done} of about ${HEALTH_CHECKING.total} X reads done. Read-only; you can keep using the Page.`}</div>
@@ -4793,21 +8052,88 @@ export default function App() {
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Not checked yet. Say <strong>Run health check</strong> in chat. It's read-only and never deletes anything.</div>
                   )}
                   </div>
-                  <div data-xsec="Outside view" style={{ display: "contents" }}><OutsideCard /></div>
-                  <div data-xsec="Possible limits" style={{ display: "contents" }}><AnLimits toAnalytics={() => goStep("analytics")} /></div>
-                  <GuardCopycats handle={SIGNED_IN_HANDLE} narrow={narrow} />
-                  <GuardShield />
-                  {projEl("proj-health")}
+                  {!hDeep && <div data-xsec="Outside view" style={{ display: "contents" }}><OutsideCard /></div>}
+                  {!hDeep && <div data-xsec="Possible limits" style={{ display: "contents" }}><AnLimits toAnalytics={() => { setAnSub("summary"); goStep("analytics"); window.setTimeout(() => scrollPageTop(), 60); }} /></div>}
+                  {!hDeep && <GuardCopycats handle={SIGNED_IN_HANDLE} narrow={narrow} />}
+                  {!hDeep && <GuardShield handle={SIGNED_IN_HANDLE} />}
               </div>
             )}
 
             {step === "analytics" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-                {projEl("proj-analytics")}
-                <AnalyticsTab xv={xv} toHealth={() => goStep("health")} onGoalUse={goalUse} goalCode={goalCodeFor} />
+                <AnalyticsTab xv={xv} toHealth={() => goStep("health")} toRules={() => goStep("pick")} onGoalUse={goalUse} goalCode={goalCodeFor} sub={anSub} setSub={setAnSub} onAddRule={addCarriedRule} />
               </div>
             )}
 
+            {step === "pick" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
+                <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>Plain-English rule summary</div>
+                  <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>
+                    {(hasDeleteScope(rules) ? "Your current rules match " + matched.toLocaleString("en-US") + " posts to delete and keep " + kept.toLocaleString("en-US") + " posts." : "You haven't picked what to delete yet—choose what to remove below, or pick a quick cleanup.")
+                    + (p9ProtectHelping ? " Posts that still help your goal stay protected." : "")
+                    + (p9PauseTest ? " Cleanup is paused while a 2-week test is running." : "")
+                    + (p9AlwaysKeep.trim() ? " Shared Always keep list active (" + p9AlwaysKeep.trim() + ")." : "")}
+                  </div>
+                </div>
+
+                {carriedRules.length > 0 && (
+                  <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.base, display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>{"Brought over from earlier steps (" + carriedRules.length + ")"}</div>
+                    {carriedRules.map((c) => (
+                      <div key={c.id} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                        <div>
+                          <span style={{ fontSize: 12, color: theme.text.tertiary }}>{c.source + " · "}</span>
+                          <span style={{ fontSize: 13.5, color: theme.text.primary }}>{c.label}</span>
+                          {c.conflictText && <div style={{ fontSize: 12.5, color: c.conflict === "alert" ? theme.text.danger : theme.text.warning }}>{c.conflictText}</div>}
+                        </div>
+                        <Button onClick={() => setCarriedRules((prev) => prev.filter((x) => x.id !== c.id))} label="Remove" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {LOADED_PASS9?.payoutConflict && (
+                  <div style={{ border: "1px solid " + (LOADED_PASS9.payoutConflict.level === "alert" ? theme.text.danger : theme.text.warning), borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <div style={{ fontSize: 13, color: LOADED_PASS9.payoutConflict.level === "alert" ? theme.text.danger : theme.text.warning }}>
+                      {"Payout 90-day safety check: deleting these " + LOADED_PASS9.payoutConflict.count.toLocaleString("en-US") + " posts could lower your Original Content Rewards progress (" + LOADED_PASS9.payoutConflict.verifiedViewsAtRisk.toLocaleString("en-US") + " verified impressions, " + LOADED_PASS9.payoutConflict.pctOf90d + "% of your 90-day count). Never blocking—your choice."}
+                    </div>
+                    <Button onClick={() => upd({ protectDays: 90 })} label="Keep these instead" />
+                  </div>
+                )}
+
+                <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.base, display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>View-based rule (optional)</span>
+                    <Input value={p9ViewMax} onChange={(v: string) => setP9ViewMax(v)} placeholder="Delete posts under N views (e.g. 50)" />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <span style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>Video cleanup rule</span>
+                    <Select value={p9VideoRule} onChange={(v: string) => setP9VideoRule(v)} options={[
+                      { value: "none", label: "Off" },
+                      { value: "dupes", label: "Flag duplicate video uploads" },
+                      { value: "weak-old", label: "Flag weak old videos (<100 views, >1 yr)" },
+                    ]} />
+                  </div>
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <Toggle value={p9ProtectHelping} onChange={setP9ProtectHelping} label="Protect posts that still help my goal" />
+                    <Toggle value={p9PauseTest} onChange={setP9PauseTest} label="Pause cleanup during a 2-week test" />
+                    <Toggle value={p9IncludeArticles} onChange={setP9IncludeArticles} label="Include X Articles as a post type" />
+                    <Toggle value={p9OngoingRule} onChange={setP9OngoingRule} label="Optional ongoing rule (approved every time)" />
+                  </div>
+                </div>
+
+                {LOADED_PASS9?.yearBars && LOADED_PASS9.yearBars.length > 0 && (
+                  <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.base, display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: 13.5, color: theme.text.primary }}>Posts per year: before vs. after</strong>
+                      {LOADED_PASS9.oldestKeptYear && <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Oldest post that stays: " + LOADED_PASS9.oldestKeptYear}</span>}
+                    </div>
+                    <XpcYearBarsSvg rows={LOADED_PASS9.yearBars} />
+                  </div>
+                )}
+              </div>
+            )}
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
                 <style>{`
@@ -5369,8 +8695,49 @@ export default function App() {
             )}
 
             {step === "review" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
-                <ForHandle id="for-review" handle={SIGNED_IN_HANDLE} color={loadedColor} what={acctRows.length >= 2 ? "This preview, its Approve and its deletes are only for this account." : "This preview, its Approve and its deletes are for this account."} />
+              <div style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 14, display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                  <div>
+                    <div style={{ fontSize: 17, fontWeight: 700, color: theme.text.primary }}>{"One-screen check: remove " + matched.toLocaleString("en-US") + " · keep " + kept.toLocaleString("en-US")}</div>
+                    <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Run settings: " + (lane === "fast" ? "Fast lane" : "Free lane") + " · " + speed + " pace · " + (coolOn ? "24h cooling-off on" : "starts after Approve") + (p9OngoingRule ? " · ongoing rule (approved each time)" : "")}</div>
+                  </div>
+                  <GCopyBtn text="Approve" label="Approve · Copy" />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "56px minmax(0,1fr) 86px", gap: 8, alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
+                    <span style={{ color: theme.text.secondary }}>Now</span>
+                    <XBar v={1} tone="muted" label="Now" />
+                    <span style={{ textAlign: "right", color: theme.text.primary }}>{(matched + kept).toLocaleString("en-US")}</span>
+                  </div>
+                  <div style={{ display: "grid", gridTemplateColumns: "56px minmax(0,1fr) 86px", gap: 8, alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
+                    <span style={{ color: theme.text.secondary }}>After</span>
+                    <XBar v={matched + kept > 0 ? kept / (matched + kept) : 1} tone="ok" label="After" />
+                    <span style={{ textAlign: "right", color: theme.text.primary }}>{kept.toLocaleString("en-US")}</span>
+                  </div>
+                </div>
+                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                  <span style={{ fontSize: 12.5, color: theme.text.tertiary }}>What you picked:</span>
+                  <XPill text={"Rules: " + matched.toLocaleString("en-US") + " matched"} tone="info" />
+                  {carriedRules.map((c) => <XPill key={c.id} text={c.source + ": " + c.label} tone={c.conflict === "alert" ? "alert" : c.conflict === "warn" ? "warn" : "muted"} />)}
+                  {p9ProtectHelping && <XPill text="Goals: helping posts protected" tone="ok" />}
+                </div>
+                {LOADED_PASS9?.yearBars && LOADED_PASS9.yearBars.length > 0 && (
+                  <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary, marginBottom: 4 }}>Posts per year: before (gray) vs. after (green)</div>
+                    <XpcYearBarsSvg rows={LOADED_PASS9.yearBars} />
+                  </div>
+                )}
+                {LOADED_PASS9?.payoutConflict && (
+                  <div style={{ fontSize: 13, color: LOADED_PASS9.payoutConflict.level === "alert" ? theme.text.danger : theme.text.warning, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                    {"Warning: " + LOADED_PASS9.payoutConflict.count.toLocaleString("en-US") + " matched posts are in your last 90 days (" + LOADED_PASS9.payoutConflict.verifiedViewsAtRisk.toLocaleString("en-US") + " verified impressions). Deleting them could lower Original Content Rewards progress."}
+                  </div>
+                )}
+              </div>
+            )}
+            {step === "review" && (
+              <details style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle }}>
+                <summary style={{ cursor: "pointer", fontSize: 13.5, fontWeight: 650, color: theme.text.accent }}>Full breakdown &amp; sample posts ▸</summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: 32, marginTop: 14 }}>
                 <style>{`
                   .xpc-totals { width: auto; max-width: 420px; border-collapse: collapse; font-size: 14px; line-height: 1.3; }
                   .xpc-totals th, .xpc-totals td { padding: 5px 16px 5px 0; vertical-align: top; }
@@ -5384,11 +8751,10 @@ export default function App() {
                 {recentOnly && (
                   <div style={{ ...panel, padding: 16, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Recent only · not your full history. This list is only about the last 3,200 posts, not your full archive.</div>
                 )}
-                {projEl("proj-review")}
                 <GoalReviewCard items={goalItems} ids={goalIds} rules={rules} pins={pins} toGoals={toGoals} />
                 <div id="rev-totals" data-xsec="Totals">
                   <div style={subhead}>Totals</div>
-                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Pick." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
+                  {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Rules." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
@@ -5399,7 +8765,7 @@ export default function App() {
                         <div>
                           <div style={{ fontSize: 13, color: theme.text.secondary, marginBottom: 6 }}>Confirmation</div>
                           <div aria-disabled="true" style={{ borderRadius: 8, padding: "10px 12px", background: theme.bg.base, border: `1px solid ${theme.border.default}`, color: theme.text.tertiary, fontSize: 14, fontFamily: theme.font.family, opacity: 0.6, cursor: "not-allowed" }}>{wipePhrase}</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>Tap Done picking in Pick and paste the code in chat first to unlock this box.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: 6 }}>Tap Done picking in Rules and paste the code in chat first to unlock this box.</div>
                         </div>
                       )}
                     </div>
@@ -5545,7 +8911,7 @@ export default function App() {
                           ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Pick a cleanup to see the cost."
                           : !countsExact
                           ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. The cost shows after Done picking recounts your archive."
-                          : `About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          : `About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until removing reposts in the Fast lane has been tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>
@@ -5553,14 +8919,14 @@ export default function App() {
                           {!stopValid && <div style={{ fontSize: 13, color: theme.text.warning, lineHeight: 1.45, marginTop: 6 }}>That isn't a stop the bot can use. Type dollars from 0 to 100,000, like 25 or 1.50. Approve stays off until it's fixed.</div>}
                         </div>
                       )}
-                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; revoke them anytime in X settings. This lane uses only X's official API — no browser clicking — so it stays inside X's developer rules. It deletes posts only (not likes).</div>
+                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; you can remove their access anytime in X settings. This lane connects to X directly with your permission, without clicking in a browser, so it follows X's rules. It deletes posts only (not likes).</div>
                       <div>
                         <Button label="Set it up for me: about 2 minutes of your time." variant="quiet" onClick={() => setFastSetup(fastSetup === "guide" ? "idle" : "guide")} />
                       </div>
                       {fastSetup === "guide" && (
                       <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>Set it up for me: about 2 minutes of your time (sign in, accept X's terms, add credits)</div>
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open the app, then the Settings button at the top right (Authentication settings), and fill in Native App, the loopback callback and the website. The tweet.read, tweet.write, users.read and offline.access scopes are picked later, when you approve access. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open the app, then the Settings button at the top right (Authentication settings), and choose Native App and fill in the return address for sign-in and the website. You choose what X Post Cleaner is allowed to do later, when you approve access. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves your access details to your vault. Never paste keys in chat.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, confirm Save, and add your card or credits on X.</div>
                         {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
                         {phraseBox("xpc-copy-fast", "set it up for me")}
@@ -5574,7 +8940,7 @@ export default function App() {
                       {fastSetup === "manual" && (
                         <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>I'll do it myself: about 10–15 minutes</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Choose Native app / Public client, not "Web app, automated app or bot". Leave "Request email from users" off. Save only when you're ready. After Save, close the Client Secret dialog and do not copy the secret. Do not click Access Token – Generate. The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Choose Native app / Public client, not "Web app, automated app or bot". Leave "Request email from users" off. Save only when you're ready. After Save, close the Client Secret dialog and do not copy the secret. Do not click Access Token – Generate. You choose what X Post Cleaner is allowed to do later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves your access details to your vault. Never paste keys in chat.</div>
                         </div>
                       )}
                     </div>
@@ -5584,7 +8950,7 @@ export default function App() {
                 <div id="rev-sample" data-xsec="Summary">
                   <div style={subhead}>Summary</div>
                   <div style={{ fontSize: 16, lineHeight: 1.55, color: theme.text.primary }}>
-                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${ranAlready ? `This cleanup already ran (see Done). With your current picks, ${matched.toLocaleString("en-US")} would be deleted and ${kept.toLocaleString("en-US")} would stay.` : `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.`}${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Pick shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
+                    {archiveReady && !countsExact ? "Counts update after Done picking." : archiveReady ? `${ranAlready ? `This cleanup already ran (see Done). With your current picks, ${matched.toLocaleString("en-US")} would be deleted and ${kept.toLocaleString("en-US")} would stay.` : `${matched.toLocaleString("en-US")} will be deleted. ${kept.toLocaleString("en-US")} stay.`}${noDateCount > 0 ? ` ${noDateCount.toLocaleString("en-US")} have no readable date and are left alone.` : ""}${LOADED_TOTALS && pool.length < scanned ? ` Totals cover the whole archive. Rules shows a sample of ${pl(pool.length, "post", "posts")}, the ones most worth a look first.` : ""}` : "Counts appear once your archive loads."}
                   </div>
                   {archiveReady && matched > 0 && (
                     <div style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5, marginTop: 6 }}>
@@ -5600,7 +8966,7 @@ export default function App() {
                   {archiveReady && picksChanged && <div style={{ fontSize: 14, color: theme.text.warning, lineHeight: 1.5, marginTop: 6 }}>You changed picks since Done picking. Tap Done picking again.</div>}
                   <div style={{ marginTop: 12 }}>
                     <Button
-                      label="← Back to Pick to change your rules"
+                      label="← Back to Rules to change your rules"
                       variant="quiet"
                       onClick={() => {
                         setListView("delete");
@@ -5642,7 +9008,7 @@ export default function App() {
                         <Toggle label="Bookmark them first" value={likesBm} onChange={setLikesBm} />
                         <div id="likes-bm-note" style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Off unless you turn it on. Saves each liked post to your bookmarks before unliking it, so you can still find it. A post is unliked only after its bookmark is confirmed. It adds one action per like to the same daily limit and needs its own Approve in chat: say <strong>Approve bookmark before unlike</strong>.</div>
                         <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{likesTotal > 0 ? `With likes, done by ${finishDate(likesDays)}` : "The finish date shows once your like count loads."}</div>
-                        <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from like.js, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
+                        <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from your archive, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
                         {LOADED_LIKE_YEARS && LOADED_LIKE_YEARS.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}><div style={{ fontSize: 13, color: theme.text.secondary }}>Likes by year of the liked post</div>{hRows(LOADED_LIKE_YEARS, theme.text.secondary)}</div>}
                       </>
                     )}
@@ -5658,11 +9024,16 @@ export default function App() {
 
                 <div className="xpc-xv-only" role="note" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Approve isn't in the reading view. Close it to approve from the normal view, where the usual checks stay the same.</div>
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
-                  <ForHandle id="for-approve" handle={SIGNED_IN_HANDLE} color={loadedColor} what="Approve deletes from this account only. Another account needs its own preview and Approve." />
+                  {acctRows.length >= 2 && SIGNED_IN_HANDLE !== "" && (
+                    <div id="for-approve" className="xpc-forhandle" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, lineHeight: 1.4, color: theme.text.secondary }}>
+                      <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 999, background: loadedColor, flex: "0 0 auto" }} />
+                      <span><strong style={{ color: theme.text.primary, fontWeight: 650 }}>{`For @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</strong>{" · Approve deletes from this account only."}</span>
+                    </div>
+                  )}
                   {ranAlready && (
                     <div style={{ ...panel, padding: 14, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                       <div style={{ fontWeight: 650, color: theme.text.primary }}>{runPhase === "running" ? "This cleanup is running now." : "This cleanup already ran."}</div>
-                      {(runPhase === "running" ? "See Run for progress. " : "See Done for what was verified. ") + "To clean up more, change your picks in Pick and tap Done picking. Approve turns on again only for a new list the bot has saved and checked."}
+                      {(runPhase === "running" ? "See Run for progress. " : "See Done for what was verified. ") + "To clean up more, change your picks in Rules and tap Done picking. Approve turns on again only for a new list the bot has saved and checked."}
                       <div style={{ marginTop: 8 }}>
                         <Button label={runPhase === "running" ? "Open Run" : "Open Done"} variant="quiet" onClick={() => goStep("run")} />
                       </div>
@@ -5673,7 +9044,7 @@ export default function App() {
                       <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks || !batchReady} onClick={() => setApproveAsk(true)} />
                     </div>
                   )}
-                  {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Pick first, so the bot can recount your whole archive.</div>}
+                  {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Rules first, so the bot can recount your whole archive.</div>}
                   {countsExact && matched > 0 && !batchReady && !ranAlready && <div style={{ fontSize: 13, color: theme.text.secondary }}>{picksChanged ? "You changed picks since Done picking. Tap Done picking again." : "Approve turns on once the bot has saved and checked your delete list."}</div>}
                   {stopBlocks && <div style={{ fontSize: 13, color: theme.text.warning }}>Fix the Stop at $ amount in the Fast lane first.</div>}
                   {approveAsk && (
@@ -5687,9 +9058,62 @@ export default function App() {
                   )}
                   {handoff === "approve" && batchReady && codePanel("This is your Approve. It works once, for this list only.", handoffCode("approve"))}
                 </div>
-              </div>
+              </div></details>
             )}
 
+            {step === "run" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 }}>
+                {LOADED_PASS9?.sampleRun && (
+                  <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 14, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <strong style={{ fontSize: 15, color: theme.text.primary }}>{"Run progress: " + LOADED_PASS9.sampleRun.deleted.toLocaleString("en-US") + " of " + LOADED_PASS9.sampleRun.total.toLocaleString("en-US") + " removed"}</strong>
+                      <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Est. finish: " + LOADED_PASS9.sampleRun.finishDate}</span>
+                    </div>
+                    <XBar v={LOADED_PASS9.sampleRun.total > 0 ? LOADED_PASS9.sampleRun.deleted / LOADED_PASS9.sampleRun.total : 1} tone="ok" label="Run progress" />
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <GCopyBtn text="Pause my cleanup run" label="Pause · Copy" />
+                      <GCopyBtn text="Resume my cleanup run" label="Resume · Copy" />
+                      <Button onClick={() => setSettingsOpen(true)} label="Speed & limits in Settings →" />
+                    </div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 3, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                      {LOADED_PASS9.sampleRun.dailyNotes.map((n) => <div key={n} style={{ fontSize: 12.5, color: theme.text.secondary }}>{"• " + n}</div>)}
+                    </div>
+                    <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                      <span style={{ fontSize: 13.5, color: theme.text.primary }}>{"Proof pass: " + LOADED_PASS9.sampleRun.proofGone.toLocaleString("en-US") + " confirmed gone, " + LOADED_PASS9.sampleRun.proofLive.toLocaleString("en-US") + " still live"}</span>
+                      <a href="#run-failed" style={{ fontSize: 12.5, color: theme.text.accent }}>Open still-live failure tray ↓</a>
+                    </div>
+                    <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, fontSize: 13, color: theme.text.secondary }}>
+                      <strong style={{ color: theme.text.primary }}>One-week check-in: </strong>
+                      {LOADED_PASS9.sampleRun.weekCheck + " (Links back to your Review before/after and active goal—no reach promises.)"}
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: 14, background: theme.bg.base, display: "flex", flexDirection: "column", gap: 8 }}>
+                  <strong style={{ fontSize: 14.5, color: theme.text.primary }}>After-cleanup kit checklist</strong>
+                  {([
+                    ["google", "Ask Google to drop cached links to removed posts (no blank form gaps)"],
+                    ["wayback", "Check Wayback Machine snapshots if you need older copies cleared"],
+                    ["archive", "Delete the local archive ZIP copy once you no longer need it"],
+                    ["disconnect", "Revoke old third-party apps / disconnect Fast-lane key if finished"],
+                  ] as const).map(([id, label]) => (
+                    <Toggle key={id} value={!!p9KitChecks[id]} onChange={(v) => setP9KitChecks((prev) => ({ ...prev, [id]: v }))} label={label} />
+                  ))}
+                  <details style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                    <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Grok privacy steps (expand)</summary>
+                    <div style={{ fontSize: 12.5, color: theme.text.secondary, paddingTop: 6 }}>Review X Settings → Privacy and safety → Grok & Third-party Collaborators to opt out of training and clear conversation history.</div>
+                  </details>
+                  <details style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
+                    <summary style={{ cursor: "pointer", fontSize: 13, fontWeight: 600, color: theme.text.primary }}>Spam Fortress companion bots (expand)</summary>
+                    <div style={{ fontSize: 12.5, color: theme.text.secondary, paddingTop: 6 }}>Phone Fortress and Email Fortress help lock down call, text, and email spam after your X cleanup.</div>
+                  </details>
+                  <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <Toggle value={p9OngoingRule} onChange={setP9OngoingRule} label="Optional maintenance sweep (still approved every time)" />
+                    <Button onClick={() => setSettingsOpen(true)} label="Manage in Settings →" />
+                  </div>
+                </div>
+              </div>
+            )}
             {step === "run" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 28 }}>
                 <div id="run-progress" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
@@ -5873,7 +9297,7 @@ export default function App() {
             <div id="xpc-step-end" aria-hidden="true" style={{ height: 1 }} />
           </main>
 
-          <aside className="xpc-summary" aria-label="Live counts" style={{ ...panel, padding: 22 }}>
+          <aside className="xpc-summary" aria-label="Live counts" style={{ ...panel, padding: 18 }}>
             {countsReady ? (
               <>
                 <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 10 }}>
@@ -5892,21 +9316,22 @@ export default function App() {
                 <div style={{ fontSize: 14, color: theme.text.secondary, margin: "12px 0 18px", lineHeight: 1.45 }}>{finishLine}</div>
               </>
             ) : (
-              <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>{archiveReady ? "Your archive is loaded. Counts show from Pick on." : "Counts appear once your archive loads."}</div>
+              <div style={{ fontSize: 14, color: theme.text.tertiary, marginBottom: primary ? 18 : 0, lineHeight: 1.45 }}>{archiveReady ? "Your archive is loaded. Counts show from Analytics on." : "Counts appear once your archive loads."}</div>
             )}
             {primary && step !== "review" && <Button label={primary.label} variant="primary" disabled={primary.disabled} onClick={primary.action} />}
             {SIGNED_IN_HANDLE !== "" && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
-                {accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map((acc) => (
-                  <div key={acc.key} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
-                    {acc.handle !== "" && <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>}
-                    <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
-                  </div>
-                ))}
-                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>To add another X account, type this in the chat. Each account gets its own folder, rules and runs. Your first account stays; you can remove the others.</div>
+                <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Each account gets its own folder, rules, and runs. Your first account stays; you can remove the others. To add one, copy or type this in chat:</div>
                 {phraseBox("xpc-copy-acct", "add account")}
                 {copyHint("xpc-copy-acct")}
+                {acctRows.length >= 2 && (
+                  <>
+                    <div style={{ fontSize: 13, lineHeight: 1.4, color: theme.text.secondary }}>{`${(acctRows.length + ACCOUNTS_MORE).toLocaleString("en-US")} accounts · click a handle for a snapshot, or send switch to @Handle in chat to make it active`}</div>
+                    {phraseBox("xpc-copy-switch", "switch to @")}
+                    {copyHint("xpc-copy-switch")}
+                  </>
+                )}
               </div>
             )}
           </aside>

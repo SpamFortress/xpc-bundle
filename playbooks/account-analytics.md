@@ -48,6 +48,9 @@ Coverage first (days and sources, what's missing). Headline (period, total, bigg
 ## Chat phrases the Page shows (each must work)
 - "Read my X analytics": run the read-only dashboard read (an-dashboard), then page-analytics.
 - "Turn on analytics schedule": ask for day and time, get the owner's yes, then an-settings --reading schedule --schedule "<day time>" --owner-yes; create the routine only after that yes.
-- "Analytics API cost": an-api-estimate with the owner's posts in the last 30 days; show the text, change nothing.
+- "Paid analytics cost" or "Analytics API cost": an-api-estimate with the owner's posts in the last 30 days; show the text, change nothing.
+- "Turn off paid analytics": turn off the paid analytics backup, the same as "Turn off analytics API".
 - "Start a 2-week test: <the change>": record the test in state/analytics/experiments.json (one variable, success metric, minimum sample, stop rule); it is called only when the lead holds across 2 consecutive checks.
 - "Run health check" and "Set up outside view": see playbooks/account-health.md and playbooks/outside-view.md.
+
+- an-me --store S --me me.json (1 API call via `getUsersMe` with `active_follower_count` and `verified_followers_count`; populates Active and Verified followers without scraping X Analytics)
