@@ -2128,7 +2128,7 @@ function AnEmpty(props: { title: string; text: string; how?: string }) {
   );
 }
 
-const AN_GET = "Say Read my X analytics in chat. The bot opens your X analytics read-only (up to a year) in its signed-in browser. Or download an export at x.com/i/account_analytics (Content: up to 3 months at a time) and send it in chat.";
+const AN_GET = "Say Read my X analytics in chat. The bot opens your X analytics read-only (up to a year) in its signed-in browser. Or download an export from the Content section of your X analytics (up to 3 months at a time) and send it in chat.";
 
 function AnPills(props: { a: AnalyticsData; sel: string; onSel: (id: string) => void }) {
   const theme = useXpcTheme();
@@ -2161,7 +2161,7 @@ function AnKpi(props: { c: AnCardT; spark: (number | null)[] }) {
       </div>
       <AnSpark pts={props.spark} />
       <AnGrade g={c.grade} />
-      <div style={s.small}>{open ? (c.inp !== "" ? "Inputs: " + c.inp + ". " : "") + "Source: " + c.src + "." : c.take}</div>
+      <div style={s.small}>{open ? (c.inp !== "" ? "Based on: " + plainSource(c.inp) + ". " : "") + "Source: " + plainSource(c.src) + "." : c.take}</div>
     </button>
   );
 }
@@ -2497,7 +2497,7 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
             <div style={{ display: "flex", justifyContent: "space-between", gap: 8, flexWrap: "wrap", fontSize: 13.5, color: theme.text.primary }}>
               <span>{r.name}</span><span>{r.a + " → " + r.b + " (" + r.chg + ") "}<AnGrade g={r.grade} /></span>
             </div>
-            {row === r.k && <div style={s.small}>{(r.why !== "" ? r.why + " " : "") + "Earlier: " + r.inA + ". Later: " + r.inB + ". 95% range " + r.rng + ". Source: " + r.src + "."}</div>}
+            {row === r.k && <div style={s.small}>{(r.why !== "" ? r.why + " " : "") + "Earlier: " + plainSource(r.inA) + ". Later: " + plainSource(r.inB) + ". Likely range: " + r.rng + ". Source: " + plainSource(r.src) + "."}</div>}
           </button>
         ))}
       </div>
@@ -2732,7 +2732,7 @@ function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
             )}
           </>
         ) : (
-          <div style={s.small}>Export your Content CSV from x.com/i/account_analytics/content (free, no 30-day cap) and drop it in chat to see profile visits and link clicks here.</div>
+          <div style={s.small}>Download your post data from the Content section of your X analytics (free, no 30-day cap) and drop it in chat to see profile visits and link clicks here.</div>
         )}
         <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>X drops posts older than 48 hours from For You candidates before scoring, so a post flatlining after 2 days is normal.</div>
       </div>
@@ -2749,15 +2749,15 @@ function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
       <div style={a.dupes.length > 0 ? { ...s.box, background: theme.fill.warningSubtle } : s.box}>
         <div style={s.h}>{a.dupes.length > 0 ? "Your posts may compete with each other" : "Posting close together"}</div>
         {a.dupes.length > 0 && <div style={s.body}>{a.dupes.length + " pair" + (a.dupes.length !== 1 ? "s" : "") + " of your posts " + a.dupes[0].why + " within 3 days (latest " + a.dupes[a.dupes.length - 1].date + "). " + a.dedup[2]}</div>}
-        <div style={a.dupes.length > 0 ? s.small : s.body}>Back-to-back posts in the same feed window get stepped down by X's author-diversity decay (100% → 62.5% → 43.8% → 34.4%, down to a 25% floor). Spacing posts out avoids competing with yourself.</div>
-        <div style={s.small}>{a.dupes.length > 0 ? "Source: " + a.dedup[0] + " · " : ""}<TextLink href="https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs">{"Source: xai-org/x-algorithm home-mixer/params/param.rs (AuthorDiversityDecay 0.5, AuthorDiversityFloor 0.25)"}</TextLink></div>
+        <div style={a.dupes.length > 0 ? s.small : s.body}>When you post several times in a short period, X shows each later post to fewer people (100% → 62.5% → 43.8% → 34.4%, down to 25%). Spacing posts out avoids competing with yourself.</div>
+        <div style={s.small}>{a.dupes.length > 0 ? "Source: " + plainSource(a.dedup[0]) + " · " : ""}<TextLink href="https://github.com/xai-org/x-algorithm/blob/main/home-mixer/params/param.rs">{"Source: X's published code on how often it shows posts from the same account"}</TextLink></div>
       </div>
       <div style={s.box}>
         <button type="button" onClick={() => setHow(!how)} aria-expanded={how} style={{ ...s.h, textAlign: "left", background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: theme.font.family }}>{(how ? "▾ " : "▸ ") + (a.cold ? "Your first 2 hours, and how X ranks posts" : "How X ranks posts")}</button>
         {how && a.cold && <div style={s.body}>{a.cold.text}</div>}
-        {how && a.cold && <div style={s.small}><TextLink href={a.cold.url}>{"Source: " + a.cold.cite + ""}</TextLink></div>}
+        {how && a.cold && <div style={s.small}><TextLink href={a.cold.url}>{"Source: " + plainSource(a.cold.cite)}</TextLink></div>}
         {how && <div style={s.body}>{a.rank[0] + " (X's published code as of " + a.facts_date + ")"}</div>}
-        {how && <div style={s.small}><TextLink href={a.rank[2]}>{"Source: " + a.rank[1] + ""}</TextLink></div>}
+        {how && <div style={s.small}><TextLink href={a.rank[2]}>{"Source: " + plainSource(a.rank[1])}</TextLink></div>}
       </div>
     </div>
   );
@@ -2830,7 +2830,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
         <div style={s.box}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div style={s.h}>Active &amp; verified followers</div>
-            <XPill text={au.src === "api" ? "From X API · 1 read" : "From X analytics"} tone="info" />
+            <XPill text={au.src === "api" ? "From your X account · 1 read" : "From X analytics"} tone="info" />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 10 }}>
             {typeof au.active_followers === "number" && (
@@ -2858,7 +2858,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
               </div>
             )}
           </div>
-          <div style={s.small}>{au.src === "api" ? "Read directly from X's getUsersMe endpoint (active_follower_count and verified_followers_count) without scraping X Analytics." : "Read from X analytics' Audience tab."}</div>
+          <div style={s.small}>{au.src === "api" ? "Read straight from your X account." : "Read from X analytics' Audience tab."}</div>
         </div>
       )}
       <div style={s.box}>
@@ -2981,8 +2981,8 @@ function AnSettings(props: { a: AnalyticsData | null }) {
         {a && <div style={s.small}>{"Reach-drop alert: " + a.alert.text}</div>}
       </div>
       <div style={s.box}>
-        <div style={s.h}>Paid X API backup (optional)</div>
-        <div style={s.body}>{st.api ? "On. It uses your own X developer key, stops at your spending limit, and fills gaps only. Say Turn off analytics API to stop." : "Off. It can fill gaps with your own X developer key (the Fast lane key). X bills your developer account per read; the bot shows the cost first and it stops at your limit. Say Analytics API cost to see it."}</div>
+        <div style={s.h}>Paid backup for missing analytics (optional)</div>
+        <div style={s.body}>{st.api ? "On. It uses your own X key, stops at your spending limit, and fills gaps only. Say Turn off paid analytics to stop." : "Off. It can fill gaps with your own X key (the Fast lane key). X charges you for each read; the bot shows the cost first and it stops at your limit. Say Paid analytics cost to see it."}</div>
       </div>
       <div style={s.box}>
         <div style={s.h}>Creator programs</div>
@@ -5489,7 +5489,7 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
         </div>
         {p9.postLength && p9.postLength.length > 0 && (
           <div style={s.box}>
-            <div style={s.h}>Post length vs. views (scatter)</div>
+            <div style={s.h}>Post length vs. views</div>
             <XpcScatterSvg label="Post length vs views scatter" pts={p9.postLength.map(([b, _c, m], i) => ({ xLabel: b.split(" ")[0], x: i + 1, y: m }))} />
           </div>
         )}
@@ -5600,7 +5600,7 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
               <div style={s.h}>Spaces host metrics</div>
               <XPill text={p9.spaces.length + " hosted Spaces"} tone="info" />
             </div>
-            <div style={s.small}>Shown only when your account hosts Spaces (from spaces-metadata.js + creator Spaces reads).</div>
+            <div style={s.small}>Shown only when your account hosts Spaces (from your archive and your Spaces on X).</div>
             {p9.spaces.map((sp) => (
               <div key={sp.title + sp.date} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 6, display: "flex", flexDirection: "column", gap: 2 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, fontSize: 13.5 }}>
@@ -5678,7 +5678,7 @@ function Pass9ExperimentsV2(props: { initialTest?: string }) {
             <GCopyBtn text="Keep winning experiment change" label="Keep · Copy" />
             <GCopyBtn text="Stop experiment and revert" label="Stop · Copy" />
             <GCopyBtn text="Schedule 4-week recheck for this test" label="4-week Recheck · Copy" />
-            <XPill text="Confounder check: 0 X algo shifts in window" tone="muted" />
+            <XPill text="Other changes checked: X did not change how it shows posts during this test" tone="muted" />
           </div>
           {p9.thenVsNow.rows.map(([k, a, b]) => (
             <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13.5 }}>
@@ -5845,7 +5845,7 @@ function Pass9FeedV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {p9?.feedMakeup && (
         <div style={s.box}>
-          <div style={s.h}>Feed makeup (stacked composition)</div>
+          <div style={s.h}>What your feed is made of</div>
           <XpcStackedBar label="Current feed mix" segs={p9.feedMakeup.map(([k, pct], idx) => [k, pct, k.toLowerCase().includes("junk") || k.toLowerCase().includes("promo") ? "alert" : (["info", "ok", "warn", "muted"] as XTone[])[idx % 4]])} />
         </div>
       )}
@@ -5917,7 +5917,7 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
     setChanged([]);
   };
   const match = (title: string, body: string) => !q.trim() || (title + " " + body).toLowerCase().includes(q.trim().toLowerCase());
-  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): schedule=" + sched + ", payout_paused_alert=" + (payoutPausedOn ? "on" : "off") + ", early_payout_warn=" + (earlyWarnOn ? "on" : "off") + ", x_articles=" + (articlesOn ? "on" : "off") + ", creator_type=" + creatorType + ", ongoing_rule=" + (props.ongoingRule ? "on" : "off") + ", spend_cap=" + (props.spendCap || "default") + ", always_keep=" + (props.alwaysKeep || "none") + ". Please confirm before applying.";
+  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ". Please confirm before applying.";
 
   return (
     <div id="xpc-settings-center" style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 16, display: "flex", flexDirection: "column", gap: 12 }}>
@@ -6026,6 +6026,17 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
 }
 
 
+
+function plainSource(value: string): string {
+  if (/xai-org\/x-algorithm/.test(value)) return "X's published code";
+  return value
+    .replace(/\b(?:data\/)?like\.js\b/g, "the likes in your archive")
+    .replace(/\b(?:data\/)?(?:tweets?|note-tweet)\.js\b/g, "the posts in your archive")
+    .replace(/\b(?:data\/)?spaces-metadata\.js\b/g, "the Spaces in your archive")
+    .replace(/\b(?:getUsersMe|get_users_me)\b/g, "your X account")
+    .replace(/\bX API\b/g, "your X account")
+    .replace(/\b([A-Za-z][A-Za-z0-9]*)_([A-Za-z0-9_]+)\b/g, (_m, a: string, b: string) => a + " " + b.replace(/_/g, " "));
+}
 
 function memoMap(): Record<string, string> {
   const w = window as unknown as { __xpcMemo?: Record<string, string> };
@@ -6793,7 +6804,7 @@ export default function App() {
     }));
     if (exportFmt === "json") {
       downloadText("xpc-delete-list.json", JSON.stringify({ scanned, kept, to_delete: matched, posts: rows }, null, 2), "application/json");
-      setExportNote(`Downloaded JSON with ${matched} posts.`);
+      setExportNote(`Downloaded backup with ${matched} posts.`);
     } else {
       const q = (s: string) => `"${s.replace(/"/g, '""')}"`;
       const header = "id,status_url,posted,type,likes,replies,reply_to,matched_rule,about,text";
@@ -7118,7 +7129,7 @@ export default function App() {
             <li style={{ marginBottom: 6 }}>{`When the bot starts loading your archive, a progress bar here shows how much time is left.${ARCHIVE_SIZE_LABEL !== "" ? ` Yours is ${ARCHIVE_SIZE_LABEL}.` : ""}`}</li>
           </>
         )}
-        <li style={{ marginBottom: 6 }}><strong>Optional lanes:</strong> Likes and bookmarks are off until you turn them on in Rules (they run in the slower browser lane, not the Fast API lane, and you can bookmark posts before unliking). Rolling auto-delete (keeps only the last 30, 90, or 365 days) is off until you turn it on in Run → Maintenance after your first cleanup.</li>
+        <li style={{ marginBottom: 6 }}><strong>Optional lanes:</strong> Likes and bookmarks are off until you turn them on in Rules (they run in the slower Free lane, not the paid Fast lane, and you can bookmark posts before unliking). Rolling auto-delete (keeps only the last 30, 90, or 365 days) is off until you turn it on in Run → Maintenance after your first cleanup.</li>
         <li style={{ marginBottom: 6 }}><strong>After approved deletes:</strong> A proof pass checks right away, in 2 days, and in 7 days to confirm deleted posts stay gone. You can also prepare removal requests for deleted posts on Google Search and the Wayback Machine—we build the list and drafts, and you sign in and submit them (removal isn't guaranteed).</li>
         <li style={{ marginBottom: 6 }}><strong>Public search checks &amp; analytics:</strong> Checks whether your profile, posts, and replies show up normally in public X search and threads (without changing your account), compares reach before and after cleanup, tracks personal targets you set, and checks Original Content Rewards readiness.</li>
         <li style={{ marginBottom: 6 }}><strong>Preview before any change:</strong> Feed, audience, and copycat tools are all optional and previewed before any change runs. Copycat checks find candidate copycats through public X search and compare their text, profile photos, and post images (including cropped or mirrored ones), plus translated copies of your posts, and fill in X impersonation or copyright (DMCA) report details ready for you to submit.</li>
@@ -8059,7 +8070,7 @@ export default function App() {
                 <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 6 }}>
                   <div style={{ fontSize: 13.5, fontWeight: 650, color: theme.text.primary }}>Plain-English rule summary</div>
                   <div style={{ fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.45 }}>
-                    {(hasDeleteScope(rules) ? "Your current rules match " + matched.toLocaleString("en-US") + " posts to delete and keep " + kept.toLocaleString("en-US") + " posts." : "No delete scope picked yet—choose what to remove below, or pick a quick cleanup.")
+                    {(hasDeleteScope(rules) ? "Your current rules match " + matched.toLocaleString("en-US") + " posts to delete and keep " + kept.toLocaleString("en-US") + " posts." : "You haven't picked what to delete yet—choose what to remove below, or pick a quick cleanup.")
                     + (p9ProtectHelping ? " Posts that still help your goal stay protected." : "")
                     + (p9PauseTest ? " Cleanup is paused while a 2-week test is running." : "")
                     + (p9AlwaysKeep.trim() ? " Shared Always keep list active (" + p9AlwaysKeep.trim() + ")." : "")}
@@ -8900,7 +8911,7 @@ export default function App() {
                           ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Pick a cleanup to see the cost."
                           : !countsExact
                           ? "About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. The cost shows after Done picking recounts your archive."
-                          : `About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until X's API repost route is tested.` : ""}`}
+                          : `About 4,500 a day (47 every 15 minutes, just under X's limit of 50), posts and replies only. Finishes ${finishDate(days)}. X bills you about ${usd(fastCost)} for ${pl(fastCount, "delete", "deletes")} (about $0.01 each. X doesn't list an exact price, so check your usage in the X developer console after the first day of deletes).${fastReposts > 0 ? ` Your ${pl(fastReposts, "repost runs", "reposts run")} in the Free lane at your Free pace until removing reposts in the Fast lane has been tested.` : ""}`}
                       </div>
                       {matched > 0 && (
                         <div style={{ maxWidth: 260 }}>
@@ -8908,14 +8919,14 @@ export default function App() {
                           {!stopValid && <div style={{ fontSize: 13, color: theme.text.warning, lineHeight: 1.45, marginTop: 6 }}>That isn't a stop the bot can use. Type dollars from 0 to 100,000, like 25 or 1.50. Approve stays off until it's fixed.</div>}
                         </div>
                       )}
-                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; revoke them anytime in X settings. This lane uses only X's official API — no browser clicking — so it stays inside X's developer rules. It deletes posts only (not likes).</div>
+                      <div style={{ fontSize: 13, color: theme.text.tertiary, lineHeight: 1.5 }}>We never take money or see your card. Keys stay in your vault; you can remove their access anytime in X settings. This lane connects to X directly with your permission, without clicking in a browser, so it follows X's rules. It deletes posts only (not likes).</div>
                       <div>
                         <Button label="Set it up for me: about 2 minutes of your time." variant="quiet" onClick={() => setFastSetup(fastSetup === "guide" ? "idle" : "guide")} />
                       </div>
                       {fastSetup === "guide" && (
                       <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                         <div style={{ fontSize: 14, fontWeight: 600 }}>Set it up for me: about 2 minutes of your time (sign in, accept X's terms, add credits)</div>
-                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open the app, then the Settings button at the top right (Authentication settings), and fill in Native App, the loopback callback and the website. The tweet.read, tweet.write, users.read and offline.access scopes are picked later, when you approve access. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                        <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>The bot does the clicking in its browser: open the X developer console, create or reuse your app, open the app, then the Settings button at the top right (Authentication settings), and choose Native App and fill in the return address for sign-in and the website. You choose what X Post Cleaner is allowed to do later, when you approve access. It pauses before Save and clicks Save only after you say yes. Then it runs the sign-in prompt and saves your access details to your vault. Never paste keys in chat.</div>
                         <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>You step in only to sign in (and 2FA), accept X's developer terms, confirm Save, and add your card or credits on X.</div>
                         {tapLine("Type \"set it up for me\" in the chat box below. The bot takes it from there.")}
                         {phraseBox("xpc-copy-fast", "set it up for me")}
@@ -8929,7 +8940,7 @@ export default function App() {
                       {fastSetup === "manual" && (
                         <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>I'll do it myself: about 10–15 minutes</div>
-                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Choose Native app / Public client, not "Web app, automated app or bot". Leave "Request email from users" off. Save only when you're ready. After Save, close the Client Secret dialog and do not copy the secret. Do not click Access Token – Generate. The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. Never paste keys in chat.</div>
+                          <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.5 }}>1. Open console.x.com and sign in. 2. Accept X's developer terms. 3. Create a project and app, then open the app and the Settings button at the top right (Authentication settings): Native App, callback http://127.0.0.1:18787/callback, website https://x.com. Choose Native app / Public client, not "Web app, automated app or bot". Leave "Request email from users" off. Save only when you're ready. After Save, close the Client Secret dialog and do not copy the secret. Do not click Access Token – Generate. You choose what X Post Cleaner is allowed to do later, when you approve access. 4. Add a card or credits on X. 5. Tell the bot you're done. It runs the sign-in prompt and saves your access details to your vault. Never paste keys in chat.</div>
                         </div>
                       )}
                     </div>
@@ -8997,7 +9008,7 @@ export default function App() {
                         <Toggle label="Bookmark them first" value={likesBm} onChange={setLikesBm} />
                         <div id="likes-bm-note" style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, marginTop: -6 }}>Off unless you turn it on. Saves each liked post to your bookmarks before unliking it, so you can still find it. A post is unliked only after its bookmark is confirmed. It adds one action per like to the same daily limit and needs its own Approve in chat: say <strong>Approve bookmark before unlike</strong>.</div>
                         <div style={{ fontSize: 14, fontWeight: 600, color: theme.text.primary }}>{likesTotal > 0 ? `With likes, done by ${finishDate(likesDays)}` : "The finish date shows once your like count loads."}</div>
-                        <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from like.js, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
+                        <Text>{likesTotal > 0 ? `Unliking uses the same daily limit as deleting: your posts first, then likes. ${likesTotal.toLocaleString()} likes from your archive, done by ${finishDate(likesDays)}. Some likes on deleted or protected posts can't be reached; we list any that stick.` : "Unliking uses the same daily limit as deleting: your posts first, then likes. Your like count appears once your archive loads."}</Text>
                         {LOADED_LIKE_YEARS && LOADED_LIKE_YEARS.length > 0 && <div style={{ display: "flex", flexDirection: "column", gap: 3, marginTop: 6 }}><div style={{ fontSize: 13, color: theme.text.secondary }}>Likes by year of the liked post</div>{hRows(LOADED_LIKE_YEARS, theme.text.secondary)}</div>}
                       </>
                     )}

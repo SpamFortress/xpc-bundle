@@ -189,7 +189,7 @@ ZIP_RECOVERY = {
     "not_zip": "This file isn't an X archive ZIP. An expired X download link often saves an error page instead of the ZIP. Request a new archive from X if the link expired, download it again, and drop the new file.",
     "truncated": "The archive ZIP is cut off, so the download didn't finish. Download it again from X and wait until it finishes; if the link expired, request a new archive first. If only the media is missing, the data files may still be readable.",
     "corrupt": "The archive ZIP is damaged ({detail}). Download it again from X; if the link expired, request a new archive first.",
-    "no_tweets": "This ZIP opened, but it has no data/tweets.js, so it isn't your X archive (or it's a media-only part). Use the ZIP X gave you for your archive, or drop data/tweets.js itself.",
+    "no_tweets": "This ZIP opened, but it has no archive of your posts, so it isn't your X archive (or it's a media-only part). Use the ZIP X gave you for your archive, or drop in the posts file from your archive.",
 }
 
 
@@ -5552,8 +5552,8 @@ UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_M
 UTH_MONTHLY = ("X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report. "
                "It needs 10+ posts last month and an account at least 1 year old.")
 UTH_MONTHLY_CARD = "Live checks ran today; only X's Under the Hood label report updates monthly (showing last month's labels)."
-UTH_REPLY_LABELS = ("Reply-related labels it can show: SPAM_HIGH_RECALL (post) and SpamHighRecall (account), which keep posts and replies from people who "
-                    "don't follow you, and PROMOTES_REPLIES, which stops predicted replies from counting. RiskyHighVizReply, the reply-spam label, is not in the report.")
+UTH_REPLY_LABELS = ("Reply-related labels it can show: spam labels on a post or an account, which keep posts and replies from people who "
+                    "don't follow you, and another label that stops predicted replies from counting. X's reply-spam label does not appear in this report.")
 F4F_RE = re.compile(r"\b(follow ?back|follow4follow|follow for follow|f4f|ifb|followback|follow me back|gain ?train)\b", re.I)
 
 
@@ -5786,7 +5786,7 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
         else:
             checks.append(_hcheck("under_the_hood", "Under the Hood labels", "ok", "confirmed_by_x", f"Under the Hood{per} shows no visibility labels on your posts or account. " + UTH_MONTHLY + uth_age + " " + UTH_REPLY_LABELS, {"labels": 0, "period": uth.get("period")}))
     else:
-        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X: x.com/i/jf/under_the_hood). " + UTH_MONTHLY))
+        checks.append(_hcheck("under_the_hood", "Under the Hood labels", "not_checked", "cant_tell", "Not checked yet (needs the browser where you're signed in to X to open X's Under the Hood report). " + UTH_MONTHLY))
     # 2. Outsider search (public read tools, not the owner's login)
     runs, flip = _hratio_runs(p.get("search_runs"), "found", "total", 10, 0.8)
     if protected:
@@ -6176,7 +6176,7 @@ def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR, posts=None, posts
 
 # ---------------------------------------------------------------- 1.2.44 Health extras (read-only)
 TOPICS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data", "topics.json")
-LIKES_YEAR_NOTE = ("like.js has no like dates, so each like is counted by the year of the liked post (from its id), "
+LIKES_YEAR_NOTE = ("Your archive doesn't record when you liked a post, so each like is counted by the year that post was published, "
                    "not the day you liked it.")
 FEED_BASIS = {"text": "X's For You ranking reads your recent engagement history (the 'user action sequence') to predict what you'll engage with.",
               "source": "xai-org/x-algorithm README (Phoenix ranker; user action sequence) and home-mixer/params/param.rs (RecentViewsSequenceLength, VMRankerSendHistoryTopics)",
@@ -10131,7 +10131,7 @@ def _run_1248_redteam_selftests():
     # Page: every sub-tab has its own empty state with a chat phrase; Reach names the selected period
     for _k in ("summary", "reach", "posts", "audience", "video", "experiments"):
         assert re.search(_k + r':\s*\["No ', _pm), _k
-    assert "Start a 2-week test: [the change]" in _pm and re.search(r'"Volume vs rate: "\s*\+\s*p\.label', _pm)
+    assert "Start a 2-week test: [the change]" in _pm and re.search(r'"Why impressions changed: "\s*\+\s*p\.label', _pm)
     print("1.2.48 red-team selftests: ok")
 
 
@@ -15755,7 +15755,7 @@ return {
             "(Authentication settings)",
             "Native App, callback http://127.0.0.1:18787/callback, website https://x.com.",
             "Save only when you're ready.",
-            "The scopes tweet.read, tweet.write, users.read and offline.access are picked later, when you approve access.",
+            "You choose what X Post Cleaner is allowed to do later, when you approve access.",
             'Choose Native app / Public client, not "Web app, automated app or bot".',
             'Leave "Request email from users" off.',
             "After Save, close the Client Secret dialog and do not copy the secret.",

@@ -1,6 +1,6 @@
 {
   "version": "1.2.52",
   "tag": "xpc-v1.2.52",
-  "manifest_sha256": "2e9e3d90932221ef5ebfdc157a3ca06aa1f7df5de649c57472a214a5d81bdd14",
+  "manifest_sha256": "3ce62cdf80dab2d1bb3484413b4b14b9974c00dd332893f6cda3beca103bad19",
   "notes": "1.2.52: Full dashboard redesign + Polish Pass #9 (Settings control center on every step, Goals/Experiments/My feed/Review/Run rebuilds, Rules carry-over & 90-day payout safety check, qualified impression efficiency, Spaces & tab extras), archive audits (payout history, connected apps, inferred interests), ZIP integrity check, local HTML/JSON likes & bookmarks backup, Top-20 unfollow batches, orphaned-reply finder, reply rings, and long-post archive warning."
 }
