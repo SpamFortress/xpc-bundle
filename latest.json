@@ -1,6 +1,6 @@
 {
   "version": "1.2.53",
   "tag": "xpc-v1.2.53",
-  "manifest_sha256": "9736ff07ace8e84fa67ee59b1d2fd35adc93edf3bba205f0794faf97b36bec7a",
+  "manifest_sha256": "a5988aa12cc0991e6d508fec3fea5554ecc7d67cdd1b133c2821fa3ab69384fe",
   "notes": "1.2.53: Payout Pace range bar, Video tab expansion & read-only YouTube stand-in, Ranked What to Fix Next, Unfollow-spike & Growth attribution, CSV header-drift protection, Resumable Following & Spam-follower scans with scanned-ID dedup, Fast-lane 50K/day calculator & 24h hidden-limit guard, Rules per-cleanup-type tabs (incl. Bookmarks topic grouping, Likes priority order, 2027 X Chat DM pre-check), Copycats proof pack, interactive Interests HTML/CSV, stale/DM OAuth flags, OAuth 1.0a retirement warning, and Dec 31 safety fixes."
 }
