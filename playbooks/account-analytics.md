@@ -51,3 +51,5 @@ Coverage first (days and sources, what's missing). Headline (period, total, bigg
 - "Analytics API cost": an-api-estimate with the owner's posts in the last 30 days; show the text, change nothing.
 - "Start a 2-week test: <the change>": record the test in state/analytics/experiments.json (one variable, success metric, minimum sample, stop rule); it is called only when the lead holds across 2 consecutive checks.
 - "Run health check" and "Set up outside view": see playbooks/account-health.md and playbooks/outside-view.md.
+
+- an-me --store S --me me.json (1 API call via `getUsersMe` with `active_follower_count` and `verified_followers_count`; populates Active and Verified followers without scraping X Analytics)

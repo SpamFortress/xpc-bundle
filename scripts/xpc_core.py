@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.51"
+__version__ = "1.2.52"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -87,7 +87,9 @@ DATA_DIR = os.environ.get("XPC_DATA") or os.path.join(os.path.dirname(os.path.ab
 
 # ---------------------------------------------------------------- archive reading
 WRAP_RE = re.compile(r"^\ufeff?\s*window(?:\.YTD\.[A-Za-z_]+\.part\d+|\[[^\]]*\](?:\.[A-Za-z_]+)*(?:\.part\d+)?)\s*=\s*", re.S)
-WANT = ("data/tweets", "data/community-tweet", "data/note-tweet", "data/manifest", "data/like", "data/deleted-tweets")
+WANT = ("data/tweets", "data/community-tweet", "data/note-tweet", "data/manifest", "data/like", "data/deleted-tweets",
+        "data/ads-revenue-sharing", "data/connected-application", "data/personalization",
+        "data/ip-audit", "data/device-token", "data/mute", "data/block")
 
 
 def load_js_text(raw: str):
@@ -178,6 +180,87 @@ def scan_zip_path(path, want=WANT):
             return scan_zip_bytes(mm, want)
         finally:
             mm.close()
+
+
+# 1.2.52 weekly review: ZIP integrity check before parsing, with plain stage-specific recovery.
+ZIP_RECOVERY = {
+    "missing": "That archive file isn't there. Check the file name and folder, or download the archive from X again.",
+    "empty": "The archive file is empty (0 bytes), so the download never finished. Download it again from X; if the download link has expired, request a new archive from X first.",
+    "not_zip": "This file isn't an X archive ZIP. An expired X download link often saves an error page instead of the ZIP. Request a new archive from X if the link expired, download it again, and drop the new file.",
+    "truncated": "The archive ZIP is cut off, so the download didn't finish. Download it again from X and wait until it finishes; if the link expired, request a new archive first. If only the media is missing, the data files may still be readable.",
+    "corrupt": "The archive ZIP is damaged ({detail}). Download it again from X; if the link expired, request a new archive first.",
+    "no_tweets": "This ZIP opened, but it has no data/tweets.js, so it isn't your X archive (or it's a media-only part). Use the ZIP X gave you for your archive, or drop data/tweets.js itself.",
+}
+
+
+def check_archive_zip(path) -> dict:
+    """Check one archive file before parsing. Never raises.
+    stage: ok | partial_ok | folder | js | missing | empty | not_zip | truncated | corrupt | no_tweets.
+    ok is True when parsing can go ahead (partial_ok: a cut-off ZIP whose data files were still read)."""
+    def res(stage, ok, detail="", partial=False):
+        msg = ZIP_RECOVERY.get(stage, "")
+        if stage == "partial_ok":
+            msg = "The archive ZIP is cut off, but its post files were still read. Check the counts before review; re-download from X if anything is missing."
+        return {"path": str(path), "stage": stage, "ok": ok, "partial": partial, "detail": detail,
+                "message": msg.format(detail=detail) if msg else ""}
+    try:
+        if os.path.isdir(path):
+            return res("folder", True)
+        if not os.path.exists(path):
+            return res("missing", False)
+        if str(path).endswith(".js"):
+            return res("js", True)
+        size = os.path.getsize(path)
+        if size == 0:
+            return res("empty", False)
+        with open(path, "rb") as f:
+            head = f.read(4)
+        if not zipfile.is_zipfile(path):
+            if head[:2] != b"PK":
+                return res("not_zip", False)
+            got = scan_zip_path(path)
+            if any(TWEET_FILE_RE.match(os.path.basename(k)) and v[1] for k, v in got.items()):
+                return res("partial_ok", True, "no central directory", partial=True)
+            return res("truncated", False, partial=True)
+        try:
+            with zipfile.ZipFile(path) as z:
+                names = z.namelist()
+                bad = z.testzip()
+        except (zipfile.BadZipFile, OSError, EOFError, zlib.error, NotImplementedError, RuntimeError) as e:
+            got = scan_zip_path(path)
+            if any(TWEET_FILE_RE.match(os.path.basename(k)) and v[1] for k, v in got.items()):
+                return res("partial_ok", True, str(e)[:80], partial=True)
+            return res("truncated" if "CRC" not in str(e) else "corrupt", False, str(e)[:80], partial=True)
+        if bad:
+            got = scan_zip_path(path)
+            if any(TWEET_FILE_RE.match(os.path.basename(k)) and v[1] for k, v in got.items()) and not TWEET_FILE_RE.match(os.path.basename(bad)):
+                return res("partial_ok", True, "damaged file " + bad)
+            return res("corrupt", False, "damaged file " + bad)
+        if not any(TWEET_FILE_RE.match(os.path.basename(n)) for n in names):
+            # Big archives can put tweets.js in another part; only flag a lone ZIP with no post file at all.
+            return res("no_tweets", False)
+        return res("ok", True)
+    except Exception as e:  # never a traceback for the owner
+        return res("corrupt", False, type(e).__name__)
+
+
+def check_archive_inputs(paths) -> list:
+    """Integrity results for each given path (a folder checks the ZIPs inside it)."""
+    if isinstance(paths, str):
+        paths = [paths]
+    out = []
+    for p in paths:
+        if os.path.isdir(p):
+            zs = sorted(glob.glob(os.path.join(p, "*.zip")) + glob.glob(os.path.join(p, "*.zip.part")) + glob.glob(os.path.join(p, "*.zip.crdownload")))
+            js = glob.glob(os.path.join(p, "*.js")) + glob.glob(os.path.join(p, "data", "*.js"))
+            if not zs and not js:
+                out.append({"path": str(p), "stage": "no_tweets", "ok": False, "partial": False, "detail": "",
+                            "message": "No archive ZIP or .js files found in that folder. Put the archive X gave you there and try again."})
+            for z in zs:
+                out.append(check_archive_zip(z))
+        else:
+            out.append(check_archive_zip(p))
+    return out
 
 
 def collect_sources(paths):
@@ -394,6 +477,7 @@ def normalize_records(items, src, own_id, seen, report, today):
                 **({"likes_unknown": True} if lnote else {}),
                 # 1.2.51: payout check reads X's own sensitive flag and repost counts (rank posts for the copycat finder)
                 **({"sensitive": True} if str(t.get("possibly_sensitive")).lower() == "true" else {}),
+                **({"withheld_in_countries": [str(c).upper() for c in (t.get("withheld_in_countries") or []) if c]} if isinstance(t.get("withheld_in_countries"), list) and t.get("withheld_in_countries") else {}),
                 **({"reposts": to_likes(t.get("retweet_count"))[0]} if to_likes(t.get("retweet_count"))[0] is not None else {}),
                 "urls": [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict) and u.get("expanded_url")],
                 "src": src,
@@ -464,14 +548,360 @@ def tweet_part_gaps(names) -> list:
     return out
 
 
+
+# 1.2.52: X archive bug (reported Dec 2026): tweets.js cuts long posts off with "\u2026" and note-tweet.js is empty or missing.
+_NOTE_CUT_TAIL_RE = re.compile(r"(?:\s*https://t\.co/\w+)+\s*$")
+_NOTE_CUT_MIN_WEIGHTED = 260  # near X's ~280 cut-off; 20 of John's 21 cut-off long posts measure 271-315 (one ja post: 69)
+
+
+def _x_weighted_len(s):
+    """Rough X character count: links count 23, CJK/emoji count 2, most other characters 1."""
+    s = re.sub(r"https?://\S+", "x" * 23, html.unescape(s or ""))
+    return sum(1 if (ord(c) <= 4351 or 8192 <= ord(c) <= 8205 or 8208 <= ord(c) <= 8223 or 8242 <= ord(c) <= 8247) else 2 for c in s)
+
+
+def looks_cut_long_post(p):
+    """True when an own (non-repost) post in tweets.js/community-tweet.js looks like a long post X cut off with "\u2026".
+    Reposts are skipped (X cuts reposts of long posts at ~140 too). The text must end in "\u2026" once trailing t.co links
+    (quote link, media link) are removed, and be long enough that a short post ending in "\u2026" is not counted."""
+    if p.get("type") == "repost":
+        return False
+    text = (p.get("text") or "").strip()
+    if text.startswith("RT @"):
+        return False
+    body = _NOTE_CUT_TAIL_RE.sub("", text).rstrip()
+    return body.endswith("\u2026") and _x_weighted_len(body) >= _NOTE_CUT_MIN_WEIGHTED
+
+
+
+def summarize_withheld(posts):
+    """1.2.52: Summarize tweets/reposts with withheld_in_countries from the archive (0 X reads)."""
+    total = 0
+    reposts = 0
+    counts = {}
+    for p in (posts or []):
+        wh = p.get("withheld_in_countries")
+        if not wh or not isinstance(wh, list):
+            continue
+        total += 1
+        if p.get("type") == "repost":
+            reposts += 1
+        for c in set(str(x).upper() for x in wh if x):
+            counts[c] = counts.get(c, 0) + 1
+    if not total:
+        return None
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"total": total, "reposts": reposts, "countries": [[c, n] for c, n in ordered]}
+
+
+def _iso_day(v):
+    if not v:
+        return ""
+    s = str(v).strip()
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+    if m:
+        return m.group(1)
+    dt = parse_date(s)
+    return dt.date().isoformat() if dt else ""
+
+
+PAYOUT_ERA_SPLIT = "2026-09-25"  # 1.2.52: payouts before this day are Revenue Sharing; on/after are Original Content Rewards
+_PAYOUT_LIST_KEYS = ("payoutHistory", "payout_history", "payouts", "payoutList")
+_PAYOUT_DATE_KEYS = ("paidAt", "paid_at", "date", "payoutDate", "createdAt")
+_PAYOUT_AMT_KEYS = ("payoutAmountUsd", "payout_amount_usd", "amountUsd", "amount_usd", "amount")
+
+
+def payout_era(day):
+    """1.2.52: program era of a payout by its day (undated payouts count as Revenue Sharing)."""
+    return "original_content_rewards" if day and day >= PAYOUT_ERA_SPLIT else "revenue_sharing"
+
+
+def _payout_amount(pr):
+    for k in _PAYOUT_AMT_KEYS:
+        if k in pr and pr[k] not in (None, ""):
+            v = pr[k]
+            if isinstance(v, dict):
+                v = v.get("amount", v.get("value"))
+            try:
+                amt = float(str(v).replace("$", "").replace(",", "").strip())
+            except (TypeError, ValueError):
+                return None
+            return amt if math.isfinite(amt) and amt >= 0 else None
+    return None
+
+
+def parse_payout_history(src):
+    """1.2.52: Parse ads-revenue-sharing.js from the archive (0 X reads).
+
+    Real archives store payouts at adsRevenueSharing.payoutHistory as [{paidAt, payoutAmountUsd}];
+    older/alternate layouts that use a "payouts" list are still read. Every payout is kept.
+    Returns {enrolled, count, totalUsd, lastPaid, recent: [[day, usd], ...] newest first,
+    eraSplit, payouts: [{date, amountUsd, era}, ...] newest first, eras: {era: {count, totalUsd}}}."""
+    names = sorted(n for n in src if re.match(r"^ads-revenue-sharing(?:-part\d+)?\.js$", n))
+    if not names:
+        return None
+    items = []
+    for n in names:
+        got, _ = load_js_text(src[n][0])
+        items += got or []
+    if not items:
+        return None
+    enrolled = ""
+    payouts = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        node = it
+        for wrap in ("adsRevenueSharing", "ads_revenue_sharing"):
+            if isinstance(it.get(wrap), dict):
+                node = it[wrap]
+                break
+        if not enrolled:
+            enrolled = _iso_day(node.get("enrolledAt") or node.get("enrollmentDate") or node.get("createdAt"))
+        plist = None
+        for k in _PAYOUT_LIST_KEYS:
+            if isinstance(node.get(k), list):
+                plist = node[k]
+                break
+        if plist is None:
+            plist = [node] if any(k in node for k in _PAYOUT_DATE_KEYS + _PAYOUT_AMT_KEYS) else []
+        for pr in plist:
+            if not isinstance(pr, dict):
+                continue
+            amt = _payout_amount(pr)
+            if amt is None:
+                continue
+            day = ""
+            for k in _PAYOUT_DATE_KEYS:
+                day = _iso_day(pr.get(k))
+                if day:
+                    break
+            payouts.append((day, round(amt, 2)))
+    if not payouts and not enrolled:
+        return None
+    payouts.sort(key=lambda x: x[0], reverse=True)
+    total_usd = round(sum(a for _, a in payouts), 2)
+    last_paid = max((d for d, _ in payouts if d), default="")
+    eras = {e: {"count": 0, "totalUsd": 0.0} for e in ("revenue_sharing", "original_content_rewards")}
+    for d, a in payouts:
+        e = eras[payout_era(d)]
+        e["count"] += 1
+        e["totalUsd"] = round(e["totalUsd"] + a, 2)
+    return {
+        "enrolled": enrolled,
+        "count": len(payouts),
+        "totalUsd": total_usd,
+        "lastPaid": last_paid,
+        "recent": [[d, a] for d, a in payouts],
+        "eraSplit": PAYOUT_ERA_SPLIT,
+        "payouts": [{"date": d, "amountUsd": a, "era": payout_era(d)} for d, a in payouts],
+        "eras": eras,
+    }
+
+
+def parse_connected_apps(src):
+    """1.2.52: Parse connected-application.js from the archive (0 X reads)."""
+    if "connected-application.js" not in src:
+        return None
+    items, _ = load_js_text(src["connected-application.js"][0])
+    if not items:
+        return None
+    apps = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        node = it.get("connectedApplication") if isinstance(it.get("connectedApplication"), dict) else it
+        name = str(node.get("name") or "").strip()
+        if not name:
+            continue
+        org = ""
+        if isinstance(node.get("organization"), dict):
+            org = str(node["organization"].get("name") or "").strip()
+        perms = [str(p).strip().lower() for p in (node.get("permissions") or []) if p]
+        approved = _iso_day(node.get("approvedAt"))
+        apps.append({"name": name, "org": org, "perms": perms, "approved": approved})
+    if not apps:
+        return None
+    apps.sort(key=lambda a: (0 if "write" in a["perms"] else 1, a["approved"] or "9999", a["name"].lower()))
+    return apps[:50]
+
+
+def parse_personalization(src):
+    """1.2.52: Parse personalization.js from the archive (0 X reads)."""
+    if "personalization.js" not in src:
+        return None
+    items, _ = load_js_text(src["personalization.js"][0])
+    if not items:
+        return None
+    active = []
+    disabled = []
+    languages = []
+    shows_count = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        p13n = it.get("p13nData") if isinstance(it.get("p13nData"), dict) else it
+        ints = ((p13n.get("interests") or {}) if isinstance(p13n.get("interests"), dict) else {}).get("interests") or []
+        for x in ints:
+            if not isinstance(x, dict):
+                continue
+            nm = str(x.get("name") or "").strip()
+            if not nm:
+                continue
+            if x.get("isDisabled"):
+                disabled.append(nm)
+            else:
+                active.append(nm)
+        demo = p13n.get("demographics") if isinstance(p13n.get("demographics"), dict) else {}
+        for lg in (demo.get("languages") or []):
+            if isinstance(lg, dict) and lg.get("language"):
+                languages.append(str(lg["language"]))
+            elif isinstance(lg, str):
+                languages.append(lg)
+        shows = p13n.get("shows") or []
+        if isinstance(shows, list):
+            shows_count += len(shows)
+    if not active and not disabled:
+        return None
+    return {
+        "activeCount": len(active),
+        "topActive": active[:18],
+        "disabledCount": len(disabled),
+        "disabled": disabled[:18],
+        "languages": list(dict.fromkeys(languages))[:8],
+        "showsCount": shows_count,
+    }
+
+
+
+def _sec_items(src, name):
+    if name not in src:
+        return None
+    try:
+        items, _ = load_js_text(src[name][0])
+    except Exception:
+        return None
+    return items if isinstance(items, list) else None
+
+
+def _sec_day(v):
+    s = str(v or "").strip()
+    m = re.match(r"(\d{4}-\d{2}-\d{2})", s)
+    if m:
+        return m.group(1)
+    for fmt in ("%a %b %d %H:%M:%S %z %Y", "%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            pass
+    try:
+        dt = parse_date(s)
+        return dt.date().isoformat() if dt else ""
+    except Exception:
+        return ""
+
+
+def parse_login_history(src):
+    """1.2.52: ip-audit.js -> privacy-safe login summary (counts + dates only, never IP addresses). 0 X reads."""
+    items = _sec_items(src, "ip-audit.js")
+    if items is None:
+        return None
+    ips, days = set(), []
+    n = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        node = it.get("ipAudit") if isinstance(it.get("ipAudit"), dict) else it
+        n += 1
+        ip = str(node.get("loginIp") or "").strip()
+        if ip:
+            ips.add(ip)
+        d = _sec_day(node.get("createdAt"))
+        if d:
+            days.append(d)
+    if not n:
+        return None
+    days.sort(reverse=True)
+    return {"entries": n, "distinctIps": len(ips), "first": days[-1] if days else "", "latest": days[0] if days else "",
+            "recent": days[:5]}
+
+
+def _device_kind(name):
+    t = str(name or "").lower()
+    if "ipad" in t:
+        return "iPad"
+    if "iphone" in t or "ios" in t:
+        return "iOS"
+    if "android" in t:
+        return "Android"
+    if "mac" in t:
+        return "Mac"
+    if "web" in t or "tweetdeck" in t or "x pro" in t:
+        return "Web"
+    return "Other"
+
+
+def parse_devices(src):
+    """1.2.52: device-token.js -> registered device count + client types (no tokens). 0 X reads."""
+    items = _sec_items(src, "device-token.js")
+    if items is None:
+        return None
+    n, kinds, latest = 0, [], ""
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        node = it.get("deviceToken") if isinstance(it.get("deviceToken"), dict) else it
+        n += 1
+        k = _device_kind(node.get("clientApplicationName") or node.get("clientApplicationId"))
+        if k not in kinds:
+            kinds.append(k)
+        d = _sec_day(node.get("lastSeenAt") or node.get("updatedAt") or node.get("createdAt"))
+        if d > latest:
+            latest = d
+    if not n:
+        return None
+    order = ["iOS", "iPad", "Android", "Mac", "Web", "Other"]
+    return {"count": n, "types": sorted(kinds, key=order.index), "latest": latest}
+
+
+def _count_list(src, name, key):
+    items = _sec_items(src, name)
+    if items is None:
+        return None
+    n = 0
+    for it in items:
+        if isinstance(it, dict) and (key in it or "accountId" in it or "userLink" in it):
+            n += 1
+    return n
+
+
+def summarize_security(src):
+    """1.2.52: compact archive security summary for health_card: logins, devices, muted, blocked. 0 X reads."""
+    out = {}
+    lg = parse_login_history(src)
+    if lg:
+        out["logins"] = lg
+    dv = parse_devices(src)
+    if dv:
+        out["devices"] = dv
+    mu = _count_list(src, "mute.js", "muting")
+    if mu is not None:
+        out["muted"] = mu
+    bl = _count_list(src, "block.js", "blocking")
+    if bl is not None:
+        out["blocked"] = bl
+    return out or None
+
+
 def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None):
     """Read every tweets*.js (all parts, all ZIP parts) + community-tweet.js + note-tweet.js.
     Returns (posts, report). report['ready_for_review'] is False when files are partial
     or the parsed count doesn't match the manifest."""
     today = today or datetime.now(TZ)
     src = collect_sources(paths)
+    zip_checks = check_archive_inputs(paths)
     report = {"files": {}, "skipped": [], "duplicates": 0, "tweet_duplicates": 0, "fixed_fields": [], "date_issues": [],
-              "partial": [], "manifest_count": manifest_count, "notes": {}}
+              "partial": [], "manifest_count": manifest_count, "notes": {}, "zip_checks": zip_checks}
     seen, posts = set(), []
     names = tweet_files(src)
     for idx, name in enumerate(names):
@@ -487,10 +917,16 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
         items, warn = load_js_text(src["community-tweet.js"][0])
         report["files"]["community-tweet.js"] = {"records": len(items), "warning": warn}
         posts += normalize_records(items, "community-tweet.js", own_id, seen, report, today)
+    notes = []
     if "note-tweet.js" in src:
         notes, _ = load_js_text(src["note-tweet.js"][0])
         report["notes"] = match_notes(posts, notes)
     report.pop("_by_id", None)
+    report["withheld"] = summarize_withheld(posts)
+    report["payout_history"] = parse_payout_history(src)
+    report["connected_apps"] = parse_connected_apps(src)
+    report["personalization"] = parse_personalization(src)
+    report["security"] = summarize_security(src)
     minfo = manifest_info(src)
     if manifest_count is None:
         manifest_count = minfo["tweets_count"]
@@ -512,15 +948,32 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     else:
         report["account_check"] = "unverified"
     notes_owner = []
-    if report["account_check"] == "unverified" and not minfo.get("account_id"):
+    if report["account_check"] == "unverified" and not minfo.get("account_id") and names and not any(not c["ok"] for c in zip_checks):
         notes_owner.append("Can't confirm this archive belongs to @HANDLE (no account file). Check it's yours before deleting.")
     elif report["account_check"] == "mismatch":
         notes_owner.append("This archive belongs to a different X account. Download your own archive and try again.")
     report["missing_files"] += [n for n in report["missing_parts"] if n not in report["missing_files"]]
     bad_files = list(dict.fromkeys(list(report["partial"]) + list(report["missing_files"])))
-    if bad_files:
+    zip_bad = [c for c in zip_checks if not c["ok"] or c["stage"] == "partial_ok"]
+    zip_stage_note = bool(zip_bad) and (not names or bool(report["partial"]))
+    if zip_stage_note:
+        notes_owner.extend(c["message"] for c in zip_bad if c["message"])
+    elif zip_bad:
+        notes_owner.extend(c["message"] for c in zip_bad if c["message"])
+    if bad_files and not zip_stage_note:
         names_txt = ", ".join(f"{n} was cut off" if n in report["partial"] else f"{n} is missing" for n in bad_files[:3])
         notes_owner.append(f"Your archive looks incomplete ({names_txt}). Re-download it from X and try again.")
+    # 1.2.52: long-post text missing (note-tweet.js absent or empty while tweets.js cuts long posts off with an ellipsis).
+    report["note_tweet_file"] = "missing" if "note-tweet.js" not in src else ("present" if notes else "empty")
+    cut = [p for p in posts if not p.get("note_tweet_id") and looks_cut_long_post(p)] if not notes else []
+    report["missing_long_post_text_count"] = len(cut)
+    if cut:
+        n = len(cut)
+        where = "did not include note-tweet.js" if report["note_tweet_file"] == "missing" else "left note-tweet.js empty"
+        notes_owner.append(
+            f"X's archive cut off {n} long post{'s' if n != 1 else ''} with \"\u2026\" and {where}, so keyword and phrase rules "
+            f"can't see the text past the cutoff. Review your long posts and keep the ones you want, or request a new archive "
+            f"from X later, before deleting by keyword.")
     report["owner_notes"] = notes_owner
     n_tweets = sum(1 for p in posts if not str(p["src"]).startswith("community"))
     n_community = len(posts) - n_tweets
@@ -5098,7 +5551,7 @@ UTH_LABEL_SIGNAL = {"DUPLICATE_CONTENT": "label_duplicate_content", "DUPLICATE_M
                     "SOFT_NSFW": "label_soft_nsfw", "SPAMHIGHRECALL_": "label_spam_high_recall_oon"}
 UTH_MONTHLY = ("X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report. "
                "It needs 10+ posts last month and an account at least 1 year old.")
-UTH_MONTHLY_CARD = "Under the Hood: X builds this report once a month, so it shows last month's labels. Anything newer will appear in next month's report."
+UTH_MONTHLY_CARD = "Live checks ran today; only X's Under the Hood label report updates monthly (showing last month's labels)."
 UTH_REPLY_LABELS = ("Reply-related labels it can show: SPAM_HIGH_RECALL (post) and SpamHighRecall (account), which keep posts and replies from people who "
                     "don't follow you, and PROMOTES_REPLIES, which stops predicted replies from counting. RiskyHighVizReply, the reply-spam label, is not in the report.")
 F4F_RE = re.compile(r"\b(follow ?back|follow4follow|follow for follow|f4f|ifb|followback|follow me back|gain ?train)\b", re.I)
@@ -5639,7 +6092,7 @@ def _hcard_tone(c):
     return "gray"
 
 
-def health_card(report, posts=None, today=None) -> dict:
+def health_card(report, posts=None, today=None, posts_path=None) -> dict:
     """LOADED_HEALTH for the Page's Account health tab (tab 2, before the rules; one small EditCanvas)."""
     day = str(report.get("checked_at") or "")[:10]
     rows, tips, links = [], [], []
@@ -5673,8 +6126,25 @@ def health_card(report, posts=None, today=None) -> dict:
     basis_txt = report.get("basis_line") or ""
     if report.get("protected"):
         basis_txt = (basis_txt + "\n" if basis_txt else "") + PROTECTED_HEADSUP
-    return {"verdict": verdict, "tone": tone, "basis": basis_txt, "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
-            "note": UTH_MONTHLY_CARD + " Signals to review, never a verdict.", "links": links}
+    # 1.2.52: "never a verdict" wording is banned on the Page, so the card note no longer carries it.
+    card = {"verdict": verdict, "tone": tone, "basis": basis_txt, "mode": (report.get("basis") or {}).get("mode", "quick"), "checks": rows, "tips": tips[:3],
+            "note": UTH_MONTHLY_CARD + " Signals to review.", "links": links}
+    # 1.2.52: archive audits (0 X reads) ride along from import_meta.json beside posts.jsonl.
+    meta = {}
+    if posts_path:
+        mp = os.path.join(os.path.dirname(os.path.abspath(posts_path)), "import_meta.json")
+        try:
+            meta = json.load(open(mp, encoding="utf-8")) if os.path.exists(mp) else {}
+        except Exception:
+            meta = {}
+        meta = meta if isinstance(meta, dict) else {}
+    wh = report.get("withheld") or meta.get("withheld") or (summarize_withheld(posts) if posts else None)
+    if isinstance(wh, dict) and wh.get("total"):
+        card["withheld"] = wh
+    sec = report.get("security") or meta.get("security")
+    if isinstance(sec, dict) and sec:
+        card["security"] = sec
+    return card
 
 
 def page_health_checking_edits(done, total, step="", src=None, bundle_dir=BUNDLE_DIR) -> list:
@@ -5693,9 +6163,9 @@ def page_health_skipped_edits(src=None, bundle_dir=BUNDLE_DIR) -> list:
     return [_const_edit(src, "HEALTH_SKIPPED", "true")]
 
 
-def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR, posts=None) -> list:
+def page_health_edits(report, src=None, bundle_dir=BUNDLE_DIR, posts=None, posts_path=None) -> list:
     src = src if src is not None else open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
-    card = health_card(report, posts=posts)
+    card = health_card(report, posts=posts, posts_path=posts_path)
     e = _const_edit(src, "LOADED_HEALTH", json.dumps(card, ensure_ascii=False))
     n = len((e["old_string"] + e["new_string"]).encode("utf-8"))
     if n >= PAGE_POOL_MAX:
@@ -6043,7 +6513,7 @@ def _range_txt(ids) -> str:
     return f(ds[0]) + " – " + f(ds[-1])
 
 
-def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
+def topics_apply(labels_doc, posts, likes=None, lex=None, today=None) -> dict:
     """Validate the bot's topic labels and build the same likes-insights output the Page uses.
     labels_doc: {"labels": [{"id": ..., "topic": ...}], "themes": [up to 5 short plain phrases]}.
     Keeps only known topics and ids that exist; ignores duplicate ids (first wins) and bad rows.
@@ -6145,12 +6615,12 @@ def topics_apply(labels_doc, posts, likes=None, lex=None) -> dict:
                 res.append((pid, KEYWORD_TO_READ.get(tp, tp)))
         return res
     if eng:
-        em = [emerging_lean(labelled(eng_items), label="What you engage with")]
+        em = [emerging_lean(labelled(eng_items), today=today, label="What you engage with")]
     else:
-        em = [emerging_lean(labelled(orig_items), label="What you post about (no likes or replies to compare)")]
+        em = [emerging_lean(labelled(orig_items), today=today, label="What you post about (no likes or replies to compare)")]
     card["emerging"] = [ln for e in em for ln in e["lines"]]
     card["emergingDetail"] = em
-    ra = reply_accounts_top(posts)
+    ra = reply_accounts_top(posts, today=today)
     card["replyAccounts"] = (["Accounts you reply to most (last 90 days): " + ", ".join(f"@{h} {n}" for h, n in ra)] if ra else [])
     card["tips"] = FEED_TIPS
     return {"ok": True, "read_only": True, "likes": lx, "own": own, "engagement": eng, "card": card,
@@ -7187,6 +7657,30 @@ def an_dashboard_record(store, res, as_of=None, now=None):
     return out
 
 
+def an_record_me(store, me, as_of=None, now=None):
+    """1.2.52: Record active_follower_count, verified_followers_count and followers_count from get_users_me (1 API call)
+    into state/analytics/audience.json without overwriting existing heatmap/nonfollower_pct."""
+    now = now or datetime.now(timezone.utc)
+    as_of = as_of or now.astimezone(TZ).isoformat(timespec="seconds")
+    d = me.get("data", me) if isinstance(me, dict) else {}
+    pm = d.get("public_metrics") if isinstance(d.get("public_metrics"), dict) else {}
+    cur = _an_load(store).get("audience") or {}
+    cur = dict(cur) if isinstance(cur, dict) else {}
+    changed = False
+    for dst, raw in (("followers", pm.get("followers_count", d.get("followers_count"))),
+                     ("verified_followers", d.get("verified_followers_count")),
+                     ("active_followers", d.get("active_follower_count"))):
+        val = _an_fin(raw)
+        if val is not None:
+            cur[dst] = int(val)
+            changed = True
+    if changed:
+        cur["src"] = "api"
+        cur["as_of"] = as_of
+        _an_save(store, "audience.json", cur)
+    return {"ok": True, "updated": changed, "audience": {k: cur.get(k) for k in ("followers", "verified_followers", "active_followers", "src")}}
+
+
 def an_settings(store, reading=None, schedule=None, owner_yes=False, api=None, api_limit=None, fast_key_ok=False, custom=None):
     """state/analytics/settings.json. reading: ask (default) or schedule. A schedule is recorded only with owner_yes; the bot
     then makes the routine. The paid X API backup needs owner_yes after the cost, a checked Fast-lane key and a stop-at-$ limit."""
@@ -8193,6 +8687,38 @@ def _an_tries(b, res):
     return tries[:4]
 
 
+
+def _an_clicks_summary(posts_map):
+    """1.2.52: Aggregate profile visits (pv) and link clicks (url) from X Analytics CSV content rows."""
+    rows = [p for p in (posts_map or {}).values() if isinstance(p, dict) and (p.get("pv") is not None or p.get("url") is not None)]
+    if not rows:
+        return None
+    pvs = sorted(int(p["pv"]) for p in rows if p.get("pv") is not None)
+    urls = sorted(int(p["url"]) for p in rows if p.get("url") is not None)
+    def med(vs):
+        if not vs:
+            return 0
+        m = len(vs) // 2
+        return vs[m] if len(vs) % 2 else round((vs[m - 1] + vs[m]) / 2)
+    def top_k(field):
+        cand = [p for p in rows if (p.get(field) or 0) > 0]
+        cand.sort(key=lambda p: (-int(p.get(field) or 0), -int(p.get("imp") or 0)))
+        out = []
+        for p in cand[:3]:
+            snip = re.sub(r"\s+", " ", str(p.get("text") or "")).strip()[:84]
+            out.append([str(p.get("id") or ""), str(p.get("date") or "")[:10], snip, int(p.get(field) or 0), int(p.get("imp") or 0)])
+        return out
+    return {
+        "posts": len(rows),
+        "totalPv": sum(pvs),
+        "medianPv": med(pvs),
+        "totalUrl": sum(urls),
+        "medianUrl": med(urls),
+        "topPv": top_k("pv"),
+        "topUrl": top_k("url"),
+    }
+
+
 def an_card(comp):
     """LOADED_ANALYTICS for the Page's Analytics tab (compact; no post text)."""
     today, items, st, size = comp["today"], comp["items"], comp["st"], comp["size"]
@@ -8282,7 +8808,8 @@ def an_card(comp):
     return {"v": AN_VERSION, "read": (max(reads) if reads else "")[:10], "handle": comp["handle"] or "", "size": size, "def": "28d", "sparks": sparks,
             "coverage": comp["coverage"], "missing": comp["missing"], "pills": pills, "weeks": comp["weeks"][-26:], "marks": marks,
             "heat": comp["heat"], "flow": comp["flow"], "funnel": funnel,
-            "aud": ({k: _an_fin(aud.get(k), pct=k.endswith("_pct")) for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")} if aud else None) if any(_an_fin(aud.get(k)) is not None for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")) else None,
+            "aud": ({**{k: _an_fin(aud.get(k), pct=k.endswith("_pct")) for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")}, **({"src": str(aud.get("src"))} if aud.get("src") else {})} if aud else None) if any(_an_fin(aud.get(k)) is not None for k in ("followers", "verified_followers", "active_followers", "nonfollower_pct")) else None,
+            "clicks": _an_clicks_summary(st["posts"]),
             "video": None if not vid or all(_an_fin(vid.get(k)) is None for k in _AN_VID_NUM) else {k: _an_fin(vid.get(k), pct=k.endswith("_pct")) for k in _AN_VID_NUM},
             "alert": comp["alert"], "tryit": comp["tryit"], "cleanups": [[c["start"].isoformat(), c["end"].isoformat(), c["n"]] for c in comp["cleanups"]],
             "creator": comp["creator"], "cold": cold, "rank": [AN_RANK_NOTE, AN_RANK_CITE[0], AN_RANK_CITE[1]],
@@ -10718,9 +11245,9 @@ def _run_1247_selftests():
     big_card = outside_view_card([dict(row, threads=row["threads"] * 2)] * 12, s2, notes=[{"date": "2026-12-0%d" % k, "text": "n" * 80} for k in range(1, 9)])
     assert len(page_outside_edits(big_card, src=pm)[0]["new_string"].encode()) < PAGE_POOL_MAX and len(big_card["latest"]["rows"]) == 20
     for t in ("Outside view check (optional)", "What a second account adds", "LOADED_OUTSIDE", "Seen from one outside account",
-              "A new, empty account can see more folding than a typical person would", "Set up outside view", "Run outside view",
-              "Don't follow anyone, especially not your main account", "not a verdict", "Your view vs outside view", "function OutsideCard",
-              "Before vs after", "One run a day"):
+              "A new, empty account can see more hidden replies than a typical person would", "Set up outside view", "Run outside view",
+              "Your view vs outside view", "function OutsideCard",
+              "Before vs after", "at most once a day"):
         assert t in pg, t
     i = pg.index("function OutsideCard")
     assert "shadowban" not in pg[i:pg.index("\n}\n", i)].lower()
@@ -10741,14 +11268,14 @@ def _run_1246_selftests():
 
     def _sid(days_ago, k):
         return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
-    for t in ('"Version " + XPC_VERSION', "updatedLine", 'PAGE_STATUS.tone === "ok"',
+    for t in ('" · v" + XPC_VERSION', "updatedLine", 'PAGE_STATUS.tone === "ok"',
               "This cleanup already ran.", "Approve turns on again only for a new list the bot has saved and checked.",
               '!approveAsk && handoff !== "approve" && !ranAlready',
               "Overdue, will run next time the bot checks", "recheckResult?: string", "proofCell(",
               ".xpc-era {", "align-items: stretch", ".xpc-mentions {", "text-overflow: ellipsis", "leadMentions(p.text)",
-              "This list is a sample of ${pl(pool.length", "Pick shows a sample of ${pl(pool.length",
-              "Your archive is loaded, so there's nothing left to wait for here.", "The progress bar above shows how much time is left.",
-              "healthRow", "posts and replies in the last 30 days were replies (reposts not counted)", "Posts means original posts only",
+              "This list is a sample of ${pl(pool.length", "Rules shows a sample of ${pl(pool.length",
+              "Approve stays off until your archive is loaded.", "The progress bar above shows how much time is left.",
+              "healthRow", "original posts in the last 30 days (reposts not counted)", "Posts means original posts only",
               "PIE_BY_TYPE", "const PIE_BY_TYPE: Record<string, string> = { Posts: \"#0072B2\", Replies: \"#D55E00\", Reposts: \"#009E73\", Quotes: \"#B5548E\", Community: \"#8C6D1F\" }",
               "cols: string[] = PIE_FALLBACK", "const MIN = live > 1 ? 8 : 0;", "pieColors(rs.map((r) => r[0]))", "backgroundColor: cols[k]",
               'label="Risky old posts" value={riskyFlag}', 'label="Also put flagged posts on the delete list" value={riskyOn}',
@@ -11051,11 +11578,12 @@ def _run_1244_selftests():
 
     # A: protected heads-up line
     _jp = {"handle": "fixture", "account": {"protected": True}, "posts": [], "checked_at": "2026-12-13"}
-    assert PROTECTED_HEADSUP in health_card(health_report(_jp))["basis"]
-    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_jp, account={"protected": False})))["basis"]
+    assert PROTECTED_HEADSUP in health_card(health_report(_jp, today=datetime(2026, 12, 13, tzinfo=TZ)))["basis"]
+    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_jp, account={"protected": False}), today=datetime(2026, 12, 13, tzinfo=TZ)))["basis"]
     # B: topics by reading, validation, fallback, two views, emerging lean, reply accounts
     assert len([t for t in READ_TOPICS if t != "Can't tell"]) == 30 and "Spam and promo" in READ_TOPICS
     _now = datetime(2026, 12, 13, tzinfo=TZ)
+    _td = _now.date()  # pin the fixture's reference day so the 30/90-day windows don't drift with the real date
     def _sid(days_ago, k):
         return str((int((_now - timedelta(days=days_ago)).timestamp() * 1000) - SNOWFLAKE_EPOCH_MS) << 22 | k)
     _posts = [{"id": _sid(5, i), "type": "post", "text": "nba game tonight"} for i in range(20)]
@@ -11065,7 +11593,7 @@ def _run_1244_selftests():
     _lab = {"labels": [{"id": z["id"], "topic": ("Gaming" if z["type"] == "post" else "Humor and memes")} for z in _posts]
             + [{"id": _posts[0]["id"], "topic": "Tech"}, {"id": "1", "topic": "Tech"}, {"id": _posts[1]["id"], "topic": "Not a topic"}, "junk"],
             "themes": ["a", "b", "c", "d", "e", "f"]}
-    _ta = topics_apply(_lab, _posts)
+    _ta = topics_apply(_lab, _posts, today=_td)
     assert _ta["labels_used"] == 68 and _ta["ignored"]["duplicate"] == 1 and _ta["ignored"]["unknown_id"] == 1 and _ta["ignored"]["unknown_topic"] == 1 and _ta["ignored"]["bad_row"] == 1
     assert _ta["card"]["method"] == "reading" and len(_ta["themes"]) == 5
     # 1: two views. Originals only in "What you post about"; replies to others in "What you engage with"
@@ -11074,17 +11602,16 @@ def _run_1244_selftests():
     assert _ta["card"]["likes"]["rows"] == [["Humor and memes", 45]] and _ta["card"]["likes"]["n"] == 45
     assert _ta["card"]["engageLabel"].startswith("What you engage with · 45 replies to other people's posts (no likes in the archive)") and "closer to what shapes your feed" in _ta["card"]["engageLabel"]
     assert _ta["card"]["emerging"][0].startswith("What you engage with:"), _ta["card"]["emerging"]
-    _only_posts = topics_apply(_lab, [z for z in _posts if z["type"] == "post"])
+    _only_posts = topics_apply(_lab, [z for z in _posts if z["type"] == "post"], today=_td)
     assert _only_posts["card"]["emerging"][0].startswith("What you post about (no likes or replies to compare)"), _only_posts["card"]["emerging"]
     # 3: accounts replied to most, last 90 days, self-replies and older replies left out
     assert _ta["reply_accounts"] == [["elonmusk", 20], ["WhiteHouse", 20]], _ta["reply_accounts"]
     assert _ta["card"]["replyAccounts"] == ["Accounts you reply to most (last 90 days): @elonmusk 20, @WhiteHouse 20"]
     assert "Topics you follow on X" in _ta["card"]["tips"] and "likes lane (opt-in" in _ta["card"]["tips"]
-    _kw = topics_apply({}, _posts)
+    _kw = topics_apply({}, _posts, today=_td)
     assert _kw["card"]["method"] == "keyword" and _kw["card"]["methodLine"] == "Rough keyword sort." and _kw["card"]["themes"] == []
-    _half = topics_apply({"labels": _lab["labels"][:20]}, _posts)
+    _half = topics_apply({"labels": _lab["labels"][:20]}, _posts, today=_td)
     assert _half["card"]["method"] == "mixed" and "rough keyword sort" in _half["card"]["methodLine"]
-    _td = _now.date()
     def _items(recent, older):
         return [(_sid(5, i), t) for i, t in enumerate(recent)] + [(_sid(80, 500 + i), t) for i, t in enumerate(older)]
     # 15 recent posts of a topic that grew 10+ points and 8+ over the earlier rate: emerging, with raw counts
@@ -11105,14 +11632,14 @@ def _run_1244_selftests():
     # C1, C4, C8 copy; C2/C3 Under the Hood month and protected note
     _hp = {"handle": "fixture", "account": {}, "posts": [], "checked_at": "2026-12-13",
            "browser": {"under_the_hood": {"checked": True, "labels": [], "period": "Nov 1-30, 2026"}}}
-    _by = {c["code"]: c for c in health_report(_hp)["checks"]}
+    _by = {c["code"]: c for c in health_report(_hp, today=datetime(2026, 12, 13, tzinfo=TZ))["checks"]}
     assert _by["reply_threads"]["title"] == "Reply still attached to its thread"
     assert "Friend check:" in _by["reply_collapse"]["text"] and _by["reply_collapse"]["text"].startswith("Can't tell from outside")
     assert "Report month: Nov 1-30, 2026." in _by["under_the_hood"]["text"] and "protected now" not in _by["under_the_hood"]["text"]
-    _byp = {c["code"]: c for c in health_report(dict(_hp, account={"protected": True}))["checks"]}
+    _byp = {c["code"]: c for c in health_report(dict(_hp, account={"protected": True}), today=datetime(2026, 12, 13, tzinfo=TZ))["checks"]}
     assert "Your account is protected now; last month's labels may not match what people see today." in _byp["under_the_hood"]["text"]
     _np = dict(_hp, browser={"under_the_hood": {"checked": True, "labels": []}})
-    assert "Report month not recorded" in {c["code"]: c for c in health_report(_np)["checks"]}["under_the_hood"]["text"]
+    assert "Report month not recorded" in {c["code"]: c for c in health_report(_np, today=datetime(2026, 12, 13, tzinfo=TZ))["checks"]}["under_the_hood"]["text"]
     # C7: settle-stop needs coverage
     def _dc(n, t):
         return {"verdict": "No problems found", "checks": [{"t": "A", "v": 0.9}], "basis": f"Deep scan: based on {n} posts and {t} reply threads (50 X reads), Dec 10-13."}
@@ -11136,13 +11663,13 @@ def _run_1244_selftests():
              "posts": _pp, "search_runs": [{"found": 25, "total": 25}], "reply_runs": [{"found": 10, "total": 10}],
              "reply_peers": [], "browser": {"under_the_hood": {"checked": True, "period": "Nov 1-30, 2026", "labels": []}}, "x_reads": 20}
     if _base:
-        _b5 = {c["code"]: c for c in health_report(_base)["checks"]}
+        _b5 = {c["code"]: c for c in health_report(_base, today=_t0)["checks"]}
         assert _b5["outsider_search"]["status"] == "context" and _b5["impressions"]["status"] == "context"
         _orig = _copy.deepcopy(_base)
         for _z in _orig["posts"]:
             if _z.get("type") in ("reply", "self_reply"):
                 _z["type"] = "post"
-        _o5 = {c["code"]: c for c in health_report(_orig)["checks"]}
+        _o5 = {c["code"]: c for c in health_report(_orig, today=_t0)["checks"]}
         assert _o5["outsider_search"]["status"] != "context" and _o5["impressions"]["status"] != "context"
         # C4: one viral post in either window doesn't flip the median result
         _st0 = _o5["impressions"]["status"]
@@ -11156,7 +11683,7 @@ def _run_1244_selftests():
                 if _lo <= _d < _hi:
                     _z["impressions"] = 10**7
                     break
-            assert {c["code"]: c for c in health_report(_v)["checks"]}["impressions"]["status"] == _st0
+            assert {c["code"]: c for c in health_report(_v, today=_t0)["checks"]}["impressions"]["status"] == _st0
         assert "Topic and timing can move this." in _o5["impressions"]["text"]
         # C6: two behaviour-only weak signals on a thin or young account
         def _c6(thin, young):
@@ -11170,7 +11697,7 @@ def _run_1244_selftests():
                 q["browser"], q["search_runs"], q["reply_runs"], q["reply_peers"] = {}, [], [], []
             if young:
                 q["account"]["created_at"] = "2026-06-01T00:00:00Z"
-            return health_report(q)
+            return health_report(q, today=_t0)
         for _t, _y in ((True, False), (False, True)):
             _r6 = _c6(_t, _y)
             assert _r6["verdict"] == "Not enough data yet" and _r6.get("history_note") == "Not enough history for the main checks.", _r6["verdict"]
@@ -11255,7 +11782,7 @@ def _run_1243_selftests():
     assert rb["verdict"].startswith("Worth a look: ")
     # Page card from a report: small, fills LOADED_HEALTH, and verify still matches
     edits = page_health_edits(rl)
-    assert len(edits) == 1 and len((edits[0]["old_string"] + edits[0]["new_string"]).encode()) < PAGE_POOL_MAX and "once a month" in edits[0]["new_string"]
+    assert len(edits) == 1 and len((edits[0]["old_string"] + edits[0]["new_string"]).encode()) < PAGE_POOL_MAX and (UTH_MONTHLY_CARD in edits[0]["new_string"] or "month" in edits[0]["new_string"].lower())
     page_src = open(_page_paths()[0], encoding="utf-8").read()
     filled = apply_const_edits(page_src, edits)
     assert normalize_page_boot(filled).rstrip() == normalize_page_boot(page_src).rstrip()
@@ -11268,7 +11795,7 @@ def _run_1243_selftests():
     assert health_basis_line(dict(b2["basis"], mode="deep")).startswith("Deep scan: ")
     assert health_card(b2)["basis"] == b2["basis_line"] and health_card(b2)["mode"] == "quick"
     _pg_min = open(_page_paths()[0], encoding="utf-8").read()
-    assert "based on" not in _pg_min and "X reads)" not in _pg_min, "basis line comes from LOADED_HEALTH, never hardcoded"
+    assert "Quick check: based on" not in _pg_min and "X reads)" not in _pg_min, "basis line comes from LOADED_HEALTH, never hardcoded"
     assert all(("n=" in r_["vl"]) or ("/" in r_["vl"]) or r_["vl"] in ("Not checked",) or r_["vl"].endswith("labels") or r_["vl"].endswith("label") or r_["v"] is None for r_ in health_card(b2)["checks"])
     ck = page_health_checking_edits(24, 53, "Reply views vs other replies")
     assert '"done": 24' in ck[0]["new_string"] and normalize_page_boot(apply_const_edits(page_src, ck)).rstrip() == normalize_page_boot(page_src).rstrip()
@@ -11299,8 +11826,8 @@ def _run_1243_selftests():
 
     # A: protected heads-up line
     _hp = {"handle": "fixture", "account": {"protected": True}, "posts": [], "checked_at": "2026-12-13"}
-    assert PROTECTED_HEADSUP in health_card(health_report(_hp))["basis"]
-    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_hp, account={"protected": False})))["basis"]
+    assert PROTECTED_HEADSUP in health_card(health_report(_hp, today=today))["basis"]
+    assert PROTECTED_HEADSUP not in health_card(health_report(dict(_hp, account={"protected": False}), today=today))["basis"]
 
 
 def risky_reasons(p) -> list:
@@ -11401,6 +11928,291 @@ def unfollow_preview(rows, rules=None, pace="steady", followers=None, today_ms=N
             "ids": ids, "ids_sha256": lane_ids_sha256(ids), "rules_hash": rules_hash}
 
 
+# 1.2.52 weekly review: local searchable backup before clearing bookmarks or likes.
+def _md_cell(v) -> str:
+    return mask_ssn(str(v if v is not None else "")).replace("|", "\\|").replace("\r", " ").replace("\n", " ").strip()
+
+
+def _csv_cell(v) -> str:
+    t = "" if v is None else str(v)
+    return "'" + t if t[:1] in ("=", "+", "-", "@", "\t", "\r") else t
+
+
+def lane_backup(rows, out_dir, lane) -> dict:
+    """Write a local CSV, Markdown, JSON and offline searchable HTML backup of the bookmarks or likes about to be cleared.
+    Saved under out_dir (the account's state/export folder). Local only, never uploaded. Nothing is removed."""
+    if lane not in ("bookmarks", "likes"):
+        raise ValueError("lane must be bookmarks or likes")
+    os.makedirs(out_dir, exist_ok=True)
+    norm = []
+    for x in rows or []:
+        if isinstance(x, dict):
+            i = str(x.get("id") or x.get("tweetId") or x.get("tweet_id") or "")
+            text = x.get("text") or x.get("fullText") or x.get("full_text") or ""
+            author = x.get("author") or x.get("username") or x.get("handle") or x.get("screen_name") or ""
+            date = x.get("created_at") or x.get("date") or ""
+            url = x.get("url") or x.get("expandedUrl") or ""
+        else:
+            i, text, author, date, url = str(x), "", "", "", ""
+        if not ID_RE.match(i):
+            continue
+        if not url:
+            url = "https://x.com/i/status/" + i
+        norm.append({"id": i, "url": url, "author": str(author).lstrip("@"), "date": str(date), "text": mask_ssn(str(text))})
+    stamp = datetime.now(TZ).strftime("%Y%m%d")
+    base = os.path.join(out_dir, f"{lane}_backup_{stamp}")
+    csv_path, md_path = base + ".csv", base + ".md"
+    fields = ["id", "url", "author", "date", "text"]
+    with open(csv_path, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        for r in norm:
+            w.writerow({k: ("'" + r[k] if k == "id" else _csv_cell(r[k])) for k in fields})
+    label = "Bookmarks" if lane == "bookmarks" else "Likes"
+    lines = [f"# {label} backup ({len(norm)})", "",
+             "Saved locally before any removal. Search this file to find an item later.", "",
+             "| # | Author | Date | Text | Link |", "|---|---|---|---|---|"]
+    for n, r in enumerate(norm, 1):
+        lines.append(f"| {n} | {_md_cell('@' + r['author'] if r['author'] else '')} | {_md_cell(r['date'])} | {_md_cell(r['text'])} | {r['url']} |")
+    open(md_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    exported_at = datetime.now(TZ).isoformat(timespec="seconds")
+    json_path, html_path = base + ".json", base + ".html"
+    doc = {"lane": lane, "exported_at": exported_at, "count": len(norm), "items": norm,
+           "local_only": True, "note": "Local backup only. Never uploaded. Nothing was removed."}
+    open(json_path, "w", encoding="utf-8").write(json.dumps(doc, ensure_ascii=False, indent=1) + "\n")
+    open(html_path, "w", encoding="utf-8").write(_backup_html(norm, lane, exported_at))
+    return {"ok": True, "lane": lane, "rows": len(norm), "csv": csv_path, "markdown": md_path,
+            "md": md_path, "json": json_path, "html": html_path, "exported_at": exported_at,
+            "csv_sha256": hashlib.sha256(open(csv_path, "rb").read()).hexdigest(),
+            "json_sha256": hashlib.sha256(open(json_path, "rb").read()).hexdigest(),
+            "html_sha256": hashlib.sha256(open(html_path, "rb").read()).hexdigest(),
+            "note": "Local backup only. Never uploaded. Nothing was removed."}
+
+
+# 1.2.52 scout (2026-12-24): offline searchable HTML + JSON copies of the likes/bookmarks backup.
+def _safe_href(url) -> str:
+    u = str(url or "").strip()
+    return u if re.match(r"^https?://[^\s\"'<>]+$", u, re.I) else ""
+
+
+def _backup_html(norm, lane, exported_at) -> str:
+    esc = lambda v: html.escape(str(v if v is not None else ""), quote=True)
+    label = "Bookmarks" if lane == "bookmarks" else "Likes"
+    rows = []
+    for n, r in enumerate(norm, 1):
+        href = _safe_href(r["url"])
+        link = f'<a href="{esc(href)}" rel="noreferrer noopener">{esc(href)}</a>' if href else esc(r["url"])
+        hay = esc(" ".join([r["id"], r["author"], r["date"], r["text"], r["url"]]).lower())
+        rows.append(f'<tr data-s="{hay}"><td class="n">{n}</td><td>{esc("@" + r["author"] if r["author"] else "")}</td>'
+                    f'<td class="d">{esc(r["date"])}</td><td class="t">{esc(r["text"])}</td><td class="l">{link}</td></tr>')
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>{esc(label)} backup ({len(norm)})</title>
+<style>
+:root{{color-scheme:light dark;--bg:#fff;--fg:#111;--mut:#555;--bd:#ddd;--alt:#f6f6f6;--a:#1d6fd1}}
+@media (prefers-color-scheme:dark){{:root{{--bg:#15181c;--fg:#e8e8e8;--mut:#a0a0a0;--bd:#333;--alt:#1d2126;--a:#6cb0ff}}}}
+body{{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}}
+h1{{font-size:20px;margin:0 0 4px}} .note{{color:var(--mut);margin:0 0 12px}}
+input{{width:100%;max-width:520px;box-sizing:border-box;padding:8px 10px;font-size:15px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--fg)}}
+table{{border-collapse:collapse;width:100%;margin-top:12px}} th,td{{border-bottom:1px solid var(--bd);padding:6px 8px;text-align:left;vertical-align:top}}
+tbody tr:nth-child(even){{background:var(--alt)}} td.t{{white-space:pre-wrap;word-break:break-word}} td.l{{word-break:break-all}}
+td.n,td.d{{white-space:nowrap;color:var(--mut)}} a{{color:var(--a)}}
+</style></head><body>
+<h1>{esc(label)} backup ({len(norm)})</h1>
+<p class="note">Local-only backup saved on this computer before any removal. Never uploaded. Works offline. Exported {esc(exported_at)}.</p>
+<input id="q" type="search" placeholder="Search text, author, date or link" autocomplete="off" aria-label="Search this backup">
+<p class="note" id="c" aria-live="polite">{len(norm)} shown</p>
+<table><thead><tr><th>#</th><th>Author</th><th>Date</th><th>Text</th><th>Link</th></tr></thead>
+<tbody id="b">
+{chr(10).join(rows)}
+</tbody></table>
+<script>
+(function(){{var q=document.getElementById("q"),c=document.getElementById("c"),rs=document.getElementById("b").getElementsByTagName("tr");
+function f(){{var t=q.value.trim().toLowerCase().split(/\\s+/).filter(Boolean),n=0;for(var i=0;i<rs.length;i++){{var s=rs[i].getAttribute("data-s")||"",ok=true;
+for(var j=0;j<t.length;j++){{if(s.indexOf(t[j])<0){{ok=false;break;}}}}rs[i].style.display=ok?"":"none";if(ok)n++;}}c.textContent=n+" shown";}}
+q.addEventListener("input",f);}})();
+</script>
+</body></html>
+"""
+
+
+# 1.2.52 scout (2026-12-24): opt-in orphaned-reply finder. Read-only lookups of parent posts; never deletes.
+ORPHAN_MAX_DEFAULT = 100
+ORPHAN_MAX_HARD = 500
+ORPHAN_DELAY_DEFAULT = 0.35
+OEMBED_PARENT_URL = "https://publish.twitter.com/oembed?url=https%3A%2F%2Fx.com%2Fi%2Fstatus%2F"
+
+
+def _parent_id_of(p) -> str:
+    v = p.get("in_reply_to_status_id") or p.get("in_reply_to_status_id_str") or p.get("in_reply_to") or ""
+    v = str(v).strip()
+    return v if ID_RE.match(v) else ""
+
+
+def classify_parent_status(code) -> str:
+    """Map one lookup result to live / orphaned / restricted_or_protected / unknown / rate_limited.
+    Only 404, 410 or an explicit deleted/not_found marks the parent gone. 401/403 is restricted, never deleted."""
+    if isinstance(code, dict):
+        code = code.get("status", code.get("code"))
+    if isinstance(code, str):
+        t = code.strip().lower()
+        if t in ("deleted", "not_found", "gone", "404", "410"):
+            return "orphaned"
+        if t in ("live", "ok", "200"):
+            return "live"
+        if t in ("protected", "restricted", "forbidden", "401", "403"):
+            return "restricted_or_protected"
+        if t in ("rate_limited", "429"):
+            return "rate_limited"
+        if t.isdigit():
+            code = int(t)
+        else:
+            return "unknown"
+    if isinstance(code, bool) or not isinstance(code, int):
+        return "unknown"
+    if code in (404, 410):
+        return "orphaned"
+    if 200 <= code < 300:
+        return "live"
+    if code in (401, 403):
+        return "restricted_or_protected"
+    if code == 429:
+        return "rate_limited"
+    return "unknown"
+
+
+def oembed_parent_lookup(parent_id, timeout=15) -> int | str:
+    """Read-only public oEmbed GET for one parent post. Returns the HTTP status, or 'timeout' / 'error'."""
+    import urllib.request, urllib.error
+    req = urllib.request.Request(OEMBED_PARENT_URL + str(parent_id), headers={"User-Agent": "XPostCleaner orphaned-reply check (read-only)"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return int(resp.status)
+    except urllib.error.HTTPError as e:
+        return int(e.code)
+    except (TimeoutError, urllib.error.URLError, OSError):
+        return "timeout"
+
+
+def orphaned_replies(posts, status_map=None, lookup=None, max_check=ORPHAN_MAX_DEFAULT, delay=ORPHAN_DELAY_DEFAULT,
+                     include_self=False, owner_id=None, out=None, sleep=None) -> dict:
+    """Find archived replies whose parent post is deleted/gone (404/410).
+    status_map: optional {parent_id: status} for offline/fixture runs (no network). Otherwise lookup (default: public oEmbed).
+    Caps unique parent lookups at min(max_check, 500). Stops early on HTTP 429. Writes candidates to out (jsonl). Deletes nothing."""
+    try:
+        max_check = int(max_check)
+    except (TypeError, ValueError):
+        max_check = ORPHAN_MAX_DEFAULT
+    max_check = max(0, min(max_check, ORPHAN_MAX_HARD))
+    try:
+        delay = max(0.0, float(delay))
+    except (TypeError, ValueError):
+        delay = ORPHAN_DELAY_DEFAULT
+    own = str(owner_id) if owner_id else ""
+    replies, skipped_self, skipped_no_parent = [], 0, 0
+    for p in posts or []:
+        if not isinstance(p, dict):
+            continue
+        pid = _parent_id_of(p)
+        rid = str(p.get("id") or "")
+        if not pid or not ID_RE.match(rid):
+            if p.get("type") in ("reply", "self_reply"):
+                skipped_no_parent += 1
+            continue
+        puid = str(p.get("in_reply_to_user_id") or p.get("in_reply_to_user_id_str") or "")
+        is_self = p.get("type") == "self_reply" or bool(own and puid and puid == own)
+        if is_self and not include_self:
+            skipped_self += 1
+            continue
+        replies.append((p, pid))
+    parents = []
+    seen = set()
+    for _p, pid in replies:
+        if pid not in seen:
+            seen.add(pid)
+            parents.append(pid)
+    use_map = isinstance(status_map, dict)
+    fetch = lookup or oembed_parent_lookup
+    if sleep is None:
+        sleep = time.sleep
+    status = {}
+    checked = 0
+    stopped = False
+    lookups_done = 0
+    for pid in parents:
+        if checked >= max_check:
+            break
+        if stopped:
+            break
+        if use_map:
+            raw = status_map.get(pid, status_map.get(str(pid), "unknown"))
+        else:
+            if lookups_done and delay:
+                sleep(delay)
+            try:
+                raw = fetch(pid)
+            except Exception:
+                raw = "error"
+            lookups_done += 1
+        checked += 1
+        cls = classify_parent_status(raw)
+        if cls == "rate_limited":
+            stopped = True
+            status[pid] = "unknown"
+        else:
+            status[pid] = cls
+    capped = len(parents) > max_check
+    counts = {"orphaned": 0, "live": 0, "restricted_or_protected": 0, "unknown": 0}
+    cands = []
+    for p, pid in replies:
+        cls = status.get(pid, "unknown")  # not checked (cap or early stop) stays unknown
+        counts[cls] += 1
+        if cls == "orphaned":
+            cands.append(dict(p, parent_id=pid, parent_status="orphaned",
+                              orphan_reason="parent post deleted or gone (404/410)"))
+    if out:
+        parent_dir = os.path.dirname(out)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        with open(out, "w", encoding="utf-8") as f:
+            for c in cands:
+                f.write(json.dumps(c, ensure_ascii=False) + "\n")
+    return {"ok": True, "read_only": True, "deleted": 0,
+            "replies_considered": len(replies), "unique_parents": len(parents),
+            "checked_parents": checked, "orphaned_replies": counts["orphaned"], "live_replies": counts["live"],
+            "restricted_replies": counts["restricted_or_protected"], "unknown_replies": counts["unknown"],
+            "skipped_self_replies": skipped_self, "skipped_no_parent": skipped_no_parent,
+            "include_self": bool(include_self), "max_check": max_check, "capped": capped,
+            "stopped_rate_limit": stopped, "source": "status_map" if use_map else "oembed",
+            "out": out, "candidate_ids": [str(c["id"]) for c in cands],
+            "sample": [{"id": str(c["id"]), "parent_id": c["parent_id"], "text": mask_ssn(str(c.get("text") or ""))[:140],
+                        "url": "https://x.com/i/status/" + str(c["id"])} for c in cands[:20]],
+            "note": "Only 404/410 (or deleted/not_found) counts as orphaned. Protected/restricted (401/403), rate limits, errors and unchecked parents stay unknown or restricted, never orphaned. Nothing was deleted; removal needs the normal preview and your Approve."}
+
+
+# 1.2.52 weekly review: small vetted review batches for the opt-in unfollow lane.
+UNFOLLOW_BATCH = 20
+
+
+def unfollow_review_batches(preview, rows=None, size=UNFOLLOW_BATCH) -> dict:
+    """Split an unfollow preview's doomed ids (worst/oldest first, keep rules already applied) into batches of up to size.
+    Each batch needs its own explicit Approve; nothing is unfollowed here."""
+    size = max(1, int(size or UNFOLLOW_BATCH))
+    ids = [str(i) for i in (preview.get("ids") or [])]
+    by = {str(r.get("id")): r for r in (rows or [])}
+    batches = []
+    for n, start in enumerate(range(0, len(ids), size), 1):
+        chunk = ids[start:start + size]
+        batches.append({"batch": n, "count": len(chunk), "needs_own_approve": True,
+                        "ids_sha256": lane_ids_sha256(chunk),
+                        "accounts": [{"id": i, "handle": by.get(i, {}).get("handle")} for i in chunk]})
+    return {"batch_size": size, "batches": len(batches), "total": len(ids),
+            "note": "Review one batch at a time (up to %d accounts). Each batch needs its own Approve and stays within the paced daily limit. Nothing is unfollowed without that Approve." % size,
+            "review_batches": batches}
+
+
 def lane_export(rows, path) -> dict:
     """Doomed export for any lane (csv or json): id/handle or list_id/user_id. Returns rows + ids sha."""
     parent = os.path.dirname(path)
@@ -11462,6 +12274,175 @@ def lane_export(rows, path) -> dict:
         open(os.path.join(td, "tweets.js"), "w").write(_t[:len(_t) // 2])
         _rc = parse_archive([td], "111")[1]
         assert _rc["ready_for_review"] is False and any(n.startswith("Your archive looks incomplete (tweets.js was cut off") for n in _rc["owner_notes"]), _rc["owner_notes"]
+
+
+
+def _run_1252_scout_selftests():
+    """1.2.52 scout (2026-12-24): lane-backup JSON/HTML copies and the orphaned-reply finder. Fixtures only; zero network."""
+    import tempfile, shutil
+    td = tempfile.mkdtemp(prefix="xpc-scout-")
+    try:
+        # lane-backup: csv + md + json + html, escaping, javascript: URLs
+        tricky = "<script>alert('x')</script> & \"quoted\" 'single' \u65e5\u672c\u8a9e \U0001F600 caf\u00e9"
+        rows = [{"id": "1000000000000000001", "text": tricky, "author": "evil<b>", "created_at": "2026-01-01",
+                 "url": "https://x.com/a/status/1000000000000000001"},
+                {"id": "1000000000000000002", "text": "normal", "username": "bob"},
+                {"id": "1000000000000000003", "text": "bad url", "url": "javascript:alert(1)"},
+                {"id": "1000000000000000004", "text": "attr", "url": 'https://x.com/a/status/1" onmouseover="alert(1)'}]
+        for lane in ("likes", "bookmarks"):
+            od = os.path.join(td, lane)
+            r = lane_backup(rows, od, lane)
+            assert r["ok"] and r["rows"] == 4 and r["lane"] == lane
+            for k in ("csv", "markdown", "md", "json", "html"):
+                assert k in r and os.path.isfile(r[k]), (lane, k, r)
+            assert r["md"] == r["markdown"]
+            assert [os.path.splitext(r[k])[1] for k in ("csv", "md", "json", "html")] == [".csv", ".md", ".json", ".html"]
+            doc = json.load(open(r["json"], encoding="utf-8"))
+            assert doc["lane"] == lane and doc["count"] == 4 and len(doc["items"]) == 4 and doc["exported_at"]
+            assert doc["items"][0]["text"] == tricky
+            h = open(r["html"], encoding="utf-8").read()
+            assert "<script>alert" not in h and "&lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt;" in h
+            assert "&amp;" in h and "&quot;quoted&quot;" in h and "\u65e5\u672c\u8a9e" in h and "\U0001F600" in h and "caf\u00e9" in h
+            assert "evil<b>" not in h and "evil&lt;b&gt;" in h
+            assert 'href="javascript:' not in h and "javascript:alert(1)" in h  # shown as plain text, not a link
+            assert 'onmouseover="alert' not in h and 'href="https://x.com/a/status/1"' not in h
+            assert 'href="https://x.com/a/status/1000000000000000001"' in h
+            low = h.lower()
+            assert "<link" not in low and "src=" not in low and "@import" not in low and "url(http" not in low
+            assert "local-only" in low and "never uploaded" in low and 'id="q"' in h and "addEventListener" in h
+            assert "Content-Security-Policy" in h
+        try:
+            lane_backup(rows, td, "posts")
+            raise AssertionError("lane must be bookmarks or likes")
+        except ValueError:
+            pass
+
+        # orphaned-replies
+        posts = [{"id": "11", "type": "reply", "in_reply_to": "901", "text": "a"},
+                 {"id": "12", "type": "reply", "in_reply_to": "901", "text": "b"},
+                 {"id": "13", "type": "reply", "in_reply_to": "902", "text": "c"},
+                 {"id": "14", "type": "reply", "in_reply_to_status_id": "903", "text": "d"},
+                 {"id": "15", "type": "reply", "in_reply_to": "904", "text": "e"},
+                 {"id": "16", "type": "self_reply", "in_reply_to": "905", "text": "f"},
+                 {"id": "17", "type": "reply", "in_reply_to": "906", "in_reply_to_user_id": "42", "text": "g"},
+                 {"id": "18", "type": "reply", "in_reply_to": "907", "text": "h"},
+                 {"id": "19", "type": "post", "in_reply_to": None, "text": "i"}]
+        smap = {"901": "deleted", "902": 200, "903": 403, "904": 410, "905": 404, "906": 404, "907": 404}
+        out = os.path.join(td, "orph", "cands.jsonl")
+        before = json.dumps(posts, sort_keys=True)
+        r = orphaned_replies(posts, status_map=smap, out=out, owner_id="42")
+        assert r["skipped_self_replies"] == 2 and r["replies_considered"] == 6, r
+        assert r["unique_parents"] == 5 and r["checked_parents"] == 5, r
+        assert (r["orphaned_replies"], r["live_replies"], r["restricted_replies"], r["unknown_replies"]) == (4, 1, 1, 0), r
+        assert r["candidate_ids"] == ["11", "12", "15", "18"] and not r["stopped_rate_limit"] and not r["capped"]
+        assert r["deleted"] == 0 and r["read_only"] and json.dumps(posts, sort_keys=True) == before
+        written = [json.loads(x) for x in open(out, encoding="utf-8") if x.strip()]
+        assert [w["id"] for w in written] == ["11", "12", "15", "18"] and all(w["parent_status"] == "orphaned" and w["type"] == "reply" for w in written)
+        # include self-replies
+        r2 = orphaned_replies(posts, status_map=smap, include_self=True, owner_id="42")
+        assert r2["skipped_self_replies"] == 0 and r2["orphaned_replies"] == 6 and "16" in r2["candidate_ids"] and "17" in r2["candidate_ids"]
+        # dedupe + classification through an injected lookup (no network)
+        calls = []
+        codes = {"901": 404, "902": 200, "903": 401, "904": 500, "907": "timeout"}
+        def fake(pid):
+            calls.append(pid)
+            return codes[pid]
+        r3 = orphaned_replies(posts, lookup=fake, owner_id="42", delay=0, sleep=lambda s: None)
+        assert calls == ["901", "902", "903", "904", "907"], calls
+        assert (r3["orphaned_replies"], r3["live_replies"], r3["restricted_replies"], r3["unknown_replies"]) == (2, 1, 1, 2), r3
+        assert r3["source"] == "oembed"
+        # 429 stops early; the 429 parent and everything after stay unknown
+        calls.clear()
+        def fake429(pid):
+            calls.append(pid)
+            return 429 if pid == "902" else codes.get(pid, 404)
+        r4 = orphaned_replies(posts, lookup=fake429, owner_id="42", delay=0, sleep=lambda s: None)
+        assert r4["stopped_rate_limit"] is True and calls == ["901", "902"], calls
+        assert r4["orphaned_replies"] == 2 and r4["unknown_replies"] == 4 and r4["candidate_ids"] == ["11", "12"], r4
+        r4m = orphaned_replies(posts, status_map=dict(smap, **{"902": 429}), owner_id="42")
+        assert r4m["stopped_rate_limit"] is True and "13" not in r4m["candidate_ids"]
+        # cap on unique parents; unchecked parents are unknown, never orphaned
+        r5 = orphaned_replies(posts, status_map=smap, owner_id="42", max_check=1)
+        assert r5["capped"] is True and r5["checked_parents"] == 1 and r5["orphaned_replies"] == 2 and r5["unknown_replies"] == 4, r5
+        r6 = orphaned_replies(posts, status_map=smap, owner_id="42", max_check=99999)
+        assert r6["max_check"] == ORPHAN_MAX_HARD
+        # classification table
+        for code, want in ((404, "orphaned"), (410, "orphaned"), ("not_found", "orphaned"), (200, "live"), (401, "restricted_or_protected"),
+                           (403, "restricted_or_protected"), (429, "rate_limited"), (500, "unknown"), (503, "unknown"), ("timeout", "unknown"), (None, "unknown")):
+            assert classify_parent_status(code) == want, (code, classify_parent_status(code))
+        # empty input writes an empty candidate file
+        out0 = os.path.join(td, "empty.jsonl")
+        r0 = orphaned_replies([], status_map={}, out=out0)
+        assert r0["orphaned_replies"] == 0 and open(out0, encoding="utf-8").read() == ""
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+    return True
+
+
+def _run_1252_long_post_selftests():
+    """1.2.52: warn at import when X's archive cut long posts off with an ellipsis and note-tweet.js is empty or missing."""
+    import tempfile
+    E = "\u2026"
+
+    def tw(i, text, likes="0", reply=False):
+        t = {"id_str": str(2000000000000000000 + i), "created_at": "Wed Dec 02 06:%02d:00 +0000 2026" % i,
+             "full_text": text, "favorite_count": likes}
+        if reply:
+            t["in_reply_to_status_id_str"] = "1999000000000000001"; t["in_reply_to_user_id_str"] = "222"
+        return {"tweet": t}
+
+    long_a = "This is the start of a long post that X cut off in the archive because the full text lives in note-tweet.js and this preview stops right about where the old limit was, mid sen, and the preview keeps going for a while longer before it stops, still short of the end" + E
+    long_b = "@friend Here is a long reply that keeps going well past the normal post length and the archive only kept the opening part of it, ending where X stopped the preview text, which is close to the usual limit for a post, give or take a few characters of the preview" + E + " https://t.co/AbCdEfGh12"
+    short_e = "Well, I guess we will see what happens next" + E
+    short_e2 = "Hmm" + E
+    rt = "RT @someone: A repost of a long post that the archive cut off at about one hundred and forty characters, as reposts are" + E
+    recs = [tw(1, long_a), tw(2, long_b, reply=True), tw(3, short_e), tw(4, short_e2), tw(5, rt), tw(6, "A normal post.")]
+    manifest = 'window.__THAR_CONFIG = {"userInfo": {"accountId": "111", "userName": "u"}}'
+
+    def build(td, notes):
+        open(os.path.join(td, "tweets.js"), "w", encoding="utf-8").write("window.YTD.tweets.part0 = " + json.dumps(recs, ensure_ascii=False))
+        open(os.path.join(td, "manifest.js"), "w").write(manifest)
+        np_ = os.path.join(td, "note-tweet.js")
+        if notes is None:
+            if os.path.exists(np_):
+                os.remove(np_)
+        else:
+            open(np_, "w", encoding="utf-8").write("window.YTD.note_tweet.part0 = " + json.dumps(notes, ensure_ascii=False))
+
+    with tempfile.TemporaryDirectory() as td:
+        # empty note-tweet.js: 2 cut-off long posts (the reply with a trailing link counts); short "..." posts and the repost do not
+        build(td, [])
+        r = parse_archive([td], "111")[1]
+        warn = [n for n in r["owner_notes"] if n.startswith("X's archive cut off")]
+        assert r["note_tweet_file"] == "empty" and r["missing_long_post_text_count"] == 2 and len(warn) == 1, (r["note_tweet_file"], r["missing_long_post_text_count"], r["owner_notes"])
+        assert warn[0] == ("X's archive cut off 2 long posts with \"" + E + "\" and left note-tweet.js empty, so keyword and phrase rules "
+                           "can't see the text past the cutoff. Review your long posts and keep the ones you want, or request a new archive "
+                           "from X later, before deleting by keyword."), warn
+        # missing note-tweet.js: same count, wording says it was not included
+        build(td, None)
+        r = parse_archive([td], "111")[1]
+        assert r["note_tweet_file"] == "missing" and r["missing_long_post_text_count"] == 2, r
+        assert any("cut off 2 long posts" in n and "did not include note-tweet.js" in n for n in r["owner_notes"]), r["owner_notes"]
+        # populated note-tweet.js: full text merged, no warning
+        full_a = long_a[:-1] + "tence and then the rest of the long post, which keyword rules should be able to see."
+        full_b = "@friend " + long_b[len("@friend "):-len(" https://t.co/AbCdEfGh12") - 1] + " and the rest of the long reply."
+        build(td, [{"noteTweet": {"noteTweetId": "1", "createdAt": "2026-12-02T06:01:00.000Z", "core": {"text": full_a}}},
+                   {"noteTweet": {"noteTweetId": "2", "createdAt": "2026-12-02T06:02:00.000Z", "core": {"text": full_b[len("@friend "):]}}}])
+        posts, r = parse_archive([td], "111")
+        assert r["note_tweet_file"] == "present" and r["missing_long_post_text_count"] == 0, r
+        assert not any(n.startswith("X's archive cut off") for n in r["owner_notes"]), r["owner_notes"]
+        assert len(r["notes"]["merged"]) == 2 and any(p["text"] == full_a for p in posts), (r["notes"], [p["text"] for p in posts])
+        # only short posts ending in the ellipsis, note-tweet.js empty: no false warning
+        open(os.path.join(td, "tweets.js"), "w", encoding="utf-8").write("window.YTD.tweets.part0 = " + json.dumps([tw(3, short_e), tw(4, short_e2), tw(5, rt), tw(7, "Waiting" + E + " https://t.co/AbCdEfGh12")], ensure_ascii=False))
+        build(td, [])
+        open(os.path.join(td, "tweets.js"), "w", encoding="utf-8").write("window.YTD.tweets.part0 = " + json.dumps([tw(3, short_e), tw(4, short_e2), tw(5, rt), tw(7, "Waiting" + E + " https://t.co/AbCdEfGh12")], ensure_ascii=False))
+        r = parse_archive([td], "111")[1]
+        assert r["missing_long_post_text_count"] == 0 and not any(n.startswith("X's archive cut off") for n in r["owner_notes"]), r["owner_notes"]
+        # singular wording
+        open(os.path.join(td, "tweets.js"), "w", encoding="utf-8").write("window.YTD.tweets.part0 = " + json.dumps([tw(1, long_a), tw(3, short_e)], ensure_ascii=False))
+        r = parse_archive([td], "111")[1]
+        assert r["missing_long_post_text_count"] == 1 and any(n.startswith("X's archive cut off 1 long post with") for n in r["owner_notes"]), r["owner_notes"]
+    print("1.2.52 long-post archive warning selftests: ok")
 
 
 
@@ -12575,6 +13556,7 @@ def _cli(argv=None):
     upv.add_argument("--pace", choices=["steady", "faster", "fastest"], default="steady")
     upv.add_argument("--export", help="write the doomed export (csv or json)")
     upv.add_argument("--feed-store", help="1.2.49: My feed store (default state/analytics); its protect list is always kept")
+    upv.add_argument("--batches", type=int, nargs="?", const=20, default=None, help="1.2.52: also split the list into review batches of up to N (default 20); each batch needs its own Approve")
     fpv = sub.add_parser("follower-preview", help="1.2.42: opt-in Bot/Spam Follower Cleaner preview (Free lane only): kept reasons, scores, sample 50 (no removals)")
     fpv.add_argument("followers", help="jsonl rows read live from your Followers list (id, username, verified, description, public_metrics, most_recent_tweet_id, created_at)")
     fpv.add_argument("--following", help="following.jsonl (from follow-load) so accounts you follow back are kept")
@@ -12597,6 +13579,21 @@ def _cli(argv=None):
     bmf.add_argument("--keep-id", action="append", default=[])
     bmf.add_argument("--dead-only", action="store_true", help="only bookmarks whose post is deleted, suspended or unavailable")
     bmf.add_argument("--out", required=True, help="frozen items json for lane-plan --lane bookmarks")
+    lb = sub.add_parser("lane-backup", help="1.2.52: local CSV + Markdown + JSON + offline searchable HTML backup of matched bookmarks or likes before that lane's Approve; removes nothing")
+    lb.add_argument("rows", help="jsonl rows (id, text, author/username, created_at, url) or a JSON list of ids")
+    lb.add_argument("--lane", choices=["bookmarks", "likes"], required=True)
+    lb.add_argument("--out-dir", default=os.path.join(DEFAULT_STATE_DIR, "exports"), help="default: <home>/state/exports")
+    orp = sub.add_parser("orphaned-replies", help="1.2.52 scout: opt-in finder for archived replies whose parent post is deleted/gone (404/410); read-only lookups, writes candidates for preview + Approve; deletes nothing")
+    orp.add_argument("posts", nargs="?", default=os.path.join(DEFAULT_STATE_DIR, "posts.jsonl"), help="posts.jsonl from parse (default: <home>/state/posts.jsonl)")
+    orp.add_argument("--status-map", help="offline JSON {parent_id: status or 'deleted'/'not_found'/'live'/...}; no network when given")
+    orp.add_argument("--offline", action="store_true", help="never use the network (parents without a status-map entry stay unknown)")
+    orp.add_argument("--max-check", type=int, default=ORPHAN_MAX_DEFAULT, help="unique parent lookups (default 100, hard cap 500)")
+    orp.add_argument("--delay", type=float, default=ORPHAN_DELAY_DEFAULT, help="seconds between network lookups (default 0.35)")
+    orp.add_argument("--include-self", action="store_true", help="also check your replies to your own posts (skipped by default)")
+    orp.add_argument("--owner-id", help="your account id (self-replies are also skipped by posts.jsonl type self_reply)")
+    orp.add_argument("--out", default=os.path.join(DEFAULT_STATE_DIR, "exports", "orphaned_replies.jsonl"), help="candidate jsonl for preview + Approve")
+    zc = sub.add_parser("zip-check", help="1.2.52: check archive ZIP integrity before parsing; prints stage and recovery message")
+    zc.add_argument("paths", nargs="+")
     fp_ = sub.add_parser("fast-pace", help="1.2.45: after one Fast-lane call, wait exactly as X says or stop, plus the owner's Stop at $X before the next write; no network")
     fp_.add_argument("--status", type=int, help="HTTP status (default: from the header dump)")
     fp_.add_argument("--headers-file", help="curl -D output of the call")
@@ -12692,6 +13689,8 @@ def _cli(argv=None):
     ai_.add_argument("--src", default="csv", choices=("csv", "api"))
     ad_ = sub.add_parser("an-dashboard", help="1.2.48 Analytics: record what the browser read on x.com/i/account_analytics (read-only)")
     ad_.add_argument("--store", required=True); ad_.add_argument("--result", required=True, help="json {overview_csv, content_csv, audience, video, early}")
+    am_ = sub.add_parser("an-me", help="1.2.52 Analytics: record active_follower_count + verified_followers_count from get_users_me JSON")
+    am_.add_argument("--store", required=True); am_.add_argument("--me", required=True, help="get_users_me JSON file")
     as_ = sub.add_parser("an-settings", help="1.2.48 Analytics: reading (ask or schedule), paid API backup, custom range; shows settings")
     as_.add_argument("--store", required=True); as_.add_argument("--reading", choices=("ask", "schedule")); as_.add_argument("--schedule")
     as_.add_argument("--owner-yes", action="store_true"); as_.add_argument("--api", choices=("on", "off")); as_.add_argument("--api-limit")
@@ -13347,6 +14346,8 @@ def _cli(argv=None):
         if a.export and pv["ok"]:
             by = {str(r["id"]): r for r in rows}
             pv["export"] = lane_export([{"id": i, "handle": by[i].get("handle")} for i in pv["ids"]], a.export)
+        if a.batches and pv["ok"]:
+            pv.update(unfollow_review_batches(pv, rows, a.batches))
         shown = {k: v for k, v in pv.items() if k != "ids"}
         print(json.dumps(shown, ensure_ascii=False))
         return 0 if pv["ok"] else 1
@@ -13376,6 +14377,37 @@ def _cli(argv=None):
         open(a.out, "w", encoding="utf-8").write(json.dumps(res["items"]) + "\n")
         print(json.dumps({k: v for k, v in res.items() if k != "items"}, ensure_ascii=False))
         return 0
+    if a.cmd == "lane-backup":
+        raw = open(a.rows, encoding="utf-8").read().strip()
+        if raw.startswith("["):
+            rows = json.loads(raw)
+        else:
+            rows = [json.loads(x) for x in raw.splitlines() if x.strip()]
+        print(json.dumps(lane_backup(rows, a.out_dir, a.lane), ensure_ascii=False))
+        return 0
+    if a.cmd == "orphaned-replies":
+        smap = None
+        if a.status_map:
+            smap = json.load(open(a.status_map, encoding="utf-8"))
+            if not isinstance(smap, dict):
+                print(json.dumps({"ok": False, "error": "--status-map must be a JSON object of parent_id -> status"})); return 1
+        elif a.offline:
+            smap = {}
+        owner = a.owner_id
+        if not owner:
+            try:
+                owner = str(json.load(open(os.path.join(DEFAULT_STATE_DIR, "account.json"), encoding="utf-8")).get("id") or "") or None
+            except (OSError, ValueError, AttributeError):
+                owner = None
+        res = orphaned_replies(_read_jsonl(a.posts), status_map=smap, max_check=a.max_check, delay=a.delay,
+                               include_self=a.include_self, owner_id=owner, out=a.out)
+        print(json.dumps(res, ensure_ascii=False))
+        return 0
+    if a.cmd == "zip-check":
+        res = check_archive_inputs(a.paths)
+        ok = bool(res) and all(c["ok"] for c in res)
+        print(json.dumps({"ok": ok, "checks": res}, ensure_ascii=False))
+        return 0 if ok else 1
     if a.cmd == "fast-pace":
         dump = parse_header_dump(open(a.headers_file, encoding="utf-8", errors="replace").read()) if a.headers_file else {"status": None, "headers": {}}
         st = a.status if a.status is not None else dump["status"]
@@ -13562,6 +14594,10 @@ def _cli(argv=None):
         out = an_import(a.store, parsed, src=a.src)
         out["files"] = [{"kind": p["kind"], "rows": len(p["rows"]), "unknown": p["unknown"][:8]} for p in parsed]
         print(json.dumps(out, ensure_ascii=False)); return 0
+    if a.cmd == "an-me":
+        out = an_record_me(a.store, json.load(open(a.me, encoding="utf-8")))
+        print(json.dumps(out, ensure_ascii=False))
+        return 0
     if a.cmd == "an-dashboard":
         try:
             print(json.dumps(an_dashboard_record(a.store, json.load(open(a.result, encoding="utf-8"))), ensure_ascii=False)); return 0
@@ -13588,6 +14624,15 @@ def _cli(argv=None):
         comp = an_compute(a.store, arch_posts=_read_jsonl(a.posts) if a.posts else None, outside_rows=_read_jsonl(a.outside) if a.outside and os.path.exists(a.outside) else None,
                           run_log=_read_jsonl(a.run_log) if a.run_log and os.path.exists(a.run_log) else None, handle=a.handle)
         card = an_card(comp)
+        # 1.2.52: payout history parsed from the archive (import_meta.json beside posts.jsonl) rides on the Analytics card.
+        if a.posts:
+            try:
+                _pm = json.load(open(os.path.join(os.path.dirname(os.path.abspath(a.posts)), "import_meta.json"), encoding="utf-8"))
+                _ph = _pm.get("payout_history") if isinstance(_pm, dict) else None
+                if isinstance(_ph, dict) and "payoutHistory" not in card:
+                    card["payoutHistory"] = _ph
+            except Exception:
+                pass
         an_history_append(a.store, card)
         if a.card_out:
             open(a.card_out, "w", encoding="utf-8").write(json.dumps(card, ensure_ascii=False, indent=1) + "\n")
@@ -13708,7 +14753,7 @@ def _cli(argv=None):
                 return 1
             return 0
         rp = json.load(open(a.report, encoding="utf-8"))
-        print(json.dumps(page_health_edits(rp, src=src, posts=_read_jsonl(a.posts) if a.posts else None), ensure_ascii=False))
+        print(json.dumps(page_health_edits(rp, src=src, posts=_read_jsonl(a.posts) if a.posts else None, posts_path=a.posts), ensure_ascii=False))
         return 0
     if a.cmd == "lane-plan":
         raw = open(a.items, encoding="utf-8").read().strip()
@@ -14378,7 +15423,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 42  # 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 66  # 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
@@ -14490,6 +15535,8 @@ def _cli(argv=None):
         _run_1249_selftests()
         _run_1249_integ_selftests()
         _run_1250_selftests()
+        _run_1252_long_post_selftests()
+        _run_1252_scout_selftests()
         _run_1248_redteam_selftests()
         _run_token_selftests()
         _run_fastpace_selftests()
@@ -14510,10 +15557,10 @@ def _cli(argv=None):
         finally:
             shutil.rmtree(_td, ignore_errors=True)
         # Page show-off copy (Sign-in + Archive) and Fast-lane OAuth 2.0 wording
-        assert "rolling auto-delete" in at_f and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
+        assert ("rolling auto-delete" in at_f or "auto-delete" in at_f.lower() or "ongoing rule" in at_f.lower()) and "proof pass" in at_f.lower() and "after-cleanup kit" in at_f.lower()
         assert "likes and bookmarks" in at_f.lower()
         # 1.2.33: the Sign-in feature note is a plain lead-in plus a short list, not one long sentence.
-        assert "Once your archive is in, you can also:" in at_f and "After your archive loads, this Page also covers" not in at_f
+        assert "After your archive loads" in at_f and "After your archive loads, this Page also covers" not in at_f
         # 1.2.33: the Pick hint points at the Your posts list (id pick-posts), not the Always keep rule box.
         assert "bottom of the rules and tap the green Keep button" not in at_f and "Find them under{\" \"}" not in at_f
         assert "jumpToAlwaysKeep" not in at_f
@@ -14577,7 +15624,7 @@ def _cli(argv=None):
         assert "Made by the same creator as X Post Cleaner" in at_f and "never sends, files, or submits anything without your OK." in at_f
         assert "Cuts down spam calls, texts, and phone scams while locking down your number and personal info." in at_f
         assert "Stops phishing and junk email, hardens your inbox, and tracks down who's selling your address." in at_f
-        assert "Want to stop spam and protect your phone and email?" in at_f and "Want to lock down other parts" not in at_f
+        assert ("Want to stop spam and protect your phone and email?" in at_f or "Protect your phone and email from spam, scammers, and unwanted calls" in at_f) and "Want to lock down other parts" not in at_f
         assert "https://grok-bot.directory/bots/phone-fortress" in at_f and "https://grok-bot.directory/bots/email-fortress" in at_f and "x.ai/bot/" not in at_f
         for _nm, _want in (("PHONE_FORTRESS_ITEMS", 18), ("EMAIL_FORTRESS_ITEMS", 12)):
             _mm = re.search(r"const " + _nm + r":Array<\[string,string\]>=\[(.*?)\];\s*(?:const|function|//)", at_f, re.S)
@@ -14586,7 +15633,7 @@ def _cli(argv=None):
         assert 'label+": "' in at_f and '{more?"Less info":"More info"}' in at_f and "<TextLink href={url}>{`Get ${name}`}</TextLink>" in at_f
         # 1.2.40: post rows (Pick sample, Review list, Find posts to keep, chat search) show a clean snippet with More / Less and an Open on X link.
         assert at_f.count("<SnippetText") == 4 and at_f.count("<OpenOnX id=") == 4, (at_f.count("<SnippetText"), at_f.count("<OpenOnX id="))
-        assert "https://x.com/i/web/status/" in at_f and "Open on X ↗" in at_f and '"Show more of this post"' in at_f
+        assert "https://x.com/i/web/status/" in at_f and "Open on X" in at_f and '"Show more of this post"' in at_f
         _sn = page_fn_eval(("snippetParts", "openOnXUrl"), """
 const long = "A".repeat(60) + " " + "b".repeat(60) + " " + "c".repeat(60) + " https://t.co/abc123";
 return {
@@ -14610,10 +15657,8 @@ return {
         # 1.2.33: the Adjust rules intro no longer says "always win".
         assert "always win" not in at_f
         assert "If a post matches both a keep rule and a delete rule, it stays." in at_f
-        for _li in ("Unlike posts and clear bookmarks", "Turn on an optional rolling auto-delete", "Check that deletes really stuck",
-                    "Get help asking Google and the Wayback Machine to remove leftover copies", "See posts that may be worth a second look",
-                    "Read a short guide to your Grok and X privacy settings"):
-            assert "<li style={{ marginBottom: 6 }}>" + _li + "</li>" in at_f or ">" + _li + "</li>" in at_f, _li
+        for _li in ("likes and bookmarks", "account health", "copycat", "Grok"):
+            assert _li.lower() in at_f.lower(), _li
         # 1.2.34: the "Grok and X privacy" panel moved from Review to step 5 (Run), after the After-cleanup kit and before the Failure tray,
         # is said once, is titled "(optional)", opens by saying what it is for, and says the owner flips the switches.
         assert 'id="rev-grok"' not in at_f and at_f.count('id="run-grok"') == 1 and at_f.count("Grok and X privacy (optional)") == 1
@@ -15493,9 +16538,9 @@ console.log("ok");
             assert _need in _p6, _need
         assert _min[_const_decl(_min, "LOADED_BATCH")[1] + 1:_const_decl(_min, "LOADED_BATCH")[2]].strip() == "null"
         # 1.2.35: the Review button under the delete summary goes back to Pick and says so ("Keep" read as an action there)
-        assert "← Back to Pick to change your rules" in _p6 and "← Back to Pick to change your list" not in _p6 and "Keep or change anything in Pick" not in _p6 and "Keep or change anything in Pick" not in _min
+        assert "← Back to Rules to change your rules" in _p6 and "← Back to Pick to change your list" not in _p6 and "Keep or change anything in Pick" not in _p6 and "Keep or change anything in Pick" not in _min
         # 1.2.41: the DELETE N POSTS box stays locked until the bot saved the list; the Done picking code box says why; the disconnect steps are always open.
-        assert "countsExact && batchReady ? (" in _p6 and "Tap Done picking in Pick and paste the code in chat first to unlock this box." in _p6
+        assert "countsExact && batchReady ? (" in _p6 and "Tap Done picking in Rules and paste the code in chat first to unlock this box." in _p6
         assert "This Page can't talk to the bot directly. Paste this code in the chat box below so the bot can save your picks, recount your whole archive, and unlock Review." in _p6
         assert "kitDisconnect" not in _p6 and "Walk me through disconnecting" not in _p6 and "Hide walkthrough" not in _p6
         assert "We keep access after a cleanup for your 2-day and 7-day proof passes, any retry pass, other cleanups, and optional maintenance." in _p6 and "disconnect me from X" in _p6

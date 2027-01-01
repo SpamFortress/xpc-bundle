@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone, date
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import xpc_core as X  # noqa: E402
 
-GUARD_VERSION = "1.2.51"
+GUARD_VERSION = "1.2.52"
 ORC_URL = "https://help.x.com/en/using-x/original-content-rewards"
 MON_STD_URL = "https://help.x.com/en/rules-and-policies/content-monetization-standards"
 PP_URL = "https://help.x.com/en/rules-and-policies/paid-partnerships-policy"
@@ -86,12 +86,30 @@ def _rows(path):
 def _norm_post(r):
     """X sends a few fields under two names (note_tweet/note_post, referenced_tweets/referenced_posts): one shape here."""
     r = dict(r)
-    nt = r.get("note_tweet") or r.get("note_post")
-    if isinstance(nt, dict) and nt.get("text"):
-        r["text"] = nt["text"]
+    full = _post_text(r)
+    if full and full != r.get("text"):
+        r["text"] = full
     if not r.get("referenced_tweets") and isinstance(r.get("referenced_posts"), list):
         r["referenced_tweets"] = r["referenced_posts"]
     return r
+
+
+def _post_text(p):
+    """Full text of a post. Long posts (over 280 characters) come back from X with `text` cut short and the whole text in
+    note_tweet.text (some connectors call it note_post); full_text is the older name. Use the longest non-empty one."""
+    if not isinstance(p, dict):
+        return str(p or "")
+    base = p.get("text")
+    best = base if isinstance(base, str) else ("" if base is None else str(base))
+    for key in ("note_tweet", "note_post"):
+        nt = p.get(key)
+        t = nt.get("text") if isinstance(nt, dict) else nt
+        if isinstance(t, str) and t.strip() and len(t) > len(best):
+            best = t
+    ft = p.get("full_text")
+    if isinstance(ft, str) and ft.strip() and len(ft) > len(best):
+        best = ft
+    return best
 
 
 def _wj(path, obj):
@@ -152,6 +170,15 @@ def me_inputs(me):
             out["verified_followers"] = v
     except (TypeError, ValueError):
         pass
+    pm = d.get("public_metrics") if isinstance(d.get("public_metrics"), dict) else {}
+    for dst, raw in (("active_followers", d.get("active_follower_count")),
+                     ("followers", pm.get("followers_count", d.get("followers_count")))):
+        try:
+            v = int(str(raw).replace(",", ""))
+            if 0 <= v <= 10 ** 10:
+                out[dst] = v
+        except (TypeError, ValueError):
+            pass
     return out
 
 
@@ -606,7 +633,7 @@ def top_posts(posts, n=15, min_words=8, now=None, recent_days=14):
     for p in posts:
         if p.get("type") not in ("post", "quote", "self_reply"):
             continue
-        t = str(p.get("text") or "")
+        t = _post_text(p)
         tk = _toks(t)
         if len(tk) < min_words or len(" ".join(tk)) < 40:
             skipped["short"] += 1; continue
@@ -689,7 +716,7 @@ def copycat_queries(posts, handle, name="", n=15, budget=20, translate=(), now=N
     h = _h(handle)
     q = []
     for p in tp:
-        ps = [x for x in phrases(p.get("text")) if len(x.split()) >= 5]
+        ps = [x for x in phrases(_post_text(p)) if len(x.split()) >= 5]
         if not ps:
             continue
         body = " OR ".join(f'"{x}"' for x in ps)
@@ -711,7 +738,7 @@ def copycat_queries(posts, handle, name="", n=15, budget=20, translate=(), now=N
             "cost_line": (f"This check uses about {len(cap_posts) + len(tq) + len(users)} X reads"
                           + (f", {len(tq)} of them for translated copies ({', '.join(langs)})" if tq else "") + "."),
             "limits": COVERAGE_NOTE,
-            "how": ("Read-only: one search_posts_all per query (post.fields created_at,conversation_id,entities,lang; expansions "
+            "how": ("Read-only: one search_posts_all per query (post.fields created_at,conversation_id,entities,lang,note_tweet; expansions "
                     "author_id,referenced_posts,in_reply_to_user_id; max 25 per call), search_users for each users term. Translated "
                     "queries run only after the owner says yes to the cost. Save results as JSON; never follow, report, block or mute.")}
 
@@ -784,6 +811,58 @@ def _elapsed(h):
     if h < 24 * 730:
         return f"{round(h / 24):,} days"
     return f"{h / 8766:.1f} years"
+
+
+TRUNC_MIN, TRUNC_MAX = 220, 285  # cleaned length of a hit X cut at its ~280-character limit
+_TRAIL_LINK = re.compile(r"\s*https://t\.co/[A-Za-z0-9]+\s*$")
+
+
+def _hit_has_full(r):
+    """True when the hit carries its own full long-post text (note_tweet/note_post/full_text longer than text)."""
+    if not isinstance(r, dict):
+        return False
+    raw = r.get("text") if isinstance(r.get("text"), str) else ""
+    return len(_post_text(r)) > len(raw)
+
+
+def _trunc_body(r):
+    """The hit's text without X's cut-off marker (trailing .../ellipsis and the t.co link to the full post), or None when the
+    hit doesn't look cut by X: needs no full-text field, a trailing t.co link or ellipsis, and a cleaned length of 220-285."""
+    if not isinstance(r, dict) or _hit_has_full(r):
+        return None
+    raw = html.unescape(str(r.get("text") or "")).rstrip()
+    body, marked = raw, False
+    m = _TRAIL_LINK.search(body)
+    if m:
+        body, marked = body[:m.start()].rstrip(), True
+    if body.endswith("\u2026") or body.endswith("..."):
+        body, marked = re.sub(r"(?:\u2026|\.\.\.)$", "", body).rstrip(), True
+    if not marked:
+        return None
+    n = len(re.sub(r"\s+", " ", re.sub(r"https?://\S+", " ", body)).strip())
+    return body if TRUNC_MIN <= n <= TRUNC_MAX else None
+
+
+def _opening_detail(mine, body):
+    """Score a cut-off hit against the opening of the owner's long post (about the hit's length), so X's cut isn't counted
+    as missing words. Returns None unless the opening shares one long unbroken run with the hit (guards false positives)."""
+    if len(_clean_len_text(mine)) <= 280 or len(_clean_len_text(mine)) < len(body) + 40:
+        return None
+    n = len(body) + 24
+    win = mine[:n]
+    m = re.match(r"\S*", mine[n:])
+    win = mine[:n + (m.end() if m else 0)]
+    d = match_detail(win, body)
+    hw = len(_word_spans(body)[1])
+    if hw < 20 or d["run"] < max(12, int(0.6 * hw)) or d["matched"] < 0.75 * hw:
+        return None
+    full = match_detail(mine, body)  # highlights over the owner's whole post
+    d["hl_mine"], d["window"] = full["hl_mine"], True
+    return d
+
+
+def _clean_len_text(t):
+    return re.sub(r"\s+", " ", re.sub(r"https?://\S+", " ", html.unescape(str(t or "")))).strip()
 
 
 def match_detail(mine, theirs):
@@ -939,7 +1018,7 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
             u = users.get(str(r.get("author_id") or "")) or {}
             h = _h(r.get("username") or u.get("username") or "")
             refs = {str(x.get("type")): str(x.get("id")) for x in (r.get("referenced_tweets") or r.get("referenced_posts") or []) if isinstance(x, dict)}
-            t = str(r.get("text") or "")
+            t = _post_text(r)
             if (h and _hl(h) in own) or str(r.get("author_id") or "") == str(owner_id):
                 excl["yours"] += 1; continue
             if _hl(h) in allow:
@@ -952,12 +1031,21 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
                 excl["reply_to_you"] += 1; continue
             if _credits(t, owner_h, owner_id, r):
                 excl["credits_you"] += 1; continue
-            mt, lang = mine.get("text"), ""
+            mt, lang = _post_text(mine), ""
             md = match_detail(mt, t)
+            cut = _trunc_body(r)
+            if cut is not None:  # X cut this long hit at ~280 characters and sent no note_tweet
+                dw = _opening_detail(mt, cut)
+                if dw and dw["pct"] > md["pct"]:
+                    md = dw
             tr = translations.get(str(pid)) or {}
             rl = str(r.get("lang") or "")
             if rl and rl in tr and tr[rl]:
                 md2 = match_detail(tr[rl], t)
+                if cut is not None:
+                    dw2 = _opening_detail(tr[rl], cut)
+                    if dw2 and dw2["pct"] > md2["pct"]:
+                        md2 = dw2
                 if md2["pct"] > md["pct"]:
                     md, lang = md2, rl
             img, img_how = image_match((images.get("owner") or {}).get(str(pid)), (images.get("theirs") or {}).get(rid))
@@ -973,7 +1061,7 @@ def copycat_thieves(owner_posts, results, owner_h, owner_id, users=None, own_han
                    "pct": pct, "lvl": "Near-exact" if pct >= 85 else ((img_how or "same photo").capitalize() if pct < min_pct else "A few words changed"),
                    "first": first, "mine_d": _iso_pt(m_ms)[:10], "theirs_d": _iso_pt(t_ms)[:10], "mine_t": _iso_pt(m_ms), "theirs_t": _iso_pt(t_ms),
                    "hours_after": round((t_ms - m_ms) / 3600000, 1) if (m_ms and t_ms) else None,
-                   "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "img": img, "img_how": img_how if img is not None and img >= IMAGE_SAME else "",
+                   "hl_mine": md["hl_mine"], "hl_theirs": md["hl_theirs"], "run": md["run"], "lang": lang, "cut": bool(md.get("window")), "img": img, "img_how": img_how if img is not None and img >= IMAGE_SAME else "",
                    "url": ("https://x.com/" + h + "/status/" + rid) if h else "https://x.com/i/web/status/" + rid,
                    "my_url": "https://x.com/" + _h(owner_h) + "/status/" + str(pid), "wide": wide}
             n_mine = len([w for w, _x, _y in _word_spans(mt)[1] if w])
@@ -1454,6 +1542,167 @@ def _plan_gate(a, lane, keys, signed_in, extra_counts=(), allow_fixture=False):
     return "ok"
 
 
+
+RING_SLOP_RE = re.compile(r"(?i)\b(great point|so true|this is huge|couldn't agree more|spot on|well said|100% agree|underrated take|facts|this right here|game changer|love this perspective)\b")
+
+
+def _ring_tokens(t):
+    t = re.sub(r"https?://\S+|@\w+", " ", str(t or "").lower())
+    return set(re.findall(r"[a-z0-9']{3,}", t))
+
+
+def reply_rings(replies, owner_id, owner_h, users=None, following_ids=None, window_sec=180, today_ms=None):
+    """1.2.52 opt-in coordinated AI reply-ring detector (~10-15 X reads across recent threads).
+    Clusters non-followed accounts showing tight-window co-replies, high text/template similarity,
+    mutual-reply links, or newly-active/verified-low-follower overlap. Strictly labeled as signals, not proof."""
+    users = users or {}
+    fol = set(str(x) for x in (following_ids or ()))
+    oid = str(owner_id or "")
+    oh = _hl(owner_h)
+    now_ms = today_ms or int(_now().timestamp() * 1000)
+
+    by_thread = {}
+    by_user = {}
+    kept = []
+    for r in (replies or []):
+        aid = str(r.get("author_id") or "")
+        u = users.get(aid) or r.get("author") or {}
+        h = _h(u.get("username") or r.get("author_username") or "")
+        if not aid or aid == oid or (oh and _hl(h) == oh) or aid in fol:
+            continue
+        cid = str(r.get("conversation_id") or r.get("in_reply_to_status_id") or "thread")
+        ms = _post_ms(r)
+        text = _post_text(r)
+        rec = {
+            "id": str(r.get("id") or ""),
+            "aid": aid,
+            "h": h or aid,
+            "cid": cid,
+            "ms": ms,
+            "text": text,
+            "toks": _ring_tokens(text),
+            "in_reply_to_user_id": str(r.get("in_reply_to_user_id") or ""),
+            "url": f"https://x.com/{h}/status/{r.get('id')}" if (h and r.get("id")) else "",
+            "u": u,
+        }
+        kept.append(rec)
+        by_thread.setdefault(cid, []).append(rec)
+        by_user.setdefault(aid, []).append(rec)
+
+    pair_reasons = {}
+    pair_threads = {}
+    def add_edge(a, b, reason, cid):
+        if a == b:
+            return
+        k = (a, b) if a < b else (b, a)
+        pair_reasons.setdefault(k, set()).add(reason)
+        pair_threads.setdefault(k, set()).add(cid)
+
+    for cid, lst in by_thread.items():
+        lst.sort(key=lambda x: x["ms"] or 0)
+        for i in range(len(lst)):
+            a = lst[i]
+            for j in range(i + 1, len(lst)):
+                b = lst[j]
+                if a["aid"] == b["aid"]:
+                    continue
+                if a["ms"] and b["ms"] and abs(b["ms"] - a["ms"]) <= window_sec * 1000:
+                    add_edge(a["aid"], b["aid"], "tight-window co-replies", cid)
+                if a["toks"] and b["toks"]:
+                    inter = len(a["toks"] & b["toks"])
+                    union = len(a["toks"] | b["toks"])
+                    if union >= 3 and (inter / union) >= 0.55:
+                        add_edge(a["aid"], b["aid"], "high text/template similarity", cid)
+                if RING_SLOP_RE.search(a["text"]) and RING_SLOP_RE.search(b["text"]):
+                    add_edge(a["aid"], b["aid"], "generic AI-slop praise templates", cid)
+                if a["in_reply_to_user_id"] == b["aid"] or b["in_reply_to_user_id"] == a["aid"]:
+                    add_edge(a["aid"], b["aid"], "mutual reply amplification", cid)
+
+    all_aids = sorted(by_user.keys())
+    for i in range(len(all_aids)):
+        for j in range(i + 1, len(all_aids)):
+            a_id, b_id = all_aids[i], all_aids[j]
+            k = (a_id, b_id)
+            if len(pair_threads.get(k, ())) >= 2:
+                pair_reasons.setdefault(k, set()).add("repeated across multiple threads")
+
+    acct_flags = {}
+    for aid, recs in by_user.items():
+        u = recs[0]["u"] or {}
+        pm = u.get("public_metrics") if isinstance(u.get("public_metrics"), dict) else {}
+        f_cnt = pm.get("followers_count")
+        fl_cnt = pm.get("following_count")
+        verified = bool(u.get("verified") or (u.get("verified_type") and str(u.get("verified_type")).lower() != "none"))
+        created_ms = _post_ms({"created_at": u.get("created_at")}) if u.get("created_at") else 0
+        flags = set()
+        if verified and isinstance(f_cnt, int) and f_cnt < 500:
+            flags.add("verified low-follower accounts")
+        if created_ms and (now_ms - created_ms) < 180 * 86400 * 1000:
+            flags.add("newly active accounts")
+        if isinstance(f_cnt, int) and isinstance(fl_cnt, int) and fl_cnt > max(200, f_cnt * 4):
+            flags.add("high following-to-follower ratio")
+        acct_flags[aid] = flags
+
+    parent = {}
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    active_edges = []
+    for (a, b), reasons in pair_reasons.items():
+        thr = pair_threads.get((a, b), set())
+        shared_flags = acct_flags.get(a, set()) & acct_flags.get(b, set())
+        all_sig = set(reasons) | shared_flags
+        if len(all_sig) >= 2 or len(thr) >= 2:
+            union(a, b)
+            active_edges.append((a, b, all_sig, thr))
+
+    comps = {}
+    for a, b, sigs, thr in active_edges:
+        r = find(a)
+        c = comps.setdefault(r, {"aids": set(), "signals": set(), "threads": set()})
+        c["aids"].update((a, b))
+        c["signals"].update(sigs)
+        c["threads"].update(thr)
+
+    clusters = []
+    for idx, c in enumerate(sorted(comps.values(), key=lambda x: (-len(x["aids"]), -len(x["threads"]))), 1):
+        if len(c["aids"]) < 2:
+            continue
+        handles = sorted({by_user[aid][0]["h"] for aid in c["aids"] if aid in by_user})
+        samples = []
+        for aid in sorted(c["aids"]):
+            if aid in by_user and by_user[aid]:
+                rec = by_user[aid][0]
+                samples.append([rec["h"], _snip(rec["text"], 110), rec["url"]])
+            if len(samples) >= 4:
+                break
+        clusters.append({
+            "id": f"ring-{idx}",
+            "label": f"Cluster {idx} ({len(handles)} accounts)",
+            "accounts": handles[:12],
+            "threads": len(c["threads"]),
+            "signals": sorted(c["signals"])[:5],
+            "samples": samples,
+        })
+
+    return {
+        "ok": True,
+        "v": GUARD_VERSION,
+        "checkedThreads": len(by_thread),
+        "checkedReplies": len(kept),
+        "note": "Signals, not proof—nothing is hidden or muted until you approve.",
+        "clusters": clusters[:5],
+    }
+
+
 def shield_plan(items, approval, done=(), pace="steady", actions_today=0, signed_in=None, allow_fixture=False):
     items = [it for it in items or [] if isinstance(it, dict)]
     keys = [f"{it.get('id')}:{it.get('action')}:{it.get('author_id') or ''}" for it in items]
@@ -1620,6 +1869,15 @@ def page_data(sd):
     if isinstance(s, dict):
         d["shield"] = {"checked": int(s.get("total") or 0), "hide": int(s.get("hide") or 0), "mute": int(s.get("mute") or 0), "block": int(s.get("block") or 0),
                        "asOf": _as_of(os.path.join(g, "shield.json"), s.get("as_of")), "rows": [[x["h"], x["score"], ", ".join(x["why"]), x["action"], x["url"], x["text"]] for x in (s.get("sample") or [])[:15]]}
+    rr = _rj(os.path.join(g, "reply_rings.json"), None)
+    if isinstance(rr, dict) and rr.get("ok"):
+        d.setdefault("shield", {"checked": 0, "hide": 0, "mute": 0, "block": 0, "asOf": "", "rows": []})
+        d["shield"]["rings"] = {
+            "checkedThreads": int(rr.get("checkedThreads") or 0),
+            "checkedReplies": int(rr.get("checkedReplies") or 0),
+            "asOf": _as_of(os.path.join(g, "reply_rings.json"), rr.get("as_of")),
+            "clusters": (rr.get("clusters") or [])[:3],
+        }
     # keep under one small EditCanvas: trim the longest lists first
     def size():
         return len(json.dumps(d, ensure_ascii=False))
@@ -1730,7 +1988,10 @@ def cli(argv):
     p = sub.add_parser("report-links", help="the report links data file (URLs, expected choices and labels, last_verified)")
     p = sub.add_parser("shield-preview"); st(p)
     p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
-    p.add_argument("--following"); p.add_argument("--rules")
+    p.add_argument("--following"); p.add_argument("--rules"); p.add_argument("--reply-rings", action="store_true", help="also run opt-in coordinated reply-ring check")
+    p = sub.add_parser("reply-rings", help="1.2.52 opt-in coordinated AI reply-ring detector (signals, not proof)"); st(p)
+    p.add_argument("--replies", required=True); p.add_argument("--owner-id", required=True)
+    p.add_argument("--following"); p.add_argument("--window-sec", type=int, default=180)
     p = sub.add_parser("shield-plan"); st(p)
     p.add_argument("--signed-in", required=True); p.add_argument("--log"); p.add_argument("--pace", default="steady"); p.add_argument("--actions-today", type=int, default=0)
     p = sub.add_parser("likes-bookmark-preview"); st(p); p.add_argument("--items", required=True); p.add_argument("--pace", default="steady")
@@ -1827,6 +2088,13 @@ def cli(argv):
         ev = evidence_pack(r, h, owner_name=a.owner_name)
         _wj(a.evidence_out or os.path.join(gd, "evidence.json"), ev)
         print(json.dumps({k: r[k] for k in ("ok", "checked", "posts", "thieves", "accounts", "older", "excluded")} | {"repeat": [[o["h"], o["n"]] for o in r["repeat"]], "evidence": ev["n"]})); return 0
+    if a.cmd == "reply-rings":
+        reps, us = _rows(a.replies)
+        fol = _rj(a.following, []) if a.following else []
+        h = a.handle or (_rj(os.path.join(sd, "account.json"), {}) or {}).get("handle") or ""
+        r = _stamp(reply_rings(reps, a.owner_id, h, users=us, following_ids=fol, window_sec=a.window_sec))
+        _wj(os.path.join(gd, "reply_rings.json"), r)
+        print(json.dumps({k: r[k] for k in ("ok", "checkedThreads", "checkedReplies", "note")} | {"clusters": len(r["clusters"])})); return 0
     if a.cmd == "shield-preview":
         rows, users = _rows(a.replies)
         fol = None
@@ -2303,4 +2571,51 @@ def selftest():
     src = "const LOADED_GUARD: GuardData | null = null;\n"
     pe = page_edit(sd, src)
     assert pe["edits"][0]["old_string"] == src.strip() and pe["edits"][0]["new_string"].replace(" ", "").startswith("constLOADED_GUARD:GuardData|null={")
+    # 1.2.52: long posts (over 280 characters). X may send the full text in note_tweet, or cut `text` at ~280 and add a t.co link.
+    lsid = lambda d, k: str((d * 86400000 + 1288834974657) << 22 | k)
+    l360 = ("Jared grew up in a country that had been to the Moon, and he wants our kids to grow up in a country that goes back again and again. "
+            "Jared has made the case, and I'm backing him. It passed the House 413-10, and Congress should finish this for NASA before the year is out.\n\n"
+            "I want my small children to live in a United States that chases huge dreams and achieves them")
+    l850 = "\n\n".join(["The county fair opened on a Friday and the line for the Ferris wheel wrapped twice around the barn before noon.",
+                          "My grandfather ran the ticket booth for thirty one summers and never once charged the kids from the church bus.",
+                          "This year the blue ribbon for apple pie went to a teenager who learned the recipe from a library book.",
+                          "Rain came in the afternoon and turned the midway into a river of mud, but nobody left before the tractor pull.",
+                          "I drove home with a goldfish in a plastic bag on the seat beside me and a sunburn across my nose.",
+                          "Some traditions survive because people keep showing up, even when the weather and the parking lot fight them.",
+                          "Next summer I want to bring my own kids and let them ride the wheel until the lights come on over the valley.",
+                          "The fair board says the old wooden grandstand will be rebuilt before the next season starts, and volunteers signed up."])
+    assert 330 < len(l360) < 400 and 800 < len(l850) < 950, (len(l360), len(l850))
+    lcut = lambda t: t[:262].rsplit(" ", 1)[0] + "\u2026 https://t.co/AbCdEfGh12"
+    def lrun(owner_text, hit, k):
+        o = [{"id": lsid(20000, 1), "type": "post", "text": owner_text}]
+        rr = copycat_thieves(o, {o[0]["id"]: [dict(hit, id=lsid(20001, k), author_id="98%d" % k, username="longcopy%d" % k)]}, "Owner_Acct", "1")
+        return rr
+    # 1: full text in note_tweet -> 100%, second paragraph highlighted
+    r1 = lrun(l360, {"text": lcut(l360), "note_tweet": {"text": l360}}, 1)
+    assert r1["thieves"] == 1 and r1["rows"][0]["pct"] == 100 and r1["rows"][0]["lvl"] == "Near-exact", r1["rows"]
+    assert "small children" in "".join(sg for sg, f in r1["rows"][0]["hl_mine"] if f)
+    assert "small children" in "".join(sg for sg, f in r1["rows"][0]["hl_theirs"] if f)
+    assert lrun(l360, {"text": lcut(l360), "note_post": {"text": l360}}, 2)["rows"][0]["pct"] == 100
+    assert _post_text({"text": lcut(l850), "full_text": l850}) == l850 and _post_text({"text": "short", "note_tweet": {"text": ""}}) == "short"
+    # 2: only the ~280-character cut text, no note_tweet -> still caught at 90%+
+    for lt, k in ((l360, 3), (l850, 4)):
+        assert match_detail(lt, lcut(lt))["pct"] < 90  # the plain comparison is hurt by X's cut
+        r2 = lrun(lt, {"text": lcut(lt)}, k)
+        assert r2["thieves"] == 1 and r2["rows"][0]["pct"] >= 90 and r2["rows"][0].get("cut") is True, (len(lt), r2["rows"], r2["excluded"])
+    r2e = lrun(l850, {"text": l850[:262].rsplit(" ", 1)[0] + "\u2026"}, 5)
+    assert r2e["thieves"] == 1 and r2e["rows"][0]["pct"] >= 90, r2e["rows"]
+    # owner post saved with only the cut text plus note_tweet: queries and matching use the full text
+    oq = copycat_queries([{"id": lsid(20000, 1), "type": "post", "text": lcut(l850), "note_tweet": {"text": l850}}], "Owner_Acct")
+    assert "note_tweet" in oq["how"] and any(ph not in lcut(l850) for ph in oq["posts"][0]["phrases"]), oq["posts"]
+    # 3: short unrelated posts that only share an opening phrase are not promoted
+    for k, st in enumerate(("The county fair opened on a Friday and I bought a funnel cake and went home early.",
+                            "The county fair opened on a Friday and I bought a funnel cake. https://t.co/zz99yy88",
+                            "The county fair opened on a Friday and we spent the whole weekend painting the garage, fixing the lawn mower, and arguing about "
+                            "which pizza place delivers the fastest on a Saturday night when everyone is hungry. Then we watched a movie. https://t.co/zz99yy88",
+                            l850[:130] + " but honestly I think county fairs are overrated and I would rather spend the day at the lake fishing with my brother and "
+                            "his old dog, which is what we did instead of going this year at all. https://t.co/aa22bb33"), 6):
+        r3 = lrun(l850, {"text": st}, k)
+        assert r3["thieves"] == 0 and not r3["rows"], (st, r3["rows"])
+    assert _trunc_body({"text": "The county fair opened on a Friday and I bought a funnel cake. https://t.co/zz99yy88"}) is None
+    assert _trunc_body({"text": lcut(l850), "note_tweet": {"text": l850}}) is None
     return True

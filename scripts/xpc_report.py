@@ -2,7 +2,8 @@
 """X Post Cleaner anonymous error reports (1.2.24, opt-in; 1.2.25 adds the run-never-stalls rules in the playbook; reports carry the bundle version, which the Worker must list for key k124). The only XPC script that sends anything over the network.
 
 After the owner says yes once (playbooks/error-reports.md), a run that stops sends one short, allow-listed report, and a
-run that finishes sends one tiny "finished fine" ping, to the publisher's report host. Exact counts never leave the box:
+run that finishes sends nothing unless that same run stopped with an error earlier and then recovered (1.2.52): only then
+does it send one tiny follow-up ping, to the publisher's report host. A normal healthy run never sends a ping. Exact counts never leave the box:
 every count, time and rule setting is a bucket. Never a handle, post, id, link, path, word, key or free text.
 
 Never blocks or delays deletes: each send runs in a detached background process (one try, 8 s timeout); a network error,
@@ -409,6 +410,7 @@ def _coerce_state(st):
         if not isinstance(run.get("stops_sent"), list):
             run["stops_sent"] = []
         run["ok_sent"] = bool(run.get("ok_sent")) if isinstance(run.get("ok_sent"), bool) else False
+        run["had_error"] = bool(run.get("had_error")) if isinstance(run.get("had_error"), bool) else False
         run["test"] = bool(run.get("test")) if isinstance(run.get("test"), bool) else False
         if not isinstance(run.get("started"), int) or isinstance(run.get("started"), bool):
             run["started"] = int(time.time())
@@ -455,7 +457,7 @@ def _gate(st):
 
 def _ensure_run(st, test=False):
     if not st.get("run"):
-        st["run"] = {"id": secrets.token_hex(8), "started": int(time.time()), "stops_sent": [], "ok_sent": False, "test": bool(test)}
+        st["run"] = {"id": secrets.token_hex(8), "started": int(time.time()), "stops_sent": [], "ok_sent": False, "had_error": False, "test": bool(test)}
     return st["run"]
 
 
@@ -625,10 +627,13 @@ def cmd_on_stop(sd, a, wait=False):
         run = _ensure_run(st)
         code = xc._stop_code(a.get("stop"))
         if g:
+            run["had_error"] = True
             save_state(sd, st); log(sd, g, stop=code); return {"result": g}
         if code in run["stops_sent"]:
+            run["had_error"] = True
             save_state(sd, st); log(sd, "suppressed_dup", stop=code); return {"result": "suppressed_dup"}
         if st["stops_today"] >= STOPS_PER_DAY:
+            run["had_error"] = True
             save_state(sd, st); log(sd, "suppressed_cap", stop=code); return {"result": "suppressed_cap"}
         rl = None
         if a.get("headers_file"):
@@ -649,6 +654,7 @@ def cmd_on_stop(sd, a, wait=False):
             save_state(sd, st)
             log(sd, "skipped", reason="implausible_counts", stop=code, planned=rep["planned"], done=rep["done"], failed=rep["failed"])
             return {"result": "skipped", "reason": "implausible_counts"}  # no cap or dup slot used; call again with right numbers
+        run["had_error"] = True
         run["stops_sent"].append(code)
         st["stops_today"] += 1
         save_state(sd, st)
@@ -664,7 +670,10 @@ def cmd_on_ok(sd, a, wait=False):
         run = _ensure_run(st)
         if g:
             save_state(sd, st); log(sd, g, kind="ok"); return {"result": g}
-        if run["ok_sent"] or run["stops_sent"]:
+        if not (run.get("had_error") or run["stops_sent"]):
+            # 1.2.52: healthy run, nothing stopped it: never send a "finished OK" ping
+            save_state(sd, st); log(sd, "suppressed_healthy", kind="ok"); return {"result": "suppressed_healthy"}
+        if run["ok_sent"]:
             save_state(sd, st); log(sd, "suppressed_dup", kind="ok"); return {"result": "suppressed_dup"}
         if st["oks_today"] >= OKS_PER_DAY:
             save_state(sd, st); log(sd, "suppressed_cap", kind="ok"); return {"result": "suppressed_cap"}
@@ -916,15 +925,28 @@ def selftest(verbose=False) -> list:
             ok("cap_fifth", cmd_on_stop(sd, stop_args("daily_limit"), wait=True)["result"] == "sent")
             ok("cap_sixth", cmd_on_stop(sd, stop_args("key_invalid"), wait=True)["result"] == "suppressed_cap")
             n_before = len(got)
-            # ok ping: not after a stop in the same run; new run -> one ping, minimal keys
-            ok("ok_after_stop_suppressed", cmd_on_ok(sd, {"lane": "fast", "pace": "fast", "done": 120}, wait=True)["result"] == "suppressed_dup")
+            # 1.2.52: a run that stopped with an error and then recovered and finished sends one brief follow-up, same run id
+            ok("recovery_after_stop_sent", cmd_on_ok(sd, {"lane": "fast", "pace": "fast", "done": 120}, wait=True)["result"] == "sent" and len(got) == n_before + 1)
+            okb = json.loads(got[-1][1])
+            ok("recovery_same_run_id", okb["kind"] == "ok" and okb["run"] == json.loads(got[0][1])["run"])
+            ok("ok_minimal", set(okb) == set(OK_KEYS) and got[-1][2] and got[-1][3])
+            ok("recovery_once_per_run", cmd_on_ok(sd, {"lane": "fast", "done": 1}, wait=True)["result"] == "suppressed_dup" and len(got) == n_before + 1)
+            # 1.2.52: a normal healthy run sends nothing
             cmd_run_end(sd)
             cmd_run_start(sd, wait=True)
-            ok("ok_sent", cmd_on_ok(sd, {"lane": "free", "pace": "steady", "done": 99, "failed": 0, "elapsed_s": 50}, wait=True)["result"] == "sent")
-            okb = json.loads(got[-1][1])
-            ok("ok_minimal", set(okb) == set(OK_KEYS) and okb["done"] == "25-99" and got[-1][2] and got[-1][3])
-            ok("new_run_new_id", okb["run"] != json.loads(got[0][1])["run"])
-            ok("ok_once_per_run", cmd_on_ok(sd, {"lane": "free", "done": 1}, wait=True)["result"] == "suppressed_dup" and len(got) == n_before + 1)
+            n_healthy = len(got)
+            ok("healthy_ok_not_sent", cmd_on_ok(sd, {"lane": "free", "pace": "steady", "done": 99, "failed": 0, "elapsed_s": 50}, wait=True)["result"] == "suppressed_healthy" and len(got) == n_healthy)
+            ok("healthy_ok_never_sent", cmd_on_ok(sd, {"lane": "free", "done": 1}, wait=True)["result"] == "suppressed_healthy" and len(got) == n_healthy and not load_state(sd)["run"]["ok_sent"])
+            # 1.2.52: a new run that stops with an error, recovers, and finishes: error report + brief recovery follow-up
+            cmd_run_end(sd)
+            cmd_run_start(sd, wait=True)
+            st = load_state(sd); st["stops_today"] = 0; save_state(sd, st)
+            n_rec = len(got)
+            r_stop = cmd_on_stop(sd, stop_args("repeated_429"), wait=True)["result"]
+            r_ok = cmd_on_ok(sd, {"lane": "free", "pace": "steady", "done": 40, "failed": 0, "elapsed_s": 90}, wait=True)["result"]
+            ok("error_then_recovery_sends_both", r_stop == "sent" and r_ok == "sent" and len(got) == n_rec + 2
+               and json.loads(got[-2][1])["kind"] == "stop" and json.loads(got[-1][1])["kind"] == "ok"
+               and json.loads(got[-2][1])["run"] == json.loads(got[-1][1])["run"])
             # 410: this version stops sending
             cmd_run_end(sd); cmd_run_start(sd, wait=True)
             st = load_state(sd); st["stops_today"] = 0; save_state(sd, st)
@@ -1031,7 +1053,7 @@ def selftest(verbose=False) -> list:
             lg3 = cmd_show(sd2, 500)
             sk = [e for e in lg3 if e["result"] == "skipped" and e.get("stop") == "rate_limited"]
             ok("precheck_logged_skipped_not_sent", len(sk) == 3 and all(e["reason"] == "implausible_counts" for e in sk) and "sent_json" not in sk[0] and lg3[-1]["result"] == "skipped")
-            ok("precheck_ok_ping", cmd_on_ok(sd2, {"lane": "fast", "pace": "fast", "done": 5, "failed": 9}, wait=True)["result"] == "skipped" and len(got) == n1)
+            ok("precheck_ok_ping", cmd_on_ok(sd2, {"lane": "fast", "pace": "fast", "done": 5, "failed": 9}, wait=True)["result"] == "suppressed_healthy" and len(got) == n1)
             ok("precheck_zero_done_allowed", cmd_on_stop(sd2, {"lane": "fast", "pace": "fast", "stop": "rate_limited", "step": "delete", "planned": 50, "done": 0, "failed": 3, "elapsed_s": 5}, wait=True)["result"] == "sent" and len(got) == n1 + 1)
             ok("precheck_corrected_retry_sends", cmd_on_stop(sd2, {"lane": "fast", "pace": "fast", "stop": "403_back_to_free", "step": "delete", "planned": 500, "done": 10, "failed": 1, "elapsed_s": 5}, wait=True)["result"] == "sent")
             # 4. hard overall deadline: a stub that drips its response one byte at a time keeps every socket read alive

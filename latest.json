@@ -1,6 +1,6 @@
 {
-  "version": "1.2.51",
-  "tag": "xpc-v1.2.51",
-  "manifest_sha256": "1e8c2182544eb9c3cee2206e8ae5d9077c832887f2980d78aad6353d828d5b7c",
-  "notes": "Guard: payout readiness, before/after reach, copycat finder (clones and content thieves, report prep the owner submits), reply-spam preview, bookmark before unlike, and an Expand reading view on Health, Analytics and Review."
+  "version": "1.2.52",
+  "tag": "xpc-v1.2.52",
+  "manifest_sha256": "2f987b27c6bc14a029f5fb62e5fd82767f395d36e2682da7c93e6e85616779c2",
+  "notes": "1.2.52: Full dashboard redesign + Polish Pass #9 (Settings control center on every step, Goals/Experiments/My feed/Review/Run rebuilds, Rules carry-over & 90-day payout safety check, qualified impression efficiency, Spaces & tab extras), archive audits (payout history, connected apps, inferred interests), ZIP integrity check, local HTML/JSON likes & bookmarks backup, Top-20 unfollow batches, orphaned-reply finder, reply rings, and long-post archive warning."
 }
