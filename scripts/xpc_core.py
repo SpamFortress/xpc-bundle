@@ -1308,6 +1308,8 @@ STOPPAGE_CODES = frozenset({
     "soft-stop", "hard-stop", "fatal-stop", "key-check", "key_check",
     "unrepost", "unlike", "unfollow", "bookmarks", "lists", "list_members", "likes",
     "posts", "replies", "reposts",
+    # account ban / lock / verification stops (match xpc_report.STUCK)
+    "account_locked", "suspended", "verify_phone_id", "account_warning",
     # lane_backoff why / action
     "repeated_429", "retry-after", "x-rate-limit-reset", "no_headers_15min",
     "x-user-limit-24hour-reset", "401_after_refresh", "401_refresh_token",
@@ -2146,7 +2148,7 @@ PAGE_DATA_CONSTS = (
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_GUARD", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
-    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
+    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4", "LOADED_PASS9", "LOADED_1253",
 )
 
 

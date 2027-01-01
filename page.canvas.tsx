@@ -5913,11 +5913,11 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
   const mark = (k: string) => setChanged((prev) => prev.includes(k) ? prev : [...prev, k]);
   const resetAll = () => {
     setSched("weekly"); setPayoutPausedOn(true); setEarlyWarnOn(true); setArticlesOn(true);
-    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false);
+    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false); props.setSpendCap("");
     setChanged([]);
   };
   const match = (title: string, body: string) => !q.trim() || (title + " " + body).toLowerCase().includes(q.trim().toLowerCase());
-  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ". Please confirm before applying.";
+  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ", writing help: " + writeMode + ". Please confirm before applying.";
 
   return (
     <div id="xpc-settings-center" style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 16, display: "flex", flexDirection: "column", gap: 12 }}>

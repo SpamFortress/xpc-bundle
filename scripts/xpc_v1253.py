@@ -298,8 +298,8 @@ def flag_oauth_risks(apps, stale_days=365, today_iso="2026-12-31"):
     flagged = []
     for a in (apps or []):
         perms = " ".join(a.get("permissions", []) if isinstance(a.get("permissions"), list) else [str(a.get("permissions", ""))]).lower()
-        has_dm = ("dm" in perms) or ("direct message" in perms)
-        auth_d = str(a.get("authorized_at", ""))[:10]
+        has_dm = ("dm" in perms) or ("direct message" in perms) or ("directmessages" in perms)
+        auth_d = str(a.get("authorized_at") or a.get("approvedAt") or "")[:10]
         stale = False
         if len(auth_d) == 10:
             try:
@@ -443,6 +443,8 @@ def selftest():
     assert len(rp["burst_days"]) == 1 and len(rp["repeated_replies"]) == 1
     ve = video_editing_export({"title": "Ep 1", "length": "48:00", "biggest_drop_range": "23:32–47:05 (chapters 4–6)", "completion_pct": 38.0, "sponsor_reads": 2, "ad_load_pct": 6.5}, [{"completion_pct": 31.0}])
     assert "23:32–47:05" in ve["txt"] and "38.0% vs 31.0%" in ve["txt"]
+    _arch_oauth = flag_oauth_risks([{"name": "OldAutoDM", "approvedAt": "2019-06-15T00:00:00.000Z", "permissions": ["read", "directmessages"]}])
+    assert len(_arch_oauth) == 1 and _arch_oauth[0]["has_dm"] and _arch_oauth[0]["stale"], _arch_oauth
     return {"ok": True, "version": __version__}
 
 if __name__ == "__main__":
