@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+"""X Post Cleaner 1.2.53 — Pillars 1-3 backend helpers (Payout Pace, Analytics CSV join,
+Video editing export, Fast-lane 50k/day & rate-limit guards, Resumable scans, Proof pack,
+Interests interactive HTML/CSV, Bot-ratio & Reply-pattern checks, Bookmarks topic grouping,
+CSV header-drift detection, and Dec 31 safety fixes). Zero network calls."""
+import csv, gzip, html, io, json, math, os, re, statistics
+from datetime import datetime, timedelta, timezone
+
+__version__ = "1.2.53"
+OCR_CUTOVER = "2026-09-25"
+OAUTH1A_RETIRE_DATE = "2027-03-31"
+XCHAT_ENCRYPTED_DATE = "2027-01-01"
+PUBLIC_BALLPARK_PER_1K = (0.52, 1.24)  # USD per 1k verified impressions (rough public ballpark)
+FAST_LANE_FOLLOWER_DAILY_GOAL = 50000
+FOLLOWER_READ_USD = 0.001
+LIKES_HARD_CAP_24H = 1000
+DEFAULT_UNFOLLOW_SAFETY_CAP = 800
+
+# ---------------- Pillar 1: Payout Pace ----------------
+def _wed_tue_window(paid_at_iso):
+    """Map a UTC Friday paidAt date to its Wed-Tue cycle with 1-day tolerance."""
+    dt = datetime.fromisoformat(str(paid_at_iso).replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    wd = dt.weekday()  # Mon=0 .. Fri=4
+    aligned = wd in (3, 4, 5)  # Fri +/- 1 day tolerance
+    end_tue = (dt - timedelta(days=(wd - 1) % 7)).date()
+    start_wed = end_tue - timedelta(days=13)
+    return {"start": start_wed.isoformat(), "end": end_tue.isoformat(), "aligned": aligned}
+
+def payout_pace_estimate(payouts, verified_14d=None, verified_90d=None, original_share=None, flagged=False, region="US", tier_changed_mid_cycle=False, accrued_usd=0.0):
+    """Tier 1 (2+ OCR payouts) personal median+IQR, Tier 2 (0-1 OCR payouts) rough ballpark, plus guardrails."""
+    ocr = [p for p in (payouts or []) if str(p.get("paidAt", "")) >= OCR_CUTOVER and float(p.get("amountUsd", 0)) > 0]
+    ocr.sort(key=lambda x: str(x.get("paidAt", "")))
+    recent = ocr[-6:]
+    windows = [_wed_tue_window(p["paidAt"]) for p in recent if p.get("paidAt")]
+    rail_note = "X Money (US)" if str(region).upper() == "US" else "Stripe (non-US, +1–5 bank days)"
+    rolloff_warn = (verified_90d is not None and verified_90d < 550000)
+
+    if flagged or (original_share is not None and original_share < 0.40):
+        reason = "account flagged" if flagged else f"heavy replier ({int(round(original_share * 100))}% original < 40%)"
+        return {
+            "tier": "suppressed", "confidence": "Pace only", "show_dollars": False,
+            "reason": f"Dollar estimate suppressed ({reason}).",
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "tier_change_note": "Mid-cycle Premium tier/status change can shift payout eligibility." if tier_changed_mid_cycle else "",
+        }
+
+    if len(recent) >= 2:
+        vals = sorted(float(p["amountUsd"]) for p in recent)
+        med = statistics.median(vals)
+        q1 = vals[max(0, len(vals) // 4)]
+        q3 = vals[min(len(vals) - 1, (3 * len(vals)) // 4)]
+        iqr = max(1.0, q3 - q1)
+        outliers = [p for p in recent if abs(float(p["amountUsd"]) - med) > 2.0 * iqr]
+        low, typ, high = round(q1, 2), round(med, 2), round(q3, 2)
+        rollover = (typ + float(accrued_usd)) < 30.0
+        return {
+            "tier": "personal", "confidence": f"Personal · {len(recent)} cycles",
+            "show_dollars": not rollover, "low": low, "typical": typ, "high": high,
+            "rollover": rollover, "accrued_usd": round(float(accrued_usd) + typ, 2) if rollover else 0.0,
+            "outliers": len(outliers), "windows": windows,
+            "disclaimer": f"Rough range based on your last {len(recent)} OCR payouts (pre-Sep 2026 Revenue Sharing excluded)—not an official X figure.",
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "tier_change_note": "Mid-cycle Premium tier/status change noted." if tier_changed_mid_cycle else "",
+        }
+
+    if verified_14d is not None and verified_14d > 0:
+        low = round((verified_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[0], 2)
+        high = round((verified_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[1], 2)
+        typ = round((low + high) / 2.0, 2)
+        rollover = (typ + float(accrued_usd)) < 30.0
+        return {
+            "tier": "ballpark", "confidence": "Rough ballpark",
+            "show_dollars": not rollover, "low": low, "typical": typ, "high": high,
+            "rollover": rollover, "accrued_usd": round(float(accrued_usd) + typ, 2) if rollover else 0.0,
+            "disclaimer": "Rough public ballpark ($0.52–$1.24/1k verified)—not your account's rate yet. Switches to your own history after 2 OCR payouts.",
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "tier_change_note": "Mid-cycle Premium tier/status change noted." if tier_changed_mid_cycle else "",
+        }
+
+    return {
+        "tier": "pace_only", "confidence": "Pace only", "show_dollars": False,
+        "disclaimer": "Read your Creator Studio 90-day verified counter or add 2+ OCR payouts to see a range.",
+        "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+        "tier_change_note": "",
+    }
+
+# ---------------- Pillar 1: Analytics CSV join & Header-drift ----------------
+def detect_header_drift(actual_headers, expected_headers):
+    """Log added/missing columns gracefully so X CSV format shifts never break the Page."""
+    act = [h.strip() for h in (actual_headers or []) if h and h.strip()]
+    exp = [h.strip() for h in (expected_headers or []) if h and h.strip()]
+    act_s, exp_s = set(act), set(exp)
+    return {
+        "ok": len(exp_s - act_s) == 0,
+        "missing": sorted(exp_s - act_s),
+        "added": sorted(act_s - exp_s),
+    }
+
+def analytics_csv_join(overview_rows, content_rows, posts):
+    """Join Overview CSV + Content CSV + tweets.js/note-tweet.js."""
+    by_id = {str(p.get("id", "")): p for p in (posts or [])}
+    by_day = {}
+    for p in (posts or []):
+        d = str(p.get("date", ""))[:10]
+        if d:
+            by_day.setdefault(d, []).append(p)
+
+    # Unfollow spikes
+    unfollow_days = []
+    tot_pv = tot_nf = tot_ov_imp = 0
+    for r in (overview_rows or []):
+        d = str(r.get("Date", ""))[:10]
+        unf = int(float(r.get("Unfollows", 0) or 0))
+        pv = int(float(r.get("Profile visits", 0) or 0))
+        nf = int(float(r.get("New follows", 0) or 0))
+        imp = int(float(r.get("Impressions", 0) or 0))
+        tot_pv += pv; tot_nf += nf; tot_ov_imp += imp
+        if unf > 0:
+            unfollow_days.append({"date": d, "unfollows": unf, "posts": [x.get("text", "")[:100] for x in by_day.get(d, [])[:3]]})
+    unfollow_days.sort(key=lambda x: -x["unfollows"])
+
+    # Content join: original/quote/reply split + link impact + completeness
+    split = {"original": 0, "quote": 0, "reply": 0}
+    with_link, without_link = [], []
+    tot_c_imp = 0
+    for r in (content_rows or []):
+        pid = str(r.get("Post id", r.get("id", "")))
+        imp = int(float(r.get("Impressions", 0) or 0))
+        tot_c_imp += imp
+        p = by_id.get(pid, {})
+        ptype = p.get("type", "post")
+        if ptype == "reply":
+            split["reply"] += imp
+        elif ptype == "quote":
+            split["quote"] += imp
+        else:
+            split["original"] += imp  # includes X Articles
+        txt = str(p.get("text", r.get("Post text", "")))
+        if "http://" in txt or "https://" in txt:
+            with_link.append(imp)
+        else:
+            without_link.append(imp)
+
+    completeness_ratio = round(tot_c_imp / tot_ov_imp, 3) if tot_ov_imp > 0 else None
+    return {
+        "unfollow_spikes": unfollow_days[:5],
+        "profile_visit_rate": round(tot_pv / tot_ov_imp, 4) if tot_ov_imp > 0 else None,
+        "follow_through_rate": round(tot_nf / tot_pv, 4) if tot_pv > 0 else None,
+        "impression_split": split,
+        "completeness_ratio": completeness_ratio,
+        "hit_3000_csv_cap": len(content_rows or []) >= 3000,
+        "link_impact": {
+            "with_link_median": statistics.median(with_link) if with_link else None,
+            "without_link_median": statistics.median(without_link) if without_link else None,
+        },
+        "community_notes": "not checked",
+    }
+
+def export_full_analytics_csv(rows):
+    buf = io.StringIO()
+    if not rows:
+        return ""
+    cols = list(rows[0].keys())
+    w = csv.DictWriter(buf, fieldnames=cols)
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+    return buf.getvalue()
+
+# ---------------- Pillar 1: Fast-lane 50k/day, Rate-limit & Resumable scans ----------------
+def fast_lane_calculator(deletes=0, follower_reads=0, delete_per_day=4800, follower_per_day=FAST_LANE_FOLLOWER_DAILY_GOAL):
+    del_days = round(deletes / float(delete_per_day), 1) if deletes > 0 else 0.0
+    fol_days = round(follower_reads / float(follower_per_day), 1) if follower_reads > 0 else 0.0
+    fol_cost = round(follower_reads * FOLLOWER_READ_USD, 2)
+    del_cost = round(deletes * 0.005, 2)
+    return {
+        "deletes": deletes, "delete_days": del_days, "delete_est_usd": del_cost,
+        "follower_reads": follower_reads, "follower_days": fol_days, "follower_est_usd": fol_cost,
+        "total_est_usd": round(fol_cost + del_cost, 2),
+        "summary": f"{deletes:,} deletes ≈ {del_days}d · {follower_reads:,} follower reads ≈ {fol_days}d (est. ${fol_cost:,.2f})",
+    }
+
+def rate_limit_decision(status_code, headers, now_ts=None):
+    """Run to X's real header limit; detect hidden account-level 429/403 caps -> 24h pause."""
+    h = {k.lower(): v for k, v in (headers or {}).items()}
+    now_ts = int(now_ts if now_ts is not None else datetime.now(timezone.utc).timestamp())
+    rem = int(h["x-rate-limit-remaining"]) if "x-rate-limit-remaining" in h and str(h["x-rate-limit-remaining"]).isdigit() else None
+    reset = int(h["x-rate-limit-reset"]) if "x-rate-limit-reset" in h and str(h["x-rate-limit-reset"]).isdigit() else None
+    retry = int(h["retry-after"]) if "retry-after" in h and str(h["retry-after"]).isdigit() else None
+
+    if status_code == 403 or (status_code == 429 and rem is not None and rem > 0):
+        return {"action": "stop_action_24h", "wait_s": 86400, "reason": "hidden_account_limit_guard", "retry": False}
+    if status_code == 429:
+        wait_s = retry if retry is not None else (max(1, reset - now_ts) if reset else 900)
+        return {"action": "wait_reset", "wait_s": wait_s, "reason": "endpoint_rate_limit", "retry": True}
+    if rem == 0 and reset:
+        return {"action": "wait_reset", "wait_s": max(1, reset - now_ts), "reason": "exhausted_window", "retry": True}
+    return {"action": "continue", "wait_s": 0, "reason": "ok", "retry": True}
+
+def save_scanned_ids_gz(path, id_date_map):
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        json.dump(id_date_map, f, separators=(",", ":"))
+    return len(id_date_map)
+
+def diff_unscanned_ids(all_ids, scanned_map, today_iso, recheck_older_days=None):
+    """Skip already-scanned IDs (no double-paid reads) unless older than recheck_older_days."""
+    today = datetime.fromisoformat(today_iso).date()
+    out = []
+    for aid in all_ids:
+        s = str(aid)
+        prev = scanned_map.get(s)
+        if not prev:
+            out.append(s)
+        elif recheck_older_days is not None:
+            age = (today - datetime.fromisoformat(prev[:10]).date()).days
+            if age >= recheck_older_days:
+                out.append(s)
+    return out
+
+def order_likes_priority(likes, order=("deleted_suspended", "sensitive", "oldest")):
+    """Prioritize likes cleanup and return honest finish days at 1,000/24h hard cap."""
+    rank_map = {k: i for i, k in enumerate(order)}
+    def key(row):
+        if row.get("author_deleted") or row.get("author_suspended"):
+            bucket = rank_map.get("deleted_suspended", 9)
+        elif row.get("sensitive"):
+            bucket = rank_map.get("sensitive", 9)
+        else:
+            bucket = rank_map.get("oldest", 9)
+        return (bucket, str(row.get("created_at", "")))
+    ordered = sorted(likes or [], key=key)
+    days = math.ceil(len(ordered) / float(LIKES_HARD_CAP_24H)) if ordered else 0
+    return {"ordered": ordered, "days_at_max": days, "daily_cap": LIKES_HARD_CAP_24H}
+
+# ---------------- Dec 31 safety fixes + Pillar 3 OAuth/Bookmarks ----------------
+def check_fast_lane_scopes(scopes, auth_mode="oauth2_pkce"):
+    """Accept both media.write and media scopes; warn on legacy OAuth 1.0a retirement (2027-03-31)."""
+    sc = set(scopes or [])
+    has_media = ("media.write" in sc) or ("media" in sc)
+    warnings = []
+    if auth_mode == "oauth1a":
+        warnings.append(f"Legacy OAuth 1.0a retires on {OAUTH1A_RETIRE_DATE}. Switch to OAuth 2.0 PKCE before then.")
+    return {"ok": True, "has_media_scope": has_media, "warnings": warnings}
+
+def validate_flop_counts_source(source):
+    """Dec 31 rule: Flop rule & Worst 50 must use archive or X API counts, never page-read counts."""
+    if source not in ("archive", "x_api"):
+        raise ValueError(f"Flop/Worst 50 counts must come from archive or x_api, never {source!r}")
+    return True
+
+def dm_lane_precheck(today_iso="2027-01-01", xchat_verified=False):
+    """Dec 31 rule: check new X Chat (encrypted DMs from 2027-01-01) before running DM cleanup."""
+    if str(today_iso) >= XCHAT_ENCRYPTED_DATE and not xchat_verified:
+        return {"ready": False, "reason": "Verify new X Chat encrypted DM behavior before running DM cleanup lane."}
+    return {"ready": True, "reason": "ok"}
+
+def group_bookmarks_by_topic(rows):
+    """Pillar 3: group bookmarks by topic/domain/hashtag for opt-in export & cleanup lane."""
+    groups = {}
+    for r in (rows or []):
+        txt = str(r.get("text", ""))
+        tags = re.findall(r"#([A-Za-z0-9_]+)", txt)
+        if tags:
+            topic = "#" + tags[0].lower()
+        elif "youtube.com" in txt or "youtu.be" in txt:
+            topic = "Video / YouTube links"
+        elif "github.com" in txt:
+            topic = "Code / GitHub"
+        elif "http://" in txt or "https://" in txt:
+            topic = "Saved links"
+        else:
+            topic = "General notes"
+        groups.setdefault(topic, []).append(r)
+    return {k: groups[k] for k in sorted(groups, key=lambda x: -len(groups[x]))}
+
+# ---------------- Pillar 2: Safety, Privacy & Copycats ----------------
+def build_proof_pack(original, copy_post, repeat_count=1):
+    """One-click Save proof pack for Copycats -> Content thief cards."""
+    orig_ts = str(original.get("created_at_utc", ""))
+    copy_ts = str(copy_post.get("created_at_utc", ""))
+    return {
+        "original_url": original.get("url", ""),
+        "original_utc": orig_ts,
+        "original_text": original.get("text", ""),
+        "copy_url": copy_post.get("url", ""),
+        "copy_utc": copy_ts,
+        "copy_text": copy_post.get("text", ""),
+        "yours_came_first": bool(orig_ts and copy_ts and orig_ts < copy_ts),
+        "repeat_offense_count": int(repeat_count),
+    }
+
+def flag_oauth_risks(apps, stale_days=365, today_iso="2026-12-31"):
+    """Flag stale OAuth apps and DM permissions specifically."""
+    today = datetime.fromisoformat(today_iso).date()
+    flagged = []
+    for a in (apps or []):
+        perms = " ".join(a.get("permissions", []) if isinstance(a.get("permissions"), list) else [str(a.get("permissions", ""))]).lower()
+        has_dm = ("dm" in perms) or ("direct message" in perms)
+        auth_d = str(a.get("authorized_at", ""))[:10]
+        stale = False
+        if len(auth_d) == 10:
+            try:
+                stale = (today - datetime.fromisoformat(auth_d).date()).days >= stale_days
+            except ValueError:
+                pass
+        if has_dm or stale:
+            flagged.append({"name": a.get("name", "Unknown app"), "has_dm": has_dm, "stale": stale, "authorized_at": auth_d})
+    return flagged
+
+def export_interests_html_csv(active_tags, off_tags, off_topic_set=None):
+    """Self-contained interactive .html + .csv interests export (off-topic sorted to top, Select all off-topic, Copy selected)."""
+    off_topic_set = set(t.lower() for t in (off_topic_set or []))
+    rows = []
+    for t in (active_tags or []):
+        rows.append({"tag": t, "state": "active", "off_topic": t.lower() in off_topic_set})
+    for t in (off_tags or []):
+        rows.append({"tag": t, "state": "switched_off", "off_topic": t.lower() in off_topic_set})
+    rows.sort(key=lambda r: (0 if r["off_topic"] else 1, 0 if r["state"] == "active" else 1, r["tag"].lower()))
+
+    csv_buf = io.StringIO()
+    w = csv.DictWriter(csv_buf, fieldnames=["tag", "state", "off_topic"])
+    w.writeheader()
+    for r in rows:
+        w.writerow(r)
+
+    items_html = "\n".join(
+        f'<label class="row" data-ot="{1 if r["off_topic"] else 0}"><input type="checkbox" value="{html.escape(r["tag"])}"> '
+        f'{html.escape(r["tag"])} <small>({r["state"]}{" · off-topic" if r["off_topic"] else ""})</small></label>'
+        for r in rows
+    )
+    doc = f"""<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline';"><title>X Inferred Interests</title><style>body{{font-family:system-ui;max-width:720px;margin:24px auto;padding:0 16px}}.row{{display:block;padding:4px 0}}</style></head><body><h1>X Inferred Interests</h1><input id="q" placeholder="Search interests..." oninput="f()"><button onclick="selOT()">Select all off-topic</button><button onclick="cp()">Copy selected to chat</button><div id="list">{items_html}</div><script>function f(){{var v=document.getElementById('q').value.toLowerCase();document.querySelectorAll('.row').forEach(r=>r.style.display=r.textContent.toLowerCase().includes(v)?'block':'none');}}function selOT(){{document.querySelectorAll('.row[data-ot=\"1\"] input').forEach(i=>i.checked=true);}}function cp(){{var s=[...document.querySelectorAll('input:checked')].map(i=>i.value);navigator.clipboard?.writeText('Untick these X interests: '+s.join(', '));}}</script></body></html>"""
+    return {"html": doc, "csv": csv_buf.getvalue(), "count": len(rows)}
+
+def observable_bot_ratio_signal(account, today_iso="2026-12-31"):
+    """Observable facts only (never guessing AI): brand-new account with high followers & tiny posts/likes."""
+    created = str(account.get("created_at", ""))[:10]
+    age_days = (datetime.fromisoformat(today_iso).date() - datetime.fromisoformat(created).date()).days if len(created) == 10 else 999
+    fol = int(account.get("followers_count", 0) or 0)
+    posts = int(account.get("tweet_count", 0) or 0)
+    likes = int(account.get("like_count", 0) or 0)
+    flagged = (age_days <= 90) and (fol >= 1000) and (posts <= 10) and (likes <= 20)
+    return {"flagged": flagged, "age_days": age_days, "followers": fol, "posts": posts, "likes": likes}
+
+def observable_reply_patterns(replies):
+    """Flag 24h reply-burst days and repeated near-identical replies (no guessed AI %)."""
+    by_day = {}
+    norm_counts = {}
+    for r in (replies or []):
+        d = str(r.get("created_at", ""))[:10]
+        by_day[d] = by_day.get(d, 0) + 1
+        norm = re.sub(r"\s+", " ", str(r.get("text", "")).strip().lower())
+        if len(norm) >= 12:
+            norm_counts[norm] = norm_counts.get(norm, 0) + 1
+    burst_days = sorted([(d, n) for d, n in by_day.items() if n >= 50], key=lambda x: -x[1])
+    repeated = sorted([(t, n) for t, n in norm_counts.items() if n >= 3], key=lambda x: -x[1])
+    return {
+        "burst_days": burst_days,
+        "repeated_replies": repeated,
+        "x_code_note": "Confirmed in X thread.py: Reply Was Pasted and Num Replies Last 24 Hours are tracked signals.",
+    }
+
+# ---------------- Video Tab Editing Export ----------------
+def video_editing_export(video, last10_similar=None):
+    """Generate .txt + .csv editing export with chapters cut suggestion & vs-last-10 similar."""
+    chapters = video.get("chapters") or []
+    biggest_drop = video.get("biggest_drop_range") or (f"{chapters[0]['start']}–{chapters[0]['end']}" if chapters else "n/a")
+    sim = [float(x.get("completion_pct", 0)) for x in (last10_similar or []) if x.get("completion_pct") is not None]
+    sim_med = round(statistics.median(sim), 1) if sim else None
+    cur_comp = video.get("completion_pct")
+    vs_line = f"{cur_comp}% vs {sim_med}% median (last {len(sim)} similar)" if (cur_comp is not None and sim_med is not None) else "not enough similar videos yet"
+    txt = (
+        f"Video: {video.get('title', 'Untitled')}\n"
+        f"Length: {video.get('length', 'n/a')}\n"
+        f"Suggested look: {biggest_drop} — biggest drop\n"
+        f"Sponsor reads: {video.get('sponsor_reads', 0)} (ad load {video.get('ad_load_pct', 0)}%)\n"
+        f"Vs last 10 similar: {vs_line}\n"
+        f"Try next: {video.get('try_next', 'Tighten the opening 15 seconds and trim the biggest-drop segment.')}\n"
+    )
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=["title", "length", "suggested_look", "sponsor_reads", "ad_load_pct", "vs_last_10", "try_next"])
+    w.writeheader()
+    w.writerow({
+        "title": video.get("title", "Untitled"), "length": video.get("length", "n/a"),
+        "suggested_look": biggest_drop, "sponsor_reads": video.get("sponsor_reads", 0),
+        "ad_load_pct": video.get("ad_load_pct", 0), "vs_last_10": vs_line,
+        "try_next": video.get("try_next", ""),
+    })
+    return {"txt": txt, "csv": buf.getvalue()}
+
+def selftest():
+    # Payout Pace Tier 1, Tier 2, rollover, suppression
+    p1 = payout_pace_estimate([
+        {"paidAt": "2026-09-01", "amountUsd": 999},  # excluded pre-OCR
+        {"paidAt": "2026-10-09", "amountUsd": 220},
+        {"paidAt": "2026-10-23", "amountUsd": 310},
+        {"paidAt": "2026-11-06", "amountUsd": 280},
+    ])
+    assert p1["tier"] == "personal" and p1["confidence"] == "Personal · 3 cycles" and p1["show_dollars"]
+    p2 = payout_pace_estimate([], verified_14d=100000)
+    assert p2["tier"] == "ballpark" and p2["low"] == 52.0 and p2["high"] == 124.0
+    p_sup = payout_pace_estimate([{"paidAt": "2026-11-06", "amountUsd": 300}] * 3, original_share=0.25)
+    assert p_sup["tier"] == "suppressed" and not p_sup["show_dollars"]
+    p_roll = payout_pace_estimate([{"paidAt": "2026-11-06", "amountUsd": 12}, {"paidAt": "2026-11-20", "amountUsd": 14}])
+    assert p_roll["rollover"] is True and not p_roll["show_dollars"]
+
+    # CSV join + header drift
+    hd = detect_header_drift(["Date", "Impressions", "NewCol"], ["Date", "Impressions", "Unfollows"])
+    assert not hd["ok"] and hd["missing"] == ["Unfollows"] and hd["added"] == ["NewCol"]
+    j = analytics_csv_join(
+        [{"Date": "2026-12-01", "Unfollows": "18", "Profile visits": "200", "New follows": "20", "Impressions": "10000"}],
+        [{"Post id": "1", "Impressions": "6000"}, {"Post id": "2", "Impressions": "4000"}],
+        [{"id": "1", "type": "post", "date": "2026-12-01", "text": "hello https://x.com"}, {"id": "2", "type": "reply", "date": "2026-12-01", "text": "hi"}],
+    )
+    assert j["unfollow_spikes"][0]["unfollows"] == 18 and j["follow_through_rate"] == 0.1 and j["impression_split"]["original"] == 6000
+
+    # Fast-lane calc + hidden limit guard + resumable diff + likes priority
+    fc = fast_lane_calculator(deletes=12000, follower_reads=50000)
+    assert fc["follower_days"] == 1.0 and fc["follower_est_usd"] == 50.0
+    assert rate_limit_decision(429, {"x-rate-limit-remaining": "5"})["action"] == "stop_action_24h"
+    assert rate_limit_decision(403, {})["action"] == "stop_action_24h"
+    assert diff_unscanned_ids(["1", "2", "3"], {"1": "2026-12-30", "2": "2026-01-01"}, "2026-12-31", recheck_older_days=180) == ["2", "3"]
+    lp = order_likes_priority([{"id": "a", "created_at": "2025-01-01"}, {"id": "b", "author_suspended": True, "created_at": "2026-01-01"}])
+    assert lp["ordered"][0]["id"] == "b" and lp["days_at_max"] == 1
+
+    # Dec 31 rules + OAuth 1.0a + Bookmarks + Proof pack + Interests + Bot ratio + Reply patterns + Video export
+    sc = check_fast_lane_scopes(["tweet.read", "media"], auth_mode="oauth1a")
+    assert sc["has_media_scope"] and "2027-03-31" in sc["warnings"][0]
+    assert validate_flop_counts_source("archive")
+    assert dm_lane_precheck("2027-01-01", xchat_verified=False)["ready"] is False
+    bm = group_bookmarks_by_topic([{"text": "Great #python tip"}, {"text": "https://youtu.be/abc"}])
+    assert "#python" in bm and "Video / YouTube links" in bm
+    pp = build_proof_pack({"url": "u1", "created_at_utc": "2026-12-01T10:00:00Z", "text": "orig"}, {"url": "u2", "created_at_utc": "2026-12-01T12:00:00Z", "text": "copy"}, 3)
+    assert pp["yours_came_first"] and pp["repeat_offense_count"] == 3
+    fl = flag_oauth_risks([{"name": "OldApp", "permissions": ["Read", "DM"], "authorized_at": "2024-01-01"}])
+    assert fl[0]["has_dm"] and fl[0]["stale"]
+    ih = export_interests_html_csv(["Tech", "CryptoSpam"], ["OldTag"], {"cryptospam"})
+    assert "Select all off-topic" in ih["html"] and "CryptoSpam,active,True" in ih["csv"]
+    assert observable_bot_ratio_signal({"created_at": "2026-12-01", "followers_count": 5000, "tweet_count": 2, "like_count": 1})["flagged"]
+    rp = observable_reply_patterns([{"created_at": "2026-12-10", "text": "same reply text here"}] * 52)
+    assert len(rp["burst_days"]) == 1 and len(rp["repeated_replies"]) == 1
+    ve = video_editing_export({"title": "Ep 1", "length": "48:00", "biggest_drop_range": "23:32–47:05 (chapters 4–6)", "completion_pct": 38.0, "sponsor_reads": 2, "ad_load_pct": 6.5}, [{"completion_pct": 31.0}])
+    assert "23:32–47:05" in ve["txt"] and "38.0% vs 31.0%" in ve["txt"]
+    return {"ok": True, "version": __version__}
+
+if __name__ == "__main__":
+    print(json.dumps(selftest()))

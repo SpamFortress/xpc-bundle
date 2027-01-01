@@ -1,6 +1,6 @@
 {
-  "version": "1.2.52",
-  "tag": "xpc-v1.2.52",
-  "manifest_sha256": "3ce62cdf80dab2d1bb3484413b4b14b9974c00dd332893f6cda3beca103bad19",
-  "notes": "1.2.52: Full dashboard redesign + Polish Pass #9 (Settings control center on every step, Goals/Experiments/My feed/Review/Run rebuilds, Rules carry-over & 90-day payout safety check, qualified impression efficiency, Spaces & tab extras), archive audits (payout history, connected apps, inferred interests), ZIP integrity check, local HTML/JSON likes & bookmarks backup, Top-20 unfollow batches, orphaned-reply finder, reply rings, and long-post archive warning."
+  "version": "1.2.53",
+  "tag": "xpc-v1.2.53",
+  "manifest_sha256": "a5988aa12cc0991e6d508fec3fea5554ecc7d67cdd1b133c2821fa3ab69384fe",
+  "notes": "1.2.53: Payout Pace range bar, Video tab expansion & read-only YouTube stand-in, Ranked What to Fix Next, Unfollow-spike & Growth attribution, CSV header-drift protection, Resumable Following & Spam-follower scans with scanned-ID dedup, Fast-lane 50K/day calculator & 24h hidden-limit guard, Rules per-cleanup-type tabs (incl. Bookmarks topic grouping, Likes priority order, 2027 X Chat DM pre-check), Copycats proof pack, interactive Interests HTML/CSV, stale/DM OAuth flags, OAuth 1.0a retirement warning, and Dec 31 safety fixes."
 }
