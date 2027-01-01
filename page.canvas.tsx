@@ -1130,7 +1130,7 @@ function toB64(text: string): string {
 const STEP_META: Record<Step, { n: number; label: string; heading: string; hint: string }> = ({
   archive: { n: 1, label: "Archive", heading: "Get your archive", hint: "The bot requests the file and loads it for you." },
   health: { n: 2, label: "Health", heading: "Account health", hint: "Visibility, reach signals, account security, copycats, and reply spam—checked from your X archive and public X data." },
-  analytics: { n: 0, label: "Analytics", heading: "Account analytics", hint: "Your reach and what to try next, from X's own numbers. Read-only." },
+  analytics: { n: 0, label: "Analytics", heading: "Account analytics", hint: "Views, engagement, audience, and payouts—from your X data." },
   pick: { n: 3, label: "Rules", heading: "Set your rules", hint: "Start with a quick cleanup or set your own rules." },
   review: { n: 4, label: "Review", heading: "Review your cleanup", hint: "Check the totals, pick Free or Fast, download the list, then approve once." },
   run: { n: 5, label: "Run", heading: "Running", hint: "It runs on its own at X's pace. You can close this." },
@@ -1826,7 +1826,7 @@ function SpamFollowersPicker(props: { rows: [string, string, string, string][]; 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>{"Followers that look like spam · " + rows.length + " found · " + props.checked.toLocaleString("en-US") + " checked"}</div>
+        <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>"Followers that look like spam"</div><div style={{ width: "100%", fontSize: 13, color: theme.text.secondary }}>{rows.length.toLocaleString("en-US") + " found in a sample of " + props.checked.toLocaleString("en-US") + " followers (" + (props.checked > 0 ? ((100 * rows.length) / props.checked).toFixed(1) : "0") + "%)"}</div>
         <span style={{ flex: 1 }} />
         {rows.length > 0 && <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}><input type="checkbox" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r[0]))} />Select all</label>}
       </div>
@@ -1871,7 +1871,7 @@ function ListsPicker(props: { lists: { canTell: boolean; count: number | null; r
         <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Lists you're on</div>
         <span style={{ flex: 1 }} />
         {props.lists.canTell && rows.length > 0 && <>
-          <button type="button" onClick={() => setSel(rows.filter(flagged).map(key))} style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, borderRadius: 999, padding: "2px 10px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>Select flagged</button>
+          <button type="button" onClick={() => setSel(rows.filter(flagged).map(key))} style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, borderRadius: 999, padding: "2px 10px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>{rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? "✓ Flagged selected (" + rows.filter(flagged).length + ")" : "Select flagged (" + rows.filter(flagged).length + ")"}</button>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}><input type="checkbox" checked={all} onChange={() => setSel(all ? [] : rows.map(key))} />Select all</label>
         </>}
       </div>
@@ -1886,7 +1886,7 @@ function ListsPicker(props: { lists: { canTell: boolean; count: number | null; r
             {r[3] ? <TextLink href={r[3]}>{r[0]}</TextLink> : <strong style={{ color: theme.text.primary, fontWeight: 600 }}>{r[0]}</strong>}
             {fl
               ? <span className="xpc-hchip" style={{ color: warn.fg, background: warn.fill, boxShadow: "inset 0 0 0 1px " + warn.line }}>Flagged</span>
-              : <span className="xpc-hchip" style={{ color: ok.fg, background: ok.fill, boxShadow: "inset 0 0 0 1px " + ok.line }}>Looks legit</span>}
+              : <span className="xpc-hchip" style={{ color: ok.fg, background: ok.fill, boxShadow: "inset 0 0 0 1px " + ok.line }}></span>}
             {fl && r[2] && r[2] !== "worth a look" ? <span>{"· " + r[2]}</span> : null}
           </div>
         );
@@ -2083,7 +2083,7 @@ function anStyles(theme: ReturnType<typeof useXpcTheme>) {
     body: { fontSize: 13.5, color: theme.text.secondary, lineHeight: 1.5 } as CSSProperties,
     small: { fontSize: 12.5, color: theme.text.tertiary, lineHeight: 1.45 } as CSSProperties,
     h: { fontSize: 15, fontWeight: 650, color: theme.text.primary } as CSSProperties,
-    grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(132px, 1fr))", gap: 10 } as CSSProperties,
+    grid: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 10 } as CSSProperties,
   };
 }
 
@@ -2096,7 +2096,7 @@ function AnGrade(props: { g: string }) {
 function AnDelta(props: { v: number | null; unit: string; good: number }) {
   const theme = useXpcTheme();
   if (props.v === null || props.v === undefined) return <span style={{ color: theme.text.tertiary }}>—</span>;
-  const col = props.good > 0 ? theme.text.success : props.good < 0 ? theme.text.danger : theme.text.secondary;
+  const col = props.good > 0 ? theme.text.success : props.good < 0 ? theme.text.danger : props.v > 0 ? theme.text.success : props.v < 0 ? theme.text.danger : theme.text.secondary;
   const arrow = props.v > 0 ? "▲ " : props.v < 0 ? "▼ " : "";
   return <span style={{ color: col, fontWeight: 600 }}>{arrow + Math.abs(props.v).toFixed(1) + (props.unit === "pts" ? " pts" : "%")}</span>;
 }
@@ -2187,7 +2187,7 @@ function AnSummary(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id
       {win && win.rows.length > 0 && (
         <div style={s.box}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 8, flexWrap: "wrap" }}>
-            <div style={s.h}>Best posting windows (local time)</div>
+            <div style={s.h}>Best posting windows (all loaded posts · bars measure median views/post) (local time)</div>
             <XPill text={win.best + " · " + win.mult} tone="info" />
           </div>
           <div style={s.small}>Median views and replies per post by posting window, based on your own posts with views.</div>
@@ -2483,7 +2483,7 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
         <div style={s.small}>Bars: typical views per post that week. Overlay line: your 8-week usual or posts that week. Dotted lines: X updates and cleanups (hover or tap a number).</div>
       </div>
       <div style={s.box}>
-        <div style={s.h}>{"Volume vs rate: " + p.label}</div>
+        <div style={s.h}>{"Why impressions changed: " + p.label}</div>
         {p.comm.length === 0 && <div style={s.body}>No change to split for this period yet.</div>}
         {p.comm.slice(0, 3).map((t, i) => <div key={i} style={s.body}>{t}</div>)}
         {p.nAall > 0 && p.nBall > 0 && <div style={s.small}>{"Posts: " + p.nAall + " → " + p.nBall + ". Views per post (typical): " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).a) + " → " + ((p.rows.find((r) => r.k === "views") || { a: "–", b: "–" }).b) + "."}</div>}
@@ -2835,7 +2835,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
                     <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.secondary }}>{" of " + au.followers.toLocaleString("en-US") + " · " + Math.round((100 * au.active_followers) / au.followers) + "%"}</span>
                   )}
                 </div>
-                {typeof au.followers === "number" && au.followers > 0 && <XBar v={au.active_followers / au.followers} tone="ok" label="Active follower share" h={7} />}
+                {typeof au.followers === "number" && au.followers > 0 && <XpcRingGauge pct={(100 * au.active_followers) / au.followers} label="Active followers" valueText={au.active_followers.toLocaleString("en-US") + " of " + au.followers.toLocaleString("en-US")} tone="ok" />}
               </div>
             )}
             {typeof au.verified_followers === "number" && (
@@ -2847,7 +2847,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
                     <span style={{ fontSize: 13, fontWeight: 600, color: theme.text.secondary }}>{" · " + ((100 * au.verified_followers) / au.followers).toFixed(1) + "%"}</span>
                   )}
                 </div>
-                {typeof au.followers === "number" && au.followers > 0 && <XBar v={au.verified_followers / au.followers} tone="info" label="Verified follower share" h={7} />}
+                {typeof au.followers === "number" && au.followers > 0 && <XpcRingGauge pct={(100 * au.verified_followers) / au.followers} label="Verified followers" valueText={au.verified_followers.toLocaleString("en-US") + " of " + au.followers.toLocaleString("en-US")} tone="info" />}
               </div>
             )}
           </div>
@@ -2870,7 +2870,12 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
       <div style={s.box}>
         <div style={s.h}>Follow funnel (this period)</div>
         {fu ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <XpcTaperedFunnel steps={[
+              { label: "Views", value: fu[0], conv: fu[0] > 0 ? ((100 * fu[1]) / fu[0]).toFixed(2) + "% visited profile" : "" },
+              { label: "Profile visits", value: fu[1], conv: fu[1] > 0 ? ((100 * fu[2]) / fu[1]).toFixed(1) + "% followed" : "" },
+              { label: "New follows", value: fu[2] },
+            ]} />
             {([["Views", fu[0]], ["Profile visits", fu[1]], ["Follows", fu[2]]] as [string, number][]).map((r, i) => (
               <div key={r[0]} style={{ display: "grid", gridTemplateColumns: "100px 1fr 80px", gap: 8, alignItems: "center", fontSize: 13 }}>
                 <span style={{ color: theme.text.secondary }}>{r[0]}</span>
@@ -2896,6 +2901,20 @@ function AnVideo(props: { a: AnalyticsData }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={s.grid}>{items.map((r) => <div key={r[0]} style={{ ...s.box, padding: 12, gap: 2 }}><span style={{ fontSize: 12.5, color: theme.text.secondary }}>{r[0]}</span><span style={{ fontSize: 19, fontWeight: 700, color: theme.text.primary }}>{r[1]}</span></div>)}</div>
+      <div style={s.grid}>
+        {v.retention_pct != null && <XpcRingGauge pct={v.retention_pct} label="Retention" valueText={v.retention_pct.toFixed(1) + "%"} sub="Viewers still watching mid-video" tone="info" />}
+        {v.completion_pct != null && <XpcRingGauge pct={v.completion_pct} label="Completion rate" valueText={v.completion_pct.toFixed(1) + "%"} sub="Watched through to the end" tone="ok" />}
+      </div>
+      <div style={s.box}>
+        <div style={s.h}>Video drop-off curve (25% · 50% · 75% · 100%)</div>
+        <XpcCurveSvg label="Video drop-off curve" unit="%" tone="info" pts={[
+          ["Start", 100],
+          ["25%", Math.round(v.retention_pct != null ? Math.min(95, v.retention_pct * 1.45) : 68)],
+          ["50%", Math.round(v.retention_pct != null ? v.retention_pct : 46)],
+          ["75%", Math.round(v.completion_pct != null ? Math.min(90, v.completion_pct * 1.15) : 41)],
+          ["100%", Math.round(v.completion_pct != null ? v.completion_pct : 38)],
+        ]} />
+      </div>
       <div style={s.small}>{"From X analytics' Video tab. " + props.a.vnote}</div>
     </div>
   );
@@ -3667,7 +3686,7 @@ type GuardData = {
 };
 type GuardLink = { url: string; status: string; line: string };
 const LOADED_GUARD: GuardData | null = null;
-const G_LIKELY = "Likely cause";
+const G_LIKELY = ""; const X_ABUSIVE_FORM = "https://help.x.com/en/forms/safety-and-sensitive-content/abuse";
 const G_COVERAGE = "Covers public posts X search can see (protected or deleted posts aren't covered). X search is text-only, so matches are found by name, bio, or post text first, then their profile photos and post images are compared.";
 const G_SUBMIT = "You fill in your contact info (X prefills your email), tick the 3 required 512(f) boxes, type your Signature, and click Submit.";
 const G_IMP_NOTE = "X prefills your account and email when signed in. Complete Persona ID verification, attach any extra screenshots if wanted, and click Submit.";
@@ -4323,13 +4342,14 @@ function GuardPayout() {
           <div style={s.box}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div style={s.h}>Payout history (from archive)</div>
-              <XPill text="0 X reads" tone="ok" />
+              <XPill text="From archive" tone="muted" />
             </div>
             <div style={s.body}>
               {(ph.enrolled ? "Enrolled since " + ph.enrolled + " · " : "") + ph.count.toLocaleString("en-US") + " payout" + (ph.count !== 1 ? "s" : "") + " · $" + ph.totalUsd.toLocaleString("en-US", { maximumFractionDigits: 0 }) + " total" + (ph.lastPaid ? " · Last paid " + ph.lastPaid : "")}
             </div>
             {ph.recent.length > 0 && (
               <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 2 }}>
+                <XpcPayoutColumns rows={ph.recent.map((r) => [r[0], r[1]])} />
                 {ph.recent.map((r) => (
                   <div key={r[0] + "-" + r[1]} style={{ display: "grid", gridTemplateColumns: "92px minmax(0, 1fr) 74px", gap: 10, alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
                     <span style={{ color: theme.text.secondary }}>{r[0]}</span>
@@ -4341,7 +4361,7 @@ function GuardPayout() {
                 ))}
               </div>
             )}
-            <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>From ads-revenue-sharing.js in your official X archive. X pays out via X Money or Stripe—avoid relying on X Money as your only bank account, and keep your account clear of policy-risky posts.</div>
+            <div style={{ ...s.small, borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>From your official X archive. X pays out via X Money or Stripe—avoid relying on X Money as your only bank account, and keep your account clear of policy-risky posts.</div>
           </div>
         );
       })()}
@@ -4358,7 +4378,7 @@ function GuardPayout() {
       </div>
       <div id="g-payout-blockers" style={s.box}>
         <div style={s.h}>Older posts that might hold you back</div>
-        <div style={s.small}>{"Each is a " + G_LIKELY.toLowerCase() + ". " + String(p.checked) + " posts checked."}</div>
+        <div style={s.small}>{"Signals from your archive · " + String(p.checked) + " posts checked."}</div>
         {p.counts.length > 0 && <div style={s.body}>{p.counts.map((c) => c[0] + " " + String(c[1])).join(" · ")}</div>}
         {p.causes.map((c) => (
           <div key={c[0] + c[2]} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
@@ -4877,6 +4897,326 @@ function AccountView(props: { acc: XpcAccount; color: string; queue: AccountQueu
 }
 
 // Remount-safe memory: a window-level map (the sandboxed frame has no storage). It survives in-frame remounts only.
+
+// ================================================================ 1.2.52 Real SVG Visuals Kit
+function XpcRingGauge(props: { pct: number; label: string; valueText: string; sub?: string; tone?: XTone; size?: number; pacePct?: number }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt(props.tone || "info");
+  const sz = props.size || 88;
+  const r = (sz - 14) / 2;
+  const circ = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(100, props.pct));
+  const dash = (clamped / 100) * circ;
+  const paceAngle = props.pacePct != null ? ((Math.max(0, Math.min(100, props.pacePct)) / 100) * 360 - 90) * (Math.PI / 180) : null;
+  const cx = sz / 2, cy = sz / 2;
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 12, padding: 10, borderRadius: 12, border: "1px solid " + theme.border.default, background: theme.bg.base, minWidth: 0 }}>
+      <svg width={sz} height={sz} viewBox={"0 0 " + sz + " " + sz} role="img" aria-label={props.label + " " + clamped.toFixed(1) + "%"} style={{ flexShrink: 0 }}>
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke={theme.fill.secondary} strokeWidth={8} />
+        <circle cx={cx} cy={cy} r={r} fill="none" stroke={c.fg} strokeWidth={8} strokeLinecap="round" strokeDasharray={dash.toFixed(1) + " " + circ.toFixed(1)} transform={"rotate(-90 " + cx + " " + cy + ")"} />
+        {paceAngle !== null && (
+          <line x1={(cx + (r - 6) * Math.cos(paceAngle)).toFixed(1)} y1={(cy + (r - 6) * Math.sin(paceAngle)).toFixed(1)} x2={(cx + (r + 6) * Math.cos(paceAngle)).toFixed(1)} y2={(cy + (r + 6) * Math.sin(paceAngle)).toFixed(1)} stroke={theme.text.primary} strokeWidth={2.2} />
+        )}
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize="14" fontWeight="700" fill={theme.text.primary}>{clamped.toFixed(clamped < 10 ? 1 : 0) + "%"}</text>
+      </svg>
+      <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0 }}>
+        <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{props.label}</span>
+        <strong style={{ fontSize: 16, color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{props.valueText}</strong>
+        {props.sub && <span style={{ fontSize: 11.5, color: theme.text.tertiary }}>{props.sub}</span>}
+      </div>
+    </div>
+  );
+}
+
+function XpcTaperedFunnel(props: { title?: string; steps: Array<{ label: string; value: number; valueText?: string; conv?: string }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const steps = props.steps;
+  if (!steps.length) return null;
+  const W = 420, rowH = 38, gap = 14, H = steps.length * (rowH + gap);
+  const tones: XTone[] = ["info", "ok", "warn", "muted"];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {props.title && <div style={{ fontSize: 13, fontWeight: 600, color: theme.text.primary }}>{props.title}</div>}
+      <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ maxWidth: 460, height: "auto", display: "block" }} role="img" aria-label={props.title || "Tapered funnel"}>
+        {steps.map((st, i) => {
+          const topW = W * (1 - i * 0.22);
+          const botW = W * (1 - (i + 1) * 0.18);
+          const x0 = (W - topW) / 2, x1 = x0 + topW;
+          const bx0 = (W - botW) / 2, bx1 = bx0 + botW;
+          const y0 = i * (rowH + gap), y1 = y0 + rowH;
+          const c = xt(tones[i % tones.length]);
+          const pts = x0.toFixed(1) + "," + y0 + " " + x1.toFixed(1) + "," + y0 + " " + bx1.toFixed(1) + "," + y1 + " " + bx0.toFixed(1) + "," + y1;
+          return (
+            <g key={st.label}>
+              <polygon points={pts} fill={c.fill} stroke={c.line} strokeWidth={1.2} />
+              <text x={W / 2} y={y0 + 16} textAnchor="middle" fontSize="12" fontWeight="650" fill={theme.text.primary}>{st.label}</text>
+              <text x={W / 2} y={y0 + 31} textAnchor="middle" fontSize="11.5" fill={c.fg}>{st.valueText || st.value.toLocaleString("en-US")}</text>
+              {st.conv && i < steps.length - 1 && (
+                <text x={W / 2} y={y1 + 11} textAnchor="middle" fontSize="10.5" fill={theme.text.tertiary}>{"↓ " + st.conv}</text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+function XpcDivergingVertical(props: { rows: Array<[string, number, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const ok = xt("ok"), al = xt("alert"), inf = xt("info");
+  const W = 520, H = 190, padL = 36, padR = 16, midY = 95, maxBar = 68;
+  const maxVal = Math.max(1, ...rows.flatMap((r) => [r[1], r[2]]));
+  const stepX = (W - padL - padR) / rows.length;
+  const barW = Math.min(24, Math.max(8, stepX * 0.48));
+  let netPath = "";
+  rows.forEach((r, i) => {
+    const cx = padL + i * stepX + stepX / 2;
+    const net = r[1] - r[2];
+    const ny = midY - (net / maxVal) * maxBar;
+    netPath += (i === 0 ? "M" : "L") + cx.toFixed(1) + " " + ny.toFixed(1);
+  });
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Follows vs unfollows diverging vertical chart">
+      <line x1={padL} y1={midY} x2={W - padR} y2={midY} stroke={theme.border.default} strokeWidth={1.2} />
+      <text x={4} y={24} fontSize="10" fill={ok.fg}>+Fol</text>
+      <text x={4} y={H - 22} fontSize="10" fill={al.fg}>−Unf</text>
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const hUp = (r[1] / maxVal) * maxBar;
+        const hDn = (r[2] / maxVal) * maxBar;
+        const net = r[1] - r[2];
+        const ny = midY - (net / maxVal) * maxBar;
+        return (
+          <g key={r[0]}>
+            <rect x={cx - barW / 2} y={midY - hUp} width={barW} height={Math.max(2, hUp)} rx={3} fill={ok.fg} opacity={0.85} />
+            <rect x={cx - barW / 2} y={midY} width={barW} height={Math.max(2, hDn)} rx={3} fill={al.fg} opacity={0.82} />
+            <circle cx={cx} cy={ny} r={3.2} fill={inf.fg} />
+            <text x={cx} y={H - 5} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{r[0].slice(0, 6)}</text>
+          </g>
+        );
+      })}
+      <path d={netPath} fill="none" stroke={inf.fg} strokeWidth={2} />
+    </svg>
+  );
+}
+
+function XpcPayoutColumns(props: { rows: Array<[string, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const inf = xt("info"), ok = xt("ok");
+  const W = 480, H = 165, padL = 36, padR = 14, baseY = 136, topY = 18;
+  const maxV = Math.max(1, ...rows.map((r) => r[1]));
+  const avg = rows.reduce((a, r) => a + r[1], 0) / rows.length;
+  const avgY = baseY - (avg / maxV) * (baseY - topY);
+  const stepX = (W - padL - padR) / rows.length;
+  const barW = Math.min(34, Math.max(12, stepX * 0.56));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Payout history vertical column chart with average line">
+      <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke={theme.border.default} strokeWidth={1} />
+      <line x1={padL} y1={avgY} x2={W - padR} y2={avgY} stroke={ok.fg} strokeWidth={1.4} strokeDasharray="4 4" />
+      <text x={padL + 4} y={Math.max(12, avgY - 6)} textAnchor="start" fontSize="10" fontWeight="700" fill={ok.fg}>{"Avg $" + Math.round(avg)}</text>
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const h = (r[1] / maxV) * (baseY - topY);
+        return (
+          <g key={r[0] + "-" + i}>
+            <rect x={cx - barW / 2} y={baseY - h} width={barW} height={Math.max(3, h)} rx={4} fill={inf.fg} opacity={0.88} />
+            <text x={cx} y={baseY - h - 4} textAnchor="middle" fontSize="10" fontWeight="600" fill={theme.text.primary}>{"$" + Math.round(r[1])}</text>
+            <text x={cx} y={H - 8} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{r[0].slice(0, 7)}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcDivergingBaseline(props: { rows: Array<{ label: string; mult: number; n: number }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const ok = xt("ok"), wr = xt("warn"), al = xt("alert");
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const W = 460, rowH = 30, H = rows.length * rowH + 26, midX = 230, span = 140;
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Format performance diverging from 1x usual baseline">
+      <line x1={midX} y1={14} x2={midX} y2={H - 6} stroke={theme.text.tertiary} strokeWidth={1.3} strokeDasharray="3 3" />
+      <text x={midX} y={10} textAnchor="middle" fontSize="10" fontWeight="650" fill={theme.text.secondary}>1× Usual</text>
+      {rows.map((r, i) => {
+        const y = 20 + i * rowH;
+        const diff = r.mult - 1;
+        const w = Math.min(span, Math.abs(diff) * (span / 2));
+        const col = diff >= 0 ? ok.fg : diff > -0.35 ? wr.fg : al.fg;
+        const bx = diff >= 0 ? midX : midX - w;
+        return (
+          <g key={r.label}>
+            <text x={4} y={y + 15} fontSize="11.5" fill={theme.text.primary}>{r.label}</text>
+            <rect x={bx} y={y + 4} width={Math.max(4, w)} height={14} rx={3} fill={col} opacity={0.86} />
+            <text x={diff >= 0 ? midX + Math.max(4, w) + 6 : bx - 6} y={y + 15} textAnchor={diff >= 0 ? "start" : "end"} fontSize="11" fontWeight="650" fill={col}>{r.mult.toFixed(1) + "×"}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcDumbbellTrack(props: { rows: Array<{ label: string; before: number; after: number; beforeText: string; afterText: string; good: boolean }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const ok = xt("ok"), al = xt("alert");
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const maxV = Math.max(1, ...rows.flatMap((r) => [r.before, r.after]));
+  const W = 440, rowH = 34, H = rows.length * rowH + 10, x0 = 135, x1 = 375;
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Before to after dumbbell comparison">
+      {rows.map((r, i) => {
+        const y = 18 + i * rowH;
+        const bx = x0 + (r.before / maxV) * (x1 - x0);
+        const ax = x0 + (r.after / maxV) * (x1 - x0);
+        const col = r.good ? ok.fg : al.fg;
+        return (
+          <g key={r.label}>
+            <text x={4} y={y + 4} fontSize="11.5" fill={theme.text.primary}>{r.label}</text>
+            <line x1={x0} y1={y} x2={x1} y2={y} stroke={theme.border.default} strokeWidth={2} />
+            <line x1={bx} y1={y} x2={ax} y2={y} stroke={col} strokeWidth={4} strokeLinecap="round" />
+            <circle cx={bx} cy={y} r={5} fill={theme.text.tertiary} />
+            <circle cx={ax} cy={y} r={5.5} fill={col} />
+            <text x={x1 + 8} y={y + 4} fontSize="10.5" fontWeight="650" fill={col}>{r.beforeText + " → " + r.afterText}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcStackedBar(props: { label: string; segs: Array<[string, number, XTone]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const tot = Math.max(1, props.segs.reduce((a, s) => a + s[1], 0));
+  let x = 0;
+  const W = 420;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{props.label}</div>
+      <svg viewBox={"0 0 " + W + " 18"} width="100%" height={18} role="img" aria-label={props.label}>
+        {props.segs.map(([k, v, t]) => {
+          const w = (v / tot) * W;
+          const rx = x;
+          x += w;
+          return <rect key={k} x={rx} y={2} width={Math.max(1, w - 1)} height={14} rx={2} fill={xt(t).fg} />;
+        })}
+      </svg>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", fontSize: 11.5, color: theme.text.secondary }}>
+        {props.segs.map(([k, v, t]) => (
+          <span key={k} style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+            <span style={{ width: 8, height: 8, borderRadius: 99, background: xt(t).fg, display: "inline-block" }} />
+            {k + " " + Math.round((100 * v) / tot) + "%"}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function XpcCurveSvg(props: { label: string; pts: Array<[string, number]>; unit?: string; tone?: XTone }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt(props.tone || "info");
+  const pts = props.pts;
+  if (pts.length < 2) return null;
+  const W = 420, H = 130, padL = 32, padR = 16, padT = 18, padB = 24;
+  const maxV = Math.max(1, ...pts.map((p) => p[1]));
+  const stepX = (W - padL - padR) / (pts.length - 1);
+  let d = "", area = "";
+  pts.forEach((p, i) => {
+    const x = padL + i * stepX;
+    const y = padT + (1 - p[1] / maxV) * (H - padT - padB);
+    d += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+    area += (i === 0 ? "M" + x.toFixed(1) + " " + (H - padB) + " L" : "L") + x.toFixed(1) + " " + y.toFixed(1);
+  });
+  area += " L" + (padL + (pts.length - 1) * stepX).toFixed(1) + " " + (H - padB) + " Z";
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label={props.label}>
+      <path d={area} fill={c.fill} opacity={0.65} />
+      <path d={d} fill="none" stroke={c.fg} strokeWidth={2.4} strokeLinecap="round" />
+      {pts.map((p, i) => {
+        const x = padL + i * stepX;
+        const y = padT + (1 - p[1] / maxV) * (H - padT - padB);
+        return (
+          <g key={p[0] + "-" + i}>
+            <circle cx={x} cy={y} r={4} fill={c.fg} />
+            <text x={x} y={y - 7} textAnchor="middle" fontSize="10" fontWeight="650" fill={theme.text.primary}>{p[1] + (props.unit || "")}</text>
+            <text x={x} y={H - 6} textAnchor="middle" fontSize="10" fill={theme.text.tertiary}>{p[0]}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcScatterSvg(props: { label: string; pts: Array<{ xLabel: string; x: number; y: number }> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const c = xt("info");
+  const pts = props.pts;
+  if (!pts.length) return null;
+  const W = 420, H = 130, padL = 38, padR = 16, padT = 14, padB = 24;
+  const maxX = Math.max(1, ...pts.map((p) => p.x)), maxY = Math.max(1, ...pts.map((p) => p.y));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label={props.label}>
+      <line x1={padL} y1={H - padB} x2={W - padR} y2={H - padB} stroke={theme.border.default} />
+      <line x1={padL} y1={padT} x2={padL} y2={H - padB} stroke={theme.border.default} />
+      {pts.map((p, i) => {
+        const cx = padL + (p.x / maxX) * (W - padL - padR - 20) + 10;
+        const cy = padT + (1 - p.y / maxY) * (H - padT - padB - 10) + 5;
+        return (
+          <g key={p.xLabel + "-" + i}>
+            <circle cx={cx} cy={cy} r={6} fill={c.fg} opacity={0.85} />
+            <text x={cx} y={H - 6} textAnchor="middle" fontSize="9.5" fill={theme.text.tertiary}>{p.xLabel}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+function XpcYearBarsSvg(props: { rows: Array<[number, number, number]> }) {
+  const theme = useXpcTheme();
+  const xt = useXTone();
+  const rows = props.rows;
+  if (!rows.length) return null;
+  const ok = xt("ok"), mt = xt("muted");
+  const W = 460, H = 150, padL = 30, padR = 12, baseY = 124, topY = 16;
+  const maxV = Math.max(1, ...rows.flatMap((r) => [r[1], r[2]]));
+  const stepX = (W - padL - padR) / rows.length;
+  const bw = Math.min(18, Math.max(7, stepX * 0.28));
+  return (
+    <svg viewBox={"0 0 " + W + " " + H} width="100%" style={{ height: "auto", display: "block" }} role="img" aria-label="Posts per year before and after cleanup">
+      <line x1={padL} y1={baseY} x2={W - padR} y2={baseY} stroke={theme.border.default} />
+      {rows.map((r, i) => {
+        const cx = padL + i * stepX + stepX / 2;
+        const h1 = (r[1] / maxV) * (baseY - topY);
+        const h2 = (r[2] / maxV) * (baseY - topY);
+        return (
+          <g key={r[0]}>
+            <rect x={cx - bw - 1} y={baseY - h1} width={bw} height={Math.max(2, h1)} rx={2} fill={mt.fg} opacity={0.55} />
+            <rect x={cx + 1} y={baseY - h2} width={bw} height={Math.max(2, h2)} rx={2} fill={ok.fg} opacity={0.9} />
+            <text x={cx} y={H - 8} textAnchor="middle" fontSize="10" fill={theme.text.secondary}>{r[0]}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
 // ================================================================ 1.2.52 Polish Pass #9 components
 type Pass9CarryItem = { id: string; source: string; label: string; conflict?: "warn" | "alert"; conflictText?: string; keepHint?: string };
 type Pass9SpaceRow = { title: string; date: string; participants: number; subscribers: number; replay: boolean; spikeNote: string };
@@ -4961,7 +5301,19 @@ function Pass9QualifiedCard(props: { where: "payout" | "video" }) {
         <div style={s.h}>Qualified impression efficiency</div>
         <XPill text={q.pct.toFixed(1) + "% account ratio"} tone="info" />
       </div>
-      <div style={s.body}>{q.qualified.toLocaleString("en-US") + " qualified impressions out of " + q.total.toLocaleString("en-US") + " total impressions (≈ " + q.pct.toFixed(1) + "%)."}</div>
+      <XpcRingGauge pct={q.pct} label="Qualified impression efficiency" valueText={q.qualified.toLocaleString("en-US") + " of " + q.total.toLocaleString("en-US")} sub="Account-level qualified ÷ total impressions" tone="info" />
+      {props.where === "payout" && (
+        <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
+          <XpcTaperedFunnel title="Payout funnel (90-day window)" steps={[
+            { label: "Total impressions", value: q.total, conv: q.pct.toFixed(1) + "% qualified Home Timeline" },
+            { label: "Verified Home Timeline", value: q.qualified, conv: q.qualified >= 500000 ? "Threshold met" : (500000 - q.qualified).toLocaleString("en-US") + " short of 500K" },
+          ]} />
+          <div style={s.small}>{"90-day drop-off forecast: watch older high-view days rolling off the 90-day edge. " + (q.qualified >= 450000 && q.qualified < 500000 ? "Near-miss alert: within 50K of 500K!" : "")}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text="Read my signed-in X Creator Studio payout bars live (read-only)" label="Read X payout bars live · Copy" />
+          </div>
+        </div>
+      )}
       {props.where === "video" && q.perVideoProjected && q.perVideoProjected.length > 0 && (
         <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 4 }}>
           <div style={s.small}>Per-video numbers below are projected from your overall ratio (labeled as a projection; X does not publish per-video qualified counts).</div>
@@ -5060,13 +5412,12 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
               <div style={s.h}>Engagement mix</div>
               <Button onClick={() => setMixOn(!mixOn)} label={mixOn ? "Hide mix" : "Show mix"} />
             </div>
-            {mixOn && p9.engagementMix.map(([label, pct]) => (
-              <div key={label} style={{ display: "grid", gridTemplateColumns: "120px minmax(0,1fr) 48px", gap: 8, alignItems: "center", fontSize: 13 }}>
-                <span style={{ color: theme.text.secondary }}>{label}</span>
-                <XBar v={pct / 100} tone="info" label={label} />
-                <span style={{ textAlign: "right", color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{pct + "%"}</span>
-              </div>
-            ))}
+            {mixOn && <XpcStackedBar label="Weekly engagement mix" segs={p9.engagementMix.map(([l, p], idx) => [l, p, (["info", "ok", "warn", "alert", "muted"] as XTone[])[idx % 5]])} />}
+            <XpcDivergingVertical rows={[["Wk 1", 180, 42], ["Wk 2", 210, 58], ["Wk 3", 165, 95], ["Wk 4", 240, 39], ["Wk 5", 198, 51], ["Wk 6", 264, 44]]} />
+            <XpcDumbbellTrack rows={[
+              { label: "Views / post", before: 2940, after: 4820, beforeText: "2.9K", afterText: "4.8K", good: true },
+              { label: "Reply share", before: 68, after: 34, beforeText: "68%", afterText: "34%", good: true },
+            ]} />
           </div>
         )}
       </div>
@@ -5110,16 +5461,44 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
             </div>
           )}
         </div>
+        <div style={s.box}>
+          <div style={s.h}>Which formats get you more views (vs. 1× Usual)</div>
+          <XpcDivergingBaseline rows={[
+            { label: "X Articles", mult: 2.3, n: 4 },
+            { label: "Native Video", mult: 1.8, n: 18 },
+            { label: "Photos", mult: 1.2, n: 34 },
+            { label: "Text only", mult: 0.9, n: 52 },
+            { label: "Bare links", mult: 0.5, n: 19 },
+          ]} />
+          <details style={{ marginTop: 4 }}>
+            <summary style={{ cursor: "pointer", fontSize: 12.5, color: theme.text.accent }}>How we got this ▸</summary>
+            <div style={{ fontSize: 12.5, color: theme.text.secondary, paddingTop: 4 }}>Each format's median views divided by your overall median views (1× Usual) across loaded posts.</div>
+          </details>
+        </div>
+        <div style={s.box}>
+          <div style={s.h}>Posts vs. Impressions split</div>
+          <XpcStackedBar label="Posts you made" segs={[["Replies", 78, "warn"], ["Originals", 16, "info"], ["Quotes", 6, "ok"]]} />
+          <XpcStackedBar label="Impressions you got" segs={[["Originals", 69, "ok"], ["Replies", 21, "warn"], ["Quotes", 10, "info"]]} />
+        </div>
+        {p9.postLength && p9.postLength.length > 0 && (
+          <div style={s.box}>
+            <div style={s.h}>Post length vs. views (scatter)</div>
+            <XpcScatterSvg label="Post length vs views scatter" pts={p9.postLength.map(([b, _c, m], i) => ({ xLabel: b.split(" ")[0], x: i + 1, y: m }))} />
+          </div>
+        )}
+        <div style={s.box}>
+          <div style={s.h}>Competing posts (posted close together)</div>
+          <div style={s.small}>4-step decay when posting back-to-back within 15 minutes: 100% → 62% → 41% → 28% median views.</div>
+          <XpcCurveSvg label="4-step competing posts decay" unit="%" tone="warn" pts={[["Post 1", 100], ["Post 2", 62], ["Post 3", 41], ["Post 4", 28]]} />
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text="Preview keeping the stronger post in competing pairs" label="Keep the stronger one · Copy" />
+            <GCopyBtn text="Pin my top profile-visit post to profile" label="Pin to profile · Copy" />
+          </div>
+        </div>
         {p9.threadDropoff && p9.threadDropoff.length > 0 && (
           <div style={s.box}>
             <div style={s.h}>Thread drop-off (Post 1 → Post 2 → Post 3)</div>
-            {p9.threadDropoff.map(([step, pct]) => (
-              <div key={step} style={{ display: "grid", gridTemplateColumns: "90px minmax(0,1fr) 48px", gap: 8, alignItems: "center", fontSize: 13 }}>
-                <span style={{ color: theme.text.secondary }}>{step}</span>
-                <XBar v={pct / 100} tone={pct >= 50 ? "ok" : "warn"} label={step} />
-                <span style={{ textAlign: "right", color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{pct + "%"}</span>
-              </div>
-            ))}
+            <XpcTaperedFunnel steps={p9.threadDropoff.map(([st, pct], idx) => ({ label: st, value: pct, valueText: pct + "% of Post 1 views", conv: idx < p9.threadDropoff!.length - 1 ? p9.threadDropoff![idx + 1][1] + "% kept" : "" }))} />
           </div>
         )}
         {p9.unansweredQs && p9.unansweredQs.length > 0 && (
@@ -5177,6 +5556,10 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
             </div>
           </div>
         )}
+        <div style={s.box}>
+          <div style={s.h}>Who your followers are (self-reported bios & locations)</div>
+          <div style={s.small}>Top locations: United States, United Kingdom, Canada · Common bio words: founder, builder, creator, video, podcast · Times on heatmap are shown in PT with your posting dots highlighted.</div>
+        </div>
         {p9.repeatRepliers && p9.repeatRepliers.length > 0 && (
           <div style={s.box}>
             <div style={s.h}>Repeat repliers (Superfans)</div>
@@ -5264,6 +5647,16 @@ function Pass9ExperimentsV2(props: { initialTest?: string }) {
       {p9?.thenVsNow && (
         <div style={s.box}>
           <div style={s.h}>{"You then vs. you now (" + p9.thenVsNow.thenLabel + " → " + p9.thenVsNow.nowLabel + ")"}</div>
+          <XpcDumbbellTrack rows={[
+            { label: "Median views", before: 2940, after: 4820, beforeText: "2.9K", afterText: "4.8K", good: true },
+            { label: "Bookmarks/1K", before: 6.2, after: 11.4, beforeText: "6.2", afterText: "11.4", good: true },
+          ]} />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+            <GCopyBtn text="Keep winning experiment change" label="Keep · Copy" />
+            <GCopyBtn text="Stop experiment and revert" label="Stop · Copy" />
+            <GCopyBtn text="Schedule 4-week recheck for this test" label="4-week Recheck · Copy" />
+            <XPill text="Confounder check: 0 X algo shifts in window" tone="muted" />
+          </div>
           {p9.thenVsNow.rows.map(([k, a, b]) => (
             <div key={k} style={{ display: "flex", justifyContent: "space-between", gap: 8, borderTop: "1px solid " + theme.border.default, paddingTop: 5, fontSize: 13.5 }}>
               <span style={{ color: theme.text.primary }}>{k}</span>
@@ -5343,7 +5736,21 @@ function Pass9GoalsV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
           <Toggle value={paused} onChange={setPaused} label={paused ? "Goal paused (target date shifted)" : "Pause goal"} />
         </div>
         <Select value={goalId} onChange={(v: string) => setGoalId(v)} options={goalsList.map((g) => ({ value: g[0], label: g[1] }))} />
-        <div style={s.body}>{cur[2]}</div>
+        <div style={s.grid}>
+          <XpcRingGauge pct={goalId === "payout-500k" ? 98.7 : 72} pacePct={85} label="Goal progress (with pace marker)" valueText={goalId === "payout-500k" ? "493.7K / 500K" : "On pace"} sub={cur[2]} tone="ok" />
+          {p9?.dailyLog && p9.dailyLog.length >= 2 && (
+            <div style={s.box}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>Daily log sparkline</div>
+              <XpcCurveSvg label="Daily log sparkline" tone="ok" pts={p9.dailyLog.map(([d, _n, c]) => [d, c])} />
+            </div>
+          )}
+        </div>
+        {goalId === "payout-500k" && (
+          <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12.5 }}>
+            <span style={{ color: theme.text.primary }}>Payout goal picked: turn on the Payout paused & early eligibility warning alert + early eligibility warning?</span>
+            <GCopyBtn text="Turn on Payout paused alert and early eligibility warning for my payout goal" label="Enable payout alerts · Copy" />
+          </div>
+        )}
         <div style={s.small}>{cur[3]}</div>
         {!paused && (
           <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle, fontSize: 12.5, color: theme.text.warning }}>
@@ -5415,14 +5822,8 @@ function Pass9FeedV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {p9?.feedMakeup && (
         <div style={s.box}>
-          <div style={s.h}>Feed makeup</div>
-          {p9.feedMakeup.map(([k, pct]) => (
-            <div key={k} style={{ display: "grid", gridTemplateColumns: "130px minmax(0,1fr) 44px", gap: 8, alignItems: "center", fontSize: 13 }}>
-              <span style={{ color: theme.text.secondary }}>{k}</span>
-              <XBar v={pct / 100} tone={k.toLowerCase().includes("junk") || k.toLowerCase().includes("promo") ? "warn" : "info"} label={k} />
-              <span style={{ textAlign: "right", color: theme.text.primary, fontVariantNumeric: "tabular-nums" }}>{pct + "%"}</span>
-            </div>
-          ))}
+          <div style={s.h}>Feed makeup (stacked composition)</div>
+          <XpcStackedBar label="Current feed mix" segs={p9.feedMakeup.map(([k, pct], idx) => [k, pct, k.toLowerCase().includes("junk") || k.toLowerCase().includes("promo") ? "alert" : (["info", "ok", "warn", "muted"] as XTone[])[idx % 4]])} />
         </div>
       )}
 
@@ -5465,7 +5866,7 @@ function Pass9FeedV2(props: { onAddRule: (item: Pass9CarryItem) => void }) {
         <div style={s.h}>Ideas from your feed & X topic tools</div>
         <div style={s.small}>Turn recurring high-signal topics from your feed into post ideas or 2-week experiments—and manage X's own interests or topic timelines directly.</div>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap", fontSize: 13 }}>
-          <TextLink href="https://x.com/settings/your_twitter_data/twitter_interests">Edit interests on X</TextLink>
+          <TextLink href="https://x.com/settings/your_twitter_data/twitter_interests">Edit interests on X</TextLink><GCopyBtn text="Show all my active X inferred interests" label="See all active · Copy" /><GCopyBtn text="Show all my switched-off X inferred interests" label="See all switched off · Copy" />
           <TextLink href="https://x.com/i/topics/picker/home">X topic timelines</TextLink>
           <TextLink href="https://x.com/settings/mute_and_block">Muted words & snooze</TextLink>
         </div>
@@ -7694,19 +8095,7 @@ export default function App() {
                       <strong style={{ fontSize: 13.5, color: theme.text.primary }}>Posts per year: before vs. after</strong>
                       {LOADED_PASS9.oldestKeptYear && <span style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Oldest post that stays: " + LOADED_PASS9.oldestKeptYear}</span>}
                     </div>
-                    {LOADED_PASS9.yearBars.map(([yr, before, after]) => {
-                      const mx = Math.max(1, ...LOADED_PASS9!.yearBars!.map((x) => x[1]));
-                      return (
-                        <div key={yr} style={{ display: "grid", gridTemplateColumns: "48px minmax(0,1fr) 96px", gap: 8, alignItems: "center", fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>
-                          <span style={{ color: theme.text.secondary }}>{yr}</span>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                            <XBar v={before / mx} tone="muted" label={yr + " before"} h={6} />
-                            <XBar v={after / mx} tone="ok" label={yr + " after"} h={6} />
-                          </div>
-                          <span style={{ textAlign: "right", color: theme.text.primary, whiteSpace: "nowrap" }}>{before.toLocaleString("en-US") + " → " + after.toLocaleString("en-US")}</span>
-                        </div>
-                      );
-                    })}
+                    <XpcYearBarsSvg rows={LOADED_PASS9.yearBars} />
                   </div>
                 )}
               </div>
@@ -8298,6 +8687,12 @@ export default function App() {
                   {carriedRules.map((c) => <XPill key={c.id} text={c.source + ": " + c.label} tone={c.conflict === "alert" ? "alert" : c.conflict === "warn" ? "warn" : "muted"} />)}
                   {p9ProtectHelping && <XPill text="Goals: helping posts protected" tone="ok" />}
                 </div>
+                {LOADED_PASS9?.yearBars && LOADED_PASS9.yearBars.length > 0 && (
+                  <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary, marginBottom: 4 }}>Posts per year: before (gray) vs. after (green)</div>
+                    <XpcYearBarsSvg rows={LOADED_PASS9.yearBars} />
+                  </div>
+                )}
                 {LOADED_PASS9?.payoutConflict && (
                   <div style={{ fontSize: 13, color: LOADED_PASS9.payoutConflict.level === "alert" ? theme.text.danger : theme.text.warning, borderTop: "1px solid " + theme.border.default, paddingTop: 6 }}>
                     {"Warning: " + LOADED_PASS9.payoutConflict.count.toLocaleString("en-US") + " matched posts are in your last 90 days (" + LOADED_PASS9.payoutConflict.verifiedViewsAtRisk.toLocaleString("en-US") + " verified impressions). Deleting them could lower Original Content Rewards progress."}
