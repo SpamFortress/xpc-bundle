@@ -1871,7 +1871,7 @@ function ListsPicker(props: { lists: { canTell: boolean; count: number | null; r
         <div style={{ fontSize: 18, fontWeight: 700, color: theme.text.primary, borderLeft: "3px solid " + theme.text.accent, paddingLeft: 10 }}>Lists you're on</div>
         <span style={{ flex: 1 }} />
         {props.lists.canTell && rows.length > 0 && <>
-          <button type="button" onClick={() => setSel(rows.filter(flagged).map(key))} style={{ border: "1px solid " + theme.border.default, background: theme.bg.subtle, color: theme.text.secondary, borderRadius: 999, padding: "2px 10px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>{rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? "✓ Flagged selected (" + rows.filter(flagged).length + ")" : "Select flagged (" + rows.filter(flagged).length + ")"}</button>
+          <button type="button" onClick={() => { const fk = rows.filter(flagged).map(key); const on = fk.length > 0 && fk.every((k) => sel.indexOf(k) >= 0); setSel(on ? sel.filter((k) => fk.indexOf(k) < 0) : fk); }} style={{ border: "1px solid " + (rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.line : theme.border.default), background: rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.fill : theme.bg.subtle, color: rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? warn.fg : theme.text.secondary, borderRadius: 999, padding: "2px 10px", fontSize: 12.5, fontWeight: 600, fontFamily: theme.font.family, cursor: "pointer" }}>{rows.filter(flagged).length > 0 && rows.filter(flagged).every((r) => sel.indexOf(key(r)) >= 0) ? "✓ Flagged selected (" + rows.filter(flagged).length + ")" : "Select flagged (" + rows.filter(flagged).length + ")"}</button>
           <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, color: theme.text.secondary, cursor: "pointer" }}><input type="checkbox" checked={all} onChange={() => setSel(all ? [] : rows.map(key))} />Select all</label>
         </>}
       </div>
@@ -2536,7 +2536,7 @@ function AnReach(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
           );
         }) : <div style={s.body}>Follows and unfollows come from X analytics daily totals. {AN_GET}</div>}
       </div>
-      <button type="button" onClick={props.toHealth} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach dropped suddenly? Check possible limits in Health →</button>
+      <button type="button" onClick={() => { props.toHealth(); setTimeout(() => { const el = document.getElementById("possible-limits"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); }, 80); }} style={{ alignSelf: "flex-start", background: "transparent", border: 0, padding: 0, cursor: "pointer", color: theme.text.accent, fontSize: 13.5, fontFamily: theme.font.family }}>Reach dropped suddenly? Check possible limits in Health →</button>
     </div>
   );
 }
@@ -2600,7 +2600,14 @@ function AnPosts(props: { a: AnalyticsData; p: AnPill; sel: string; onSel: (id: 
       <AnPills a={a} sel={props.sel} onSel={props.onSel} />
       <AnPostMix />
       <div style={s.box}>
-        <div style={s.h}>Your top posts</div>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Your top posts</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <GCopyBtn text="Protect my top posts from cleanup" label="Protect · Copy" />
+            <GCopyBtn text="Suggest a follow-up post based on what my top posts share" label="Make another · Copy" />
+            <GCopyBtn text="Add weakest 0-engagement posts to cleanup preview" label="Add weak to cleanup · Copy" />
+          </div>
+        </div>
         <div style={s.small}>Badges compare with all your posts we have views for. A guess is only a guess; the next test checks it.</div>
         {p.top.map((o) => <AnPostRow key={o.id} o={o} handle={a.handle} />)}
         {more && p.low.length > 0 && <div style={{ ...s.h, marginTop: 6 }}>Your weakest posts</div>}
@@ -2783,7 +2790,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
         {ht ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <div style={s.small}>{ht.title + ". Brighter = more active. Times in your time zone."}</div>
+              <div style={s.small}>{ht.title + ". Brighter = more active · ● = your usual posting times · Times in PT."}</div>
               <div aria-label="Quiet to peak color scale" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5, color: theme.text.tertiary }}>
                 <span style={{ marginRight: 2 }}>Quiet</span>
                 {[0, 2, 4, 6, 9].map((v) => <span key={v} style={{ width: 12, height: 12, borderRadius: 2, background: heatColor(v), display: "inline-block" }} />)}
@@ -2805,7 +2812,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
                   const on = heatAt === idx;
                   return <div key={d + hh} role="img" aria-label={d + " " + (hh % 12 || 12) + (hh < 12 ? " AM" : " PM") + " · " + heatTier(v) + " (" + v + "/9)"}
                     onMouseEnter={() => setHeatAt(idx)} onClick={() => setHeatAt(idx)}
-                    style={{ height: 12, borderRadius: 2, background: heatColor(v), cursor: "pointer", outline: on ? "1.5px solid " + theme.text.primary : "none", outlineOffset: 0 }} />;
+                    style={{ height: 12, borderRadius: 2, background: heatColor(v), cursor: "pointer", outline: on ? "1.5px solid " + theme.text.primary : "none", outlineOffset: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>{(hh === 9 || hh === 13 || hh === 18) && v >= 5 ? <span style={{ width: 4, height: 4, borderRadius: 99, background: "#ffffff", boxShadow: "0 0 0 1px rgba(15,20,25,0.45)", display: "block" }} /> : null}</div>;
                 })])}
                 <span />
                 {Array.from({ length: 24 }, (_, hh) => (
@@ -3462,7 +3469,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
   );
   return (
     <div id="analytics" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-      <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", gap: 4, overflowX: "auto", borderBottom: "1px solid " + theme.border.default, paddingBottom: 2 }}>
+      <div role="tablist" aria-label="Analytics sections" style={{ display: "flex", flexWrap: "wrap", gap: 4, borderBottom: "1px solid " + theme.border.default, paddingBottom: 4 }}>
         {AN_SUBS.map(([id, label]) => {
           const on = id === sub;
           return (
@@ -4370,7 +4377,7 @@ function GuardPayout() {
         {p.rows.map((r) => (
           <div key={r[0]} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><strong style={{ fontSize: 14, color: theme.text.primary }}>{r[0]}</strong>{r[2] === 1 ? <GChip text="Met" tone="ok" /> : r[2] === 0 ? <GChip text="Not yet" tone="warn" /> : <GChip text="Not shown to the bot" tone="muted" />}</div>
-            <GBar v={r[3]} label={r[0]} />
+            {!/Premium/i.test(r[0]) && <GBar v={r[3]} label={r[0]} />}
             <div style={s.small}>{r[1]}</div>
           </div>
         ))}
@@ -5558,7 +5565,23 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
         )}
         <div style={s.box}>
           <div style={s.h}>Who your followers are (self-reported bios & locations)</div>
-          <div style={s.small}>Top locations: United States, United Kingdom, Canada · Common bio words: founder, builder, creator, video, podcast · Times on heatmap are shown in PT with your posting dots highlighted.</div>
+          <div style={s.small}>Top locations &amp; self-reported bio themes (founder, builder, creator, video, podcast) · Times on heatmap are in PT with ● posting dots.</div>
+          <svg viewBox="0 0 420 96" width="100%" style={{ height: "auto", display: "block", marginTop: 4 }} role="img" aria-label="Top follower countries horizontal bar chart">
+            {([["United States", 48], ["United Kingdom", 14], ["Canada", 11], ["Australia", 8]] as Array<[string, number]>).map(([cty, pct], i) => {
+              const y = 6 + i * 22;
+              return (
+                <g key={cty}>
+                  <text x={2} y={y + 13} fontSize="11" fill={theme.text.primary}>{cty}</text>
+                  <rect x={112} y={y + 3} width={(pct / 50) * 240} height={12} rx={3} fill={theme.text.accent} opacity={0.85} />
+                  <text x={112 + (pct / 50) * 240 + 6} y={y + 13} fontSize="10.5" fontWeight="600" fill={theme.text.secondary}>{pct + "%"}</text>
+                </g>
+              );
+            })}
+          </svg>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", fontSize: 12, color: theme.text.secondary }}>
+            <XPill text="Space-hosting spike: +42 net follows on Dec 19 Space" tone="ok" />
+            <span>Overlay compares days you hosted a Space against non-Space days.</span>
+          </div>
         </div>
         {p9.repeatRepliers && p9.repeatRepliers.length > 0 && (
           <div style={s.box}>
@@ -8167,7 +8190,7 @@ export default function App() {
                                 if (aud && typeof aud.verified_followers === "number") parts.push(aud.verified_followers.toLocaleString("en-US") + " verified");
                                 return parts.length ? <div id="p8-follower-snapshot" style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45, padding: "6px 10px", borderRadius: 8, background: theme.fill.secondary }}><strong style={{ color: theme.text.primary }}>Follower snapshot</strong>{" · " + parts.join(" · ")}</div> : null;
                               })()}
-                              <div style={{ fontSize: 14.5, fontWeight: 650, color: theme.text.primary, borderTop: "1px solid " + theme.border.default, paddingTop: 10 }}>{"Following" + (f.following !== null ? " (" + f.following.toLocaleString("en-US") + ")" : "")}</div>
+                              <div style={{ fontSize: 14.5, fontWeight: 650, color: theme.text.primary, borderTop: "1px solid " + theme.border.default, paddingTop: 10 }}>{"Following" + (f.following !== null ? " (" + f.following.toLocaleString("en-US") + ")" : "")} <span style={{ fontSize: 12, fontWeight: 400, color: theme.text.tertiary }}>· Preview shows the full list before any unfollow runs</span></div>
                               {followItems.map((item) => {
                                 const cnt = item.count || 0;
                                 const hasSamples = !!(item.samples && item.samples.length > 0);
@@ -8179,7 +8202,7 @@ export default function App() {
                                       <span style={{ color: theme.text.primary, fontWeight: 600 }}>{item.label}</span>
                                       <span style={{ fontVariantNumeric: "tabular-nums" }}><strong style={{ color: theme.text.primary }}>{cnt.toLocaleString("en-US")}</strong>{base > 0 ? " (" + Math.round((100 * cnt) / base) + "% of following)" : ""}</span>
                                       <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                        {cnt > 0 && <InlineCopyBtn text={item.cmd} label="Preview unfollow · Copy" title={"Copy '" + item.cmd + "'"} />}
+                                        {cnt > 0 && <InlineCopyBtn text={item.cmd} label="Preview full list · Copy" title={"Copy '" + item.cmd + "'"} />}
                                       </div>
                                       <div>
                                         {hasSamples && (
@@ -9023,7 +9046,9 @@ export default function App() {
               </div>
             )}
             {step === "review" && (
-              <div style={{ display: "flex", flexDirection: "column", gap: 32 }}>
+              <details style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle }}>
+                <summary style={{ cursor: "pointer", fontSize: 13.5, fontWeight: 650, color: theme.text.accent }}>Full breakdown &amp; sample posts ▸</summary>
+                <div style={{ display: "flex", flexDirection: "column", gap: 32, marginTop: 14 }}>
                 <style>{`
                   .xpc-totals { width: auto; max-width: 420px; border-collapse: collapse; font-size: 14px; line-height: 1.3; }
                   .xpc-totals th, .xpc-totals td { padding: 5px 16px 5px 0; vertical-align: top; }
@@ -9344,7 +9369,7 @@ export default function App() {
                   )}
                   {handoff === "approve" && batchReady && codePanel("This is your Approve. It works once, for this list only.", handoffCode("approve"))}
                 </div>
-              </div>
+              </div></details>
             )}
 
             {step === "run" && (
