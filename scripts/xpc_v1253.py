@@ -6,7 +6,7 @@ CSV header-drift detection, and Dec 31 safety fixes). Zero network calls."""
 import csv, gzip, html, io, json, math, os, re, statistics
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.2.53"
+__version__ = "1.2.54"
 OCR_CUTOVER = "2026-09-25"
 OAUTH1A_RETIRE_DATE = "2027-03-31"
 XCHAT_ENCRYPTED_DATE = "2027-01-01"
@@ -277,11 +277,35 @@ def group_bookmarks_by_topic(rows):
     return {k: groups[k] for k in sorted(groups, key=lambda x: -len(groups[x]))}
 
 # ---------------- Pillar 2: Safety, Privacy & Copycats ----------------
-def build_proof_pack(original, copy_post, repeat_count=1):
-    """One-click Save proof pack for Copycats -> Content thief cards."""
+def trace_stolen_quotes(original, copy_post, quote_posts=None):
+    """1.2.54: Trace third-party quotes of a copycat's stolen post back to the owner's original post."""
+    copy_id = str(copy_post.get("id") or "")
+    copy_url = str(copy_post.get("url") or "").rstrip("/")
+    if not copy_id and copy_url:
+        m = re.search(r"/status/(\d+)", copy_url)
+        if m:
+            copy_id = m.group(1)
+    traced = []
+    for q in (quote_posts or []):
+        qid = str(q.get("quoted_status_id") or "")
+        qurl = str(q.get("quoted_url") or "").rstrip("/")
+        if (copy_id and (qid == copy_id or (copy_id in qurl))) or (copy_url and qurl == copy_url):
+            traced.append({
+                "quoter_handle": str(q.get("handle") or ""),
+                "quote_url": str(q.get("url") or ""),
+                "quote_utc": str(q.get("created_at_utc") or ""),
+                "quote_text": str(q.get("text") or ""),
+                "quoted_copy_url": copy_url or qurl,
+                "traced_to_original_url": str(original.get("url") or ""),
+            })
+    return traced
+
+def build_proof_pack(original, copy_post, repeat_count=1, quote_posts=None):
+    """One-click Save proof pack for Copycats -> Content thief cards (1.2.54: includes traced quotes)."""
     orig_ts = str(original.get("created_at_utc", ""))
     copy_ts = str(copy_post.get("created_at_utc", ""))
-    return {
+    traced = trace_stolen_quotes(original, copy_post, quote_posts) if quote_posts else []
+    pack = {
         "original_url": original.get("url", ""),
         "original_utc": orig_ts,
         "original_text": original.get("text", ""),
@@ -291,6 +315,111 @@ def build_proof_pack(original, copy_post, repeat_count=1):
         "yours_came_first": bool(orig_ts and copy_ts and orig_ts < copy_ts),
         "repeat_offense_count": int(repeat_count),
     }
+    if traced:
+        pack["traced_quotes"] = traced
+        pack["traced_quote_count"] = len(traced)
+    return pack
+
+_SPONSOR_TAG_RE = re.compile(r"(?:^|\s)#(?:ad|sponsored|partner)\b|\bpaid\s+partnership\b", re.I)
+
+def is_sponsor_post(text, sponsor_ledger=None, post_id=None):
+    """1.2.54: True if a post carries #ad/#sponsored/#partner/'paid partnership' or matches sponsor ledger."""
+    t = str(text or "")
+    if _SPONSOR_TAG_RE.search(t):
+        return True
+    if sponsor_ledger:
+        pid = str(post_id or "")
+        low = t.lower()
+        for entry in sponsor_ledger:
+            if isinstance(entry, dict):
+                if pid and str(entry.get("post_id") or "") == pid:
+                    return True
+                brand = str(entry.get("brand") or "").strip().lower()
+                if brand and len(brand) >= 3 and brand in low:
+                    return True
+            elif isinstance(entry, str) and entry.strip():
+                e = entry.strip()
+                if pid and e == pid:
+                    return True
+                if len(e) >= 3 and e.lower() in low:
+                    return True
+    return False
+
+def _norm_repost_text(text):
+    t = re.sub(r"https?://t\.co/\S+", "", str(text or "")).lower()
+    t = re.sub(r"[^a-z0-9\s]", " ", t)
+    return re.sub(r"\s+", " ", t).strip()
+
+def detect_self_reposts(posts):
+    """1.2.54: Group owner's deleted/re-posted near-same posts, count once, flag duplicates, suggest stronger one."""
+    groups = {}
+    for p in (posts or []):
+        if p.get("type") == "repost":
+            continue
+        norm = _norm_repost_text(p.get("text") or "")
+        if len(norm) < 20:
+            continue
+        groups.setdefault(norm, []).append(p)
+    flagged = []
+    dup_total = 0
+    for norm, items in groups.items():
+        if len(items) < 2:
+            continue
+        ranked = sorted(items, key=lambda x: (int(x.get("likes", 0)) + int(x.get("views", 0)) // 100, int(x.get("reposts", 0)), str(x.get("created_at", ""))), reverse=True)
+        strongest = ranked[0]
+        dups = ranked[1:]
+        dup_total += len(dups)
+        flagged.append({
+            "keep_id": str(strongest.get("id", "")),
+            "keep_likes": int(strongest.get("likes", 0)),
+            "duplicate_ids": [str(d.get("id", "")) for d in dups],
+            "count": len(items),
+            "sample_text": str(strongest.get("text", ""))[:140],
+            "suggestion": f"Counted once; keep stronger post {strongest.get('id', '')} ({strongest.get('likes', 0)} likes) and review {len(dups)} duplicate(s).",
+        })
+    return {
+        "unique_posts": max(0, len(posts or []) - dup_total),
+        "duplicate_count": dup_total,
+        "groups": flagged,
+    }
+
+def originality_check(owner_posts, external_matches, min_overlap=0.6):
+    """1.2.54: Reverse copycat check — flag owner posts that look copied from an earlier post by another account.
+    Plain-English Original Content Rewards risk signal; makes no promises about X's payout decisions."""
+    by_id = {str(p.get("id", "")): p for p in (owner_posts or [])}
+    risks = []
+    for m in (external_matches or []):
+        oid = str(m.get("owner_post_id") or "")
+        op = by_id.get(oid)
+        if not op:
+            continue
+        orig_ts = str(op.get("created_at_utc") or op.get("created_at") or "")
+        ext_ts = str(m.get("source_created_at_utc") or "")
+        if not (orig_ts and ext_ts and ext_ts < orig_ts):
+            continue
+        otoks = set(_norm_repost_text(op.get("text", "")).split())
+        etoks = set(_norm_repost_text(m.get("source_text", "")).split())
+        if not otoks or not etoks:
+            continue
+        overlap = len(otoks & etoks) / max(1, min(len(otoks), len(etoks)))
+        if overlap < min_overlap:
+            continue
+        src_h = str(m.get("source_handle") or "").lstrip("@")
+        pct = int(round(overlap * 100))
+        risks.append({
+            "id": oid,
+            "text": str(op.get("text", ""))[:160],
+            "source_handle": src_h,
+            "source_url": str(m.get("source_url") or ""),
+            "source_date": ext_ts[:10],
+            "owner_date": orig_ts[:10],
+            "match_pct": pct,
+            "yours_came_first": False,
+            "reason": f"Looks copied from @{src_h} (posted {ext_ts[:10]}, earlier than yours on {orig_ts[:10]}; {pct}% text match). May affect Original Content Rewards eligibility.",
+            "suggestion": "Keep out of payout risk",
+            "add_to_cleanup_cmd": f"Add post {oid} to my cleanup list (originality risk)",
+        })
+    return {"flagged": len(risks), "risks": risks, "note": "Risk signal only; X decides payout eligibility."}
 
 def flag_oauth_risks(apps, stale_days=365, today_iso="2026-12-31"):
     """Flag stale OAuth apps and DM permissions specifically."""
@@ -445,6 +574,27 @@ def selftest():
     assert "23:32–47:05" in ve["txt"] and "38.0% vs 31.0%" in ve["txt"]
     _arch_oauth = flag_oauth_risks([{"name": "OldAutoDM", "approvedAt": "2019-06-15T00:00:00.000Z", "permissions": ["read", "directmessages"]}])
     assert len(_arch_oauth) == 1 and _arch_oauth[0]["has_dm"] and _arch_oauth[0]["stale"], _arch_oauth
+    # 1.2.54 selftests: sponsor protection, self re-posts, stolen-quote tracing, originality check
+    assert is_sponsor_post("Sponsored review #ad for AcmeLens") and is_sponsor_post("Paid partnership with Sony")
+    assert is_sponsor_post("Trying the new 50mm lens", sponsor_ledger=[{"brand": "50mm"}])
+    assert not is_sponsor_post("Just shooting landscapes at sunset")
+    sr = detect_self_reposts([
+        {"id": "p1", "type": "post", "text": "Exact same viral camera test breakdown in Idaho", "likes": 12000, "created_at": "2026-12-01"},
+        {"id": "p2", "type": "post", "text": "Exact same viral camera test breakdown in Idaho!", "likes": 450, "created_at": "2026-12-05"},
+    ])
+    assert sr["duplicate_count"] == 1 and sr["unique_posts"] == 1 and sr["groups"][0]["keep_id"] == "p1"
+    ppq = build_proof_pack(
+        {"url": "https://x.com/DemoCreator/status/1", "created_at_utc": "2026-12-15T18:00:00Z", "text": "orig"},
+        {"id": "999", "url": "https://x.com/DemoCreatorRipoff/status/999", "created_at_utc": "2026-12-16T04:00:00Z", "text": "orig"},
+        repeat_count=2,
+        quote_posts=[{"handle": "ThirdAcct", "url": "https://x.com/ThirdAcct/status/555", "quoted_status_id": "999", "text": "Whoa!", "created_at_utc": "2026-12-16T06:00:00Z"}],
+    )
+    assert ppq["traced_quote_count"] == 1 and ppq["traced_quotes"][0]["traced_to_original_url"] == "https://x.com/DemoCreator/status/1"
+    oc = originality_check(
+        [{"id": "o1", "created_at_utc": "2026-12-21T20:10:00Z", "text": "I built a 3D-printed magnetic ND filter holder for pocket cinema cameras for $4 in PLA"}],
+        [{"owner_post_id": "o1", "source_handle": "SmallMakerDemo", "source_url": "https://x.com/SmallMakerDemo/status/888", "source_created_at_utc": "2026-12-19T14:00:00Z", "source_text": "I built a 3D-printed magnetic ND filter holder for pocket cinema cameras for $4 in PLA"}],
+    )
+    assert oc["flagged"] == 1 and oc["risks"][0]["yours_came_first"] is False and oc["risks"][0]["source_handle"] == "SmallMakerDemo"
     return {"ok": True, "version": __version__}
 
 if __name__ == "__main__":

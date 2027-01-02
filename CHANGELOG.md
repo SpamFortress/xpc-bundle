@@ -2,6 +2,19 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.54 — Originality Check, Sponsor Protection, Self Re-post & Stolen-Quote Tracing, Zero 390px Overflow & 4 Bug Fixes
+
+- **Originality check (reverse copycat):** Flags owner posts that closely match an earlier post from another account (yours_came_first=False) as an Original Content Rewards risk in Health, Analytics -> Payout, and Review/Worst 50, with a plain-English "Keep out of payout risk" suggestion to add them to the cleanup list (owner approves; nothing auto-deletes; makes no promises about X decisions).
+- **Sponsor protection (default ON, removable):** Posts containing #ad, #sponsored, #partner, "paid partnership", or sponsor-ledger matches are protected by default in xpc_core.py (keepSponsor, default True) and xpc_v1253.py, surfaced in Settings Section 7, Rules carry-over, and Review, and removable anytime.
+- **Self re-post detection:** Groups near-identical owner re-posts, counts them once, flags duplicates in Review, and suggests keeping the stronger post.
+- **Stolen-quote tracing:** Traces third-party quotes of a copycat stolen post back to the owner original post and includes them in the Copycats proof pack.
+- **Zero horizontal overflow at 390px phone width:** Fixed .xpc-xpill wrapping and table URL wrapping so every step (including Experiments, Run/Done, and Rules) renders with 0px horizontal overflow at 390px.
+- **4 bug fixes from mock-account testing:**
+  - scripts/xpc_core.py: Added LOADED_PASS9 and LOADED_1253 to PAGE_DATA_CONSTS so page-verify passes when populated.
+  - page.canvas.tsx: Included writeMode (Writing help) in Settings saveMsg and cleared spendCap in resetAll().
+  - scripts/xpc_core.py: Added account_locked, suspended, verify_phone_id, and account_warning to STOPPAGE_CODES.
+  - scripts/xpc_v1253.py: Updated flag_oauth_risks() to match X archive directmessages (no space) and approvedAt.
+
 ## 1.2.53 — Payout Pace, Video & YouTube stand-in, Resumable & 50K/day Fast-lane, Bookmarks & Safety Upgrades
 
 - **Pillar 1 — Payout Pace & Analytics deep dive:** Payout Pace range bar (Low — Typical — High) with Tier 1 personal median+IQR (2+ OCR payouts, excluding pre-Sep 2026 Revenue Sharing) and Tier 2 rough public ballpark ($0.52–$1.24/1k verified), <$30 rollover tracking, <40% original / flagged suppression, X Money vs Stripe note, 90-day roll-off warning, and Quick Add latest payout; Analytics CSV + archive join (original/quote/reply split, completeness check, Unfollow-spike tracker, Profile-visit & Follow-through rates, external-link impact, pinned-post check, CSV header-drift detection, Show raw numbers toggle, Export full analytics CSV); Ranked "What to Fix Next" card; Follower growth attribution.

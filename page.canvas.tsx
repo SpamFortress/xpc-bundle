@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.53";
+const XPC_VERSION: string = "1.2.54";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -3445,7 +3445,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
   const [expFocus, setExpFocus] = useState<string>("");
   const jumpExp = (name: string) => { setExpFocus(name); setSub("experiments"); };
   const bodyFor = (sub: AnSub): ReactNode => {
-    if (sub === "payout") return <><GuardPayout /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "payout") return <><GuardPayout /><V1254OriginalityCard where="payout" /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
     if (sub === "feed") return <><Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
@@ -5907,17 +5907,18 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
   const [payoutPausedOn, setPayoutPausedOn] = useState(true);
   const [earlyWarnOn, setEarlyWarnOn] = useState(true);
   const [articlesOn, setArticlesOn] = useState(true);
+  const [sponsorOn, setSponsorOn] = useState(true);
   const [creatorType, setCreatorType] = useState(p9?.creatorType || "skip");
   const [writeMode, setWriteMode] = useState("ask-take-first");
   const [changed, setChanged] = useState<string[]>([]);
   const mark = (k: string) => setChanged((prev) => prev.includes(k) ? prev : [...prev, k]);
   const resetAll = () => {
     setSched("weekly"); setPayoutPausedOn(true); setEarlyWarnOn(true); setArticlesOn(true);
-    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false); props.setSpendCap("");
+    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false); props.setSpendCap(""); setSponsorOn(true);
     setChanged([]);
   };
   const match = (title: string, body: string) => !q.trim() || (title + " " + body).toLowerCase().includes(q.trim().toLowerCase());
-  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ", writing help: " + writeMode + ". Please confirm before applying.";
+  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ", writing help: " + writeMode + ", protect sponsored/#ad: " + (sponsorOn ? "on" : "off") + ". Please confirm before applying.";
 
   return (
     <div id="xpc-settings-center" style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 16, display: "flex", flexDirection: "column", gap: 12 }}>
@@ -5991,6 +5992,7 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
           <div style={s.box}>
             <div style={s.h}>{"7. Always protect (one shared list)" + (changed.includes("protect") ? " •" : "")}</div>
             <Input value={props.alwaysKeep} onChange={(v: string) => { props.setAlwaysKeep(v); mark("protect"); }} placeholder="Words, #tags, or post IDs to always protect..." />
+            <Toggle value={sponsorOn} onChange={(v) => { setSponsorOn(v); mark("protect"); }} label="Protect sponsored / #ad / paid-partnership posts (default ON)" />
             <div style={s.small}>Shared across Rules, Goals, and Review.</div>
           </div>
         )}
@@ -6040,6 +6042,10 @@ type V1253Data = {
   scanProgress?: { followingChecked: number; followingTotal: number; spamChecked: number; spamTotal: number };
   perActionLimits?: Array<[string, string, string]>;
   bookmarkTopics?: Array<[string, number]>;
+  originalityRisks?: Array<{ id: string; text: string; sourceHandle: string; sourceUrl: string; sourceDate: string; ownerDate: string; matchPct: number; reason: string }>;
+  selfReposts?: Array<{ keepId: string; keepLikes: number; duplicateIds: string[]; count: number; sampleText: string; suggestion: string }>;
+  stolenQuotes?: Array<{ thiefHandle: string; quoterHandle: string; quoteUrl: string; quoteText: string; tracedToOriginalUrl: string }>;
+  sponsorProtectedCount?: number;
 };
 const LOADED_1253: V1253Data | null = null;
 
@@ -6099,6 +6105,69 @@ function XpcAttributionLineSvg(props: { pts: Array<[string, number, string?]> })
         );
       })}
     </svg>
+  );
+}
+
+function V1254OriginalityCard(props: { where: "health" | "payout" | "review" }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const risks = LOADED_1253?.originalityRisks || [];
+  if (risks.length === 0) return null;
+  const ids = risks.map((r) => r.id).join(", ");
+  return (
+    <div style={{ ...s.box, borderColor: theme.text.warning }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Originality check — payout risk ({risks.length})</div>
+        <XPill text="Original Content Rewards risk" tone="warn" />
+      </div>
+      <div style={s.small}>These posts closely match an earlier post from another account. X decides payout eligibility, and unoriginal posts can put Original Content Rewards at risk. Nothing is deleted unless you approve.</div>
+      {risks.map((r) => (
+        <div key={r.id} style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 13, color: theme.text.primary, fontWeight: 600 }}>{"Looks copied from @" + r.sourceHandle + " (" + r.matchPct + "% match · they posted " + r.sourceDate + ", yours " + r.ownerDate + ")"}</div>
+          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{r.text}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <GCopyBtn text={"Keep out of payout risk: add post " + r.id + " to my cleanup list"} label="Keep out of payout risk · Copy" />
+            <TextLink href={r.sourceUrl}>Earlier post →</TextLink>
+          </div>
+        </div>
+      ))}
+      {risks.length > 1 && <GCopyBtn text={"Keep out of payout risk: add posts " + ids + " to my cleanup list"} label={"Add all " + risks.length + " to cleanup list · Copy"} />}
+    </div>
+  );
+}
+
+function V1254ReviewSummary(props: { sponsorOn: boolean }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const dups = LOADED_1253?.selfReposts || [];
+  const sponCount = LOADED_1253?.sponsorProtectedCount ?? 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
+      <div style={s.box}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Sponsor & paid-partnership protection</div>
+          <XPill text={props.sponsorOn ? "Protected (default ON)" : "Off (removable in Rules/Settings)"} tone={props.sponsorOn ? "ok" : "warn"} />
+        </div>
+        <div style={s.small}>{props.sponsorOn ? "Posts with #ad, #sponsored, #partner, paid partnership labels, or sponsor-ledger matches are kept automatically" + (sponCount > 0 ? " (" + sponCount + " protected in this archive)." : ".") : "Sponsor protection is turned off — #ad and paid-partnership posts can be matched if your other rules include them."}</div>
+      </div>
+      <V1254OriginalityCard where="review" />
+      {dups.length > 0 && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Self re-post duplicates ({dups.length})</div>
+            <XPill text="Counted once" tone="info" />
+          </div>
+          <div style={s.small}>Near-identical posts you re-posted are counted once so stats are not inflated. We suggest keeping the stronger post.</div>
+          {dups.map((d) => (
+            <div key={d.keepId} style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 13, color: theme.text.primary, fontWeight: 600 }}>{d.suggestion}</div>
+              <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{d.sampleText}</div>
+              <GCopyBtn text={"Keep stronger post " + d.keepId + " and add duplicate(s) " + d.duplicateIds.join(", ") + " to my cleanup list"} label="Keep stronger · Copy" />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -6248,7 +6317,15 @@ function V1253AudienceSafety() {
         <div style={s.h}>Copycat evidence & connected app risks (1.2.53)</div>
         <div style={s.small}>Save dated links and notes for X's Help Center forms about impersonation or abusive behavior, and review connected apps you no longer use or that can read your direct messages.</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <GCopyBtn text="Save copycat proof pack (timestamped URLs, handles, and notes)" label="Save proof pack · Copy" />
+          <GCopyBtn text="Save copycat proof pack (timestamped URLs, handles, and notes, plus traced quotes)" label="Save proof pack · Copy" />
+          {(LOADED_1253?.stolenQuotes || []).length > 0 && (
+            <div style={{ width: "100%", borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{"Traced quotes of stolen posts (" + (LOADED_1253?.stolenQuotes || []).length + ") — included in proof pack"}</div>
+              {(LOADED_1253?.stolenQuotes || []).map((q, qi) => (
+                <div key={qi} style={s.small}>{"@" + q.quoterHandle + " quoted @" + q.thiefHandle + "'s copy -> traced back to your original post (" + q.quoteText + ")"}</div>
+              ))}
+            </div>
+          )}
           <GCopyBtn text="Check my connected X apps for ones I no longer use or that can read my direct messages" label="Check connected apps · Copy" />
           <TextLink href="https://x.com/settings/connected_apps">Revoke on X →</TextLink>
         </div>
@@ -6294,7 +6371,7 @@ function V1253RulesLanes() {
             <Button key={id} variant={laneTab === id ? "primary" : undefined} onClick={() => setLaneTab(id)} label={lbl} />
           ))}
         </div>
-        {laneTab === "posts" && <div style={s.small}>Flop rule & 50 lowest-engagement posts use archive or X connection counts only (never page-read counts). Free lane checks sign-in before every batch.</div>}
+        {laneTab === "posts" && <div style={{ display: "flex", flexDirection: "column", gap: 6 }}><div style={s.small}>Flop rule & 50 lowest-engagement posts use archive or X connection counts only (never page-read counts). Free lane checks sign-in before every batch.</div><div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}><XPill text="Sponsor protection: #ad / #sponsored / #partner / paid partnership kept (default ON)" tone="ok" /><GCopyBtn text="Toggle sponsor/#ad post protection in Rules" label="Change sponsor rule · Copy" /></div></div>}
         {laneTab === "likes" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={s.small}>X allows at most 1,000 unlikes a day (50 every 15 minutes) for every tool. Pick your priority order first; finish date is shown up front.</div>
@@ -7827,7 +7904,9 @@ export default function App() {
         .xpc-step-label { font-size: 14px; font-weight: 600; white-space: nowrap; }
         .xpc-hchip { border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
         .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; }
-        .xpc-xpill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+        .xpc-xpill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: normal; max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
+        .xpc-root table { max-width: 100%; }
+        .xpc-root td, .xpc-root th { overflow-wrap: anywhere; word-break: break-word; }
         .xpc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
         .xpc-hgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         @media (max-width: 860px) { .xpc-hgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -7983,7 +8062,8 @@ export default function App() {
               {heading !== "" && <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>}
               {hint !== "" && <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>}
               {xvOk && <div className="xpc-xv-hide" style={{ marginTop: 8 }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>}
-              {step === "review" && (
+              {step === "review" && <V1254ReviewSummary sponsorOn={true} />}
+            {step === "review" && (
                 <button
                   type="button"
                   onClick={() => scrollToId("rev-approve")}
@@ -8098,6 +8178,7 @@ export default function App() {
               </div>
             )}
 
+            {step === "health" && <V1254OriginalityCard where="health" />}
             {step === "health" && LOADED_PASS9?.healthDelta && LOADED_PASS9.healthDelta.length > 0 && (
               <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4, marginBottom: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>

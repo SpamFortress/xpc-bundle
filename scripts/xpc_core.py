@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.53"
+__version__ = "1.2.54"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -3087,10 +3087,36 @@ def _has_visual(p):
     return bool(p.get("media") or p.get("gif"))
 
 
+_SPONSOR_RE = re.compile(r"(?:^|\s)#(?:ad|sponsored|partner)\b|\bpaid\s+partnership\b", re.I)
+
+
+def is_sponsor_post(p, r=None):
+    """1.2.54: Default-ON sponsor/paid-partnership protection (#ad, #sponsored, #partner, paid partnership, or sponsorLedger)."""
+    t = str((p.get("text") if isinstance(p, dict) else p) or "")
+    if _SPONSOR_RE.search(t):
+        return True
+    ledger = (r or {}).get("sponsorLedger") if isinstance(r, dict) else None
+    if ledger:
+        pid = str(p.get("id") or "") if isinstance(p, dict) else ""
+        low = t.lower()
+        for item in ledger:
+            s = str(item.get("post_id") or item.get("brand") or "") if isinstance(item, dict) else str(item or "")
+            s = s.strip()
+            if not s:
+                continue
+            if pid and s == pid:
+                return True
+            if len(s) >= 3 and s.lower() in low:
+                return True
+    return False
+
+
 def _strong_keep(p, r, pins, has_pin_flag=False):
     if p["id"] in pins:
         return True
     if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
+        return True
+    if r.get("keepSponsor", True) and is_sponsor_post(p, r):
         return True
     if _keep_word(p, r):
         return True
@@ -3130,6 +3156,8 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     # Same order and meaning as the Page's explicitKeep: pin, Never touch the last, keep word, photos/art, skip mentions.
     if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
         return "Keep rule: your pinned profile post"
+    if r.get("keepSponsor", True) and is_sponsor_post(p, r):
+        return "Keep rule: sponsored / #ad post"
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
@@ -15425,7 +15453,14 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 83  # 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 85  # 1.2.54: + 2 (V1254OriginalityCard, V1254ReviewSummary); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        # 1.2.54: default-ON sponsor/#ad/paid-partnership protection (removable via keepSponsor=False)
+        assert is_sponsor_post({"id": "sp1", "text": "Great camera rig #ad"}) is True
+        assert is_sponsor_post({"id": "sp2", "text": "Paid partnership with Acme"}) is True
+        assert is_sponsor_post({"id": "sp3", "text": "Normal sunset shot"}) is False
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": True}, set()) is True
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {}, set()) is True
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": False}, set()) is False
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
