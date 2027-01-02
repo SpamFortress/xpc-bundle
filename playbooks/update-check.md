@@ -20,7 +20,7 @@ Loaded from XPC bundle install (Updates). A newer release installs itself. There
 2. Ask the gate before the swap: `python3 <home>/scripts/xpc_core.py update-gate outcome --version <version> --installed <installed> --verified` (omit `--verified` when any check failed). `"swap":false` → failure, below. `"swap":true` only for a newer version that verified.
 3. Swap: move the live manifest files to `<home>/prev/` (replace `prev/`), move `<home>/next/` into place, write `state/bundle.json` (`tag`, `manifest_sha256`, `installed_at`, `owner`). Do not move `state/`. Do not read `prev/` back. Never install an older release.
 4. If `import-check` says the saved posts are stale, re-parse the archive. That is the only `state/` data this update rewrites besides the three files named above.
-5. If `page.min.tsx` changed, rebuild the owner's Page the way XPC page build says: fresh canvas, verify, refill from `state/`. Keep the old canvas until the new one verifies. Carry over all Page state.
+5. If `page.min.tsx` changed, rebuild the owner's Page the way XPC page build says: fresh canvas, verify, refill from `state/`. Keep the old canvas until the new one verifies. Carry over all Page state with `page-boot --previous <saved old Page> --out /tmp/xpc-page.tsx`, which refills `ACCOUNTS` and `ACCOUNTS_MORE` from the saved accounts. If copying by hand, run `page-boot --refill --out /tmp/xpc-page.tsx` afterwards.
 6. On success: one Page line, the gate's `page` text (`Updated to <version>.`). Chat is only the existing line "Your X Post Cleaner Page is updated." and only when the Page was rebuilt. No other chat.
 
 ## Failure

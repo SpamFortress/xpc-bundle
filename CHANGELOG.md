@@ -2,6 +2,15 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.58 — Account Pill on Every Signed-in Page
+- **Approved 1.2.52 header declutter kept:** The top account pills (with the green signed-in dot) stay the single active-account indicator. The right-rail Accounts card keeps only its add-account copy box, with no duplicate handle list, and the compact "For @handle" line above Approve on Review stays shown only with 2 or more accounts.
+- **Permanent Page regression guard:** Added page_baseline_regression_selftest() to selftest asserting every approved Page feature, title style, account indicator, tab, and component stays as approved in page.canvas.tsx and page.min.tsx, including the approved 1.2.52 declutter and the outlined cyan title.
+
+- **Single-account pills:** The top account pill and its green signed-in dot now show for one account as well as for several, including in reading view.
+- **Automatic accounts:** Page builds, refreshes and data edits fill ACCOUNTS and ACCOUNTS_MORE from accounts/registry.json, falling back to state/account.json for single-account installs. page-boot --previous carries over an old Page's data; page-boot --refill repairs an existing Page file.
+- **Outlined title in light mode:** The X Post Cleaner title keeps its approved cyan glow with the dark 1.4px outline in light mode. The outline rule now also applies to the plain title heading, so it no longer looks fuzzy on white. Dark mode is unchanged.
+- **Verification and demos:** page-verify and the selftest fail if a signed-in Page has empty ACCOUNTS. Demo and test Pages keep their fictional handles.
+
 ## 1.2.57 — Viral Post Format Templates, Format Experiments & Draft Originality Warning
 
 - **10 viral post format templates in "Help me write this":** Offers 10 fill-in-the-blank starting points with plain-English how-to-make-it tips (inspired by `@LoganTGott`'s viral formats list, described in original words). Drafting only—X Post Cleaner never posts to X, and all approval rules are unchanged.

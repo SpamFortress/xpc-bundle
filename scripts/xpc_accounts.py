@@ -18,7 +18,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, date
 
-__version__ = "1.2.57"
+__version__ = "1.2.58"
 
 PACE_CAPS = {"steady": 100, "faster": 200, "fastest": 350}
 GLOBAL_CAP_DEFAULT = 350          # every browser action on every account, per local day
@@ -1122,6 +1122,10 @@ def _page_edits(home, signed_in, canvas, apply=False, now=None, show=""):
     if bad:
         return bad
     rows = page_rows(home, signed_in, now)
+    if not rows or auto_demo(X, src) or any(r.get("status") in ("Demo account", "Test account") for r in auto_rows(X, src)):
+        auto, _more, _signed = auto_accounts(X, src, handle=signed_in or None, home=home)
+        if auto:
+            rows = [r for r in auto if _h(r.get("handle"))]
     q = page_queue(home, now)
     qv = q if (q["items"] or q["paused"]) else None
     has_more = bool(_decl_spans(src, "ACCOUNTS_MORE"))
@@ -1188,6 +1192,393 @@ def _page_edits(home, signed_in, canvas, apply=False, now=None, show=""):
     return {"ok": True, "calls": calls, "edits": calls[0] if len(calls) == 1 else None, "bytes": size,
             "accounts": len(rows), "on_page": len(rs), "more": more, "fit": name, "queue": len(q["items"]) + q.get("more", 0),
             "how": "one EditCanvas call per item in calls, in order (each under 20,000 B)"}
+
+
+
+# ---------------------------------------------------------------- automatic Page accounts (1.2.58)
+DEMO_NOTE = "This is a demo account; nothing here will be deleted."
+
+
+def auto_value(X, src, name):
+    if not src:
+        return ""
+    d = X._const_decl(src, name)
+    return src[d[1] + 1:d[2]].strip() if d else ""
+
+
+def auto_parse(text):
+    """Read the JSON-like object/array literals written by _ts_value."""
+    if not text:
+        return None
+    token = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[A-Za-z_$][A-Za-z0-9_$]*|\s+|.', re.S)
+    toks = token.findall(text)
+    out = []
+    for i, t in enumerate(toks):
+        if t.startswith("'"):
+            import ast
+            try:
+                out.append(json.dumps(ast.literal_eval(t)))
+            except Exception:
+                return None
+            continue
+        if re.fullmatch(r"[A-Za-z_$][A-Za-z0-9_$]*", t):
+            j = i + 1
+            while j < len(toks) and toks[j].isspace():
+                j += 1
+            if j < len(toks) and toks[j] == ":":
+                out.append(json.dumps(t))
+                continue
+        if t in ("}", "]"):
+            k = len(out) - 1
+            while k >= 0 and out[k].isspace():
+                k -= 1
+            if k >= 0 and out[k] == ",":
+                out[k] = ""
+        out.append(t)
+    try:
+        return json.loads("".join(out))
+    except (ValueError, TypeError):
+        return None
+
+
+def auto_rows(X, src):
+    rows = auto_parse(auto_value(X, src, "ACCOUNTS"))
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def auto_handle(X, src):
+    v = auto_parse(auto_value(X, src, "SIGNED_IN_HANDLE"))
+    return _h(v) if isinstance(v, str) else ""
+
+
+def auto_home(X, bundle_dir=None):
+    if bundle_dir and os.path.abspath(bundle_dir) != os.path.abspath(X.BUNDLE_DIR):
+        h = bundle_dir
+    else:
+        h = X.XPC_HOME
+    h = os.path.abspath(h)
+    parent = os.path.dirname(h)
+    if os.path.basename(parent) == "accounts":
+        root = os.path.dirname(parent)
+        if os.path.isfile(reg_path(root)):
+            return root
+    return h
+
+
+def auto_saved(home):
+    acct = _rj(os.path.join(home, "state", "account.json"), {})
+    primary = _h(acct.get("handle") or acct.get("username"))
+    reg = load(home)
+    return reg["accounts"], primary
+
+
+def auto_basic(handle, signed="", status=None):
+    active = _hl(handle) == _hl(signed)
+    return {"handle": _h(handle), "status": status or ("This account" if active else "Ready"),
+            "active": active, "color": PALETTE[0], "avatar": avatar_for(handle)}
+
+
+def auto_demo(X, src):
+    """Fictional demo handle carried by a demo Page, if any."""
+    for name in ("LOADED_1255", "LOADED_1253"):
+        v = auto_value(X, src, name)
+        if DEMO_NOTE not in v:
+            continue
+        d = auto_parse(v)
+        if isinstance(d, dict) and DEMO_NOTE in str(d.get("actingOn") or "") and d.get("accountHandle"):
+            return _h(d["accountHandle"])
+    return ""
+
+
+def auto_accounts(X, src, handle=None, home=None, demo=False, test=False):
+    """(rows, more, signed). Registry first; single-account installs fall back to state/account.json.
+    Demo and test Pages keep their own fictional handles and never receive the owner's accounts."""
+    home = home or auto_home(X)
+    registered, primary = auto_saved(home)
+    existing = auto_rows(X, src)
+    page_signed = auto_handle(X, src)
+    explicit = _h(handle)
+    marked = [r for r in existing if _h(r.get("handle")) and r.get("status") in ("Demo account", "Test account")]
+    demo_handle = auto_demo(X, src)
+    if demo or test or demo_handle or marked:
+        kind = "Test account" if test else "Demo account"
+        if marked and not demo and not test:
+            kind = marked[0]["status"]
+        chosen = explicit or demo_handle or page_signed or (_h(marked[0]["handle"]) if marked else "") or "DemoCreator"
+        rows = []
+        if marked:
+            rows = [dict(r) for r in existing if _h(r.get("handle"))]
+            if not any(_hl(r["handle"]) == _hl(chosen) for r in rows):
+                rows.insert(0, auto_basic(chosen, chosen, kind))
+            for r in rows:
+                r["active"] = _hl(r["handle"]) == _hl(chosen)
+        else:
+            rows = [auto_basic(chosen, chosen, kind)]
+        return rows, max(0, auto_int(auto_value(X, src, "ACCOUNTS_MORE"))) if marked else 0, chosen
+
+    names = [_h(a.get("handle")) for a in registered] if registered else ([primary] if primary else [])
+    known = {_hl(n) for n in names}
+    signed = explicit or page_signed or primary
+    if not signed and registered:
+        signed = _h(next((a["handle"] for a in registered if a.get("primary")), registered[0]["handle"]))
+
+    pending = [dict(r) for r in existing if not _h(r.get("handle"))][:1]
+    # A Page built for another handle (for example a test Page) keeps that handle only.
+    if signed and names and _hl(signed) not in known and (explicit or page_signed):
+        rows = [dict(r) for r in existing if _h(r.get("handle"))]
+        if not rows:
+            rows = [auto_basic(signed, signed, "Test account")]
+        elif not any(_hl(r["handle"]) == _hl(signed) for r in rows):
+            # The Page switched away from the saved accounts: don't keep exposing the previous list.
+            if any(_hl(r.get("handle")) in known for r in rows):
+                rows = [auto_basic(signed, signed, "Test account")]
+            else:
+                rows.insert(0, auto_basic(signed, signed, "Test account"))
+        if not any(r.get("status") in ("Demo account", "Test account") for r in rows):
+            for r in rows:
+                if _hl(r.get("handle")) == _hl(signed):
+                    r["status"] = "Test account"
+        return rows + pending, 0, signed
+
+    rows = []
+    try:
+        if registered:
+            rows = page_rows(home, signed)
+        elif primary:
+            a = {"handle": primary, "home": ".", "color": PALETTE[0], "avatar": avatar_for(primary)}
+            s = summary(home, a)
+            rows = [{"handle": primary, "status": "This account", "active": True, "color": s["color"],
+                     "avatar": s["avatar"], "sum": {k: v for k, v in s.items() if k not in ("handle", "color", "avatar")}}]
+    except Exception:
+        rows = [auto_basic(n, signed) for n in names]
+    if not rows and signed:
+        rows = [auto_basic(signed, signed)]
+    if not rows:
+        return existing, auto_int(auto_value(X, src, "ACCOUNTS_MORE")), signed
+
+    rows = [X._acct_row(r) for r in rows]
+    full = {_hl(r["handle"]) for r in rows}
+    core = {_hl(r["handle"]) for r in rows if r.get("active") or r.get("status") == "Deleting now"}
+
+    def fits(rs):
+        return len(json.dumps(X._ts_value(rs + pending), ensure_ascii=False).encode("utf-8")) <= 9000
+
+    chosen, more = _slim_rows(rows, full)
+    if not fits(chosen):
+        chosen, more = _slim_rows(rows, core)
+    if not fits(chosen):
+        # Keep the signed-in account visible even when there are many registered accounts.
+        ordered = [r for r in chosen if r.get("active")] + [r for r in chosen if not r.get("active")]
+        kept = []
+        for r in ordered:
+            if not fits(kept + [r]):
+                break
+            kept.append(r)
+        chosen, more = kept, len(rows) - len(kept)
+    return chosen + pending, more, signed
+
+
+def auto_int(v):
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return 0
+
+
+def auto_edits(X, src, handle=None, home=None, demo=False, test=False, explicit=None):
+    """Account edits for a Page. explicit is the list passed to page-state --accounts."""
+    if not src or X._const_decl(src, "ACCOUNTS") is None:
+        return [], ""
+    base = src
+    if explicit is not None:
+        # A pending "add account" row is kept; an empty list is refilled from saved accounts.
+        base = X._set_const_initializer(src, "ACCOUNTS", X._ts_value([X._acct_row(a) for a in explicit]))
+    rows, more, signed = auto_accounts(X, base, handle=handle, home=home, demo=demo, test=test)
+    if explicit is not None:
+        given = [X._acct_row(a) for a in explicit if isinstance(a, dict)]
+        named = [a for a in given if _h(a.get("handle"))]
+        if named:
+            # Keep caller-supplied rows, but never let them drop the signed-in account.
+            if signed and not any(_hl(a["handle"]) == _hl(signed) for a in named):
+                own = [r for r in rows if _hl(r.get("handle")) == _hl(signed)]
+                given = (own or [auto_basic(signed, signed)]) + given
+            rows = given
+            more = auto_int(auto_value(X, src, "ACCOUNTS_MORE"))
+    edits = []
+    for name, expr in (("ACCOUNTS", X._ts_value([X._acct_row(r) for r in rows])), ("ACCOUNTS_MORE", str(int(more)))):
+        if X._const_decl(src, name) is None:
+            continue
+        if explicit is None and name == "ACCOUNTS_MORE" and not rows:
+            continue
+        if auto_value(X, src, name) != expr:
+            edits.append(X._const_edit(src, name, expr))
+        elif explicit is not None and name == "ACCOUNTS":
+            continue
+    return edits, signed
+
+
+def auto_fill(X, src, handle=None, home=None, demo=False, test=False):
+    edits, signed = auto_edits(X, src, handle=handle, home=home, demo=demo, test=test)
+    for e in edits:
+        src = X._set_const_initializer(src, e["name"], auto_value(X, e["new_string"], e["name"]))
+    if signed and not auto_handle(X, src) and X._const_decl(src, "SIGNED_IN_HANDLE") is not None:
+        src = X._set_const_initializer(src, "SIGNED_IN_HANDLE", X._ts_string(X.mask_ssn(signed)))
+    return src
+
+
+def auto_carry(X, fresh, previous):
+    """Carry previous Page data into a fresh build; accounts are then refilled from saved state."""
+    previous = X._canvas_source(previous) or ""
+    if X._const_decl(previous, "SIGNED_IN_HANDLE") is None:
+        raise ValueError("--previous must be a saved X Post Cleaner Page")
+    names = list(X.PAGE_DATA_CONSTS) + [n for n, _ in X.PAGE_BOOT_DEFAULTS]
+    for n in names:
+        if n in ("PAGE_ID", "PAGE_STATUS", "OPEN_STEP"):
+            continue
+        old = X._const_decl(previous, n)
+        if old and X._const_decl(fresh, n):
+            fresh = X._set_const_initializer(fresh, n, previous[old[1] + 1:old[2]])
+    return fresh
+
+
+def auto_missing(X, path, home=None):
+    """Verification error when a signed-in install's Page has no account rows."""
+    src = X._canvas_source(open(path, encoding="utf-8").read())
+    if not src:
+        return ""
+    if auto_demo(X, src):
+        return ""  # The Page renders this fictional handle even on an older demo Page.
+    registered, primary = auto_saved(home or auto_home(X))
+    signed = auto_handle(X, src)
+    if (signed or registered or primary) and not any(_h(r.get("handle")) for r in auto_rows(X, src)):
+        return "ACCOUNTS is empty for a signed-in Page; run page-boot --refill --out <file> on a saved copy, or accounts page-edit"
+    if signed:
+        rows = auto_rows(X, src)
+        more = auto_int(auto_value(X, src, "ACCOUNTS_MORE"))
+        if not more and not any(_hl(r.get("handle")) == _hl(signed) for r in rows):
+            return "ACCOUNTS does not include the signed-in handle; run page-boot --refill --out <file> on a saved copy"
+    return ""
+
+
+def automatic_page_selftest(X):
+    """1.2.58: every build and refresh of a signed-in install fills ACCOUNTS; demos keep fictional handles."""
+    import contextlib, io, tempfile, subprocess
+    me = os.path.abspath(X.__file__)
+    with tempfile.TemporaryDirectory() as tmp:
+        home = os.path.join(tmp, "home")
+        os.makedirs(os.path.join(home, "state"))
+        boot = os.path.join(tmp, "boot.tsx")
+        posts = os.path.join(tmp, "posts.jsonl")
+        with open(posts, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"id": "5", "type": "post", "created_at": "2026-12-01T10:00:00Z", "text": "hello"}) + "\n")
+
+        def run(*args, ok=True):
+            env = dict(os.environ, XPC_HOME=home, PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, "-B", me, *args], capture_output=True, text=True, timeout=120, env=env)
+            if ok:
+                assert r.returncode == 0, (args, r.stdout[-1500:], r.stderr[-1500:])
+            return r
+
+        def read(path=boot):
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+
+        def handles(src):
+            return [_h(r.get("handle")) for r in auto_rows(X, src) if _h(r.get("handle"))]
+
+        def check(src, expected, what):
+            got = handles(src)
+            assert got, what + ": signed-in install's Page has empty ACCOUNTS"
+            assert got == expected, (what, got, expected)
+
+        def empty(path):
+            src = X._set_const_initializer(read(path), "ACCOUNTS", "[]")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(src)
+
+        run("page-boot", "--out", boot)
+        assert handles(read()) == [], "an install before sign-in has no account to show"
+        run("page-verify", boot)
+
+        for mode in ("single", "registry", "multiple"):
+            _wj(os.path.join(home, "state", "account.json"), {"handle": "Main_One", "id": "111"})
+            expected = ["Main_One"]
+            if mode != "single":
+                accs = [{"handle": "Main_One", "id": "111", "home": ".", "primary": True}]
+                if mode == "multiple":
+                    accs.append({"handle": "Second_Acct", "id": "222", "home": "accounts/Second_Acct-12345678"})
+                    expected.append("Second_Acct")
+                save(home, {"v": 1, "accounts": accs, "global_cap": GLOBAL_CAP_DEFAULT})
+            run("page-boot", "--out", boot)
+            check(read(), expected, mode + " page-boot")
+            assert auto_handle(X, read()) == "Main_One"
+            run("page-verify", boot)
+
+            previous = os.path.join(tmp, "previous.tsx")
+            with open(previous, "w", encoding="utf-8") as f:
+                f.write(X._set_const_initializer(read(), "LOADED_BOOKMARKS", "7"))
+            empty(previous)
+            bad = run("page-verify", previous, ok=False)
+            assert bad.returncode != 0 and "ACCOUNTS is empty" in bad.stdout, "page-verify must reject empty ACCOUNTS"
+            run("page-boot", "--previous", previous, "--out", boot)
+            check(read(), expected, mode + " rebuild")
+            assert auto_value(X, read(), "LOADED_BOOKMARKS") == "7"
+
+            empty(boot)
+            run("page-boot", "--refill", "--out", boot)
+            check(read(), expected, mode + " refill")
+
+            for args in (
+                ["page-state", "--bookmarks", "9", "--canvas", boot, "--apply"],
+                ["page-state", "--accounts", "[]", "--canvas", boot, "--apply"],
+                ["page-pool", posts, "--handle", "Main_One", "--canvas", boot, "--apply"],
+            ):
+                empty(boot)
+                run(*args)
+                check(read(), expected, mode + " " + args[0])
+
+            empty(boot)
+            edits = json.loads(run("page-finish", posts, "--handle", "Main_One", "--canvas", boot).stdout)["edits"]
+            finished = X.apply_const_edits(read(), edits)
+            check(finished, expected, mode + " page-finish")
+
+            run("page-state", "--accounts", json.dumps([
+                {"handle": h, "status": "Ready", "active": h == "Main_One"} for h in expected
+            ] + [{"handle": "", "status": "Sign in to your other X account in the chat window.", "active": False}]),
+                "--canvas", boot, "--apply")
+            run("page-state", "--bookmarks", "8", "--canvas", boot, "--apply")
+            check(read(), expected, mode + " pending row")
+            assert any(not _h(r.get("handle")) for r in auto_rows(X, read())), "pending add-account row must remain"
+
+            demo = os.path.join(tmp, "demo.tsx")
+            run("page-boot", "--demo", "--out", demo)
+            check(read(demo), ["DemoCreator"], mode + " demo")
+            run("page-state", "--bookmarks", "3", "--canvas", demo, "--apply")
+            run("page-boot", "--previous", demo, "--out", demo)
+            check(read(demo), ["DemoCreator"], mode + " demo refresh")
+            run("page-verify", demo)
+
+            test = os.path.join(tmp, "test.tsx")
+            run("page-boot", "--handle", "testuser", "--out", test)
+            check(read(test), ["testuser"], mode + " test handle")
+            run("page-boot", "--previous", test, "--out", test)
+            check(read(test), ["testuser"], mode + " test refresh")
+
+            # Existing demo Pages keep the fictional handle only in LOADED_1255.
+            legacy = open(X._page_paths()[0], encoding="utf-8").read()
+            legacy = X._set_const_initializer(legacy, "LOADED_1255", X._ts_value({
+                "accountHandle": "FictionalDemo", "actingOn": "Acting on @FictionalDemo. " + DEMO_NOTE}))
+            with open(demo, "w", encoding="utf-8") as f:
+                f.write(legacy)
+            run("page-boot", "--previous", demo, "--out", demo)
+            check(read(demo), ["FictionalDemo"], mode + " legacy demo")
+
+        for name in ("page.canvas.tsx", "page.min.tsx"):
+            path = os.path.join(X.BUNDLE_DIR, name)
+            if os.path.exists(path):
+                compact = re.sub(r"\s+", "", read(path))
+                assert compact.count("pillRows.length>0&&<AccountPillsrows={pillRows}") == 2, name + ": show the pill for a single account too"
+    return True
 
 
 # ---------------------------------------------------------------- CLI
@@ -1553,4 +1944,83 @@ def selftest():
         assert len(rows) == 14 and rows[0]["active"] and rows[0]["sum"]["posts"] == 1
         assert all(r["sum"].get("posts", 0) == 0 for r in rows[1:])
         assert len(json.dumps(rows)) < 19000
+    return True
+
+
+def page_baseline_regression_selftest():
+    """1.2.58 permanent Page regression guard: fail selftest if any approved Page feature,
+    header/title style, account indicator, tab, or component is silently dropped."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src_path = os.path.join(root, "page.canvas.tsx")
+    min_path = os.path.join(root, "page.min.tsx")
+    assert os.path.exists(src_path), f"missing {src_path}"
+    src = open(src_path, encoding="utf-8").read()
+    required_src = [
+        'title="X Post Cleaner"',
+        'palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}',
+        'h1 { color: #8BE9FF !important;',
+        # 1.2.7 approved light-mode title: cyan #8BE9FF with a dark 1.4px #0b1f33 outline, on the rendered h1 too.
+        'theme.kind === "light" && <style>{`h1[data-canvas-page-title], h1, [data-canvas-page-title] { color: #8BE9FF !important; -webkit-text-fill-color: #8BE9FF !important; -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; }`}</style>',
+        'pillRows.length > 0 && <AccountPills',
+        'id="acct-pills"',
+        'id="for-approve"',
+        'phraseBox("xpc-copy-acct", "add account")',
+        'phraseBox("xpc-copy-switch", "switch to @")',
+        'SettingsControlCenter',
+        'Expand reading view',
+        'HealthGlance',
+        'OutsideCard',
+        'GuardCopycats',
+        'GuardShield',
+        'GuardReach',
+        'GuardPayout',
+        'SpamFollowersPicker',
+        'ListsPicker',
+        'ReplySpamPicker',
+        'FeedMixCard',
+        'V1254OriginalityCard',
+        'V1255Health',
+        'AnalyticsTab',
+        'XpcDivergingBaseline',
+        'XpcStackedBar',
+        'XpcCurveSvg',
+        'Pass9QualifiedCard',
+        'XpcPayoutColumns',
+        'Pass9GoalsV2',
+        'Pass9ExperimentsV2',
+        'Pass9HelpWrite',
+        'Pass9FeedV2',
+        'XpcRangeBarSvg',
+        'XpcAttributionLineSvg',
+        'V1253VideoExpansion',
+        'V1253AudienceSafety',
+        'V1253AnalyticsDeep',
+        'V1257FormatExperiments',
+        'Plain-English rule summary',
+        'XpcYearBarsSvg',
+        'V1253RulesLanes',
+        'V1254ProtectionNotes',
+        'V1254ReviewSummary',
+        'V1255Panel',
+        'QueueBox',
+        'AccountView',
+        'PHONE_FORTRESS_URL',
+        'xpc-nextbar',
+    ]
+    missing = [needle for needle in required_src if needle not in src]
+    assert not missing, f"Approved Page baseline items dropped from page.canvas.tsx: {missing}"
+    assert "acctRows.length >= 2 && <AccountPills" not in src, "AccountPills must show for 1+ accounts"
+    # 1.2.52 approved header declutter: pills are the single account indicator.
+    assert 'accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map' not in src, "Right-rail Accounts handle list was removed in the approved 1.2.52 declutter"
+    assert 'id="for-review"' not in src, "Review-top For @handle banner was moved in the approved 1.2.52 declutter"
+    assert re.search(r'\{acctRows\.length\s*>=\s*2\s*&&\s*SIGNED_IN_HANDLE\s*!==\s*""\s*&&\s*\(\s*<div id="for-approve"', src), "#for-approve must show only with 2+ accounts (approved 1.2.52 declutter)"
+    assert '-webkit-text-stroke: 0 !important' not in src and 'color: #0b1f33 !important; -webkit-text-fill-color: #0b1f33' not in src, "Light-mode title must keep the approved outlined cyan look, not solid dark"
+    if os.path.exists(min_path):
+        msrc = open(min_path, encoding="utf-8").read()
+        assert ('title:"X Post Cleaner"' in msrc or 'title="X Post Cleaner"' in msrc), "page.min.tsx missing title"
+        for tok in ('acct-pills', 'for-approve', '-webkit-text-stroke: 1.4px #0b1f33', 'h1[data-canvas-page-title], h1, [data-canvas-page-title]', '#8BE9FF', 'SettingsControlCenter', 'V1257FormatExperiments'):
+            assert tok in msrc, f"page.min.tsx missing approved baseline token: {tok}"
+        for tok in ('for-review', 'accountsBoxRows(ACCOUNTS,SIGNED_IN_HANDLE).map'):
+            assert tok not in msrc, f"page.min.tsx has item removed by the approved 1.2.52 declutter: {tok}"
+        assert re.search(r'acctRows\.length>=2&&SIGNED_IN_HANDLE!==""&&', msrc), "page.min.tsx #for-approve must be gated on 2+ accounts"
     return True

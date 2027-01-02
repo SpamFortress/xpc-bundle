@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.57"
+__version__ = "1.2.58"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -2167,16 +2167,31 @@ def apply_page_boot(src, handle=None, phase=None):
     return src
 
 
-def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None, prices_checked=None):
+def _page_accounts_module():
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import xpc_accounts
+    return xpc_accounts, sys.modules[__name__]
+
+
+def page_boot(bundle_dir=BUNDLE_DIR, handle=None, phase=None, out=None, prices_checked=None,
+              previous=None, demo=False, test=False):
     """Stamp a fresh PAGE_ID (and optional handle/phase) on page.min.tsx for one WriteCanvas.
     Never sets OPEN_STEP: the Page opens at the current step and ignores OPEN_STEP for landing."""
     src = open(_page_paths(bundle_dir)[0], encoding="utf-8").read()
     pid = _page_id(bundle_dir, new=True)
     if pid:
         src = _set_const_initializer(src, "PAGE_ID", '"' + pid + '"')
+    XA, X = _page_accounts_module()
+    if previous:
+        with open(previous, encoding="utf-8") as f:
+            src = XA.auto_carry(X, src, f.read())
     src = apply_page_boot(src, handle, phase)
     if prices_checked:
         src = _set_const_initializer(src, "PRICES_CHECKED", _ts_string(_iso_date(prices_checked)))
+    src = XA.auto_fill(X, src, handle=handle, home=XA.auto_home(X, bundle_dir), demo=demo, test=test)
     if out:
         _atomic_write(out, src)
     return {"out": out or "", "page_id": pid, "bytes": len(src.encode()), "source": None if out else src}
@@ -11767,6 +11782,9 @@ def _run_1250_selftests():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import xpc_accounts as XA
     XA.page_edit_file_selftest()
+    import sys as _sys1258
+    XA.automatic_page_selftest(_sys1258.modules[__name__])
+    XA.page_baseline_regression_selftest()
     # page-verify treats ACCOUNTS_MORE and ACCOUNT_QUEUE as data (a Page with a queue or a +N more count still verifies)
     _pm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.min.tsx")
     if os.path.exists(_pm):
@@ -14911,6 +14929,11 @@ def _cli(argv=None):
     pboot.add_argument("--handle", default="", help="SIGNED_IN_HANDLE already filled")
     pboot.add_argument("--phase", choices=["choose", "grabbing", "waiting", "ready", "manual"], help="START_PHASE already set")
     pboot.add_argument("--out", required=True, help="write the stamped page to this file")
+    pboot.add_argument("--previous", help="saved previous Page: carry its data over, then fill ACCOUNTS from saved accounts")
+    pboot.add_argument("--refill", action="store_true", help="fill ACCOUNTS in the existing --out Page after carrying data over")
+    pkind = pboot.add_mutually_exclusive_group()
+    pkind.add_argument("--demo", action="store_true", help="demo Page: show only the fictional --handle (default DemoCreator)")
+    pkind.add_argument("--test", action="store_true", help="test Page: show only the fictional --handle (default DemoCreator)")
     pboot.add_argument("--prices-checked", help="YYYY-MM-DD from prices-date (shown as X prices and limits last checked)")
     pstate = sub.add_parser("page-state", help="exact boot-line and loaded-data edits")
     pstate.add_argument("--run", choices=["idle", "running", "done"])
@@ -15056,7 +15079,26 @@ def _cli(argv=None):
     if a.cmd == "creator-data":
         return creator_data_command(a)
     if a.cmd == "page-boot":
-        info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out, prices_checked=a.prices_checked)
+        try:
+            if a.refill:
+                if a.previous:
+                    raise ValueError("use either --refill or --previous")
+                XA, X = _page_accounts_module()
+                with open(a.out, encoding="utf-8") as f:
+                    cur = _canvas_source(f.read())
+                if not cur or _const_decl(cur, "ACCOUNTS") is None:
+                    raise ValueError("--refill needs a saved X Post Cleaner Page")
+                cur = apply_page_boot(cur, a.handle or None, a.phase)
+                if a.prices_checked:
+                    cur = _set_const_initializer(cur, "PRICES_CHECKED", _ts_string(_iso_date(a.prices_checked)))
+                cur = XA.auto_fill(X, cur, handle=a.handle or None, demo=a.demo, test=a.test)
+                _atomic_write(a.out, cur)
+                info = {"out": a.out, "page_id": XA.auto_parse(XA.auto_value(X, cur, "PAGE_ID")) or "", "bytes": len(cur.encode())}
+            else:
+                info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out, prices_checked=a.prices_checked,
+                                 previous=a.previous, demo=a.demo, test=a.test)
+        except (ValueError, OSError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)})); return 1
         print(json.dumps({k: info[k] for k in ("out", "page_id", "bytes")}, ensure_ascii=False)); return 0
     if a.cmd == "page-typecheck":
         code, out = page_typecheck()
@@ -15117,6 +15159,9 @@ def _cli(argv=None):
                 ))
             except ValueError as exc:
                 print(json.dumps({"ok": False, "error": str(exc)})); return 1
+        XA, X = _page_accounts_module()
+        base = canvas_src if canvas_src is not None else open(_page_paths()[0], encoding="utf-8").read()
+        edits.extend(XA.auto_edits(X, base, handle=a.handle or None)[0])
         print(json.dumps({"edits": edits, "counts_only": counts_only, "bytes": payload["bytes"]}, ensure_ascii=False))
         return 0
     if a.cmd == "rules":
@@ -15159,6 +15204,12 @@ def _cli(argv=None):
             stranger=stranger, following=a.following, spend_limit=a.spend_limit,
             batch=None if a.batch is None else ("clear" if a.batch == "clear" else json.loads(a.batch)),
         )
+          XA, X = _page_accounts_module()
+          base = canvas_src if canvas_src is not None else open(_page_paths()[0], encoding="utf-8").read()
+          if accounts is not None and not isinstance(accounts, list):
+              raise ValueError("--accounts must be a JSON array")
+          edits = [e for e in edits if e.get("name") not in ("ACCOUNTS", "ACCOUNTS_MORE")]
+          edits.extend(XA.auto_edits(X, base, handle=a.handle or None, explicit=accounts)[0])
         except ValueError as exc:
             print(json.dumps({"ok": False, "error": str(exc), "file_unchanged": a.canvas or ""})); return 1
         if a.apply:
@@ -15199,6 +15250,9 @@ def _cli(argv=None):
             if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
                 print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]}))
                 return 1
+            XA, X = _page_accounts_module()
+            base = canvas_src if canvas_src is not None else open(_page_paths()[0], encoding="utf-8").read()
+            payload["edits"] = list(payload["edits"]) + XA.auto_edits(X, base, handle=a.handle or None)[0]
             if a.apply:
                 try:
                     new_src = apply_const_edits(canvas_src, payload["edits"])
@@ -15280,6 +15334,11 @@ def _cli(argv=None):
         return 0 if report["ok"] else 1
     if a.cmd == "page-verify":
         ok, detail = page_verify(a.file, a.after)
+        if ok:
+            XA, X = _page_accounts_module()
+            missing = XA.auto_missing(X, a.file)
+            if missing:
+                ok, detail = False, missing
         print(f"page-verify ok {detail} version {__version__}" if ok else f"page-verify MISMATCH {detail}"); return 0 if ok else 1
     if a.cmd == "page-where":
         w = page_where(a.file)
