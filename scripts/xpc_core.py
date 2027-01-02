@@ -5047,6 +5047,41 @@ def creator_page_data(posts_path, rules=None, qa="", handle="", pins=None, today
             }
             for t in tagged_fmt
         ]
+    # Local sources for the draft originality check; no requests to X.
+    draft_sources = []
+    seen_draft_sources = set()
+    supplied_sources = data.get("draft_sources") or []
+    if not isinstance(supplied_sources, list):
+        supplied_sources = []
+    candidates = []
+    for item in supplied_sources:
+        if isinstance(item, dict):
+            candidates.append((item.get("text") or item.get("source_text") or "",
+                               item.get("source_handle") or item.get("sourceHandle") or item.get("handle") or "",
+                               item.get("source_url") or item.get("sourceUrl") or item.get("url") or ""))
+    for post in posts:
+        if post.get("type") == "repost":
+            source_text = str(post.get("text") or "")
+            m = re.match(r"^RT @([A-Za-z0-9_]{1,15}):\s*(.*)$", source_text, re.S)
+            if m:
+                rh = m.group(1)
+                rid = str(post.get("retweeted_id") or post.get("repost_of_id") or "")
+                candidates.append((m.group(2), rh, ("https://x.com/" + rh + "/status/" + rid) if rid.isdigit() else ""))
+    for source_text, sh, su in candidates:
+        sh = str(sh or "").strip().lstrip("@")
+        source_text = str(source_text or "").strip()
+        if not source_text or not re.fullmatch(r"[A-Za-z0-9_]{1,15}", sh) or sh.lower() == target.lower():
+            continue
+        key = (sh.lower(), source_text)
+        if key in seen_draft_sources:
+            continue
+        seen_draft_sources.add(key)
+        _, safe_url = v53._draft_link(su)
+        draft_sources.append({"text": mask_ssn(source_text)[:500], "sourceHandle": sh, "sourceUrl": safe_url})
+        if len(draft_sources) >= 40:
+            break
+    if draft_sources:
+        out["draftSources"] = draft_sources
     return out
 
 
@@ -16497,18 +16532,39 @@ def _cli(argv=None):
         _dw57 = _v53_57.check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
         assert _dw57["warning"] is False and _dw57["blocks"] is False and _dw57["template_note"] == _v53_57.DRAFT_TEMPLATE_NOTE
         assert _v53_57.DRAFT_TEMPLATE_NOTE in _p_full and 'role="status"' in _p_full
-        # Run the same drafts through the actual Page functions and compare both kinds of message.
-        _ex57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend"
-        _cases57 = [(f["template"], []) for f in _v53_57.VIRAL_FORMATS] + [
-            ("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing", []),
-            ("[topic]", []),
-            ("Three winter camera tips I learned shooting in [your location]", []),
-            (_ex57, [_ex57]),
-            (_ex57 + " [topic]", [_ex57]),
-            (_v53_57.VIRAL_FORMATS[0]["template"], [_ex57]),
-            ("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.", [_ex57]),
-            ("", []),
+        # Run the same drafts through the actual Page functions and compare every warning level.
+        _ex57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend. The old hinges needed cleaning, and I replaced two broken wooden pegs before adding a final coat of wax."
+        _known57 = {"text": _ex57, "handle": "SmallMakerDemo", "url": "https://x.com/SmallMakerDemo/status/888", "kind": "creator"}
+        _pasted57 = {"text": _ex57, "handle": "", "url": "", "kind": "pasted"}
+        _partial57 = "Today I cleaned my own workbench and found a box of old tools. Then I repaired my grandfather's walnut cabinet using steam and hide glue, which was a new experience for me."
+        _all57 = [(f["template"], [_known57], "template") for f in _v53_57.VIRAL_FORMATS] + [
+            ("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing", [], "template"),
+            ("[topic]", [], "none"),
+            (_partial57, [_known57], "partial"),
+            (_partial57, [_pasted57], "partial"),
+            (_ex57, [_known57], "full"),
+            (_ex57.replace("rainy weekend", "rainy Sunday"), [_known57], "full"),
+            (_ex57, [_pasted57], "full"),
+            (_ex57, [dict(_pasted57, text="@SmallMakerDemo: " + _ex57)], "full"),
+            (_ex57, [dict(_pasted57, text=_ex57 + " https://x.com/SmallMakerDemo/status/888")], "full"),
+            (_ex57, [dict(_pasted57, attribution="https://x.com/SmallMakerDemo/status/888")], "full"),
+            (_ex57 + " [topic]", [_known57], "full"),
+            (_ex57 + " " + _v53_57.VIRAL_FORMATS[1]["template"], [_known57], "full"),
+            (_ex57, [dict(_known57, url="javascript:alert(1)")], "full"),
+            ("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.", [_known57], "none"),
+            ("", [], "none"),
         ]
+        _cases57 = [c[:2] for c in _all57]
+        _backend57 = []
+        for _d57, _e57, _want57 in _all57:
+            _refs57=[dict(text=e["text"],source_handle=e["handle"],source_url=e["url"],attribution=e.get("attribution","")) for e in _e57 if e["kind"]=="pasted"]
+            _exts57=[dict(text=e["text"],source_handle=e["handle"],source_url=e["url"]) for e in _e57 if e["kind"]=="creator"]
+            _bk57=_v53_57.check_draft_originality(_d57,reference_examples=_refs57,external_posts=_exts57)
+            assert _bk57["severity"]==_want57, (_d57,_want57,_bk57)
+            assert _bk57["blocks"] is False
+            if _want57 in ("partial","full"):
+                assert _bk57["template_note"]==""
+            _backend57.append(_bk57)
         _tu57 = os.environ.get("XPC_NODE_TOOLS") or NODE_TOOLS_DEFAULT
         if os.path.isdir(os.path.join(_tu57, "node_modules", "esbuild")):
             import subprocess as _sub57
@@ -16519,7 +16575,7 @@ const fs=require('fs');const esbuild=require(process.env.XPC_NODE_TOOLS+'/node_m
 const x=JSON.parse(fs.readFileSync(0,'utf8'));
 const code=esbuild.transformSync(x.src,{loader:'ts',format:'cjs'}).code;
 const check=new Function(code+';return checkDraftOriginality;')();
-process.stdout.write(JSON.stringify(x.cases.map(c=>check(c[0],c[1].map(t=>({label:'Source example',source:'example post',text:t}))))));
+process.stdout.write(JSON.stringify(x.cases.map(c=>check(c[0],c[1].map(e=>({label:e.kind==='pasted'?'Source example':'Creator post',source:'',text:e.text,handle:e.handle,url:e.url,attribution:e.attribution||''}))))));
 """
             _env57 = dict(os.environ, XPC_NODE_TOOLS=_tu57)
             _pr57 = _sub57.run(["node", "-e", _js57], input=json.dumps({"src": _p_full[_a57:_b57], "cases": _cases57}),
@@ -16527,10 +16583,12 @@ process.stdout.write(JSON.stringify(x.cases.map(c=>check(c[0],c[1].map(t=>({labe
             assert _pr57.returncode == 0, _pr57.stderr
             _page57 = json.loads(_pr57.stdout)
             assert len(_page57) == len(_cases57)
-            for (_d57, _e57), _pg57 in zip(_cases57, _page57):
-                _bk57 = _v53_57.check_draft_originality(_d57, reference_examples=_e57)
-                assert (_bk57["warning"], _bk57["blocks"], _bk57["match_pct"], _bk57["matched_source"], _bk57["message"], _bk57["template_note"]) == \
-                       (_pg57["warning"], _pg57["blocks"], _pg57["matchPct"], _pg57["matchedSource"], _pg57["message"], _pg57["templateNote"]), (_d57, _bk57, _pg57)
+            _fields57 = [("warning","warning"),("blocks","blocks"),("severity","severity"),("match_pct","matchPct"),
+                         ("matched_source","matchedSource"),("message","message"),("template_note","templateNote"),
+                         ("source_handle","sourceHandle"),("source_url","sourceUrl"),("source_link_kind","sourceLinkKind"),
+                         ("segments","segments")]
+            for (_d57, _e57), _pg57, _bk57 in zip(_cases57, _page57, _backend57):
+                assert [_bk57[x] for x,y in _fields57] == [_pg57[y] for x,y in _fields57], (_d57,_bk57,_pg57)
 
         _st57 = _v53_57.format_experiment_stats([
             {"id": "a", "text": "How to tell if your rig is ready — flowchart", "views": 8000, "likes": 200, "bookmarks": 50},

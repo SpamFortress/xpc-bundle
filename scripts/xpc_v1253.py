@@ -1012,66 +1012,162 @@ def format_experiment_stats(posts, overrides=None, min_posts=3):
 
 DRAFT_TEMPLATE_NOTE = "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting."
 
+def _draft_words(text):
+    t = str(text or "")
+    clean = re.sub(r"https?://t\.co/\S+", lambda m: " " * len(m.group(0)), t)
+    return [(m.group(0).lower(), m.start(), m.end()) for m in re.finditer(r"[A-Za-z0-9]+", clean)]
+
+def _draft_link(value):
+    v = str(value or "").strip()
+    m = re.search(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/status/([0-9]+)", v, re.I)
+    if m:
+        h = "" if m.group(1).lower() == "i" else m.group(1)
+        return h, ("https://x.com/" + m.group(1) + "/status/" + m.group(2))
+    return "", ""
+
+def _draft_attribution(value):
+    v = str(value or "").strip()
+    h, u = _draft_link(v)
+    if u:
+        return h, u
+    m = re.fullmatch(r"@?([A-Za-z0-9_]{1,15})", v)
+    if m:
+        return m.group(1), ""
+    m = re.fullmatch(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/?", v, re.I)
+    return (m.group(1), "") if m else ("", "")
+
 def check_draft_originality(draft_text, reference_examples=None, external_posts=None, min_overlap=0.6):
-    """1.2.57: Reuses 1.2.54 originality token-overlap logic to warn when a draft is too close to a source example
-    or someone else's post. Plain-English warning only; never blocks drafting."""
+    """1.2.57: Tiered warning for drafts matching another creator's actual post. Own templates get a gentle note.
+    Warning only; never blocks drafting or posts anything."""
     draft = str(draft_text or "")
-    norm = _norm_repost_text(draft)
-    dtoks = set(norm.split())
+    dw = _draft_words(draft)
+    dl = [w[0] for w in dw]
+    dtoks = set(dl)
+    norm = " ".join(dl)
     own_template = False
-    template_like = bool(re.search(r"\[[^\[\]\r\n]*\]", draft))
+    template_like = False
     for f in VIRAL_FORMATS:
-        tn = _norm_repost_text(f["template"])
-        ttoks = set(tn.split())
-        if norm and norm == tn:
+        tl = [w[0] for w in _draft_words(f["template"])]
+        ttoks = set(tl)
+        if norm and norm == " ".join(tl):
             own_template = True
             template_like = True
         elif len(dtoks) >= 4 and len(ttoks) >= 4:
-            # Compare with our own template only to give a gentle reminder, never a payout warning.
-            shared = len(dtoks & ttoks)
-            if shared / max(1, min(len(dtoks), len(ttoks))) >= 0.6:
+            if len(dtoks & ttoks) / max(1, min(len(dtoks), len(ttoks))) >= 0.6:
                 template_like = True
     note = DRAFT_TEMPLATE_NOTE if template_like else ""
-    empty = {"warning": False, "blocks": False, "match_pct": 0, "matched_label": "", "matched_source": "",
-             "message": note, "template_note": note}
+
+    def no_warning(pct=0):
+        return {"warning": False, "blocks": False, "severity": "template" if note else "none", "match_pct": pct,
+                "matched_label": "", "matched_source": "", "message": note, "template_note": note,
+                "source_handle": "", "source_url": "", "source_link_kind": "", "segments": []}
+
     if len(dtoks) < 4 or own_template:
-        return empty
+        return no_warning()
     candidates = []
-    for ex in (reference_examples or []):
-        if isinstance(ex, dict) and ex.get("text"):
-            candidates.append({"label": str(ex.get("label") or "Source example"), "source": str(ex.get("source") or "example post"), "text": str(ex["text"])})
-        elif isinstance(ex, str) and ex.strip():
-            candidates.append({"label": "Source example", "source": "example post", "text": ex})
-    for ext in (external_posts or []):
-        if isinstance(ext, dict) and (ext.get("text") or ext.get("source_text")):
-            h = str(ext.get("source_handle") or ext.get("handle") or "").lstrip("@")
-            candidates.append({
-                "label": ("@" + h) if h else "Another account's post",
-                "source": ("@" + h) if h else "another account's post",
-                "text": str(ext.get("text") or ext.get("source_text") or ""),
-            })
-    best_overlap = 0.0
-    best_cand = None
+    for kind, items in (("reference", reference_examples or []), ("external", external_posts or [])):
+        for ex in items:
+            if isinstance(ex, str) and ex.strip() and kind == "reference":
+                ex = {"text": ex}
+            if not isinstance(ex, dict) or not (ex.get("text") or ex.get("source_text")):
+                continue
+            text = str(ex.get("text") or ex.get("source_text") or "")
+            h = str(ex.get("source_handle") or ex.get("handle") or ex.get("sourceHandle") or "").strip().lstrip("@")
+            if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", h):
+                h = ""
+            _, u = _draft_link(ex.get("source_url") or ex.get("sourceUrl") or ex.get("url") or "")
+            uh, _ = _draft_link(u)
+            if ex.get("attribution"):
+                ah, au = _draft_attribution(ex.get("attribution"))
+                h = ah or h
+                u = au or u
+                uh = ah if au else uh
+            if not h and uh:
+                h = uh
+            if kind == "reference":
+                lh, lu = _draft_link(text)
+                if lu:
+                    h = h or lh
+                    u = u or lu
+                prefix = re.match(r"^\s*@([A-Za-z0-9_]{1,15})\s*:\s*", text)
+                if prefix:
+                    h = h or prefix.group(1)
+                    text = text[prefix.end():]
+            text = re.sub(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/[A-Za-z0-9_]{1,15}/status/[0-9]+(?:\?\S*)?", " ", text, flags=re.I)
+            source = ("@" + h + "'s post") if h else ("your pasted example" if kind == "reference" else "another account's post")
+            candidates.append({"label": ("@" + h) if h else ("Source example" if kind == "reference" else "Another account's post"),
+                               "source": source, "text": text, "handle": h, "url": u, "kind": kind})
+
+    def phrase_marks(dwords, cwords, n):
+        grams = set(tuple(cwords[i:i+n]) for i in range(len(cwords)-n+1))
+        marks = [False] * len(dwords)
+        for i in range(len(dwords)-n+1):
+            if tuple(dwords[i:i+n]) in grams:
+                for j in range(i, i+n):
+                    marks[j] = True
+        return marks
+
+    best = None
     for c in candidates:
-        ctoks = set(_norm_repost_text(c["text"]).split())
-        if len(ctoks) < 4:
+        cl = [w[0] for w in _draft_words(c["text"])]
+        ct = set(cl)
+        if len(ct) < 4:
             continue
-        ov = len(dtoks & ctoks) / max(1, min(len(dtoks), len(ctoks)))
-        if ov > best_overlap:
-            best_overlap = ov
-            best_cand = c
-    pct = int(math.floor(best_overlap * 100 + 0.5))
-    if best_cand and best_overlap >= float(min_overlap):
-        return {
-            "warning": True,
-            "blocks": False,
-            "match_pct": pct,
-            "matched_label": best_cand["label"],
-            "matched_source": best_cand["source"],
-            "message": f"Originality heads-up ({pct}% text match with {best_cand['source']}): borrowing a format is fine, but copying someone else's text or images can put X payouts at risk. Rewrite it in your own words with your own examples before posting.",
-            "template_note": note,
-        }
-    return {"warning": False, "blocks": False, "match_pct": pct, "matched_label": "", "matched_source": "", "message": note, "template_note": note}
+        shared_n = len(dtoks & ct)
+        dc = shared_n / len(dtoks)
+        sc = shared_n / len(ct)
+        marks = phrase_marks(dl, cl, 4)
+        phrase = any(marks)
+        if sc >= 0.8 or (dc >= 0.8 and sc >= 0.6):
+            severity = "full"
+        elif phrase or (shared_n >= 4 and dc >= min(0.5, float(min_overlap)) and sc >= min(0.5, float(min_overlap))):
+            severity = "partial"
+        else:
+            severity = "none"
+        overlap = (dc + sc) / 2
+        rank = ({"none": 0, "partial": 1, "full": 2}[severity], overlap, 1 if c["handle"] else 0)
+        if best is None or rank > best[0]:
+            best = (rank, c, severity, overlap, marks, cl, ct)
+    if best is None:
+        return no_warning()
+    _, c, severity, overlap, marks, cl, ct = best
+    pct = int(math.floor(overlap * 100 + 0.5))
+    if severity == "none":
+        return no_warning(pct)
+    if severity == "full" or not any(marks):
+        marks = [w in ct for w in dl] if severity == "full" else phrase_marks(dl, cl, 2)
+        if not any(marks):
+            marks = [w in ct and len(w) >= 4 for w in dl]
+    segments = []
+    pos = 0
+    i = 0
+    while i < len(dw):
+        if not marks[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(dw) and marks[j+1]:
+            j += 1
+        start, end = dw[i][1], dw[j][2]
+        if start > pos:
+            segments.append({"text": draft[pos:start], "match": False})
+        segments.append({"text": draft[start:end], "match": True})
+        pos = end
+        i = j + 1
+    if pos < len(draft):
+        segments.append({"text": draft[pos:], "match": False})
+    h = c["handle"]
+    if severity == "full":
+        subject = ("@" + h + "'s post") if h else ("the example you pasted" if c["kind"] == "reference" else "another creator's post")
+        message = "This is a copy of " + subject + ". Posting it as your own can make it ineligible for creator payouts, can hurt your payout eligibility, and the original creator can report it."
+    else:
+        subject = ("a post by @" + h) if h else ("the example you pasted" if c["kind"] == "reference" else "another creator's post")
+        message = "Parts of this match " + subject + ". Rewrite those parts in your own words."
+    url = c["url"] or (("https://x.com/" + h) if h else "")
+    return {"warning": True, "blocks": False, "severity": severity, "match_pct": pct,
+            "matched_label": c["label"], "matched_source": c["source"], "message": message, "template_note": "",
+            "source_handle": h, "source_url": url, "source_link_kind": "post" if c["url"] else ("profile" if h else ""),
+            "segments": segments}
 
 def selftest():
     # Payout Pace Tier 1, Tier 2, rollover, suppression
@@ -1195,36 +1291,38 @@ def selftest():
     assert fc_row["count"] == 3 and fc_row["median_views"] == 16000 and fc_row["median_likes"] == 450 and fc_row["median_bookmarks"] == 140 and fc_row["best_post"]["id"] == "f2"
     bk_row = [r for r in st_ok["formats"] if r["format_id"] == "niche_bookshelf"][0]
     assert bk_row["count"] == 1 and bk_row["enough_data"] is False
-    # Draft originality warning: warns on close match, stays quiet on original, never blocks
-    dw_warn = check_draft_originality(
-        "I built a 3D-printed magnetic ND filter holder for pocket cinema cameras for $4 in PLA",
-        external_posts=[{"source_handle": "SmallMakerDemo", "text": "I built a 3D-printed magnetic ND filter holder for pocket cinema cameras for $4 in PLA"}],
-    )
-    assert dw_warn["warning"] is True and dw_warn["blocks"] is False and dw_warn["match_pct"] >= 60 and "payouts at risk" in dw_warn["message"]
-    dw_tpl = check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
-    assert dw_tpl["warning"] is False and dw_tpl["blocks"] is False and dw_tpl["message"] == DRAFT_TEMPLATE_NOTE
+    # Draft originality: own template, partial overlap, and full copy. Warnings never block.
+    _src57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend. The old hinges needed cleaning, and I replaced two broken wooden pegs before adding a final coat of wax."
+    _ext57 = [{"source_handle": "SmallMakerDemo", "source_url": "https://x.com/SmallMakerDemo/status/888", "source_text": _src57}]
     for _f57 in VIRAL_FORMATS:
-        _r57 = check_draft_originality(_f57["template"])
-        assert _r57["warning"] is False and _r57["blocks"] is False and _r57["template_note"] == DRAFT_TEMPLATE_NOTE
-        assert "payouts" not in _r57["message"] and "@LoganTGott" not in _r57["message"]
-        # Our own unfinished template stays a gentle reminder even if an example is pasted alongside it.
-        _r57b = check_draft_originality(_f57["template"], reference_examples=[_f57["template"]])
-        assert _r57b["warning"] is False and _r57b["message"] == DRAFT_TEMPLATE_NOTE
-    for _d57 in ("[topic]", "Three winter camera tips I learned shooting in [your location]"):
-        _r57 = check_draft_originality(_d57)
-        assert _r57["warning"] is False and _r57["message"] == DRAFT_TEMPLATE_NOTE
-    _copy57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend"
+        _r57 = check_draft_originality(_f57["template"], external_posts=_ext57)
+        assert _r57["severity"] == "template" and _r57["warning"] is False and _r57["blocks"] is False
+        assert _r57["message"] == DRAFT_TEMPLATE_NOTE and _r57["source_handle"] == ""
+    _partial57 = "Today I cleaned my own workbench and found a box of old tools. Then I repaired my grandfather's walnut cabinet using steam and hide glue, which was a new experience for me."
+    _pr57 = check_draft_originality(_partial57, external_posts=_ext57)
+    assert _pr57["severity"] == "partial" and _pr57["warning"] and not _pr57["blocks"]
+    assert _pr57["message"] == "Parts of this match a post by @SmallMakerDemo. Rewrite those parts in your own words."
+    assert _pr57["template_note"] == ""
+    assert "".join(x["text"] for x in _pr57["segments"]) == _partial57
+    assert any("repaired my grandfather's walnut cabinet" in x["text"] for x in _pr57["segments"] if x["match"])
+    _near57 = _src57.replace("rainy weekend", "rainy Sunday")
     for _r57 in (
-        check_draft_originality(_copy57, reference_examples=[_copy57]),
-        check_draft_originality(_copy57, external_posts=[{"source_handle": "SmallMakerDemo", "text": _copy57}]),
+        check_draft_originality(_src57, external_posts=_ext57),
+        check_draft_originality(_near57, external_posts=_ext57),
+        check_draft_originality(_src57, reference_examples=[_src57 + " https://x.com/SmallMakerDemo/status/888"]),
+        check_draft_originality(_src57 + " [topic]", external_posts=_ext57),
     ):
-        assert _r57["warning"] is True and _r57["blocks"] is False and "payouts at risk" in _r57["message"]
-        assert _r57["template_note"] == ""
-    # Leaving a placeholder does not hide a real match with another creator's post.
-    _mix57 = check_draft_originality(_copy57 + " [topic]", reference_examples=[_copy57])
-    assert _mix57["warning"] is True and _mix57["template_note"] == DRAFT_TEMPLATE_NOTE and _mix57["blocks"] is False
-    dw_clean = check_draft_originality("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.")
-    assert dw_clean["warning"] is False and dw_clean["blocks"] is False and dw_clean["message"] == "" and dw_clean["template_note"] == ""
+        assert _r57["severity"] == "full" and _r57["warning"] and not _r57["blocks"], _r57
+        assert _r57["message"] == "This is a copy of @SmallMakerDemo's post. Posting it as your own can make it ineligible for creator payouts, can hurt your payout eligibility, and the original creator can report it."
+        assert _r57["source_url"] == "https://x.com/SmallMakerDemo/status/888" and _r57["template_note"] == ""
+    _anon57 = check_draft_originality(_src57, reference_examples=[_src57])
+    assert _anon57["severity"] == "full" and "the example you pasted" in _anon57["message"] and _anon57["source_url"] == ""
+    _bad57 = check_draft_originality(_src57, external_posts=[{"handle": "SmallMakerDemo", "url": "javascript:alert(1)", "text": _src57}])
+    assert _bad57["source_url"] == "https://x.com/SmallMakerDemo" and _bad57["source_link_kind"] == "profile"
+    for _d57 in ("[topic]", "Three winter camera tips I learned shooting in [your location]",
+                 "After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero."):
+        _r57 = check_draft_originality(_d57, external_posts=_ext57)
+        assert _r57["severity"] == "none" and not _r57["warning"] and not _r57["blocks"] and _r57["message"] == ""
 
     return {"ok": True, "version": __version__}
 

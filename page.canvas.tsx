@@ -5446,49 +5446,129 @@ function normDraftTokens(t: string): string[] {
 
 const DRAFT_TEMPLATE_NOTE = "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting.";
 
-function checkDraftOriginality(draft: string, extras?: Array<{ label: string; source: string; text: string }>, minOverlap = 0.6): { warning: boolean; blocks: false; matchPct: number; matchedSource: string; message: string; templateNote: string } {
-  const nl = normDraftTokens(draft);
-  const norm = nl.join(" ");
-  const dtoks = new Set(nl);
+function draftWords(t: string): Array<{ w: string; start: number; end: number }> {
+  const clean = (t || "").replace(/https?:\/\/t\.co\/\S+/g, (m: string) => " ".repeat(m.length));
+  return Array.from(clean.matchAll(/[A-Za-z0-9]+/g)).map((m) => ({ w: m[0].toLowerCase(), start: m.index || 0, end: (m.index || 0) + m[0].length }));
+}
+
+function draftAttribution(value: string, dedicated = false): { handle: string; url: string } {
+  const v = (value || "").trim();
+  const m = v.match(/https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)/i);
+  if (m) return { handle: m[1].toLowerCase() === "i" ? "" : m[1], url: "https://x.com/" + m[1] + "/status/" + m[2] };
+  if (dedicated) {
+    const h = v.match(/^@?([A-Za-z0-9_]{1,15})$/);
+    if (h) return { handle: h[1], url: "" };
+    const p = v.match(/^https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/([A-Za-z0-9_]{1,15})\/?$/i);
+    if (p) return { handle: p[1], url: "" };
+  }
+  return { handle: "", url: "" };
+}
+
+type DraftSource = { label: string; source: string; text: string; handle?: string; url?: string; attribution?: string };
+type DraftCheck = { warning: boolean; blocks: false; severity: "none" | "template" | "partial" | "full"; matchPct: number; matchedSource: string; message: string; templateNote: string; sourceHandle: string; sourceUrl: string; sourceLinkKind: "" | "post" | "profile"; segments: Array<{ text: string; match: boolean }> };
+
+function checkDraftOriginality(draft: string, extras?: DraftSource[], minOverlap = 0.6): DraftCheck {
+  draft = draft || "";
+  const dw = draftWords(draft);
+  const dl = dw.map((x) => x.w);
+  const dtoks = new Set(dl);
+  const norm = dl.join(" ");
   let ownTemplate = false;
-  let templateLike = /\[[^\[\]\r\n]*\]/.test(draft || "");
+  let templateLike = false;
   for (const f of VIRAL_FORMATS) {
-    const tl = normDraftTokens(f.template);
-    const ttoks = new Set(tl);
+    const tl = draftWords(f.template).map((x) => x.w);
+    const tt = new Set(tl);
     if (norm && norm === tl.join(" ")) {
       ownTemplate = true;
       templateLike = true;
-    } else if (dtoks.size >= 4 && ttoks.size >= 4) {
+    } else if (dtoks.size >= 4 && tt.size >= 4) {
       let shared = 0;
-      dtoks.forEach((tok) => { if (ttoks.has(tok)) shared += 1; });
-      if (shared / Math.max(1, Math.min(dtoks.size, ttoks.size)) >= 0.6) templateLike = true;
+      dtoks.forEach((tok) => { if (tt.has(tok)) shared += 1; });
+      if (shared / Math.max(1, Math.min(dtoks.size, tt.size)) >= 0.6) templateLike = true;
     }
   }
-  const templateNote = templateLike ? DRAFT_TEMPLATE_NOTE : "";
-  if (dtoks.size < 4 || ownTemplate) return { warning: false, blocks: false, matchPct: 0, matchedSource: "", message: templateNote, templateNote };
-  // Only pasted examples and other creators' actual posts can trigger a payout-risk warning.
-  let bestOv = 0;
-  let bestSrc = "";
-  for (const c of (extras || [])) {
-    const ctoks = new Set(normDraftTokens(c.text));
-    if (ctoks.size < 4) continue;
+  const note = templateLike ? DRAFT_TEMPLATE_NOTE : "";
+  const noWarning = (pct = 0): DraftCheck => ({ warning: false, blocks: false, severity: note ? "template" : "none", matchPct: pct, matchedSource: "", message: note, templateNote: note, sourceHandle: "", sourceUrl: "", sourceLinkKind: "", segments: [] });
+  if (dtoks.size < 4 || ownTemplate) return noWarning();
+  const phraseMarks = (a: string[], b: string[], n: number): boolean[] => {
+    const grams = new Set<string>();
+    for (let i = 0; i + n <= b.length; i++) grams.add(b.slice(i, i + n).join(" "));
+    const marks = a.map(() => false);
+    for (let i = 0; i + n <= a.length; i++) {
+      if (grams.has(a.slice(i, i + n).join(" "))) for (let j = i; j < i + n; j++) marks[j] = true;
+    }
+    return marks;
+  };
+  type Candidate = { text: string; handle: string; url: string; source: string; pasted: boolean };
+  let best: { rank: number[]; c: Candidate; severity: "none" | "partial" | "full"; overlap: number; marks: boolean[]; cl: string[]; ct: Set<string> } | null = null;
+  for (const ex of (extras || [])) {
+    let text = ex.text || "";
+    let h = (ex.handle || "").trim().replace(/^@+/, "");
+    if (!/^[A-Za-z0-9_]{1,15}$/.test(h)) h = "";
+    const initial = draftAttribution(ex.url || "");
+    let u = initial.url;
+    if (ex.attribution) {
+      const a = draftAttribution(ex.attribution, true);
+      h = a.handle || h;
+      u = a.url || u;
+    }
+    if (!h && u) h = draftAttribution(u).handle;
+    const pasted = ex.label === "Source example";
+    if (pasted) {
+      const a = draftAttribution(text);
+      if (a.url) { h = h || a.handle; u = u || a.url; }
+      const prefix = text.match(/^\s*@([A-Za-z0-9_]{1,15})\s*:\s*/);
+      if (prefix) { h = h || prefix[1]; text = text.slice(prefix[0].length); }
+    }
+    text = text.replace(/https?:\/\/(?:www\.|mobile\.)?(?:x\.com|twitter\.com)\/[A-Za-z0-9_]{1,15}\/status\/[0-9]+(?:\?\S*)?/gi, " ");
+    const source = h ? "@" + h + "'s post" : (pasted ? "your pasted example" : "another account's post");
+    const c: Candidate = { text, handle: h, url: u, source, pasted };
+    const cl = draftWords(text).map((x) => x.w);
+    const ct = new Set(cl);
+    if (ct.size < 4) continue;
     let shared = 0;
-    dtoks.forEach((tok) => { if (ctoks.has(tok)) shared += 1; });
-    const ov = shared / Math.max(1, Math.min(dtoks.size, ctoks.size));
-    if (ov > bestOv) { bestOv = ov; bestSrc = c.source; }
+    dtoks.forEach((tok) => { if (ct.has(tok)) shared += 1; });
+    const dc = shared / dtoks.size;
+    const sc = shared / ct.size;
+    const marks = phraseMarks(dl, cl, 4);
+    const phrase = marks.some((x) => x);
+    let severity: "none" | "partial" | "full" = "none";
+    if (sc >= 0.8 || (dc >= 0.8 && sc >= 0.6)) severity = "full";
+    else if (phrase || (shared >= 4 && dc >= Math.min(0.5, minOverlap) && sc >= Math.min(0.5, minOverlap))) severity = "partial";
+    const overlap = (dc + sc) / 2;
+    const rank = [{ none: 0, partial: 1, full: 2 }[severity], overlap, h ? 1 : 0];
+    const better = !best || rank[0] > best.rank[0] || (rank[0] === best.rank[0] && (rank[1] > best.rank[1] || (rank[1] === best.rank[1] && rank[2] > best.rank[2])));
+    if (better) best = { rank, c, severity, overlap, marks, cl, ct };
   }
-  const pct = Math.round(bestOv * 100);
-  if (bestOv >= minOverlap) {
-    return {
-      warning: true,
-      blocks: false,
-      matchPct: pct,
-      matchedSource: bestSrc,
-      message: "Originality heads-up (" + pct + "% text match with " + bestSrc + "): borrowing a format is fine, but copying someone else's text or images can put X payouts at risk. Rewrite it in your own words with your own examples before posting.",
-      templateNote,
-    };
+  if (!best) return noWarning();
+  const { c, severity, overlap, cl, ct } = best;
+  const pct = Math.floor(overlap * 100 + 0.5);
+  if (severity === "none") return noWarning(pct);
+  let marks = best.marks;
+  if (severity === "full") marks = dl.map((w) => ct.has(w));
+  else if (!marks.some((x) => x)) {
+    marks = phraseMarks(dl, cl, 2);
+    if (!marks.some((x) => x)) marks = dl.map((w) => ct.has(w) && w.length >= 4);
   }
-  return { warning: false, blocks: false, matchPct: pct, matchedSource: "", message: templateNote, templateNote };
+  const segments: Array<{ text: string; match: boolean }> = [];
+  let pos = 0;
+  for (let i = 0; i < dw.length; i++) {
+    if (!marks[i]) continue;
+    let j = i;
+    while (j + 1 < dw.length && marks[j + 1]) j++;
+    const start = dw[i].start, end = dw[j].end;
+    if (start > pos) segments.push({ text: draft.slice(pos, start), match: false });
+    segments.push({ text: draft.slice(start, end), match: true });
+    pos = end;
+    i = j;
+  }
+  if (pos < draft.length) segments.push({ text: draft.slice(pos), match: false });
+  const h = c.handle;
+  const message = severity === "full"
+    ? "This is a copy of " + (h ? "@" + h + "'s post" : (c.pasted ? "the example you pasted" : "another creator's post")) + ". Posting it as your own can make it ineligible for creator payouts, can hurt your payout eligibility, and the original creator can report it."
+    : "Parts of this match " + (h ? "a post by @" + h : (c.pasted ? "the example you pasted" : "another creator's post")) + ". Rewrite those parts in your own words.";
+  return { warning: true, blocks: false, severity, matchPct: pct, matchedSource: c.source, message, templateNote: "", sourceHandle: h,
+    sourceUrl: c.url || (h ? "https://x.com/" + h : ""), sourceLinkKind: c.url ? "post" : (h ? "profile" : ""), segments };
 }
 
 function guessPostFormat(p: { text: string; isArticle?: boolean; hasVideo?: boolean; imageCount?: number }): string | null {
@@ -5519,17 +5599,22 @@ function Pass9HelpWrite(props: { promptLabel: string; starters: string[]; defaul
   const [open, setOpen] = useState(Boolean(props.defaultOpen));
   const [take, setTake] = useState("");
   const [sourceRef, setSourceRef] = useState("");
+  const [sourceBy, setSourceBy] = useState("");
   const [picked, setPicked] = useState(props.starters[0] || "");
   const [fmtId, setFmtId] = useState(props.initialFormat || "none");
   const fmt = fmtId !== "none" ? VIRAL_FORMAT_BY_ID[fmtId] || null : null;
   const extraCands = useMemo(() => {
-    const out: Array<{ label: string; source: string; text: string }> = [];
-    if (sourceRef.trim()) out.push({ label: "Source example", source: "your pasted example", text: sourceRef.trim() });
+    const out: DraftSource[] = [];
+    if (sourceRef.trim()) out.push({ label: "Source example", source: "your pasted example", text: sourceRef.trim(), attribution: sourceBy.trim() });
+    for (const d of (CREATOR_1255?.draftSources || [])) {
+      if (d.text) out.push({ label: "Creator post", source: d.sourceHandle, text: d.text, handle: d.sourceHandle, url: d.sourceUrl });
+    }
     for (const r of (CREATOR_1255?.originalityRisks || [])) {
-      if (r.text) out.push({ label: "@" + r.sourceHandle, source: "@" + r.sourceHandle + "'s post", text: r.text });
+      const text = r.sourceText || r.text;
+      if (text) out.push({ label: "Creator post", source: r.sourceHandle, text, handle: r.sourceHandle, url: r.sourceUrl });
     }
     return out;
-  }, [sourceRef]);
+  }, [sourceRef, sourceBy]);
   const origWarn = useMemo(() => checkDraftOriginality(take, extraCands), [take, extraCands]);
   const draftCmd = "Help me write 1-2 drafts for: " + props.promptLabel + (fmt ? " | Format: " + fmt.title : "") + (take.trim() ? " | My own take: " + take.trim() : " | Starter angle: " + picked) + ". Keep it in my voice; I will review and post it myself.";
   return (
@@ -5562,14 +5647,28 @@ function Pass9HelpWrite(props: { promptLabel: string; starters: string[]; defaul
           </div>
           <Input value={take} onChange={(v: string) => setTake(v)} placeholder="Your rough draft or angle (replace any [brackets] with your own words)..." />
           <Input value={sourceRef} onChange={(v: string) => setSourceRef(v)} placeholder="Optional: paste an example post to check originality against..." />
+          {sourceRef.trim() && <Input value={sourceBy} onChange={(v: string) => setSourceBy(v)} placeholder="Original post link or @handle (optional)" />}
           {origWarn.templateNote && (
             <div role="status" style={{ border: "1px solid " + theme.border.default, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>
               {origWarn.templateNote}
             </div>
           )}
           {origWarn.warning && (
-            <div role="alert" style={{ border: "1px solid " + theme.text.warning, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: 12.5, color: theme.text.warning, lineHeight: 1.45 }}>
-              {origWarn.message}
+            <div role="alert" data-originality={origWarn.severity} style={{ border: (origWarn.severity === "full" ? "2px" : "1px") + " solid " + (origWarn.severity === "full" ? theme.text.danger : theme.text.warning), borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: origWarn.severity === "full" ? 13.5 : 12.5, color: origWarn.severity === "full" ? theme.text.danger : theme.text.warning, lineHeight: 1.45, overflowWrap: "anywhere" }}>
+              <div style={{ fontWeight: origWarn.severity === "full" ? 700 : 500 }}>{origWarn.message}</div>
+              {origWarn.segments.some((x) => x.match) && (
+                <div style={{ marginTop: 7, color: theme.text.primary, fontSize: 12.5, fontWeight: 400 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 3 }}>Overlapping text in your draft</div>
+                  <div>{origWarn.segments.map((x, i) => x.match
+                    ? <mark key={i} style={{ background: theme.fill.secondary, color: theme.text.primary, fontWeight: 700, textDecoration: "underline", textDecorationThickness: 2, textUnderlineOffset: 2, padding: "0 1px" }}>{x.text}</mark>
+                    : <span key={i}>{x.text}</span>)}</div>
+                </div>
+              )}
+              {origWarn.sourceUrl && (
+                <div style={{ marginTop: 7, fontWeight: 400 }}>
+                  <TextLink href={origWarn.sourceUrl}>{origWarn.sourceLinkKind === "post" ? "View " + (origWarn.sourceHandle ? "@" + origWarn.sourceHandle + "'s " : "") + "original post" : "View " + "@" + origWarn.sourceHandle + "'s profile"}</TextLink>
+                </div>
+              )}
             </div>
           )}
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -6474,7 +6573,8 @@ type V1253Data = {
   scanProgress?: { followingChecked: number; followingTotal: number; spamChecked: number; spamTotal: number };
   perActionLimits?: Array<[string, string, string]>;
   bookmarkTopics?: Array<[string, number]>;
-  originalityRisks?: Array<{ id: string; text: string; sourceHandle: string; sourceUrl: string; sourceDate: string; ownerDate: string; matchPct: number; reason: string }>;
+  draftSources?: Array<{ text: string; sourceHandle: string; sourceUrl?: string }>;
+  originalityRisks?: Array<{ id: string; text: string; sourceText?: string; sourceHandle: string; sourceUrl: string; sourceDate: string; ownerDate: string; matchPct: number; reason: string }>;
   selfReposts?: Array<{ keepId: string; keepLikes: number; duplicateIds: string[]; count: number; sampleText: string; suggestion: string }>;
   stolenQuotes?: Array<{ thiefHandle: string; quoterHandle: string; quoteUrl: string; quoteText: string; tracedToOriginalUrl: string }>;
   sponsorProtectedCount?: number;

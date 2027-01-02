@@ -6,27 +6,27 @@
  "page_build": {
   "source": "page.canvas.tsx",
   "result": "page.min.tsx",
-  "result_sha256": "dff2279f160ffd5f0fe600a70ea354e5b25efcefbed3985355ad200a4d020875",
+  "result_sha256": "211f6ec98ba02e0d447bb6d038485e43bd02e2ac126dc9a7e755a2c2130aa8ba",
   "steps": [],
   "write": "page.min.tsx"
  },
  "files": [
   {
    "path": "page.min.tsx",
-   "bytes": 576005,
-   "sha256": "dff2279f160ffd5f0fe600a70ea354e5b25efcefbed3985355ad200a4d020875",
+   "bytes": 581558,
+   "sha256": "211f6ec98ba02e0d447bb6d038485e43bd02e2ac126dc9a7e755a2c2130aa8ba",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.57/page.min.tsx"
   },
   {
    "path": "page.canvas.tsx",
-   "bytes": 759461,
-   "sha256": "59cf9742dc1cea93db56eb6847a3d5da7bf72477ba1bd88b99c5b44759dadfa6",
+   "bytes": 766247,
+   "sha256": "4a1191d18c7843b65bd0a47d1fc7d71cb55e27adaafc1217f7c6e0c13bd50f4a",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.57/page.canvas.tsx"
   },
   {
    "path": "scripts/xpc_core.py",
-   "bytes": 1135845,
-   "sha256": "4c2562d7fe21880abc0d03f2233b9e2c083e90aa59e25a5d4e5ea905c5f0a583",
+   "bytes": 1139714,
+   "sha256": "14ab0e8c993e8965b058c8d3b9706543d087a51db661ca74d9694dafe73e389e",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.57/scripts/xpc_core.py"
   },
   {
@@ -271,8 +271,8 @@
   },
   {
    "path": "scripts/xpc_v1253.py",
-   "bytes": 72278,
-   "sha256": "2045f42a9c086a547ca16f9dca848da907dcedcaf3367dd6f1ebc99ed085707c",
+   "bytes": 76812,
+   "sha256": "aa6fd5133927bf70e55cdc57557db3ca794013065c907c0078f70a21a5b947f4",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.57/scripts/xpc_v1253.py"
   },
   {
@@ -343,8 +343,8 @@
   },
   {
    "path": "playbooks/viral-formats.md",
-   "bytes": 5339,
-   "sha256": "222098d869c0cd1ea8f1290180f29cdddd334b7499778716a03ee817f26aa6b0",
+   "bytes": 5903,
+   "sha256": "0efa9fc43300b1c28c19c5a00d279539646e9ff7061cdd343fa084e1bfe21ab0",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.57/playbooks/viral-formats.md"
   }
  ],
@@ -352,7 +352,7 @@
   "page_chunk_max_bytes": 9500,
   "page_pool_max_bytes": 20000,
   "sample_posts": 50,
-  "page_min_bytes": 576005,
+  "page_min_bytes": 581558,
   "commands": {
    "verdict": "python3 scripts/xpc_core.py verdict posts.jsonl [--rules rules.json | --qa everything|oldest|era|replies|reposts|best] [--handle HANDLE] [--pins id,id]",
    "page-pool": "python3 scripts/xpc_core.py page-pool posts.jsonl [--qa everything|oldest|era|replies|reposts|best] [--handle HANDLE]",
