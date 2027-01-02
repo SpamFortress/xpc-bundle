@@ -9625,7 +9625,7 @@ export default function App() {
                     <div style={{ fontSize: 17, fontWeight: 700, color: theme.text.primary }}>{"One-screen check: remove " + matched.toLocaleString("en-US") + " · keep " + kept.toLocaleString("en-US")}</div>
                     <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{"Run settings: " + (lane === "fast" ? "Fast lane" : "Free lane") + " · " + speed + " pace · " + (coolOn ? "24h cooling-off on" : "starts after Approve") + (p9OngoingRule ? " · ongoing rule (approved each time)" : "")}</div>
                   </div>
-                  <GCopyBtn text="Approve" label="Approve · Copy" />
+                  {(moneyGate55 || creatorBlock55) ? <span id="v1255-quick-approve-block" style={{ fontSize: 13, color: theme.text.warning, overflowWrap: "anywhere" }}>Approval is blocked until you resolve the checks at the top of Review.</span> : <GCopyBtn text="Approve" label="Approve · Copy" />}
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
                   <div style={{ display: "grid", gridTemplateColumns: "56px minmax(0,1fr) 86px", gap: 8, alignItems: "center", fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
