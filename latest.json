@@ -1,6 +1,6 @@
 {
   "version": "1.2.58",
   "tag": "xpc-v1.2.58",
-  "manifest_sha256": "ebf3c53afe128bb4a9bf7c2acaf077809c006348b5e8eb3909b44ce8563738ff",
-  "notes": "1.2.58: Restores the top account pill for every signed-in Page, including single-account installs, and automatically fills ACCOUNTS whenever a Page is built or refreshed, and makes the title dark and readable in light mode."
+  "manifest_sha256": "42d35feac46cc494192f18b2cf448fe4c88df9dbfc66c58cfc82968e5cdb00c9",
+  "notes": "1.2.58: Restores the top account pill for every signed-in Page, including single-account installs, and automatically fills ACCOUNTS whenever a Page is built or refreshed, and keeps the approved outlined cyan title in light mode."
 }

@@ -8850,7 +8850,7 @@ export default function App() {
         }
       `}</style>
 
-      {theme.kind === "light" && <style>{`h1, h1 *, [data-canvas-page-title], [data-canvas-page-title] * { color: #0b1f33 !important; -webkit-text-fill-color: #0b1f33 !important; -webkit-text-stroke: 0 !important; text-shadow: none !important; filter: none !important; background: none !important; opacity: 1 !important; }`}</style>}
+      {theme.kind === "light" && <style>{`h1[data-canvas-page-title], h1, [data-canvas-page-title] { color: #8BE9FF !important; -webkit-text-fill-color: #8BE9FF !important; -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; }`}</style>}
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
         {pillRows.length > 0 && <AccountPills rows={pillRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={pillLoadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
@@ -10000,11 +10000,6 @@ export default function App() {
               </div>
             )}
 
-            {step === "review" && SIGNED_IN_HANDLE !== "" && (
-              <div style={{ marginBottom: 12 }}>
-                <ForHandle id="for-review" handle={SIGNED_IN_HANDLE} color={loadedColor} what={acctRows.length >= 2 ? "This preview, its Approve and its deletes are only for this account." : "This preview, its Approve and its deletes are for this account."} />
-              </div>
-            )}
             {step === "review" && (
               <div style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 14, display: "flex", flexDirection: "column", gap: 10 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -10336,7 +10331,7 @@ export default function App() {
 
                 <div className="xpc-xv-only" role="note" style={{ fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>Approve isn't in the reading view. Close it to approve from the normal view, where the usual checks stay the same.</div>
                 <div id="rev-approve" style={{ paddingTop: 4, display: "flex", flexDirection: "column", gap: 10 }}>
-                  {SIGNED_IN_HANDLE !== "" && (
+                  {acctRows.length >= 2 && SIGNED_IN_HANDLE !== "" && (
                     <div id="for-approve" className="xpc-forhandle" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, lineHeight: 1.4, color: theme.text.secondary }}>
                       <span aria-hidden="true" style={{ width: 10, height: 10, borderRadius: 999, background: loadedColor, flex: "0 0 auto" }} />
                       <span><strong style={{ color: theme.text.primary, fontWeight: 650 }}>{`For @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</strong>{" · Approve deletes from this account only."}</span>
@@ -10644,12 +10639,6 @@ export default function App() {
             {SIGNED_IN_HANDLE !== "" && (
               <div style={{ marginTop: 18, paddingTop: 14, borderTop: `1px solid ${theme.border.default}`, display: "flex", flexDirection: "column", gap: 8 }}>
                 <div style={{ fontSize: 12, color: theme.text.tertiary, textTransform: "uppercase", letterSpacing: 0.04 }}>Accounts</div>
-                {accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map((acc) => (
-                  <div key={acc.key} style={{ fontSize: 13, lineHeight: 1.4, color: acc.active ? theme.text.primary : theme.text.secondary }}>
-                    {acc.handle !== "" && <span style={{ fontWeight: acc.active ? 650 : 400 }}>{`@${acc.handle.replace(/^@/, "")}`}</span>}
-                    <span style={{ color: acc.handle !== "" ? theme.text.tertiary : theme.text.accent }}>{acc.handle !== "" ? ` · ${acc.status}` : acc.status}</span>
-                  </div>
-                ))}
                 <div style={{ fontSize: 13, color: theme.text.secondary, lineHeight: 1.45 }}>Each account gets its own folder, rules, and runs. Your first account stays; you can remove the others. To add one, copy or type this in chat:</div>
                 {phraseBox("xpc-copy-acct", "add account")}
                 {copyHint("xpc-copy-acct")}

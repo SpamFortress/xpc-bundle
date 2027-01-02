@@ -3,12 +3,12 @@
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
 ## 1.2.58 — Account Pill on Every Signed-in Page
-- **Restored dropped Page features (audit across 1.2.7–1.2.57):** Restored the right-rail Accounts list (@handle · status rows) and Review tab #for-review / #for-approve account-confirmation banners for 1+ accounts (dropped or gated on >= 2 in 1.2.52).
-- **Permanent Page regression guard:** Added page_baseline_regression_selftest() to selftest asserting every approved Page feature, title style, account indicator, tab, and component stays present in page.canvas.tsx and page.min.tsx.
+- **Approved 1.2.52 header declutter kept:** The top account pills (with the green signed-in dot) stay the single active-account indicator. The right-rail Accounts card keeps only its add-account copy box, with no duplicate handle list, and the compact "For @handle" line above Approve on Review stays shown only with 2 or more accounts.
+- **Permanent Page regression guard:** Added page_baseline_regression_selftest() to selftest asserting every approved Page feature, title style, account indicator, tab, and component stays as approved in page.canvas.tsx and page.min.tsx, including the approved 1.2.52 declutter and the outlined cyan title.
 
 - **Single-account pills:** The top account pill and its green signed-in dot now show for one account as well as for several, including in reading view.
 - **Automatic accounts:** Page builds, refreshes and data edits fill ACCOUNTS and ACCOUNTS_MORE from accounts/registry.json, falling back to state/account.json for single-account installs. page-boot --previous carries over an old Page's data; page-boot --refill repairs an existing Page file.
-- **Readable title in light mode:** The X Post Cleaner title is now solid dark blue with no glow. Dark mode keeps its existing glowing title.
+- **Outlined title in light mode:** The X Post Cleaner title keeps its approved cyan glow with the dark 1.4px outline in light mode. The outline rule now also applies to the plain title heading, so it no longer looks fuzzy on white. Dark mode is unchanged.
 - **Verification and demos:** page-verify and the selftest fail if a signed-in Page has empty ACCOUNTS. Demo and test Pages keep their fictional handles.
 
 ## 1.2.57 — Viral Post Format Templates, Format Experiments & Draft Originality Warning

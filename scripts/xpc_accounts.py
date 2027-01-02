@@ -1959,11 +1959,10 @@ def page_baseline_regression_selftest():
         'title="X Post Cleaner"',
         'palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}',
         'h1 { color: #8BE9FF !important;',
-        'h1, h1 *, [data-canvas-page-title], [data-canvas-page-title] * { color: #0b1f33 !important;',
+        # 1.2.7 approved light-mode title: cyan #8BE9FF with a dark 1.4px #0b1f33 outline, on the rendered h1 too.
+        'theme.kind === "light" && <style>{`h1[data-canvas-page-title], h1, [data-canvas-page-title] { color: #8BE9FF !important; -webkit-text-fill-color: #8BE9FF !important; -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; }`}</style>',
         'pillRows.length > 0 && <AccountPills',
         'id="acct-pills"',
-        'accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map',
-        'id="for-review"',
         'id="for-approve"',
         'phraseBox("xpc-copy-acct", "add account")',
         'phraseBox("xpc-copy-switch", "switch to @")',
@@ -2011,10 +2010,17 @@ def page_baseline_regression_selftest():
     missing = [needle for needle in required_src if needle not in src]
     assert not missing, f"Approved Page baseline items dropped from page.canvas.tsx: {missing}"
     assert "acctRows.length >= 2 && <AccountPills" not in src, "AccountPills must show for 1+ accounts"
-    assert not re.search(r'acctRows\.length\s*>=\s*2[^{]{0,80}id="for-approve"', src), "#for-approve must show for 1+ accounts"
+    # 1.2.52 approved header declutter: pills are the single account indicator.
+    assert 'accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map' not in src, "Right-rail Accounts handle list was removed in the approved 1.2.52 declutter"
+    assert 'id="for-review"' not in src, "Review-top For @handle banner was moved in the approved 1.2.52 declutter"
+    assert re.search(r'\{acctRows\.length\s*>=\s*2\s*&&\s*SIGNED_IN_HANDLE\s*!==\s*""\s*&&\s*\(\s*<div id="for-approve"', src), "#for-approve must show only with 2+ accounts (approved 1.2.52 declutter)"
+    assert '-webkit-text-stroke: 0 !important' not in src and 'color: #0b1f33 !important; -webkit-text-fill-color: #0b1f33' not in src, "Light-mode title must keep the approved outlined cyan look, not solid dark"
     if os.path.exists(min_path):
         msrc = open(min_path, encoding="utf-8").read()
         assert ('title:"X Post Cleaner"' in msrc or 'title="X Post Cleaner"' in msrc), "page.min.tsx missing title"
-        for tok in ('acct-pills', 'for-review', 'for-approve', '#0b1f33', '#8BE9FF', 'SettingsControlCenter', 'V1257FormatExperiments'):
+        for tok in ('acct-pills', 'for-approve', '-webkit-text-stroke: 1.4px #0b1f33', 'h1[data-canvas-page-title], h1, [data-canvas-page-title]', '#8BE9FF', 'SettingsControlCenter', 'V1257FormatExperiments'):
             assert tok in msrc, f"page.min.tsx missing approved baseline token: {tok}"
+        for tok in ('for-review', 'accountsBoxRows(ACCOUNTS,SIGNED_IN_HANDLE).map'):
+            assert tok not in msrc, f"page.min.tsx has item removed by the approved 1.2.52 declutter: {tok}"
+        assert re.search(r'acctRows\.length>=2&&SIGNED_IN_HANDLE!==""&&', msrc), "page.min.tsx #for-approve must be gated on 2+ accounts"
     return True
