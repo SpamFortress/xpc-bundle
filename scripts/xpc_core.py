@@ -17708,7 +17708,7 @@ console.log("ok");
         _fr_ = decode_picks("XPC1." + _b64m.urlsafe_b64encode(json.dumps(_fast).encode()).decode(), _bp, handle="owner", frozen=_fr3["frozen"])
         assert not _fr_["approve_matches"] and "Stop at $" in _fr_["approve_refused"]
         # the Page carries the batch back only on Approve, keeps Approve off without a matching batch, and says when picks changed
-        for _need in ('b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined', "|| !batchReady}", "const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;",
+        for _need in ('b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined', "|| !batchReady || moneyGate55 || creatorBlock55}", "<Button label=\"Yes, approve\" variant=\"primary\" disabled={moneyGate55 || creatorBlock55}", "const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;",
                       "You changed picks since Done picking. Tap Done picking again.", "Approve turns on once the bot has saved and checked your delete list.",
                       "Delete list saved and checked: ", "markSent();", "sentLoaded", "This is your Approve. It works once, for this list only."):
             assert _need in _p6, _need
