@@ -15,6 +15,11 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
   - scripts/xpc_core.py: Added account_locked, suspended, verify_phone_id, and account_warning to STOPPAGE_CODES.
   - scripts/xpc_v1253.py: Updated flag_oauth_risks() to match X archive directmessages (no space) and approvedAt.
 
+- **X Paid Partnership label (default ON, removable):** Posts carrying X's built-in Paid Partnership label (paid_partnership) are protected exactly like #ad posts, even without a hashtag, in Rules, Maintenance and Nuke. The choice carries over with the other keep rules, and Review shows the protected posts.
+- **Pinned posts, polls and Articles:** Import now reads pinned post ids from account.js, and saved live reads supply the current pinned post. The whole pinned thread is kept. Polls and long-form Articles are kept by default; Review lists these protections and warns if the owner turns one off.
+- **Threads kept whole (default ON):** If any part of a thread stays for any reason, including being above a likes cap, the whole thread stays. The Page and the backend agree. Review warns when turning this off would leave holes in a thread.
+- **Test clock fix:** The analytics date-range selftest now uses the fixed date Dec 14, 2026, so it no longer fails in UTC+12 and later time zones such as Pacific/Kiritimati.
+
 ## 1.2.53 — Payout Pace, Video & YouTube stand-in, Resumable & 50K/day Fast-lane, Bookmarks & Safety Upgrades
 
 - **Pillar 1 — Payout Pace & Analytics deep dive:** Payout Pace range bar (Low — Typical — High) with Tier 1 personal median+IQR (2+ OCR payouts, excluding pre-Sep 2026 Revenue Sharing) and Tier 2 rough public ballpark ($0.52–$1.24/1k verified), <$30 rollover tracking, <40% original / flagged suppression, X Money vs Stripe note, 90-day roll-off warning, and Quick Add latest payout; Analytics CSV + archive join (original/quote/reply split, completeness check, Unfollow-spike tracker, Profile-visit & Follow-through rates, external-link impact, pinned-post check, CSV header-drift detection, Show raw numbers toggle, Export full analytics CSV); Ranked "What to Fix Next" card; Follower growth attribution.

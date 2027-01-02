@@ -1,6 +1,6 @@
 {
   "version": "1.2.54",
   "tag": "xpc-v1.2.54",
-  "manifest_sha256": "dec1df46fd18a1ff36b0fde1415d0655d1ee6f90beddbd2d517a839bdf827f07",
-  "notes": "1.2.54: Originality check, default-ON Sponsor protection, Self re-post detection, Stolen-quote tracing, 0px 390px overflow, plus 4 bug fixes."
+  "manifest_sha256": "c739183ef65c0db158d83ccffa06ca65546650722f334901f216b42b1f90c09a",
+  "notes": "1.2.54: Originality check, default-ON Sponsor protection, Self re-post detection, Stolen-quote tracing, 0px 390px overflow, plus 4 bug fixes. Native Paid Partnership label, pinned threads, polls and Articles, and whole-thread protection."
 }

@@ -21,3 +21,9 @@ Some X archives made since about December 2026 cut every long post (over 280 cha
 3. Suggest keeping long posts: on Pick, keep posts that end in "…" (pick-to-keep), or leave them off the delete list until the full text is available.
 4. If the owner wants the full text, they can request a new archive from X once X allows it (about 7 days after the last request) and load it again. Never request an archive without the owner's OK.
 5. When a later archive has entries in `note-tweet.js`, the warning goes away on its own and long posts are joined in full again.
+
+## Pinned posts, Paid Partnership labels, polls and Articles (1.2.54)
+- `parse` reads the pinned profile post from `data/account.js` (`pinnedTweetIds`) and marks that post. The default-ON pinned-post rule keeps it and its whole thread. For an archive imported before 1.2.54, re-read the saved archive to pick up its pinned post.
+- When the owner has already provided a read-only live read, save the posts read (X post field `paid_partnership`, plus poll and Article attachments) as `state/live-posts.json` beside `posts.jsonl`, and the profile read (user field `pinned_tweet_id`) as `state/live-profile.json`. Every read of `posts.jsonl` applies these flags. X's archive usually omits the native Paid Partnership label, so without a live read only labels present in the archive are known.
+- Do not start a new X read just to fill these files without the owner's existing permission. Use only read-only data the owner already allowed.
+- These protections apply to Rules, Maintenance and Nuke unless the owner turns the matching keep rule off.
