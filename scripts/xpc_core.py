@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.54"
+__version__ = "1.2.55"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -90,7 +90,7 @@ WRAP_RE = re.compile(r"^\ufeff?\s*window(?:\.YTD\.[A-Za-z_]+\.part\d+|\[[^\]]*\]
 WANT = ("data/tweets", "data/community-tweet", "data/note-tweet", "data/manifest", "data/like", "data/deleted-tweets",
         "data/ads-revenue-sharing", "data/connected-application", "data/personalization",
         "data/ip-audit", "data/device-token", "data/mute", "data/block",
-        "data/account")  # 1.2.54: account.js lists the pinned profile post (pinnedTweetIds)
+        "data/account", "data/scheduled-tweets", "data/spaces")  # 1.2.54/55: pinned posts, scheduled posts, Spaces
 
 
 def load_js_text(raw: str):
@@ -476,6 +476,144 @@ def pinned_ids_from_live(live):
     return ids
 
 
+
+_AFFILIATE_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:amzn\.to/|shopltk\.com/|rstyle\.me/|shopmy\.us/|ltk\.app/|go\.skimresources\.com/)"
+    r"|[?&](?:tag|aff_id|affiliate_id|ref_id)=[^&\s]+"
+    r"|\b(?:affiliate\s+link|commission\s+earned|shop\s+my\s+link)\b",
+    re.I,
+)
+_SPACE_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/i/(?:spaces|broadcasts)/[A-Za-z0-9_-]+", re.I)
+_LEGAL_HOLD_RE = re.compile(r"\b(?:legal\s+hold|dmca\s+dispute|under\s+dmca|litigation\s+hold|preservation\s+notice)\b", re.I)
+
+
+def _is_subscriber_record(t):
+    """1.2.55: subscriber-only post from archive scopes.subscribers, SuperFollow, or live exclusive_tweet_control_options."""
+    if not isinstance(t, dict):
+        return False
+    if _flag_true(t.get("subscriber_only")) or _flag_true(t.get("subscriberOnly")) or _flag_true(t.get("is_subscriber_only")) or _flag_true(t.get("super_follow")):
+        return True
+    scopes = t.get("scopes")
+    if isinstance(scopes, dict) and (_flag_true(scopes.get("subscribers")) or _flag_true(scopes.get("followers")) and _flag_true(scopes.get("super_follow"))):
+        return True
+    if t.get("exclusive_tweet_control_options") or t.get("super_follow_only"):
+        return True
+    return False
+
+
+def _is_affiliate_record(text, urls=(), t=None):
+    """1.2.55: affiliate link or X Shopping card."""
+    hay = " ".join([str(text or "")] + [str(u or "") for u in (urls or [])])
+    if _AFFILIATE_RE.search(hay):
+        return True
+    if isinstance(t, dict):
+        if _flag_true(t.get("affiliate")) or _flag_true(t.get("shopping_card")):
+            return True
+        card = t.get("card")
+        if isinstance(card, dict) and "shop" in str(card.get("name") or "").lower():
+            return True
+    return False
+
+
+def _is_space_record(text, urls=(), t=None):
+    """1.2.55: X Space recording, live broadcast replay, or Space clip attached to a post."""
+    hay = " ".join([str(text or "")] + [str(u or "") for u in (urls or [])])
+    if _SPACE_RE.search(hay):
+        return True
+    if isinstance(t, dict) and (_flag_true(t.get("space_replay")) or _flag_true(t.get("spaceReplay")) or t.get("space_id")):
+        return True
+    return False
+
+
+def _is_legal_hold_record(text, t=None):
+    """1.2.55: Legal hold or DMCA dispute flag."""
+    if isinstance(t, dict) and (_flag_true(t.get("legal_hold")) or _flag_true(t.get("legalHold")) or _flag_true(t.get("dmca_dispute"))):
+        return True
+    return bool(_LEGAL_HOLD_RE.search(str(text or "")))
+
+
+def _archive_edited(t):
+    """1.2.55: archive edit_info lists every version when a post was edited."""
+    info = t.get("edit_info") if isinstance(t, dict) else None
+    if isinstance(info, dict):
+        for part in info.values():
+            if isinstance(part, dict) and isinstance(part.get("editTweetIds"), list) and len(part["editTweetIds"]) > 1:
+                return True
+    return False
+
+
+def _photo_alt_status(t):
+    """1.2.55: (photo_count, missing_alt_count) from archive extended_entities.media[].ext_alt_text or live alt_text."""
+    ms = (t.get("extended_entities") or {}).get("media") or (t.get("entities") or {}).get("media") or []
+    photos = [m for m in ms if isinstance(m, dict) and (m.get("type") or "") == "photo"]
+    if not photos:
+        return 0, 0
+    missing = sum(1 for m in photos if not str(m.get("ext_alt_text") or m.get("alt_text") or "").strip())
+    return len(photos), missing
+
+
+def parse_scheduled_posts(src):
+    """1.2.55: Parse scheduled-tweets.js (X Pro, Typefully, Hypefury, or X archive scheduler export)."""
+    out = []
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "scheduled-tweets.js":
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            rec = it.get("scheduledTweet") or it.get("scheduled_tweet") or it.get("tweet") or it
+            if not isinstance(rec, dict):
+                continue
+            out.append({
+                "id": str(rec.get("id") or rec.get("id_str") or ""),
+                "text": str(rec.get("text") or rec.get("full_text") or "")[:160],
+                "scheduled_at": str(rec.get("scheduledAt") or rec.get("scheduled_at") or rec.get("execute_at") or ""),
+                "source": str(rec.get("source") or rec.get("scheduler") or rec.get("via") or "X archive"),
+            })
+    return out
+
+
+def parse_spaces_index(src):
+    """1.2.55: Parse spaces.js from archive to link Space IDs / replays."""
+    ids = set()
+    for name, val in (src or {}).items():
+        if os.path.basename(name) not in ("spaces.js", "spaces-metadata.js"):
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            rec = it.get("space") or it.get("spacesMetadata") or it
+            if isinstance(rec, dict):
+                sid = str(rec.get("id") or rec.get("spaceId") or rec.get("broadcastId") or "").strip()
+                if sid:
+                    ids.add(sid)
+                for tid in (rec.get("tweetIds") or rec.get("post_ids") or []):
+                    if tid:
+                        ids.add(str(tid))
+    return sorted(ids)
+
+
+def account_org_info(src):
+    """1.2.55: Read verified_type (Business/Government) and affiliated accounts from account.js."""
+    info = {"verified_type": "", "affiliates": []}
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "account.js":
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            acct = it.get("account") if isinstance(it, dict) and isinstance(it.get("account"), dict) else it
+            if not isinstance(acct, dict):
+                continue
+            vt = str(acct.get("verified_type") or acct.get("verifiedType") or "").strip()
+            if vt:
+                info["verified_type"] = vt
+            aff = acct.get("affiliates") or acct.get("affiliatedAccounts") or []
+            if isinstance(aff, list):
+                info["affiliates"] = [str(x) for x in aff if x]
+    return info
+
+
 def live_post_flags(live):
     """1.2.54: {id: {paid_partnership/poll/article: True}} from a live posts read (GET /2/users/:id/tweets with
     post.fields=paid_partnership and expansions for polls/articles), as {data:[...]} or a list of rows."""
@@ -496,6 +634,33 @@ def live_post_flags(live):
             f["poll"] = True
         if row.get("article") or _flag_true(row.get("is_article")) or _is_article_record(row):
             f["article"] = True
+        if _is_subscriber_record(row):
+            f["subscriber_only"] = True
+        if isinstance(row.get("organic_metrics"), dict):
+            f["organic_metrics"] = row["organic_metrics"]
+        if isinstance(row.get("promoted_metrics"), dict):
+            f["promoted_metrics"] = row["promoted_metrics"]
+        eh = row.get("edit_history_tweet_ids")
+        if isinstance(eh, list) and len(eh) > 1:
+            f["edited"] = True
+            f["edit_history_ids"] = [str(x) for x in eh]
+        if _flag_true(row.get("legal_hold")) or _flag_true(row.get("dmca_dispute")):
+            f["legal_hold"] = True
+        if _flag_true(row.get("active_ad")):
+            f["active_ad"] = True
+        if row.get("birdwatch_note") or _flag_true(row.get("community_noted")) or _flag_true(row.get("communityNoted")):
+            f["community_noted"] = True
+        if _flag_true(row.get("possibly_sensitive")):
+            f["sensitive"] = True
+        # Live media alt_text check (read-only)
+        mkeys = (att.get("media_keys") or []) if isinstance(att, dict) else []
+        if mkeys and includes.get("media"):
+            by_mk = {str(m.get("media_key")): m for m in (includes.get("media") or []) if isinstance(m, dict)}
+            photos = [by_mk[k] for k in mkeys if k in by_mk and by_mk[k].get("type") == "photo"]
+            if photos:
+                miss = sum(1 for m in photos if not str(m.get("alt_text") or "").strip())
+                f["photo_count"] = len(photos)
+                f["missing_alt_text"] = miss
         if f:
             out[str(row["id"])] = f
     return out
@@ -603,6 +768,17 @@ def normalize_records(items, src, own_id, seen, report, today):
                 **({"paid_partnership": True} if _flag_true(t.get("paid_partnership", t.get("paidPartnership"))) else {}),
                 **({"poll": True} if _is_poll_record(t) else {}),
                 **({"article": True} if _is_article_record(t) else {}),
+                # 1.2.55: subscriber-only, affiliate/Shopping, Space replays, legal hold/DMCA, edit history, photo alt-text, organic/promoted metrics
+                **({"subscriber_only": True} if _is_subscriber_record(t) else {}),
+                **({"affiliate": True} if _is_affiliate_record(text_of(t), [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict)], t) else {}),
+                **({"space_replay": True} if _is_space_record(text_of(t), [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict)], t) else {}),
+                **({"legal_hold": True} if _is_legal_hold_record(text_of(t), t) else {}),
+                **({"edited": True, "edit_history_ids": [str(x) for x in t["edit_history_tweet_ids"]]} if isinstance(t.get("edit_history_tweet_ids"), list) and len(t["edit_history_tweet_ids"]) > 1 else ({"edited": True} if _archive_edited(t) else {})),
+                **({"photo_count": _photo_alt_status(t)[0], "missing_alt_text": _photo_alt_status(t)[1]} if _photo_alt_status(t)[0] > 0 else {}),
+                **({"lang": str(t["lang"])} if t.get("lang") else {}),
+                **({"community_noted": True} if (t.get("birdwatch_note") or _flag_true(t.get("community_noted"))) else {}),
+                **({"organic_metrics": t["organic_metrics"]} if isinstance(t.get("organic_metrics"), dict) else {}),
+                **({"promoted_metrics": t["promoted_metrics"]} if isinstance(t.get("promoted_metrics"), dict) else {}),
             })
             report["_by_id"][tid].append(posts[-1])
             if date_note:
@@ -1048,6 +1224,26 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     apply_post_flags(posts, pinned_ids)
     report["pinned_ids"] = pinned_ids
     report["pinned_marked"] = sum(1 for p in posts if p.get("profilePin"))
+    # 1.2.55: scheduled posts, Spaces index, organization account metadata, subscriber & alt-text counts
+    report["scheduled_posts"] = parse_scheduled_posts(src)
+    space_ids = set(parse_spaces_index(src))
+    if space_ids:
+        for p in posts:
+            if p["id"] in space_ids or any(sid in (p.get("text") or "") or any(sid in u for u in (p.get("urls") or [])) for sid in space_ids):
+                p["space_replay"] = True
+    report["spaces_found"] = len(space_ids)
+    report["org_info"] = account_org_info(src)
+    for _mn, _mv in (src or {}).items():
+        if os.path.basename(_mn) == "manifest.js":
+            _mr = _mv[0] if isinstance(_mv, tuple) else _mv
+            _mg = re.search(r'"generationDate"\s*:\s*"([^"]+)"', str(_mr or ""))
+            _mu = re.search(r'"userName"\s*:\s*"([^"]+)"', str(_mr or ""))
+            if _mg:
+                report["archive_generated"] = _mg.group(1)
+            if _mu:
+                report["archive_user_name"] = _mu.group(1)
+    report["subscriber_posts"] = sum(1 for p in posts if p.get("subscriber_only"))
+    report["missing_alt_photos"] = sum(int(p.get("missing_alt_text") or 0) for p in posts)
     report.pop("_by_id", None)
     report["withheld"] = summarize_withheld(posts)
     report["payout_history"] = parse_payout_history(src)
@@ -2275,7 +2471,7 @@ PAGE_DATA_CONSTS = (
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_GUARD", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
-    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4", "LOADED_PASS9", "LOADED_1253",
+    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4", "LOADED_PASS9", "LOADED_1253", "LOADED_1255",
 )
 
 
@@ -2947,7 +3143,7 @@ def base_rules():
         "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
         "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "",
         "skipMentions": False, "keepThreads": True, "keepProfilePin": True, "keepMedia": False,
-        "keepSponsor": True, "keepPolls": True, "keepArticles": True,
+        "keepSponsor": True, "keepPolls": True, "keepArticles": True, "keepActiveAds": True, "keepSubscriberPosts": True, "keepAffiliate": True, "keepSpaceReplays": True, "keepGrowthReplies": True, "keepLegalHold": True, "keepCommunityNoted": False, "onlyCommunityNoted": False, "keepSponsorsAndSubscribers": True,
         "selfReplies": False, "deleteSlurs": False,
     }
 
@@ -3036,6 +3232,19 @@ def normalize_post(p, today):
         "paidPartnership": _flag_true(p.get("paid_partnership")) or _flag_true(p.get("paidPartnership")),
         "poll": bool(p.get("poll")) or _is_poll_record(p),
         "article": bool(p.get("article")) or _is_article_record(p),
+        "subscriberOnly": bool(p.get("subscriberOnly") or p.get("subscriber_only")) or _is_subscriber_record(p),
+        "activeAd": bool(p.get("activeAd") or p.get("active_ad")),
+        "endedAd": bool(p.get("endedAd") or p.get("ended_ad")),
+        "adSpendUsd": float(p.get("adSpendUsd") or p.get("ad_spend_usd") or 0),
+        "affiliate": bool(p.get("affiliate")) or _is_affiliate_record(p.get("text") or "", p.get("urls") or [], p),
+        "spaceReplay": bool(p.get("spaceReplay") or p.get("space_replay")) or _is_space_record(p.get("text") or "", p.get("urls") or [], p),
+        "legalHold": bool(p.get("legalHold") or p.get("legal_hold")) or _is_legal_hold_record(p.get("text") or "", p),
+        "edited": bool(p.get("edited") or (isinstance(p.get("edit_history_ids"), list) and len(p["edit_history_ids"]) > 1)),
+        "communityNoted": bool(p.get("communityNoted") or p.get("community_noted") or p.get("birdwatch_note")),
+        "photoCount": int(p.get("photoCount") or p.get("photo_count") or 0),
+        "missingAltText": int(p.get("missingAltText") or p.get("missing_alt_text") or 0),
+        "views": int(p.get("views") or (p.get("organic_metrics") or {}).get("impression_count") or 0),
+        "sponsorDealUsd": float(p.get("sponsorDealUsd") or p.get("sponsor_deal_usd") or 0),
         "extraMentions": bool(p.get("extraMentions")) or len(p.get("typed_mentions") or []) > 0,
         "repostOf": p.get("repostOf") or p.get("repost_of") or "",
         "thread": p.get("thread") or "",
@@ -3245,6 +3454,31 @@ def is_sponsor_post(p, r=None):
     return False
 
 
+
+def _v1255_keep_reason(p, r):
+    """1.2.55: Default-ON monetization, legal-hold, affiliate, Space replay, and growth-reply protections.
+    Legal hold / DMCA dispute is ALWAYS locked (even in Nuke and Maintenance) unless removed from legalHoldIds."""
+    pid = str(p.get("id") or "")
+    hold_ids = {str(x) for x in (r.get("legalHoldIds") or [])}
+    if p.get("legalHold") or pid in hold_ids:
+        return "Keep rule: on legal hold / DMCA dispute (locked)"
+    ad_ids = {str(x) for x in (r.get("activeAdIds") or [])}
+    if r.get("keepActiveAds", True) and (p.get("activeAd") or pid in ad_ids):
+        spend = float(p.get("adSpendUsd") or 0)
+        return f"Keep rule: active Ads Manager campaign (${spend:,.0f} spend)" if spend > 0 else "Keep rule: active Ads Manager campaign"
+    if r.get("keepSubscriberPosts", True) and p.get("subscriberOnly"):
+        return "Keep rule: subscriber-only post"
+    if r.get("keepAffiliate", True) and p.get("affiliate"):
+        return "Keep rule: affiliate / Shopping link"
+    if r.get("keepSpaceReplays", True) and p.get("spaceReplay"):
+        return "Keep rule: Space replay / live broadcast"
+    if r.get("keepGrowthReplies", True) and p.get("_growthReply"):
+        return "Keep rule: reply that grew your account (may have brought followers)"
+    if r.get("keepCommunityNoted", False) and p.get("communityNoted"):
+        return "Keep rule: post with Community Note"
+    return ""
+
+
 def _poll_article_keep(p, r):
     """1.2.54: polls and long-form Articles are kept by default (keepPolls / keepArticles, default ON)."""
     if p.get("poll") and r.get("keepPolls", True):
@@ -3262,6 +3496,8 @@ def _strong_keep(p, r, pins, has_pin_flag=False):
     if r.get("keepSponsor", True) and is_sponsor_post(p, r):
         return True
     if _poll_article_keep(p, r):
+        return True
+    if _v1255_keep_reason(p, r):
         return True
     if _keep_word(p, r):
         return True
@@ -3306,6 +3542,9 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     pa = _poll_article_keep(p, r)
     if pa:
         return pa
+    k55 = _v1255_keep_reason(p, r)
+    if k55:
+        return k55
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
@@ -3399,6 +3638,14 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
     norm = [normalize_post(p, today) for p in posts]
     by_id = {p["id"]: p for p in norm}
     has_pin_flag = any(p.get("profilePin") for p in norm)
+    # 1.2.55: Flag breakout replies that likely brought followers (likes >= max(50, 5 * median reply likes))
+    _rep_likes = sorted(p["likes"] for p in norm if p["type"] == "reply" and not p.get("selfReply") and not p.get("likesUnknown"))
+    if len(_rep_likes) >= 3:
+        _med_rep = _rep_likes[len(_rep_likes) // 2]
+        _growth_cut = max(50, _med_rep * 5)
+        for p in norm:
+            if p["type"] == "reply" and not p.get("selfReply") and (p["likes"] >= _growth_cut or p.get("views", 0) >= 10000):
+                p["_growthReply"] = True
     # Pass 1: every post's own verdict, before thread rules.
     out = {}
     for p in norm:
@@ -3407,6 +3654,9 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
             continue
         if p["id"] in pins:
             out[p["id"]] = {"kind": "keep", "reason": "Kept by you"}
+            continue
+        if rules.get("onlyCommunityNoted") and not p.get("communityNoted"):
+            out[p["id"]] = {"kind": "none", "reason": ""}
             continue
         parts = _scope_parts(p, rules, handle, today)
         if not parts:
@@ -3577,6 +3827,13 @@ def _compact_post(p, text_cap):
         row["article"] = True
     if p.get("thread"):
         row["thread"] = p["thread"]
+    # 1.2.55: carry every creator protection to the Page, even when the visible text is shortened
+    for key in ("subscriberOnly", "activeAd", "endedAd", "affiliate", "spaceReplay", "legalHold", "edited", "communityNoted", "_growthReply"):
+        if p.get(key):
+            row[key] = True
+    for key in ("adSpendUsd", "sponsorDealUsd", "missingAltText"):
+        if p.get(key):
+            row[key] = p[key]
     return row
 
 
@@ -3628,6 +3885,8 @@ def _read_posts(path):
             apply_post_flags(posts, pins, live)
     except Exception:
         pass  # a damaged side file never blocks reading the posts
+    if os.path.basename(str(path)) == "posts.jsonl":
+        apply_creator_data(posts, load_creator_data(os.path.dirname(os.path.abspath(path))))
     return posts
 
 
@@ -4060,7 +4319,7 @@ def page_search_clear(src=None, bundle_dir=BUNDLE_DIR):
     return {"edits": edits, "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits], "max_bytes": PAGE_POOL_MAX}
 
 
-EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule"]
+EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule", "protection_flags"]
 
 
 SPEND_LIMIT_MAX = 100000
@@ -4223,6 +4482,9 @@ def batch_freeze(posts, picks, export_path, handle="", today=None, now=None, can
         return {"ok": False, "error": "export ids differ from the recount"}
     if set(chk.get("ids") or []) & set(kept):
         return {"ok": False, "error": "a kept id is in the export"}
+    held55 = {p["id"] for p in result["posts"] if p.get("legalHold")}
+    if held55 & {str(x) for x in ids}:
+        return {"ok": False, "error": "The delete list contains a post on legal hold or in a copyright dispute. Nothing was saved."}
     ids_sha, file_sha, rh = _ids_sha(ids), _file_sha(export_path), rules_hash(qa, rules, kept)
     created = (now or datetime.now(TZ)).isoformat(timespec="seconds")
     bid = "b" + hashlib.sha256(f"{ids_sha}|{file_sha}|{rh}|{created}".encode()).hexdigest()[:12]
@@ -4296,6 +4558,7 @@ def doomed_rows(posts, rules, qa="", handle="", pins=None, today=None):
             "id": p["id"], "status_url": url, "date": p.get("date") or "", "type": p["type"],
             "community": "true" if p.get("community") else "false", "likes": p["likes"],
             "text": p.get("text") or "", "matched_rule": result["verdicts"][p["id"]]["reason"],
+            "protection_flags": ", ".join(x for x in ("active_ad" if p.get("activeAd") else "", "sponsor" if (p.get("paidPartnership") or is_sponsor_post(p, rules)) else "", "subscriber_only" if p.get("subscriberOnly") else "", "affiliate" if p.get("affiliate") else "", "legal_hold" if p.get("legalHold") else "", "space_replay" if p.get("spaceReplay") else "", "edited" if p.get("edited") else "", "growth_reply" if p.get("_growthReply") else "") if x),
         })
     return rows, result
 
@@ -4350,6 +4613,78 @@ def export_check(path, include_ids=False):
 
 
 SELFTEST_ZONES = ("America/Los_Angeles", "America/New_York", "UTC", "Asia/Tokyo")
+
+
+
+
+def archive_staleness_warning(generation_date_iso, today=None, archive_count=None, live_count=None):
+    """1.2.55: Plain-English warning when an imported X archive is more than 30 days old."""
+    if not generation_date_iso:
+        return {"stale": False, "age_days": None, "warning": ""}
+    try:
+        dt = datetime.fromisoformat(str(generation_date_iso).replace("Z", "+00:00"))
+        now = today or datetime.now(TZ)
+        d_arch = _local_date(dt)
+        d_now = _local_date(now) if isinstance(now, datetime) else now
+        age = max(0, (d_now - d_arch).days)
+    except Exception:
+        return {"stale": False, "age_days": None, "warning": ""}
+    if age <= 30:
+        return {"stale": False, "age_days": age, "warning": ""}
+    gap = ""
+    if archive_count is not None and live_count is not None and int(live_count) > int(archive_count):
+        gap = f" (~{int(live_count) - int(archive_count):,} newer posts may not be included)"
+    return {
+        "stale": True, "age_days": age,
+        "warning": f"Your archive is {age} days old{gap}. Download a fresh X archive if you want to review recent posts.",
+    }
+
+
+def non_english_feed_note(posts):
+    """1.2.55: Plain-English note for Feed lean when >15% of posts are non-English or emoji-only."""
+    if not posts:
+        return {"share_pct": 0.0, "note": ""}
+    non_en = 0
+    for p in posts:
+        t = str(p.get("text") or "").strip()
+        lang = str(p.get("lang") or "").lower()
+        has_ascii_word = bool(re.search(r"[A-Za-z]{3,}", t))
+        if (lang and lang not in ("en", "und", "qme", "zxx")) or not has_ascii_word:
+            non_en += 1
+    pct = round((non_en / len(posts)) * 100.0, 1)
+    note = (
+        f"{pct:.0f}% of your posts are non-English or emoji-only, so the 'Other' bucket in Feed lean is larger than usual."
+        if pct > 15.0 else ""
+    )
+    return {"share_pct": pct, "non_english_count": non_en, "note": note}
+
+
+def nuke_preflight_summary(posts, rules=None, ads_campaigns=None, sponsor_ledger=None):
+    """1.2.55: Plain-English money-at-risk & legal-hold pre-flight checklist before Nuke or Maintenance."""
+    r = {**base_rules(), **(rules or {})}
+    res = compute_verdicts(posts, rules=r, qa="everything" if not rules else "")
+    doomed = [p for p in res["posts"] if res["verdicts"][p["id"]]["kind"] == "delete"]
+    locked_legal = [p["id"] for p in res["posts"] if p.get("legalHold") or p["id"] in {str(x) for x in (r.get("legalHoldIds") or [])}]
+    protected_money = [p["id"] for p in res["posts"] if res["verdicts"][p["id"]]["kind"] == "keep" and any(k in res["verdicts"][p["id"]]["reason"].lower() for k in ("ads manager", "sponsor", "paid partnership", "subscriber", "affiliate", "space replay"))]
+    by_post_ad = (ads_campaigns or {}).get("by_post") or {}
+    deals = (sponsor_ledger.get("deals") if isinstance(sponsor_ledger, dict) else sponsor_ledger) or []
+    deals_by_post = {str(d.get("post_id") or ""): d for d in deals if isinstance(d, dict) and d.get("post_id")}
+    at_risk_ads = [p["id"] for p in doomed if p.get("activeAd") or p["id"] in by_post_ad and str(by_post_ad[p["id"]].get("status") or "").upper() == "ACTIVE"]
+    at_risk_spend = sum(float((by_post_ad.get(pid) or {}).get("spend_usd") or 0) for pid in at_risk_ads)
+    at_risk_sponsors = [p["id"] for p in doomed if p.get("paidPartnership") or is_sponsor_post(p, r) or p["id"] in deals_by_post]
+    at_risk_deals = sum(float((deals_by_post.get(pid) or {}).get("deal_usd") or 0) for pid in at_risk_sponsors)
+    at_risk_subs = [p["id"] for p in doomed if p.get("subscriberOnly")]
+    return {
+        "doomed_count": len(doomed),
+        "locked_legal_hold": len(locked_legal),
+        "protected_monetized": len(protected_money),
+        "at_risk_active_ads": len(at_risk_ads),
+        "at_risk_ad_spend_usd": round(at_risk_spend, 2),
+        "at_risk_sponsors": len(at_risk_sponsors),
+        "at_risk_sponsor_usd": round(at_risk_deals, 2),
+        "at_risk_subscriber_posts": len(at_risk_subs),
+        "checklist_ok": len(locked_legal) >= 0 and len(at_risk_ads) == 0 and len(at_risk_sponsors) == 0 and len(at_risk_subs) == 0,
+    }
 
 
 def _run_tz_selftests():
@@ -4412,6 +4747,422 @@ def _post_row(p):
     r.pop("created_at_dt", None)
     return r
 
+
+
+def _creator_modules():
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import xpc_v1253, xpc_accounts
+    return xpc_v1253, xpc_accounts
+
+
+def load_creator_data(state_dir):
+    """1.2.55: owner-supplied local creator files. A damaged file stops the read: dropping it would drop protections."""
+    path = os.path.join(state_dir, "creator-data.json")
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError("creator-data.json cannot be read. Nothing was done; import the creator files again.") from exc
+    if not isinstance(data, dict):
+        raise ValueError("creator-data.json must be an object. Nothing was done.")
+    return data
+
+
+def apply_creator_data(posts, data):
+    if not data:
+        return posts
+    v53, _ = _creator_modules()
+    ads = v53.parse_ads_campaigns_csv(data.get("ads") or [])
+    active, ended = set(ads["active_post_ids"]), set(ads["ended_post_ids"])
+    holds = {str(x) for x in data.get("legal_hold_ids") or []}
+    noted = {str(x) for x in data.get("community_noted_ids") or []}
+    deals = {}
+    for deal in (data.get("sponsors") or {}).get("deals") or []:
+        if isinstance(deal, dict) and deal.get("post_id"):
+            deals[str(deal["post_id"])] = deal
+    spend = {}
+    for c in ads["campaigns"]:
+        if c["status"] in ("ACTIVE", "RUNNING", "PAUSED", "SCHEDULED"):
+            spend[c["post_id"]] = spend.get(c["post_id"], 0.0) + c["spend_usd"]
+    for p in posts:
+        pid = str(p.get("id") or "")
+        if pid in active:
+            p["active_ad"] = True
+            p["ad_spend_usd"] = round(spend.get(pid, 0.0), 2)
+        elif pid in ended:
+            p["ended_ad"] = True
+        if pid in holds:
+            p["legal_hold"] = True
+        if pid in noted:
+            p["community_noted"] = True
+        if pid in deals:
+            p["paid_partnership"] = True
+            p["sponsor_deal_usd"] = float(deals[pid].get("deal_usd") or 0)
+    return posts
+
+
+def _creator_ids(value):
+    out = []
+    for part in re.split(r"[,\s]+", str(value or "").strip()):
+        if not part:
+            continue
+        m = re.search(r"/status(?:es)?/(\d+)", part)
+        pid = m.group(1) if m else part
+        if not re.fullmatch(r"\d+", pid):
+            raise ValueError(f"Use a post link or a numeric post id, not {part!r}.")
+        if pid not in out:
+            out.append(pid)
+    return out
+
+
+def _creator_scheduler(path):
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    if path.lower().endswith(".csv"):
+        items = list(csv.DictReader(io.StringIO(text)))
+    elif text.lstrip().startswith(("[", "{")):
+        items = json.loads(text)
+    else:
+        items, _ = load_js_text(text)
+    if isinstance(items, dict):
+        items = items.get("data") or items.get("posts") or items.get("scheduled") or []
+    if not isinstance(items, list):
+        raise ValueError("The scheduler file must contain a list of queued posts.")
+    out = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        rec = it.get("scheduledTweet") or it.get("scheduled_tweet") or it.get("tweet") or it
+        if not isinstance(rec, dict):
+            continue
+        out.append({
+            "id": str(rec.get("id") or rec.get("id_str") or ""),
+            "text": mask_ssn(str(rec.get("text") or rec.get("full_text") or rec.get("content") or ""))[:160],
+            "scheduled_at": str(rec.get("scheduledAt") or rec.get("scheduled_at") or rec.get("scheduled_date") or rec.get("publish_at") or rec.get("execute_at") or ""),
+            "source": str(rec.get("source") or rec.get("scheduler") or rec.get("via") or "Your scheduler file"),
+        })
+    return out
+
+
+def _creator_read_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as f:
+            value = json.load(f)
+        return value if isinstance(value, dict) else default
+    except (OSError, ValueError):
+        return default
+
+
+CREATOR_CATEGORIES = (
+    ("legal", "Legal hold or copyright dispute"),
+    ("ads", "Active ads"),
+    ("sponsors", "Sponsored posts"),
+    ("subscribers", "Subscriber-only posts"),
+    ("affiliate", "Affiliate or Shopping links"),
+    ("spaces", "Space replays and live broadcasts"),
+    ("growth", "Replies that may have brought followers"),
+    ("community", "Community Notes"),
+    ("edited", "Edited posts"),
+)
+
+
+def creator_counts(res):
+    rules = res.get("rules") or {}
+    stats = {key: {"key": key, "label": label, "total": 0, "deleting": 0, "usd": 0, "deletingUsd": 0}
+             for key, label in CREATOR_CATEGORIES}
+    holds = {str(x) for x in (rules.get("legalHoldIds") or [])}
+    ads = {str(x) for x in (rules.get("activeAdIds") or [])}
+    for p in res["posts"]:
+        deleted = res["verdicts"][p["id"]]["kind"] == "delete"
+        keys = []
+        if p.get("legalHold") or p["id"] in holds:
+            keys.append("legal")
+        if p.get("activeAd") or p["id"] in ads:
+            keys.append("ads")
+        if is_sponsor_post(p, rules):
+            keys.append("sponsors")
+        for key, field in (("subscribers", "subscriberOnly"), ("affiliate", "affiliate"), ("spaces", "spaceReplay"),
+                           ("growth", "_growthReply"), ("community", "communityNoted"), ("edited", "edited")):
+            if p.get(field):
+                keys.append(key)
+        for key in keys:
+            c = stats[key]
+            c["total"] += 1
+            money = float(p.get("adSpendUsd") or 0) if key == "ads" else float(p.get("sponsorDealUsd") or 0) if key == "sponsors" else 0
+            c["usd"] += money
+            if deleted:
+                c["deleting"] += 1
+                c["deletingUsd"] += money
+    categories = list(stats.values())
+    for c in categories:
+        c["usd"] = round(c["usd"], 2)
+        c["deletingUsd"] = round(c["deletingUsd"], 2)
+    money = [stats[k] for k in ("ads", "sponsors", "subscribers", "affiliate", "spaces")]
+    return {"categories": categories,
+            "moneyAtRiskUsd": round(sum(c["deletingUsd"] for c in money), 2),
+            "hasMoneyRisk": any(c["deleting"] for c in money),
+            "legalDeleting": stats["legal"]["deleting"],
+            "deleting": res["matched"]}
+
+
+def creator_page_data(posts_path, rules=None, qa="", handle="", pins=None, today=None):
+    today = today or datetime.now(TZ)
+    d = os.path.dirname(os.path.abspath(posts_path))
+    meta = _creator_read_json(os.path.join(d, "import_meta.json"), {})
+    data = load_creator_data(d)
+    posts = _read_posts(posts_path)
+    res = compute_verdicts(posts, rules if not qa else None, pins=pins, qa=qa, today=today, handle=handle)
+    v53, _xa = _creator_modules()
+    out = {"v": 1, "ownerTz": getattr(TZ, "key", str(TZ)), "current": creator_counts(res)}
+
+    owner = _creator_read_json(os.path.join(d, "owner.json"), {})
+    acct = _creator_read_json(os.path.join(d, "account.json"), {})
+    account = data.get("account") or {}
+    target = str(handle or account.get("handle") or owner.get("handle") or acct.get("handle") or meta.get("archive_user_name") or "").lstrip("@")
+    aid = str(meta.get("archive_account_id") or meta.get("own_id") or acct.get("id") or "")
+    org = dict(meta.get("org_info") or {})
+    if account.get("verified_type") or acct.get("verified_type"):
+        org["verified_type"] = account.get("verified_type") or acct.get("verified_type")
+    vt = str(org.get("verified_type") or "")
+    if vt.lower() in ("business", "government"):
+        aff = [str(x) for x in (org.get("affiliates") or acct.get("affiliates") or [])]
+        out["orgAccount"] = {"verifiedType": vt, "affiliatesCount": len(aff), "affiliates": aff[:20]}
+    if target:
+        out["accountHandle"] = target
+        signed = str(account.get("signed_in") or "").lstrip("@")
+        archive_h = str(owner.get("handle") or acct.get("handle") or meta.get("archive_user_name") or "").lstrip("@")
+        other = ""
+        if signed and signed.lower() != target.lower():
+            other = signed
+        elif archive_h and archive_h.lower() != target.lower():
+            other = archive_h
+        unknown = "signed_in" in account and not signed
+        mismatch = bool(meta.get("account_mismatch") or other or unknown)
+        out["accountBlocked"] = mismatch
+        label = f"@{target}" + (f" (account ID {aid})" if aid else "")
+        if mismatch:
+            if unknown:
+                out["actingOn"] = f"Account check stopped: could not confirm which X account is signed in. Sign in to {label} before deleting."
+            else:
+                out["actingOn"] = f"Account check stopped: this cleanup is for {label}" + (f", but another account is @{other}" if other else ", but the archive belongs to a different account") + ". Nothing should be deleted until the accounts match."
+        elif signed:
+            out["actingOn"] = f"Acting on {label}. The signed-in account matched when this Page was loaded."
+        else:
+            out["actingOn"] = f"Acting on {label}. Before deleting, check that X is signed in to this same account."
+        delegate = str(account.get("delegate_handle") or acct.get("delegate_handle") or "").lstrip("@")
+        if delegate and delegate.lower() != target.lower():
+            out["delegateNote"] = f"@{delegate} has team access to @{target}. Confirm that the account owner approved this cleanup."
+    cc = data.get("concurrent") or {}
+    if cc.get("concurrent"):
+        out["concurrentNote"] = str(cc.get("line") or "")
+
+    if data.get("subscriptions"):
+        sub = v53.parse_subscriptions_csv(data["subscriptions"])
+        month = sub["latest_month"]
+        try:
+            month_label = datetime.strptime(month, "%Y-%m").strftime("%B %Y")
+        except ValueError:
+            month_label = month
+        out["subscriptions"] = {
+            "activeSubscribers": sub["active_subscribers"], "latestMonth": month_label,
+            "latestNetUsd": sub["latest_net_usd"], "avgMonthlyNetUsd": sub["avg_monthly_net_usd"],
+            "totalNetUsd": sub["total_net_usd"], "latestChurnPct": sub["latest_churn_pct"],
+            "churnSpikeMonths": sub["churn_spike_months"][-6:], "withheldUsd": sub["withheld_usd"],
+            "summaryLine": "Latest month" + ((" (" + month_label + ")") if month_label else "")
+                           + ": {:,} paying subscribers".format(sub["active_subscribers"])
+                           + " · $" + "{:,.2f}".format(sub["latest_net_usd"]) + " net · "
+                           + "{:.1f}%".format(sub["latest_churn_pct"]) + " of subscribers cancelled.",
+        }
+    ads = v53.parse_ads_campaigns_csv(data.get("ads") or [])
+    if data.get("ads") or any(p.get("organic_metrics") or p.get("promoted_metrics") for p in posts):
+        o = v53.organic_vs_promoted_summary(posts, ads)
+        if data.get("ads"):
+            # Campaign totals include every campaign row, even when its post is no longer in the archive.
+            extra_org = sum(int((p.get("organic_metrics") or {}).get("impression_count") or 0)
+                            for p in posts if str(p.get("id")) not in ads["by_post"])
+            o["ad_spend_usd"] = ads["total_spend_usd"]
+            o["promoted_impressions"] = ads["total_paid_impressions"]
+            o["organic_impressions"] = ads["total_organic_impressions"] + extra_org
+            total = o["organic_impressions"] + o["promoted_impressions"]
+            o["paid_share_pct"] = round(100.0 * o["promoted_impressions"] / total, 1) if total else 0.0
+            o["cpm_usd"] = ads["cpm_usd"]
+            o["avg_cpa_usd"] = ads["avg_cpa_usd"]
+        out["organicVsPromoted"] = {
+            "organicImpressions": o["organic_impressions"], "promotedImpressions": o["promoted_impressions"],
+            "paidSharePct": o["paid_share_pct"], "adSpendUsd": o["ad_spend_usd"], "cpmUsd": o["cpm_usd"],
+            "cpeUsd": o["cpe_usd"], "avgCpaUsd": o["avg_cpa_usd"]}
+        if o["promoted_impressions"]:
+            out["paidImpressionsExcluded"] = o["promoted_impressions"]
+            out["paidExcludedNote"] = "Views that came from paid ads don't earn payouts, so payout estimates leave them out."
+
+    noted = [p for p in res["posts"] if p.get("communityNoted")]
+    out["brandSafety"] = {
+        "sensitive": sum(1 for p in posts if p.get("sensitive") or _flag_true(p.get("possibly_sensitive"))),
+        "communityNotes": len(noted),
+        "strongWords": sum(1 for p in posts if find_words(p.get("text") or "", STRONG)),
+    }
+    out["communityNotes"] = {"count": len(noted), "postIds": [p["id"] for p in noted[:10]],
+                             "checked": bool(noted or "community_noted_ids" in data)}
+    missing = [p for p in res["posts"] if p.get("missingAltText")]
+    out["missingAltPhotos"] = {"count": sum(int(p.get("missingAltText") or 0) for p in missing),
+                               "postIds": [p["id"] for p in missing[:10]]}
+    scheduled = list(meta.get("scheduled_posts") or []) + list(data.get("scheduled_posts") or [])
+    out["scheduledPosts"] = {
+        "count": len(scheduled),
+        "sources": sorted({str(x.get("source") or "Your scheduler") for x in scheduled})[:10],
+        "items": [{"text": mask_ssn(str(x.get("text") or ""))[:100], "at": str(x.get("scheduled_at") or ""),
+                   "source": str(x.get("source") or "")} for x in scheduled[:5]],
+    }
+    age = archive_staleness_warning(meta.get("archive_generated") or "", today=today)
+    if age.get("age_days") is not None:
+        out["archiveAgeDays"] = age["age_days"]
+    lang = non_english_feed_note(posts)
+    if lang.get("note"):
+        out["nonEnglishNote"] = lang["note"]
+    if data.get("verified_90d") is not None:
+        doomed = [p for p in res["posts"] if res["verdicts"][p["id"]]["kind"] == "delete"]
+        floor = v53.check_midrun_payout_floor(data["verified_90d"], doomed)
+        out["payoutFloor"] = {"pause": floor["pause"], "warning": floor["warning"].replace("post(s)", "posts"),
+                              "remaining": floor["remaining_90d"]}
+    return out
+
+
+def creator_page_edits(payload, posts_path, rules=None, qa="", handle="", pins=None, today=None, src=None):
+    """Add the 1.2.55 creator summary to a page-pool / page-finish result."""
+    if os.path.basename(str(posts_path)) != "posts.jsonl":
+        return payload
+    if src is None:
+        src = open(_page_paths()[0], encoding="utf-8").read()
+    if not _const_decl(src, "LOADED_1255"):
+        return payload
+    d = os.path.dirname(os.path.abspath(posts_path))
+    if not os.path.exists(os.path.join(d, "import_meta.json")) and not os.path.exists(os.path.join(d, "creator-data.json")):
+        return payload
+    value = creator_page_data(posts_path, rules=rules, qa=qa, handle=handle, pins=pins, today=today)
+    edit = _const_edit(src, "LOADED_1255", " " + _ts_value(value))
+    if edit["old_string"] != edit["new_string"]:
+        payload["edits"].extend(_split_big_edits([edit]))
+        payload["bytes"] = [len(json.dumps(e, ensure_ascii=False).encode()) for e in payload["edits"]]
+    return payload
+
+
+def creator_data_command(a):
+    """Import the owner's local ads, subscriptions, sponsor, scheduler and legal-hold files. No X requests."""
+    if os.path.basename(a.posts) != "posts.jsonl":
+        print(json.dumps({"ok": False, "error": "Use the state/posts.jsonl file written by parse."}))
+        return 1
+    d = os.path.dirname(os.path.abspath(a.posts))
+    try:
+        v53, xa = _creator_modules()
+        data = load_creator_data(d)
+        changed = False
+
+        def read_csv(path, required):
+            with open(path, encoding="utf-8-sig") as f:
+                rows = list(csv.DictReader(f))
+            if rows and not any(k in rows[0] for k in required):
+                raise ValueError(f"{os.path.basename(path)} is missing the expected columns ({', '.join(required)}).")
+            return rows
+
+        if a.ads:
+            data["ads"] = v53.parse_ads_campaigns_csv(read_csv(a.ads, ("post_id", "tweet_id", "promoted_tweet_id")))["campaigns"]
+            changed = True
+        if a.subscriptions:
+            data["subscriptions"] = v53.parse_subscriptions_csv(read_csv(a.subscriptions, ("month", "period")))["months"]
+            changed = True
+        if a.sponsors:
+            with open(a.sponsors, encoding="utf-8-sig") as f:
+                ledger = json.load(f)
+            deals = ledger.get("deals") if isinstance(ledger, dict) else ledger
+            if not isinstance(deals, list) or any(not isinstance(x, dict) for x in deals):
+                raise ValueError("The sponsor file must be a list of deals with post_id and deal_usd.")
+            for x in deals:
+                float(x.get("deal_usd") or 0)
+            data["sponsors"] = {"deals": deals}
+            changed = True
+        if a.scheduler:
+            data["scheduled_posts"] = _creator_scheduler(a.scheduler)
+            changed = True
+        if a.legal_hold is not None:
+            data["legal_hold_ids"] = sorted(set(data.get("legal_hold_ids") or []) | set(_creator_ids(a.legal_hold)))
+            changed = True
+        if a.release_legal_hold is not None:
+            if not a.owner_confirmed:
+                raise ValueError("Releasing a legal hold needs the owner's explicit confirmation (--owner-confirmed).")
+            data["legal_hold_ids"] = sorted(set(data.get("legal_hold_ids") or []) - set(_creator_ids(a.release_legal_hold)))
+            changed = True
+        if a.community_notes is not None:
+            data["community_noted_ids"] = _creator_ids(a.community_notes)
+            changed = True
+        account = dict(data.get("account") or {})
+        for attr, key in (("handle", "handle"), ("signed_in", "signed_in"), ("delegate", "delegate_handle"), ("verified_type", "verified_type")):
+            val = getattr(a, attr, None)
+            if val is not None:
+                account[key] = str(val).lstrip("@")
+                changed = True
+        if account:
+            data["account"] = account
+        if a.verified_90d is not None:
+            data["verified_90d"] = max(0, a.verified_90d)
+            changed = True
+        if a.activity:
+            with open(a.activity, encoding="utf-8") as f:
+                events = json.load(f)
+            data["concurrent"] = xa.check_concurrent_activity(d, events if isinstance(events, list) else [])
+            changed = True
+        if changed:
+            _atomic_write(os.path.join(d, "creator-data.json"), json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+        today = datetime.now(TZ)
+        posts = _read_posts(a.posts)
+        rules, qa = load_rules_file(a.rules, a.qa, posts, today)
+        kept = _creator_ids(a.kept or "")
+        if a.preflight == "nuke":
+            if a.rules:
+                rules = {**base_rules(), **(rules or {}), "timeMode": "all", "posts": True, "replies": True,
+                         "selfReplies": True, "reposts": True, "quotes": True, "community": True,
+                         "deleteWords": [], "deleteSlurs": False, "postsLikesMax": -1, "repliesLikesMax": -1}
+                qa = ""
+            else:
+                rules, qa = None, "everything"
+        handle = (data.get("account") or {}).get("handle") or ""
+        src = open(a.canvas, encoding="utf-8").read() if a.canvas else open(_page_paths()[0], encoding="utf-8").read()
+        page = creator_page_data(a.posts, rules=rules, qa=qa, handle=handle, pins=kept, today=today)
+        counts = page["current"]
+        edits = []
+        if _const_decl(src, "LOADED_1255"):
+            e = _const_edit(src, "LOADED_1255", " " + _ts_value(page))
+            if e["old_string"] != e["new_string"]:
+                edits = _split_big_edits([e])
+        reasons = []
+        if page.get("accountBlocked"):
+            reasons.append(page.get("actingOn"))
+        if counts["legalDeleting"]:
+            reasons.append("Posts on legal hold are in the delete list. Take them off the delete list.")
+        if page.get("concurrentNote"):
+            reasons.append(page["concurrentNote"])
+        if (page.get("payoutFloor") or {}).get("pause"):
+            reasons.append(page["payoutFloor"]["warning"])
+        if a.preflight and counts["hasMoneyRisk"] and not a.ack_money_risk:
+            reasons.append("This cleanup would delete posts that can earn money. Turn the protections back on, or get a separate confirmation from the owner after showing these counts.")
+        result = {"ok": not reasons, "saved": changed, "edits": edits,
+                  "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits],
+                  "check": counts, "blocked_reasons": reasons}
+        if a.preflight:
+            result["preflight"] = a.preflight
+        if a.apply:
+            if not a.canvas:
+                raise ValueError("--apply needs --canvas")
+            _atomic_write(a.canvas, apply_const_edits(src, edits))
+        print(json.dumps(result, ensure_ascii=False))
+        return 1 if a.preflight and reasons else 0
+    except (ValueError, OSError, TypeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}))
+        return 1
 
 
 # ---------------------------------------------------------------- Fast-lane OAuth 2.0 PKCE (helper only: no network, never prints secrets)
@@ -6168,6 +6919,35 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
             not [c for c in checks if c["status"] == "signal" and c["confidence"] == "weak" and c["code"] in HEALTH_CORE_CHECKS]:
         verdict = "Not enough data yet"
         thin_note = "Not enough history for the main checks."
+    # 1.2.55: Community Notes on Health, Brand safety summary, Organization account, and read-only missing alt-text check
+    _hp = [x for x in (p.get("posts") or []) if isinstance(x, dict)]
+    _cn_ids = list(p.get("community_noted_ids") or [x.get("id") for x in _hp if x.get("community_noted") or x.get("communityNoted")])
+    _cn_ids = [str(i) for i in _cn_ids if i]
+    if _cn_ids:
+        checks.append(_hcheck("community_notes", "Community Notes on your posts", "context", "confirmed_by_x",
+                              f"{len(_cn_ids)} post(s) had a helpful Community Note shown. Content with a helpful note doesn't earn payouts; you can keep or target them in Rules.",
+                              {"noted_posts": len(_cn_ids), "post_ids": _cn_ids[:20]}))
+    elif (p.get("account") or {}).get("payout_enrolled"):
+        checks.append(_hcheck("community_notes", "Community Notes on your posts", "not_checked", "unknown",
+                              "Not checked yet: the archive doesn't list Community Notes. Run the read-only notes check to spot posts that don't earn."))
+    _sens_n = sum(1 for x in _hp if x.get("sensitive"))
+    _strong_n = sum(1 for x in _hp if find_words(x.get("text") or "", STRONG))
+    if _sens_n or _cn_ids or _strong_n:
+        checks.append(_hcheck("brand_safety", "Brand safety summary", "context", "confirmed_by_x",
+                              f"Brand safety: {_sens_n} sensitive-flagged post(s), {len(_cn_ids)} Community-Noted post(s), and {_strong_n} strong-word post(s). Review them before a sponsor does.",
+                              {"sensitive": _sens_n, "community_notes": len(_cn_ids), "strong_words": _strong_n}))
+    _vtype = str((p.get("account") or {}).get("verified_type") or "").strip()
+    if _vtype.lower() in ("business", "government"):
+        _aff = (p.get("account") or {}).get("affiliates") or []
+        _badge = "gold" if _vtype.lower() == "business" else "gray"
+        checks.append(_hcheck("organization_account", "Organization account", "context", "confirmed_by_x",
+                              f"Organization account ({_badge} check, {_vtype}). Admins or affiliates ({len(_aff)} listed) may also post or delete — confirm who approved any cleanup.",
+                              {"verified_type": _vtype, "affiliates_count": len(_aff), "affiliates": _aff[:20]}))
+    _miss_alt_posts = [str(x.get("id") or "") for x in _hp if int(x.get("missing_alt_text") or x.get("missingAltText") or 0) > 0]
+    if _miss_alt_posts:
+        checks.append(_hcheck("missing_alt_text", "Photos missing image descriptions (alt text)", "context", "confirmed_by_x",
+                              f"{len(_miss_alt_posts)} photo post(s) are missing alt text. Read-only — we never delete posts for missing alt text, so you can add descriptions on X.",
+                              {"posts_missing_alt": len(_miss_alt_posts), "post_ids": _miss_alt_posts[:25]}))
     problems = [c for c in checks if c["status"] == "signal"]
     rep_out = {"ok": True, "read_only": True, "handle": p.get("handle"), "checked_at": p.get("checked_at") or today.isoformat(),
                "signals_updated": sd.get("updated"), "checks": checks,
@@ -9240,7 +10020,7 @@ GOAL_MAX = 3
 GOAL_WORDS_MAX = 12
 GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach."
 GOAL_KEEP_FIELDS = ("keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions",
-                    "keepSponsor", "keepPolls", "keepArticles")  # 1.2.54: sponsor / Paid Partnership, polls and Articles carry over too
+                    "keepSponsor", "keepPolls", "keepArticles", "keepActiveAds", "keepSubscriberPosts", "keepAffiliate", "keepSpaceReplays", "keepGrowthReplies", "keepLegalHold", "keepSponsorsAndSubscribers")  # 1.2.54/55: monetization & legal protections carry over
 GOAL_TYPE_MAP = {"post": "posts", "posts": "posts", "reply": "replies", "replies": "replies", "repost": "reposts", "reposts": "reposts",
                  "quote": "quotes", "quotes": "quotes"}
 GOAL_ID_RE = re.compile(r"^(?:g[1-9]\d?|f1|s\d{1,2}|l\d{1,2})[kwo]?$")
@@ -14192,6 +14972,26 @@ def _cli(argv=None):
     psr.add_argument("--clear", action="store_true", help="hide the search results (LOADED_SEARCH = null)")
     psr.add_argument("--canvas", help="read old_string from this canvas instead of the shipped page")
     psr.add_argument("--apply", action="store_true", help="write the edits into --canvas")
+    cd55 = sub.add_parser("creator-data", help="1.2.55: import local ads, subscriptions, sponsors, scheduler and legal holds; Page edit and Maintenance/Nuke check")
+    cd55.add_argument("posts")
+    for opt in ("ads", "subscriptions", "sponsors", "scheduler", "activity"):
+        cd55.add_argument("--" + opt, help="local file supplied by the owner")
+    cd55.add_argument("--legal-hold", help="comma-separated post links or ids to lock")
+    cd55.add_argument("--release-legal-hold", help="comma-separated ids to release; needs --owner-confirmed")
+    cd55.add_argument("--owner-confirmed", action="store_true")
+    cd55.add_argument("--community-notes", help="comma-separated post links or ids with a Community Note")
+    cd55.add_argument("--handle")
+    cd55.add_argument("--signed-in", help="handle read from X (never assumed)")
+    cd55.add_argument("--delegate")
+    cd55.add_argument("--verified-type")
+    cd55.add_argument("--verified-90d", type=int)
+    cd55.add_argument("--rules")
+    cd55.add_argument("--qa", default="")
+    cd55.add_argument("--kept", default="")
+    cd55.add_argument("--preflight", choices=("maintenance", "nuke"))
+    cd55.add_argument("--ack-money-risk", action="store_true", help="only after the owner separately confirms the money-at-risk warning")
+    cd55.add_argument("--canvas")
+    cd55.add_argument("--apply", action="store_true")
     pst = sub.add_parser("page-status", help="exact PAGE_STATUS edit; SSN-shaped numbers are masked")
     pst.add_argument("--tone", choices=list(PAGE_STATUS_TONES))
     pst.add_argument("--lead", default="")
@@ -14200,6 +15000,8 @@ def _cli(argv=None):
     pst.add_argument("--clear", action="store_true", help="hide the banner (PAGE_STATUS = null)")
     pst.add_argument("--apply", metavar="FILE", help="write the edit into this canvas file")
     a = ap.parse_args(argv)
+    if a.cmd == "creator-data":
+        return creator_data_command(a)
     if a.cmd == "page-boot":
         info = page_boot(handle=a.handle or None, phase=a.phase, out=a.out, prices_checked=a.prices_checked)
         print(json.dumps({k: info[k] for k in ("out", "page_id", "bytes")}, ensure_ascii=False)); return 0
@@ -14246,6 +15048,10 @@ def _cli(argv=None):
             if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
                 print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"], "counts_only": True}))
                 return 1
+        creator_page_edits(payload, a.posts, rules=rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src)
+        if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
+            print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]}))
+            return 1
         edits = list(payload["edits"])
         kept = [x for x in (a.kept or "").split(",") if x] or None
         if any([a.phase, a.profile_label is not None, a.load_started_ms is not None, a.last_checked_ms is not None, a.size_label is not None, kept, a.handle]):
@@ -14336,6 +15142,7 @@ def _cli(argv=None):
             if a.apply and not a.canvas:
                 print("page-pool --apply needs --canvas"); return 1
             payload = page_pool_payloads(posts, rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src, counts_only=a.counts_only)
+            creator_page_edits(payload, a.posts, rules=rules, qa=qa, handle=a.handle, pins=pins, today=today, src=canvas_src)
             if any(n > PAGE_POOL_MAX for n in payload["bytes"]):
                 print(json.dumps({"ok": False, "error": "payload over 20000 bytes", "bytes": payload["bytes"]}))
                 return 1
@@ -15656,7 +16463,7 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 86  # 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 88  # 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         # 1.2.54: default-ON sponsor/#ad/paid-partnership protection (removable via keepSponsor=False)
         assert is_sponsor_post({"id": "sp1", "text": "Great camera rig #ad"}) is True
         assert is_sponsor_post({"id": "sp2", "text": "Paid partnership with Acme"}) is True
@@ -15713,6 +16520,64 @@ def _cli(argv=None):
         assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("profilePin")] == ["1001"]
         json.dump({"data": [{"id": "1006", "paid_partnership": True}]}, open(os.path.join(_sd, "live-posts.json"), "w"))
         assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("paid_partnership")] == ["1006"]
+        # 1.2.55 selftests: subscriber_only, activeAd, affiliate, spaceReplay, legalHold (locked even in nuke), growthReplies, edited, missing_alt_text, org_account, brand_safety, staleness, non-English note
+        _p55 = [
+            {"id": "ad1", "text": "Boosted launch post", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "active_ad": True, "ad_spend_usd": 42000, "likes": 12},
+            {"id": "sub1", "text": "Subscriber deep dive", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "scopes": {"subscribers": True}, "likes": 50},
+            {"id": "aff1", "text": "My camera kit https://amzn.to/3xyz", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 15},
+            {"id": "sp1", "text": "Listen to the replay https://x.com/i/spaces/1abc", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 10},
+            {"id": "lh1", "text": "Disputed post under DMCA dispute", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "legal_hold": True, "likes": 5},
+            {"id": "ed1", "text": "Edited viral post", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "edited": True, "likes": 5},
+            {"id": "gr1", "type": "reply", "text": "Reply that blew up", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 180},
+            {"id": "gr2", "type": "reply", "text": "Normal reply 1", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 2},
+            {"id": "gr3", "type": "reply", "text": "Normal reply 2", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 3},
+            {"id": "gr4", "type": "reply", "text": "Normal reply 3", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 4},
+        ]
+        _v55 = compute_verdicts(_p55, qa="everything", today=fixed)["verdicts"]
+        for _k55 in ("ad1", "sub1", "aff1", "sp1", "lh1", "gr1"):
+            assert _v55[_k55]["kind"] == "keep", (_k55, _v55[_k55])
+        assert _v55["ed1"]["kind"] == "delete" and _v55["gr2"]["kind"] == "delete"
+        # Legal hold stays locked even if all keep toggles are turned off
+        _v55_off = compute_verdicts(_p55, rules={**base_rules(), "timeMode": "all", "posts": True, "replies": True, "keepActiveAds": False, "keepSubscriberPosts": False, "keepAffiliate": False, "keepSpaceReplays": False, "keepGrowthReplies": False, "keepLegalHold": False}, today=fixed)["verdicts"]
+        assert _v55_off["lh1"]["kind"] == "keep" and "legal hold" in _v55_off["lh1"]["reason"].lower()
+        assert _v55_off["ad1"]["kind"] == "delete" and _v55_off["sub1"]["kind"] == "delete"
+        assert archive_staleness_warning("2026-09-01T00:00:00Z", today=fixed)["stale"] is True
+        assert non_english_feed_note([{"text": "🔥🚀"}, {"text": "こんにちは", "lang": "ja"}, {"text": "Hello world", "lang": "en"}])["note"] != ""
+        _hr55 = health_report({"handle": "OrgDemo", "account": {"verified_type": "Business", "affiliates": ["@SubBrand"]}, "posts": [{"id": "1", "text": "damn photo", "sensitive": True, "missing_alt_text": 1}], "community_noted_ids": ["1"]}, today=fixed)
+        _hc55 = {c["code"] for c in _hr55["checks"]}
+        assert {"community_notes", "brand_safety", "organization_account", "missing_alt_text"} <= _hc55, _hc55
+        # 1.2.55: creator side files protect posts and every flag reaches the Page
+        import tempfile as _tf55
+        with _tf55.TemporaryDirectory() as _d55:
+            _p55path = os.path.join(_d55, "posts.jsonl")
+            _rows55 = [
+                {"id": "8101", "type": "post", "text": "Old promoted post", "created_at": "2025-01-01T00:00:00+00:00", "favorite_count": 1},
+                {"id": "8102", "type": "post", "text": "Disputed post", "created_at": "2025-01-01T00:00:00+00:00", "favorite_count": 1},
+                {"id": "8103", "type": "post", "text": "Subscribers only", "subscriber_only": True, "created_at": "2025-01-01T00:00:00+00:00", "favorite_count": 1},
+                {"id": "8104", "type": "post", "text": "Ordinary post", "created_at": "2025-01-01T00:00:00+00:00", "favorite_count": 1},
+            ]
+            with open(_p55path, "w", encoding="utf-8") as _f55:
+                for _x55 in _rows55:
+                    _f55.write(json.dumps(_x55) + "\n")
+            with open(os.path.join(_d55, "import_meta.json"), "w", encoding="utf-8") as _f55:
+                json.dump({"total": 4, "archive_account_id": "99", "archive_user_name": "Creator",
+                           "archive_generated": "2026-11-01T00:00:00+00:00"}, _f55)
+            with open(os.path.join(_d55, "creator-data.json"), "w", encoding="utf-8") as _f55:
+                json.dump({"ads": [{"post_id": "8101", "status": "ACTIVE", "spend_usd": 120}],
+                           "legal_hold_ids": ["8102"],
+                           "scheduled_posts": [{"id": "s1", "text": "Later", "source": "Typefully", "scheduled_at": "2027-01-03T00:00:00Z"}],
+                           "account": {"handle": "Creator", "signed_in": "Creator"}}, _f55)
+            _fixed55 = datetime(2027, 1, 1, tzinfo=timezone.utc)
+            _res55 = compute_verdicts(_read_posts(_p55path), qa="everything", today=_fixed55)
+            assert [_res55["verdicts"][str(n)]["kind"] for n in (8101, 8102, 8103, 8104)] == ["keep", "keep", "keep", "delete"]
+            _packed55 = {x["id"]: _compact_post(x, 5) for x in _res55["posts"]}
+            assert _packed55["8101"]["activeAd"] and _packed55["8101"]["adSpendUsd"] == 120
+            assert _packed55["8102"]["legalHold"] and _packed55["8103"]["subscriberOnly"]
+            _view55 = creator_page_data(_p55path, qa="everything", handle="Creator", today=_fixed55)
+            assert _view55["actingOn"].startswith("Acting on @Creator (account ID 99)") and not _view55["accountBlocked"]
+            assert _view55["scheduledPosts"]["sources"] == ["Typefully"] and _view55["archiveAgeDays"] >= 60
+            assert creator_page_data(_p55path, qa="everything", handle="Other", today=_fixed55)["accountBlocked"]
+
         # 1.2.54 fix C: keep threads is on by default and counts a part that stays only because it is above the likes cap
         assert base_rules()["keepThreads"] is True
         _thr = [{"id": "2001", "type": "post", "daysAgo": 200, "likes": 900, "text": "1/3"}]
@@ -16843,7 +17708,7 @@ console.log("ok");
         _fr_ = decode_picks("XPC1." + _b64m.urlsafe_b64encode(json.dumps(_fast).encode()).decode(), _bp, handle="owner", frozen=_fr3["frozen"])
         assert not _fr_["approve_matches"] and "Stop at $" in _fr_["approve_refused"]
         # the Page carries the batch back only on Approve, keeps Approve off without a matching batch, and says when picks changed
-        for _need in ('b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined', "|| !batchReady}", "const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;",
+        for _need in ('b: kind === "approve" && LOADED_BATCH ? LOADED_BATCH : undefined', "|| !batchReady || moneyGate55 || creatorBlock55}", "<Button label=\"Yes, approve\" variant=\"primary\" disabled={moneyGate55 || creatorBlock55}", "const batchReady = LOADED_BATCH !== null && !picksChanged && countsExact && LOADED_BATCH.n === matched;",
                       "You changed picks since Done picking. Tap Done picking again.", "Approve turns on once the bot has saved and checked your delete list.",
                       "Delete list saved and checked: ", "markSent();", "sentLoaded", "This is your Approve. It works once, for this list only."):
             assert _need in _p6, _need

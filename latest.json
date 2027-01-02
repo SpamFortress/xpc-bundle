@@ -1,6 +1,6 @@
 {
-  "version": "1.2.54",
-  "tag": "xpc-v1.2.54",
-  "manifest_sha256": "c739183ef65c0db158d83ccffa06ca65546650722f334901f216b42b1f90c09a",
-  "notes": "1.2.54: Originality check, default-ON Sponsor protection, Self re-post detection, Stolen-quote tracing, 0px 390px overflow, plus 4 bug fixes. Native Paid Partnership label, pinned threads, polls and Articles, and whole-thread protection."
+  "version": "1.2.55",
+  "tag": "xpc-v1.2.55",
+  "manifest_sha256": "7999b5dda5301d05e6a74a7c4f525d84a29fe2ea5c35fb6cc9d04be63a8084ad",
+  "notes": "1.2.55: Active Ads Manager & Worst 50 protection, subscriber-only posts & Subscriptions revenue, paid vs. organic Payout Pace & ROI/CPA, Legal Hold/DMCA lock, fail-closed delegate/org account guards, affiliate/Space/growth-reply protection, Community Notes & Brand Safety on Health, read-only alt-text check, dynamic timezone labels, and 19-time-zone test matrix."
 }
