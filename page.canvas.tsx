@@ -6189,6 +6189,7 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
 
 // ================================================================ 1.2.53 Pillars 1-3 & Video components
 type V1253Data = {
+  v?: number;
   payoutPace?: { confidence: string; period: string; low: number; typical: number; high: number; disclaimer: string; rollover?: boolean; accruedUsd?: number; suppressedReason?: string; railNote: string; rolloffWarn?: boolean };
   fixNext?: Array<{ title: string; impact: string; action: string }>;
   unfollowSpikes?: Array<{ date: string; unfollows: number; post: string }>;
