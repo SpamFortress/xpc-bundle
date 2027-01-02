@@ -6001,7 +6001,7 @@ function V1257FormatExperiments() {
                 <div style={{ fontSize: 12.5, color: theme.text.primary, overflowWrap: "anywhere" }}>{(p.text || "").slice(0, 120) + ((p.text || "").length > 120 ? "…" : "")}</div>
                 <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
                   <span style={{ fontSize: 11.5, color: theme.text.tertiary }}>{(p.views || 0).toLocaleString() + " views · " + (p.likes || 0).toLocaleString() + " likes · " + (p.bookmarks || 0).toLocaleString() + " bookmarks · " + (p.source === "owner" ? "You set" : p.formatId ? "Auto-guessed" : "Untagged")}</span>
-                  <div style={{ minWidth: 190, maxWidth: "100%" }}>
+                  <div style={{ width: "100%", maxWidth: "100%", minWidth: 0, overflow: "hidden" }}>
                     <Select
                       value={p.formatId || "none"}
                       onChange={(v: string) => setOverrides((prev) => ({ ...prev, [p.id]: v }))}
