@@ -4284,7 +4284,7 @@ def page_search_clear(src=None, bundle_dir=BUNDLE_DIR):
     return {"edits": edits, "bytes": [len(json.dumps(e, ensure_ascii=False).encode()) for e in edits], "max_bytes": PAGE_POOL_MAX}
 
 
-EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule"]
+EXPORT_FIELDS = ["id", "status_url", "date", "type", "community", "likes", "text", "matched_rule", "protection_flags"]
 
 
 SPEND_LIMIT_MAX = 100000
@@ -4520,6 +4520,7 @@ def doomed_rows(posts, rules, qa="", handle="", pins=None, today=None):
             "id": p["id"], "status_url": url, "date": p.get("date") or "", "type": p["type"],
             "community": "true" if p.get("community") else "false", "likes": p["likes"],
             "text": p.get("text") or "", "matched_rule": result["verdicts"][p["id"]]["reason"],
+            "protection_flags": ", ".join(x for x in ("active_ad" if p.get("activeAd") else "", "sponsor" if (p.get("paidPartnership") or is_sponsor_post(p, rules)) else "", "subscriber_only" if p.get("subscriberOnly") else "", "affiliate" if p.get("affiliate") else "", "legal_hold" if p.get("legalHold") else "", "space_replay" if p.get("spaceReplay") else "", "edited" if p.get("edited") else "", "growth_reply" if p.get("_growthReply") else "") if x),
         })
     return rows, result
 
