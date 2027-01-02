@@ -8787,7 +8787,6 @@ export default function App() {
       summary="Free. No card. Nothing to cancel. Clean up your posts, likes and bookmarks, check account health, tune your feed, and spot copycats."
       palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}
     >
-      {theme.kind === "light" && <style>{`[data-canvas-page-title] { -webkit-text-stroke: 1.4px #0b1f33; paint-order: stroke fill; text-shadow: none; }`}</style>}
       <style>{`
         .xpc-wrap { max-width: 1440px; margin: 0 auto; padding: 4px 12px 96px; box-sizing: border-box; }
         .xpc-wrap [hidden] { display: none !important; }
@@ -8850,6 +8849,8 @@ export default function App() {
           .xpc-stepper > div:has(.xpc-step[aria-current]) { flex: 0 0 auto !important; }
         }
       `}</style>
+
+      {theme.kind === "light" && <style>{`h1, h1 *, [data-canvas-page-title], [data-canvas-page-title] * { color: #0b1f33 !important; -webkit-text-fill-color: #0b1f33 !important; -webkit-text-stroke: 0 !important; text-shadow: none !important; filter: none !important; background: none !important; opacity: 1 !important; }`}</style>}
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
         {pillRows.length > 0 && <AccountPills rows={pillRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={pillLoadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}

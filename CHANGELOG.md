@@ -6,6 +6,7 @@ Release history for the X Post Cleaner bot bundle. Each release is an immutable 
 
 - **Single-account pills:** The top account pill and its green signed-in dot now show for one account as well as for several, including in reading view.
 - **Automatic accounts:** Page builds, refreshes and data edits fill ACCOUNTS and ACCOUNTS_MORE from accounts/registry.json, falling back to state/account.json for single-account installs. page-boot --previous carries over an old Page's data; page-boot --refill repairs an existing Page file.
+- **Readable title in light mode:** The X Post Cleaner title is now solid dark blue with no glow. Dark mode keeps its existing glowing title.
 - **Verification and demos:** page-verify and the selftest fail if a signed-in Page has empty ACCOUNTS. Demo and test Pages keep their fictional handles.
 
 ## 1.2.57 — Viral Post Format Templates, Format Experiments & Draft Originality Warning
