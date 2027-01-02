@@ -7673,6 +7673,11 @@ export default function App() {
   // 1.2.50 accounts: pills switch the view instantly from each account's summary; the loaded account keeps the full Page.
   const acctRows = acctPillRows(ACCOUNTS, SIGNED_IN_HANDLE);
   const loadedH = acctNorm(SIGNED_IN_HANDLE);
+  // 1.2.58: the top pills are the handle indicator, including for a single account and fictional demo Pages.
+  const demoPill = CREATOR_1255 && CREATOR_1255.accountHandle && String(CREATOR_1255.actingOn || "").indexOf("This is a demo account; nothing here will be deleted.") >= 0 ? CREATOR_1255.accountHandle : "";
+  const pillActive = ACCOUNTS.find((a) => a.active && a.handle !== "");
+  const pillLoadedH = loadedH || acctNorm(demoPill || (pillActive ? pillActive.handle : ""));
+  const pillRows = acctPillRows(ACCOUNTS, SIGNED_IN_HANDLE || demoPill);
   const [viewing, setViewing] = useState<string>("");
   const viewAcc = viewing !== "" && viewing !== loadedH ? acctRows.find((x) => acctNorm(x.handle) === viewing) : undefined;
   const viewOther = viewAcc !== undefined;
@@ -8205,7 +8210,7 @@ export default function App() {
           {["", ...xsecs].map((l) => <button key={l || "all"} type="button" aria-pressed={xsel === l} onClick={() => setXsel(l)} style={{ border: "1px solid " + (xsel === l ? theme.border.focus : theme.border.default), background: xsel === l ? theme.fill.accentSubtle : "transparent", color: theme.text.primary, borderRadius: 999, padding: "4px 10px", fontSize: 13, fontFamily: theme.font.family, cursor: "pointer" }}>{l || "All"}</button>)}
         </div>
       )}
-      {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
+      {pillRows.length > 0 && <AccountPills rows={pillRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={pillLoadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
     </div>
   );
   const railItems: Array<[string, string]> =
@@ -8847,7 +8852,7 @@ export default function App() {
       `}</style>
 
       <div className={narrow && primary && step !== "review" ? "xpc-wrap xpc-wrap-pickbar" : "xpc-wrap"} style={{ fontFamily: theme.font.family, color: theme.text.primary }}>
-        {acctRows.length >= 2 && <AccountPills rows={acctRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={loadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
+        {pillRows.length > 0 && <AccountPills rows={pillRows} more={ACCOUNTS_MORE} viewing={viewing} loaded={pillLoadedH} narrow={narrow} onView={(h: string) => setViewing(h === loadedH ? "" : h)} />}
         {viewAcc && (
           <div className={xv ? "xpc-xv" : undefined} aria-label={xv ? "Reading view" : undefined}>
             {xv && xvBar}
