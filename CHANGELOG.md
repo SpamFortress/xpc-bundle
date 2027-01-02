@@ -2,6 +2,12 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.58 — Account Pill on Every Signed-in Page
+
+- **Single-account pills:** The top account pill and its green signed-in dot now show for one account as well as for several, including in reading view.
+- **Automatic accounts:** Page builds, refreshes and data edits fill ACCOUNTS and ACCOUNTS_MORE from accounts/registry.json, falling back to state/account.json for single-account installs. page-boot --previous carries over an old Page's data; page-boot --refill repairs an existing Page file.
+- **Verification and demos:** page-verify and the selftest fail if a signed-in Page has empty ACCOUNTS. Demo and test Pages keep their fictional handles.
+
 ## 1.2.57 — Viral Post Format Templates, Format Experiments & Draft Originality Warning
 
 - **10 viral post format templates in "Help me write this":** Offers 10 fill-in-the-blank starting points with plain-English how-to-make-it tips (inspired by `@LoganTGott`'s viral formats list, described in original words). Drafting only—X Post Cleaner never posts to X, and all approval rules are unchanged.

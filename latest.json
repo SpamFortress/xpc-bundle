@@ -1,6 +1,6 @@
 {
-  "version": "1.2.57",
-  "tag": "xpc-v1.2.57",
-  "manifest_sha256": "8ef0c94a516518323f1dab67ab37a802a6d5dc442a8451b4c478bb544564522c",
-  "notes": "1.2.57: Adds 10 viral post format templates in Help me write this (drafting only, never posts, inspired by @LoganTGott), per-format post tagging and results with an inline SVG chart on the Experiments tab (from the owner's own data, with a clear not-enough-posts-yet state), and a plain-English draft originality heads-up that warns without blocking."
+  "version": "1.2.58",
+  "tag": "xpc-v1.2.58",
+  "manifest_sha256": "3877f09b4048ea853028a393f4f072df845d77e5d193ff06f19d94f9c0c51407",
+  "notes": "1.2.58: Restores the top account pill for every signed-in Page, including single-account installs, and automatically fills ACCOUNTS whenever a Page is built or refreshed."
 }
