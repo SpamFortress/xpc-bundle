@@ -1,0 +1,24 @@
+# Reference moved from the xpc-page-build skill (1.2.56; same rules, read and follow them)
+
+The xpc-page-build skill points here for the sections below. Everything here is binding exactly as it was in the skill. Safety gates that must stay in view (approval, typed confirm, money-at-risk, account checks, stop conditions, pacing limits) stay in the skill itself.
+
+<!-- from xpc-page-build, lines 15-19 -->
+## Page spec (summary of the fetched source; the source wins, never rebuild from this)
+- **Page:** title "X Post Cleaner", `width="full"`, palette `["#6EC1FF", "#4AA3E0", "#B8DFFF"]`, summary = the Say first line plus "Sign in, get your archive, pick what goes, approve once." Kit blocks and `useGrokTheme()` tokens for every color, one `<style>` block with `xpc-` classes. No sample or mock data. Layout: rail "On this step" · main column · "Live counts" card on desktop; one column at ≤1100px; a fixed bottom next-bar on phones; no setup banner or overlay.
+- **Steps:** 1 Archive · 2 Health · Analytics · 3 Rules · 4 Review · 5 Run (sign-in stays in chat). Landing: Run, else Review (picks loaded), else Archive (never Rules). Archive, Health and Analytics are always open (Analytics: apply every `page-analytics` edit in order), Rules once the archive has loaded, Review once the archive is in, Run only after Approve. Archive: one yellow "Waiting to sign in" line until signed in, What this does and Where your data goes, and the only progress bar (time left while the ZIP loads, only forward, at most 95% until ready). Health: the report card, then the opt-in Outside view card (`page-outside`); skipped → gray tab with a Skipped chip (`page-health --skipped`). Top of page: a status line, a Waiting on you line, and "Post content never leaves this computer. Nothing is deleted without your Approve."
+- **Live counts:** `page-pool` also writes `COUNT_INDEX` (never by hand), so cards and counts update on every tap; text, media and thread rules show "Count updates after Done picking". Card: before load "Counts appear once your archive loads."; loaded, on Archive and Health "Your archive is loaded. Counts show from Rules on."
+- **Copy rules:** say each thing once; no bot opinions or praise; plain words; theme text tokens. Mask SSN-shaped numbers as in the SSN-shaped numbers section of XPC preview confirm (`mask_ssn`).
+
+## Building the Page
+
+<!-- from xpc-page-build: Building the Page -->
+## Building the Page (written once)
+
+The bundle ships the full Page as `page.min.tsx`; write it once, when the sign-in window opens. Rules, Review and Run stay locked until their gates. Copy printed text exactly.
+- **Write once, then edit only for real events.** In the same step as the sign-in window: install if needed, stamp and write the Page, return the `canvas_id` at once; the Page card goes out once sign-in is confirmed, before archive work. After that, edit only for real state changes (sign-in done, archive load start, archive ready, rules, counts), each as ONE `EditCanvas` with every pending change. Never pass `--open-step`; only a tap moves tabs.
+- **Stamp and write.** `python3 <home>/scripts/xpc_core.py page-boot --out /tmp/xpc-page.tsx` (add `--handle HANDLE --phase grabbing` if sign-in already finished, or `--phase waiting|ready`); always add `--prices-checked DATE` with DATE from `prices-date`. It stamps a fresh `PAGE_ID` and optional handle/phase; it never sets a landing step. One `WriteCanvas`, title `X Post Cleaner`, contents from that file (`$file:` is fine). Save `<home>/state/page.json` (`canvas_id`, `built_step: full`, `verified: false`, `owner`: the first 8 hex characters of this bot's agent id). Return only `canvas_id=<id> url=<url>`; the Page card has no label. No sign-in status (`page-status --clear` if set), except a re-check warning: "Waiting to sign in".
+- **Verify:** `ReadCanvas` with `write_to_file: true`, then `page-verify <that file>`. On a MISMATCH read once more.It must print `page-verify ok` with `page_build.result_sha256` from the manifest. Then set `verified: true`. `page-where` prints `full`.
+- **Do not use the old 16-step path.** If the installed `xpc_core.py` has no `page-boot`, or the manifest still lists `page/01-first.tsx`, stop until that release is installed (XPC bundle install). Never run `page-steps` or `page-build`.
+- **Counts after the archive is in:** follow <home>/playbooks/page-edits.md (Counts after the archive is in).
+- **If the write or verify fails:** retry the stamp and write once. Still failing: `python3 <home>/scripts/xpc_core.py page-status --tone error --lead "This page couldn't finish building. Try again later."` (no chat text); if a card was already posted, the Page stays as written.
+- **Rebuilding after an update:** a fresh canvas built and verified the same way, then refill data from `state/`; keep the old canvas until the new one verifies. The new Page opens the same way.

@@ -1,6 +1,6 @@
 {
-  "version": "1.2.55",
-  "tag": "xpc-v1.2.55",
-  "manifest_sha256": "7999b5dda5301d05e6a74a7c4f525d84a29fe2ea5c35fb6cc9d04be63a8084ad",
-  "notes": "1.2.55: Active Ads Manager & Worst 50 protection, subscriber-only posts & Subscriptions revenue, paid vs. organic Payout Pace & ROI/CPA, Legal Hold/DMCA lock, fail-closed delegate/org account guards, affiliate/Space/growth-reply protection, Community Notes & Brand Safety on Health, read-only alt-text check, dynamic timezone labels, and 19-time-zone test matrix."
+  "version": "1.2.56",
+  "tag": "xpc-v1.2.56",
+  "manifest_sha256": "dbeee7c062cbfb6ff83a26f9937158efc223da832d3d76abed5c8d67f9b95299",
+  "notes": "1.2.56: Frees room in the X Post Cleaner instructions by moving rarely-changing reference text (rule details, archive download and parse steps, Page build steps, tap cards, chat phrases, file lists) into 10 new playbooks/skill-*.md files that the instructions point to. No behavior change: approval, typed-confirm, nuke, money-at-risk, account-check, stop and pacing rules stay in the instructions."
 }

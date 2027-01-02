@@ -6,7 +6,7 @@ CSV header-drift detection, and Dec 31 safety fixes). Zero network calls."""
 import csv, gzip, html, io, json, math, os, re, statistics
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.2.55"
+__version__ = "1.2.56"
 OCR_CUTOVER = "2026-09-25"
 OAUTH1A_RETIRE_DATE = "2027-03-31"
 XCHAT_ENCRYPTED_DATE = "2027-01-01"
