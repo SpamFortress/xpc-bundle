@@ -176,6 +176,7 @@ type Post = {
   missingAltText?: number;
   views?: number;
   _growthReply?: boolean;
+  sponsorDealUsd?: number;
   community?: boolean;
   repostOf?: string;
   quoteOf?: string;
@@ -865,9 +866,9 @@ function isSponsorPost(p: Post): boolean {
   return SPONSOR_RE.test(p.text || "") || !!p.paidPartnership;
 }
 
-const AFFILIATE_RE = /(?:https?:\/\/)?(?:www\.)?(?:amzn\.to\/|shopltk\.com\/|rstyle\.me\/|shopmy\.us\/|ltk\.app\/)|[?&](?:tag|aff_id|affiliate_id)=[^&\s]+|\b(?:affiliate\s+link|commission\s+earned)\b/i;
+const AFFILIATE_RE = /(?:https?:\/\/)?(?:www\.)?(?:amzn\.to\/|shopltk\.com\/|rstyle\.me\/|shopmy\.us\/|ltk\.app\/|go\.skimresources\.com\/)|[?&](?:tag|aff_id|affiliate_id|ref_id)=[^&\s]+|\b(?:affiliate\s+link|commission\s+earned|shop\s+my\s+link)\b/i;
 const SPACE_RE = /(?:https?:\/\/)?(?:www\.)?(?:x\.com|twitter\.com)\/i\/(?:spaces|broadcasts)\/[A-Za-z0-9_-]+/i;
-const LEGAL_HOLD_RE = /\b(?:legal\s+hold|dmca\s+dispute|under\s+dmca|litigation\s+hold)\b/i;
+const LEGAL_HOLD_RE = /\b(?:legal\s+hold|dmca\s+dispute|under\s+dmca|litigation\s+hold|preservation\s+notice)\b/i;
 
 function isAffiliatePost(p: Post): boolean {
   if (p.affiliate) return true;
@@ -884,7 +885,7 @@ function isLegalHoldPost(p: Post): boolean {
 }
 function v1255KeepReason(p: Post, r: Rules): string {
   if (isLegalHoldPost(p)) return "on legal hold / DMCA dispute (locked)";
-  if (r.keepActiveAds !== false && p.activeAd) return p.adSpendUsd ? `active Ads Manager campaign (${Math.round(p.adSpendUsd).toLocaleString()} spend)` : "active Ads Manager campaign";
+  if (r.keepActiveAds !== false && p.activeAd) return p.adSpendUsd ? `active Ads Manager campaign ($${Math.round(p.adSpendUsd).toLocaleString()} spend)` : "active Ads Manager campaign";
   if (r.keepSubscriberPosts !== false && p.subscriberOnly) return "subscriber-only post";
   if (r.keepAffiliate !== false && isAffiliatePost(p)) return "affiliate / Shopping link";
   if (r.keepSpaceReplays !== false && isSpaceReplayPost(p)) return "Space replay / live broadcast";
@@ -893,7 +894,7 @@ function v1255KeepReason(p: Post, r: Rules): string {
   return "";
 }
 function ownerTzShortLabel(tz?: string): string {
-  const z = (tz || LOADED_1253?.ownerTz || "America/Los_Angeles").trim();
+  const z = (tz || CREATOR_1255?.ownerTz || "America/Los_Angeles").trim();
   const map: Record<string, string> = {
     "America/Los_Angeles": "PT", "America/Denver": "MT", "America/Phoenix": "MST",
     "America/Chicago": "CT", "America/New_York": "ET", "America/Anchorage": "AKT",
@@ -978,13 +979,36 @@ function rulesEqual(a: Rules, b: Rules): boolean {
   });
 }
 
+const v55GrowthCache = new WeakMap<Post[], Set<string>>();
+function v55GrowthIds(pool: Post[]): Set<string> {
+  const hit = v55GrowthCache.get(pool);
+  if (hit) return hit;
+  const ids = new Set<string>();
+  const likes = pool.filter((p) => p.type === "reply" && !p.selfReply && !p.likesUnknown).map((p) => p.likes).sort((a, b) => a - b);
+  for (const p of pool) if (p._growthReply) ids.add(p.id);
+  if (likes.length >= 3 && pool.length >= ARCHIVE_POST_COUNT) {
+    const cut = Math.max(50, likes[Math.floor(likes.length / 2)] * 5);
+    for (const p of pool) {
+      if (p.type === "reply" && !p.selfReply && (p.likes >= cut || (p.views || 0) >= 10000)) ids.add(p.id);
+    }
+  }
+  v55GrowthCache.set(pool, ids);
+  return ids;
+}
+
 function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string): Map<string, Verdict> {
   const byId = new Map<string, Post>(pool.map((p: Post) => [p.id, p] as [string, Post]));
   // Pass 1: each post's own verdict, before thread rules.
   const out = new Map<string, Verdict>();
-  for (const p of pool) {
+  const growth55 = v55GrowthIds(pool);
+  for (const original of pool) {
+    const p = growth55.has(original.id) && !original._growthReply ? { ...original, _growthReply: true } : original;
     if (pins.includes(p.id)) {
       out.set(p.id, { kind: "keep", reason: "Kept by you" });
+      continue;
+    }
+    if (r.onlyCommunityNoted && !p.communityNoted) {
+      out.set(p.id, { kind: "none", reason: "" });
       continue;
     }
     const parts = scopeParts(p, r);
@@ -3581,7 +3605,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
     if (sub === "payout") return <><GuardPayout /><V1254OriginalityCard where="payout" /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
-    if (sub === "feed") return <><Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
+    if (sub === "feed") return <>{CREATOR_1255?.nonEnglishNote && <div id="v1255-language" style={{ fontSize: 13.5, lineHeight: 1.5, color: theme.text.secondary, overflowWrap: "anywhere" }}>{CREATOR_1255.nonEnglishNote}</div>}<Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
     if (!a || !p) {
       const e = AN_EMPTY[sub] || AN_EMPTY.summary;
       return <><AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} /><Pass9AnalyticsExtras sub={sub} onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
@@ -6182,19 +6206,26 @@ type V1253Data = {
   ownerTz?: string;
   paidImpressionsExcluded?: number;
   paidExcludedNote?: string;
-  subscriptions?: { activeSubscribers: number; latestNetUsd: number; avgMonthlyNetUsd: number; totalNetUsd: number; latestChurnPct: number; churnSpikeMonths?: string[]; withheldUsd?: number; summaryLine: string };
+  subscriptions?: { latestMonth?: string; activeSubscribers: number; latestNetUsd: number; avgMonthlyNetUsd: number; totalNetUsd: number; latestChurnPct: number; churnSpikeMonths?: string[]; withheldUsd?: number; summaryLine: string };
   organicVsPromoted?: { organicImpressions: number; promotedImpressions: number; paidSharePct: number; adSpendUsd: number; cpmUsd: number; cpeUsd: number; avgCpaUsd: number };
   brandSafety?: { sensitive: number; communityNotes: number; strongWords: number };
   communityNotes?: { count: number; postIds?: string[]; checked?: boolean };
   orgAccount?: { verifiedType: string; affiliatesCount: number; affiliates?: string[] };
   missingAltPhotos?: { count: number; postIds?: string[] };
-  scheduledPosts?: { count: number; sources?: string[] };
+  scheduledPosts?: { count: number; sources?: string[]; items?: Array<{ text: string; at: string; source: string }> };
   archiveAgeDays?: number;
   actingOn?: string;
   delegateNote?: string;
   nonEnglishNote?: string;
+  current?: V1255Counts;
+  accountHandle?: string;
+  accountBlocked?: boolean;
+  concurrentNote?: string;
+  payoutFloor?: { pause: boolean; warning: string; remaining: number };
 };
 const LOADED_1253: V1253Data | null = null;
+const LOADED_1255: V1253Data | null = null;
+function mergeCreator1255(a: V1253Data | null, b: V1253Data | null): V1253Data | null { const out: Record<string, unknown> = {}; if (!b) return a; for (const src of [a || {}, b]) for (const k of Object.keys(src)) out[k] = (src as Record<string, unknown>)[k]; return out as V1253Data; } const CREATOR_1255: V1253Data | null = mergeCreator1255(LOADED_1253, LOADED_1255);
 
 
 function XpcRangeBarSvg(props: { low: number; typical: number; high: number; unit?: string }) {
@@ -6255,54 +6286,277 @@ function XpcAttributionLineSvg(props: { pts: Array<[string, number, string?]> })
   );
 }
 
-function V1254OriginalityCard(props: { where: "health" | "payout" | "review" }) {
+type V1255Category = { key: string; label: string; total: number; deleting: number; usd: number; deletingUsd: number };
+type V1255Counts = { categories: V1255Category[]; moneyAtRiskUsd: number; hasMoneyRisk: boolean; legalDeleting: number; deleting: number };
+
+function v55Money(n: number): string {
+  return "$" + n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+function v55Account(): { line: string; blocked: boolean } {
+  const d = CREATOR_1255;
+  const signed = SIGNED_IN_HANDLE.replace(/^@/, "");
+  if (d?.accountHandle && signed && d.accountHandle.toLowerCase() !== signed.toLowerCase()) {
+    return { line: "Account check stopped: this cleanup is for @" + d.accountHandle + ", but X is signed in as @" + signed + ". Switch to the right account before deleting.", blocked: true };
+  }
+  if (d?.actingOn) return { line: d.actingOn, blocked: !!d.accountBlocked };
+  if (signed) return { line: "Acting on @" + signed + ". Before deleting, check that X is still signed in to this same account.", blocked: false };
+  return { line: "Could not confirm which X account is signed in. Sign in before deleting anything.", blocked: true };
+}
+function v55Counts(pool: Post[], verdicts: Map<string, Verdict>, rules: Rules, changed: boolean): V1255Counts {
+  const loaded = LOADED_1255?.current;
+  if (loaded && pool.length < ARCHIVE_POST_COUNT) {
+    if (!changed) return loaded;
+    // The Page only holds a sample. Until the bot recounts, warn conservatively when a money protection was turned off.
+    const off: Record<string, boolean> = {
+      ads: rules.keepActiveAds === false, sponsors: rules.keepSponsor === false, subscribers: rules.keepSubscriberPosts === false,
+      affiliate: rules.keepAffiliate === false, spaces: rules.keepSpaceReplays === false,
+    };
+    const categories = loaded.categories.map((c) => off[c.key] ? { ...c, deleting: Math.max(c.deleting, c.total), deletingUsd: Math.max(c.deletingUsd, c.usd) } : c);
+    const money = categories.filter((c) => ["ads", "sponsors", "subscribers", "affiliate", "spaces"].includes(c.key));
+    return { ...loaded, categories, moneyAtRiskUsd: money.reduce((n, c) => n + c.deletingUsd, 0), hasMoneyRisk: money.some((c) => c.deleting > 0) };
+  }
+  const defs: Array<[string, string, (p: Post) => boolean]> = [
+    ["legal", "Legal hold or copyright dispute", isLegalHoldPost],
+    ["ads", "Active ads", (p) => !!p.activeAd],
+    ["sponsors", "Sponsored posts", isSponsorPost],
+    ["subscribers", "Subscriber-only posts", (p) => !!p.subscriberOnly],
+    ["affiliate", "Affiliate or Shopping links", isAffiliatePost],
+    ["spaces", "Space replays and live broadcasts", isSpaceReplayPost],
+    ["growth", "Replies that may have brought followers", (p) => !!p._growthReply || v55GrowthIds(pool).has(p.id)],
+    ["community", "Community Notes", (p) => !!p.communityNoted],
+    ["edited", "Edited posts", (p) => !!p.edited],
+  ];
+  const categories = defs.map(([key, label, test]) => {
+    const rows = pool.filter(test);
+    const del = rows.filter((p) => verdicts.get(p.id)?.kind === "delete");
+    const value = (p: Post) => key === "ads" ? (p.adSpendUsd || 0) : key === "sponsors" ? (p.sponsorDealUsd || 0) : 0;
+    return { key, label, total: rows.length, deleting: del.length,
+      usd: rows.reduce((n, p) => n + value(p), 0), deletingUsd: del.reduce((n, p) => n + value(p), 0) };
+  });
+  const money = categories.filter((c) => ["ads", "sponsors", "subscribers", "affiliate", "spaces"].includes(c.key));
+  return { categories, moneyAtRiskUsd: money.reduce((n, c) => n + c.deletingUsd, 0), hasMoneyRisk: money.some((c) => c.deleting > 0),
+    legalDeleting: categories[0].deleting, deleting: pool.filter((p) => verdicts.get(p.id)?.kind === "delete").length };
+}
+
+type V55PanelProps = {
+  where: "archive" | "pick" | "review" | "nuke" | "run" | "maintenance";
+  counts: V1255Counts;
+  rules: Rules;
+  update?: (patch: Partial<Rules>) => void;
+  acknowledged?: boolean;
+  onAcknowledge?: (v: boolean) => void;
+  gated?: boolean;
+};
+
+function V1255Panel(props: V55PanelProps) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
-  const risks = LOADED_1253?.originalityRisks || [];
-  const hasHealth55 = props.where === "health" && !!(LOADED_1253?.brandSafety || LOADED_1253?.communityNotes || LOADED_1253?.orgAccount || LOADED_1253?.missingAltPhotos);
-  if (risks.length === 0 && !hasHealth55) return null;
-  if (risks.length === 0 && hasHealth55) {
+  const d = CREATOR_1255;
+  const c = props.counts;
+  const r = props.rules;
+  const where = props.where;
+  const account = v55Account();
+  const warn = { ...s.body, color: theme.text.warning, fontWeight: 600 } as CSSProperties;
+  const money = c.categories.filter((x) => ["ads", "sponsors", "subscribers", "affiliate", "spaces"].includes(x.key));
+  const risky = money.filter((x) => x.deleting > 0);
+  const legal = c.categories.find((x) => x.key === "legal");
+  const scheduled = d?.scheduledPosts;
+  const scheduler = (
+    <div id={"v1255-scheduler-" + where} style={{ ...s.box, overflowWrap: "anywhere" }}>
+      <div style={s.h}>Scheduled posts</div>
+      {scheduled && scheduled.count > 0 ? (
+        <>
+          <div style={s.body}>{pl(scheduled.count, "queued post", "queued posts") + " found" + (scheduled.sources && scheduled.sources.length ? " in " + scheduled.sources.join(", ") : "") + ". These posts will still be published. Deleting old posts here does not cancel them; cancel unwanted ones in your scheduler."}</div>
+          {(scheduled.items || []).length > 0 && (
+            <ul style={{ margin: 0, paddingLeft: 20, ...s.small }}>
+              {(scheduled.items || []).map((x, i) => <li key={i}>{x.text + " — " + x.source + (x.at ? ", " + v55Date(x.at) : "")}</li>)}
+            </ul>
+          )}
+          {scheduled.count > (scheduled.items || []).length && (scheduled.items || []).length > 0 && <div style={s.small}>{"Showing " + (scheduled.items || []).length + " of " + scheduled.count + "."}</div>}
+        </>
+      ) : (
+        <div style={s.body}>No scheduled posts were found in the files loaded here. If you use X Pro, Typefully, or Hypefury, check their queues yourself or give the bot an export. Anything still queued will be published, even after old posts are deleted.</div>
+      )}
+      <div style={s.small}>This is only a reminder. X Post Cleaner never publishes or schedules posts.</div>
+    </div>
+  );
+  const accountCard = (
+    <div id={"v1255-account-" + where} role={account.blocked ? "alert" : undefined} style={{ ...s.box, borderColor: account.blocked ? theme.text.warning : theme.border.default, overflowWrap: "anywhere" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Account check</div>
+        <XPill text={account.blocked ? "Stopped" : account.line.includes("signed-in account matched") ? "Account matched" : "Check account"} tone={account.blocked ? "warn" : account.line.includes("signed-in account matched") ? "ok" : "info"} />
+      </div>
+      <div style={account.blocked ? warn : s.body}>{account.line}</div>
+      {d?.delegateNote && <div style={warn}>{d.delegateNote}</div>}
+      {d?.orgAccount && <div style={s.body}>{d.orgAccount.verifiedType + " organization account. Other admins may also post or delete here. Confirm who approved this cleanup."}</div>}
+      {d?.concurrentNote && <div style={warn}>{d.concurrentNote}</div>}
+    </div>
+  );
+
+  if (where === "nuke" || where === "maintenance") {
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
-        {LOADED_1253?.orgAccount && (
+      <div id={"v1255-money-" + where} role={c.hasMoneyRisk ? "alert" : undefined} style={{ ...s.box, margin: "0 0 14px", borderColor: c.hasMoneyRisk ? theme.text.warning : theme.border.default, overflowWrap: "anywhere" }}>
+        <div style={s.h}>{where === "nuke" ? "Big cleanup: money at risk" : "Maintenance: money at risk"}</div>
+        <div style={s.body}>{account.line}</div>
+        {c.hasMoneyRisk ? (
+          <>
+            <div style={warn}>{"Warning: this cleanup would delete posts that can earn money" + (c.moneyAtRiskUsd > 0 ? " (" + v55Money(c.moneyAtRiskUsd) + " in ad spend and sponsor contracts)" : "") + "."}</div>
+            <ul style={{ margin: 0, paddingLeft: 20, ...s.body }}>
+              {risky.map((x) => <li key={x.key}>{x.label + ": " + pl(x.deleting, "post", "posts") + " would be deleted" + (x.deletingUsd > 0 ? " (" + v55Money(x.deletingUsd) + ")" : "") + "."}</li>)}
+            </ul>
+            <div style={s.body}>To protect these posts, turn the creator protections back on in Rules.</div>
+            {props.onAcknowledge && (
+              <Toggle label="I understand these money-related posts would be deleted" value={!!props.acknowledged} onChange={(v: boolean) => props.onAcknowledge?.(v)} />
+            )}
+          </>
+        ) : (
+          <div style={s.body}>None of the known sponsored posts, active ads, subscriber-only posts, affiliate posts, or Space replays are on this delete list.</div>
+        )}
+        <div style={s.body}>{legal && legal.total > 0 ? pl(legal.total, "post is", "posts are") + " on legal hold or in a copyright dispute. These posts stay locked and will not be deleted." : "Legal holds still apply: any post you mark as on legal hold or in a copyright dispute will not be deleted."}</div>
+        <div style={s.body}>{where === "maintenance" ? "Every maintenance cleanup checks for money-related posts again and needs your approval before deleting." : "Nothing is deleted until you type the confirmation and approve."}</div>
+        {d?.payoutFloor?.pause && <div style={warn}>{d.payoutFloor.warning}</div>}
+      </div>
+    );
+  }
+
+  const toggleFor: Record<string, { field: keyof Rules; label: string; desc: string }> = {
+    ads: { field: "keepActiveAds", label: "Keep active Ads Manager promoted posts", desc: "Keeps posts that are being promoted with paid ads." },
+    subscribers: { field: "keepSubscriberPosts", label: "Keep subscriber-only posts", desc: "Keeps posts only your paying subscribers can see." },
+    affiliate: { field: "keepAffiliate", label: "Keep affiliate and Shopping link posts", desc: "Keeps posts with links that can earn you a commission." },
+    spaces: { field: "keepSpaceReplays", label: "Keep Space replays and live broadcasts", desc: "Keeps recordings and links to your Spaces and broadcasts." },
+    growth: { field: "keepGrowthReplies", label: "Keep replies that grew my account", desc: "Keeps replies that got far more attention than your usual replies." },
+    community: { field: "keepCommunityNoted", label: "Keep posts with Community Notes", desc: "Off by default. Turn it on to keep posts that have a Community Note." },
+  };
+
+  if (where === "pick") {
+    return (
+      <div id="v1255-rules" style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 14, minWidth: 0 }}>
+        {accountCard}
+        <div style={{ ...s.box, overflowWrap: "anywhere" }}>
+          <div style={s.h}>Protect posts that earn money</div>
+          <div style={s.body}>Money-related protections are on automatically. You can turn each one off. Sponsored posts are kept separately, using the sponsored-post setting further down.</div>
+          {c.categories.filter((x) => toggleFor[x.key]).map((x) => {
+            const t = toggleFor[x.key];
+            const on = x.key === "community" ? !!r.keepCommunityNoted : r[t.field] !== false;
+            return (
+              <div key={x.key} style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
+                <Toggle label={t.label + " (" + pl(x.total, "post", "posts") + ")"} value={on} onChange={(v: boolean) => props.update?.({ [t.field]: v } as Partial<Rules>)} />
+                <div style={s.small}>{t.desc}</div>
+              </div>
+            );
+          })}
+          <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
+            <Toggle label="Only delete posts with Community Notes" value={!!r.onlyCommunityNoted} onChange={(v: boolean) => props.update?.({ onlyCommunityNoted: v })} />
+            <div style={s.small}>When this is on, every post without a Community Note stays. Your other keep rules still apply.</div>
+          </div>
+          <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 8, display: "flex", flexDirection: "column", gap: 3 }}>
+            <Toggle label="Keep sponsors and paying subscribers when unfollowing or removing likes" value={r.keepSponsorsAndSubscribers !== false} onChange={(v: boolean) => props.update?.({ keepSponsorsAndSubscribers: v })} />
+            <div style={s.small}>On by default. This applies only if you choose the separate unfollowing or likes cleanup.</div>
+          </div>
+        </div>
+        <div id="v1255-legal-pick" style={{ ...s.box, overflowWrap: "anywhere" }}>
+          <div style={s.h}>Legal hold and copyright disputes</div>
+          <div style={s.body}>{(legal?.total || 0) > 0 ? pl(legal!.total, "post is", "posts are") + " locked and will not be deleted, including by a big cleanup or maintenance." : "No posts are on legal hold in this archive."}</div>
+          <div style={s.small}>To lock a post, send the bot its post link in chat and say "legal hold". Only you can ask to remove that hold.</div>
+        </div>
+      </div>
+    );
+  }
+
+  const visible = c.categories.filter((x) => x.total > 0);
+  return (
+    <div id={"v1255-" + where} style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 14, minWidth: 0 }}>
+      {accountCard}
+      {where !== "run" && (
+        <div id={"v1255-protections-" + where} style={{ ...s.box, borderColor: c.hasMoneyRisk || c.legalDeleting > 0 ? theme.text.warning : theme.border.default, overflowWrap: "anywhere" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>{where === "review" ? "Money, legal holds & creator protections" : "Creator posts found in your archive"}</div>
+            <XPill text={c.hasMoneyRisk || c.legalDeleting > 0 ? "Check before approving" : c.deleting > 0 ? "No money-related posts to delete" : "Protected"} tone={c.hasMoneyRisk || c.legalDeleting > 0 ? "warn" : "ok"} />
+          </div>
+          {visible.length === 0 && <div style={s.body}>No known ads, sponsored posts, subscriber-only posts, or legal holds were found. You can give the bot your Ads Manager, sponsor, or subscriptions files so it can check for more.</div>}
+          {visible.map((x) => {
+            const informational = x.key === "edited" || x.key === "community";
+            let text = "";
+            if (x.key === "legal") {
+              text = x.deleting > 0 ? x.label + ": " + pl(x.deleting, "post is", "posts are") + " on the delete list. Approval is blocked until these posts are kept." : x.label + ": " + pl(x.total, "post is", "posts are") + " locked and cannot be deleted.";
+            } else if (x.deleting > 0) {
+              text = (informational ? "" : "Warning: ") + x.label + ": " + x.deleting.toLocaleString("en-US") + " of " + pl(x.total, "post", "posts") + " would be deleted" + (x.deletingUsd > 0 ? " (" + v55Money(x.deletingUsd) + ")" : "") + ".";
+              if (x.key === "edited") text += " Check their current wording on X first.";
+            } else {
+              text = x.label + ": " + pl(x.total, "post", "posts") + " found, " + (x.total === 1 ? "and it stays" : "and all of them stay") + (x.usd > 0 ? " (" + v55Money(x.usd) + ")" : "") + ".";
+            }
+            return <div key={x.key} style={x.deleting > 0 && !informational ? warn : s.body}>{text}</div>;
+          })}
+          {(d?.archiveAgeDays || 0) > 30 && <div style={warn}>{"Your archive is " + d!.archiveAgeDays + " days old. Posts made since then are not included. Download a fresh archive to review recent posts."}</div>}
+          {d?.payoutFloor?.pause && <div style={warn}>{d.payoutFloor.warning}</div>}
+        </div>
+      )}
+      {scheduler}
+    </div>
+  );
+}
+
+function v55Date(at: string): string {
+  const t = new Date(at);
+  if (Number.isNaN(t.getTime())) return at;
+  try {
+    return t.toLocaleString("en-US", { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZone: CREATOR_1255?.ownerTz || "America/Los_Angeles", timeZoneName: "short" });
+  } catch {
+    return at;
+  }
+}
+
+function V1255Health() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  if (!(CREATOR_1255?.brandSafety || CREATOR_1255?.communityNotes || CREATOR_1255?.orgAccount || CREATOR_1255?.missingAltPhotos)) return null;
+  return (
+      <div id="v1255-health" style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12, overflowWrap: "anywhere" }}>
+        {CREATOR_1255?.orgAccount && (
           <div style={s.box}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div style={s.h}>Organization account</div>
-              <XPill text={LOADED_1253.orgAccount.verifiedType + " check"} tone="info" />
+              <XPill text={CREATOR_1255.orgAccount.verifiedType} tone="info" />
             </div>
-            <div style={s.small}>{"Admins or affiliates (" + LOADED_1253.orgAccount.affiliatesCount + " listed) may also post or delete. Confirm who approved any cleanup before running."}</div>
+            <div style={s.small}>{"Admins or affiliates (" + CREATOR_1255.orgAccount.affiliatesCount + " listed) may also post or delete. Confirm who approved any cleanup before running."}</div>
           </div>
         )}
-        {LOADED_1253?.brandSafety && (
+        {CREATOR_1255?.brandSafety && (
           <div style={s.box}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div style={s.h}>Brand safety summary</div>
               <XPill text="Sponsor check" tone="info" />
             </div>
-            <div style={s.small}>{"Sensitive-flagged: " + LOADED_1253.brandSafety.sensitive + " · Community Notes: " + LOADED_1253.brandSafety.communityNotes + " · Strong-word posts: " + LOADED_1253.brandSafety.strongWords + ". Review them before a sponsor does."}</div>
+            <div style={s.small}>{pl(CREATOR_1255.brandSafety.sensitive, "post marked sensitive", "posts marked sensitive") + " · " + pl(CREATOR_1255.brandSafety.communityNotes, "post with a Community Note", "posts with Community Notes") + " · " + pl(CREATOR_1255.brandSafety.strongWords, "post with strong language", "posts with strong language") + ". These checks won't catch everything a sponsor might notice, so look through your posts before a sponsorship."}</div>
           </div>
         )}
-        {LOADED_1253?.communityNotes && (
+        {CREATOR_1255?.communityNotes && (
           <div style={s.box}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div style={s.h}>Community Notes on your posts</div>
-              <XPill text={LOADED_1253.communityNotes.count + " noted"} tone={LOADED_1253.communityNotes.count > 0 ? "warn" : "ok"} />
+              <XPill text={CREATOR_1255.communityNotes.checked === false ? "Not checked" : CREATOR_1255.communityNotes.count + " noted"} tone={CREATOR_1255.communityNotes.count > 0 ? "warn" : CREATOR_1255.communityNotes.checked === false ? "info" : "ok"} />
             </div>
-            <div style={s.small}>{"Content with a helpful Community Note does not earn payouts. You can keep or target noted posts in Rules."}</div>
+            <div style={s.small}>{CREATOR_1255.communityNotes.checked === false ? "Not checked yet. X archives don't list Community Notes, so this doesn't mean none of your posts have one." : "Content with a helpful Community Note does not earn payouts. In Rules, you can keep these posts or choose to delete only these posts."}</div>
           </div>
         )}
-        {LOADED_1253?.missingAltPhotos && LOADED_1253.missingAltPhotos.count > 0 && (
+        {CREATOR_1255?.missingAltPhotos && CREATOR_1255.missingAltPhotos.count > 0 && (
           <div style={s.box}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
               <div style={s.h}>Photos missing image descriptions (alt text)</div>
               <XPill text="Read-only" tone="info" />
             </div>
-            <div style={s.small}>{LOADED_1253.missingAltPhotos.count + " photo post(s) are missing alt text. We never delete posts for this — add descriptions on X to improve accessibility."}</div>
+            <div style={s.small}>{pl(CREATOR_1255.missingAltPhotos.count, "photo is", "photos are") + " missing a description. Descriptions help people who use screen readers. X Post Cleaner never deletes posts for this."}</div>
           </div>
         )}
       </div>
     );
-  }
+}
+
+function V1254OriginalityCard(props: { where: "health" | "payout" | "review" }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const risks = CREATOR_1255?.originalityRisks || [];
+  if (risks.length === 0) return null;
   const ids = risks.map((r) => r.id).join(", ");
   return (
     <div style={{ ...s.box, borderColor: theme.text.warning }}>
@@ -6349,27 +6603,6 @@ function V1254ProtectionNotes(props: { pool: Post[]; verdicts: Map<string, Verdi
   if (articles.length > 0) lines.push(articlesDoomed > 0 ? `Warning: ${articlesDoomed} of your ${articles.length} long-form ${articles.length === 1 ? "Article" : "Articles"} would be deleted.` : `${articles.length} long-form ${articles.length === 1 ? "Article is" : "Articles are"} kept (on by default).`);
   if (holes.threads > 0) lines.push(`Warning: this would leave holes in ${holes.threads} ${holes.threads === 1 ? "thread" : "threads"} (${holes.parts} ${holes.parts === 1 ? "part" : "parts"} deleted while other parts stay). Turn on "Keep the whole thread" in Rules to keep threads whole.`);
   else if (r.keepThreads) lines.push("Threads are kept whole: if any part of a thread stays, the whole thread stays (on by default).");
-  const activeAds = pool.filter((p) => p.activeAd);
-  const subs = pool.filter((p) => p.subscriberOnly);
-  const affs = pool.filter((p) => isAffiliatePost(p));
-  const spaces = pool.filter((p) => isSpaceReplayPost(p));
-  const legal = pool.filter((p) => isLegalHoldPost(p));
-  const edited = pool.filter((p) => p.edited && !staying(p));
-  if (LOADED_1253?.actingOn) lines.unshift(LOADED_1253.actingOn + (LOADED_1253.delegateNote ? " — " + LOADED_1253.delegateNote : ""));
-  if (legal.length > 0) lines.push(`${legal.length} post(s) on legal hold / DMCA dispute are locked and cannot be deleted.`);
-  if (activeAds.length > 0) {
-    const doomedAds = activeAds.filter((p) => !staying(p)).length;
-    lines.push(doomedAds > 0 ? `Warning: ${doomedAds} active Ads Manager promoted post(s) would be deleted.` : `${activeAds.length} active Ads Manager promoted post(s) kept (on by default).`);
-  }
-  if (subs.length > 0) {
-    const doomedSubs = subs.filter((p) => !staying(p)).length;
-    lines.push(doomedSubs > 0 ? `Warning: ${doomedSubs} subscriber-only post(s) would be deleted.` : `${subs.length} subscriber-only post(s) kept (on by default).`);
-  }
-  if (affs.length > 0) lines.push(`${affs.length} affiliate / Shopping post(s) detected (${r.keepAffiliate !== false ? "kept by default" : "protection off"}).`);
-  if (spaces.length > 0) lines.push(`${spaces.length} Space replay / live broadcast post(s) detected (${r.keepSpaceReplays !== false ? "kept by default" : "protection off"}).`);
-  if (edited.length > 0) lines.push(`Note: ${edited.length} edited post(s) are on your delete list — check their current wording on X before deleting.`);
-  if ((LOADED_1253?.archiveAgeDays || 0) > 30) lines.push(`Archive age warning: your archive is ${LOADED_1253?.archiveAgeDays} days old — newer posts aren't included.`);
-  if ((LOADED_1253?.scheduledPosts?.count || 0) > 0) lines.push(`Scheduler reminder: ${LOADED_1253?.scheduledPosts?.count} queued post(s) in X Pro, Typefully, or Hypefury will still go out.`);
   if (lines.length === 0) return null;
   const warn = pollsDoomed > 0 || articlesDoomed > 0 || holes.threads > 0;
   return (
@@ -6388,8 +6621,8 @@ function V1254ProtectionNotes(props: { pool: Post[]; verdicts: Map<string, Verdi
 function V1254ReviewSummary(props: { sponsorOn: boolean; pool?: Post[]; verdicts?: Map<string, Verdict>; rules?: Rules }) {
   const theme = useXpcTheme();
   const s = anStyles(theme);
-  const dups = LOADED_1253?.selfReposts || [];
-  const sponCount = LOADED_1253?.sponsorProtectedCount ?? 0;
+  const dups = CREATOR_1255?.selfReposts || [];
+  const sponCount = CREATOR_1255?.sponsorProtectedCount ?? 0;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
       <div style={s.box}>
@@ -6424,7 +6657,7 @@ function V1254ReviewSummary(props: { sponsorOn: boolean; pool?: Post[]; verdicts
 function V1253PayoutPace() {
   const theme = useXpcTheme();
   const s = anStyles(theme);
-  const pp = LOADED_1253?.payoutPace;
+  const pp = CREATOR_1255?.payoutPace;
   return (
     <div style={s.box}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -6450,8 +6683,8 @@ function V1253PayoutPace() {
           )}
           <div style={s.small}>{pp.disclaimer}</div>
           {pp.rolloffWarn && <div style={{ fontSize: 12.5, color: theme.text.warning }}>90-day roll-off warning: older high-view days are approaching the 90-day drop-off edge.</div>}
-          {(LOADED_1253?.paidExcludedNote || (LOADED_1253?.paidImpressionsExcluded || 0) > 0) && (
-            <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{LOADED_1253?.paidExcludedNote || "Paid ad impressions don't earn payouts — excluded from this estimate."}</div>
+          {(CREATOR_1255?.paidExcludedNote || (CREATOR_1255?.paidImpressionsExcluded || 0) > 0) && (
+            <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{CREATOR_1255?.paidExcludedNote || "Paid ad impressions don't earn payouts — excluded from this estimate."}</div>
           )}
         </>
       ) : (
@@ -6461,23 +6694,23 @@ function V1253PayoutPace() {
         <GCopyBtn text="Add my latest Original Content Rewards payout amount and date" label="Add latest payout · Copy" />
         <GCopyBtn text="Read my Analytics Verified filter and Creator Studio 90-day counter (read-only)" label="Read Verified pace · Copy" />
       </div>
-      {LOADED_1253?.subscriptions && (
+      {CREATOR_1255?.subscriptions && (
         <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div style={s.h}>Creator Subscriptions revenue</div>
-            <XPill text={LOADED_1253.subscriptions.activeSubscribers.toLocaleString() + " paying subscribers"} tone="ok" />
+            <XPill text={CREATOR_1255.subscriptions.activeSubscribers.toLocaleString() + " paying subscribers" + (CREATOR_1255.subscriptions.latestMonth ? " · " + CREATOR_1255.subscriptions.latestMonth : "")} tone="ok" />
           </div>
-          <div style={s.body}>{LOADED_1253.subscriptions.summaryLine}</div>
-          <div style={s.small}>{"Total net tracked: $" + LOADED_1253.subscriptions.totalNetUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (LOADED_1253.subscriptions.withheldUsd ? " · Withheld: $" + LOADED_1253.subscriptions.withheldUsd.toLocaleString() : "") + ((LOADED_1253.subscriptions.churnSpikeMonths || []).length > 0 ? " · Churn spikes: " + (LOADED_1253.subscriptions.churnSpikeMonths || []).join(", ") : "")}</div>
+          <div style={s.body}>{CREATOR_1255.subscriptions.summaryLine}</div>
+          <div style={s.small}>{"Total net tracked: $" + CREATOR_1255.subscriptions.totalNetUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (CREATOR_1255.subscriptions.withheldUsd ? " · Withheld: $" + CREATOR_1255.subscriptions.withheldUsd.toLocaleString() : "") + ((CREATOR_1255.subscriptions.churnSpikeMonths || []).length > 0 ? " · Churn spikes: " + (CREATOR_1255.subscriptions.churnSpikeMonths || []).join(", ") : "")}</div>
         </div>
       )}
-      {LOADED_1253?.organicVsPromoted && (
+      {CREATOR_1255?.organicVsPromoted && (
         <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <div style={s.h}>Organic vs. promoted reach</div>
-            <XPill text={LOADED_1253.organicVsPromoted.paidSharePct + "% paid"} tone="info" />
+            <XPill text={CREATOR_1255.organicVsPromoted.paidSharePct + "% paid"} tone="info" />
           </div>
-          <div style={s.small}>{"Organic: " + LOADED_1253.organicVsPromoted.organicImpressions.toLocaleString() + " impressions · Promoted: " + LOADED_1253.organicVsPromoted.promotedImpressions.toLocaleString() + " impressions · Ad spend: $" + LOADED_1253.organicVsPromoted.adSpendUsd.toLocaleString() + " · CPM: $" + LOADED_1253.organicVsPromoted.cpmUsd.toFixed(2) + " · Avg CPA: $" + LOADED_1253.organicVsPromoted.avgCpaUsd.toFixed(2)}</div>
+          <div style={s.small}>{"Organic: " + CREATOR_1255.organicVsPromoted.organicImpressions.toLocaleString() + " impressions · Promoted: " + CREATOR_1255.organicVsPromoted.promotedImpressions.toLocaleString() + " impressions · Ad spend: $" + CREATOR_1255.organicVsPromoted.adSpendUsd.toLocaleString() + " · CPM: $" + CREATOR_1255.organicVsPromoted.cpmUsd.toFixed(2) + " · Avg CPA: $" + CREATOR_1255.organicVsPromoted.avgCpaUsd.toFixed(2)}</div>
         </div>
       )}
     </div>
@@ -6487,7 +6720,7 @@ function V1253PayoutPace() {
 function V1253AnalyticsDeep() {
   const theme = useXpcTheme();
   const s = anStyles(theme);
-  const d = LOADED_1253;
+  const d = CREATOR_1255;
   const [rawOn, setRawOn] = useState(false);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -6590,10 +6823,10 @@ function V1253AudienceSafety() {
         <div style={s.small}>Save dated links and notes for X's Help Center forms about impersonation or abusive behavior, and review connected apps you no longer use or that can read your direct messages.</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <GCopyBtn text="Save copycat proof pack (timestamped URLs, handles, and notes, plus traced quotes)" label="Save proof pack · Copy" />
-          {(LOADED_1253?.stolenQuotes || []).length > 0 && (
+          {(CREATOR_1255?.stolenQuotes || []).length > 0 && (
             <div style={{ width: "100%", borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
-              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{"Traced quotes of stolen posts (" + (LOADED_1253?.stolenQuotes || []).length + ") — included in proof pack"}</div>
-              {(LOADED_1253?.stolenQuotes || []).map((q, qi) => (
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{"Traced quotes of stolen posts (" + (CREATOR_1255?.stolenQuotes || []).length + ") — included in proof pack"}</div>
+              {(CREATOR_1255?.stolenQuotes || []).map((q, qi) => (
                 <div key={qi} style={s.small}>{"@" + q.quoterHandle + " quoted @" + q.thiefHandle + "'s copy -> traced back to your original post (" + q.quoteText + ")"}</div>
               ))}
             </div>
@@ -7316,6 +7549,14 @@ export default function App() {
   const threadExtraKept = pool.filter((p) => verdicts.get(p.id)?.reason === "Keep rule: part of a kept thread").length;
 
   const isFullWipe = archiveReady && matched > 0 && (activeQA === "everything" || matched >= 10000 || matched / Math.max(1, scanned) > 0.5);
+  const creatorCounts55 = useMemo(() => v55Counts(pool, verdicts, rules, picksChanged), [pool, verdicts, rules, picksChanged]);
+  const [moneyAck55, setMoneyAck55] = useState("");
+  const moneyKey55 = JSON.stringify([rules, pins, matched, p9OngoingRule]);
+  const moneyGate55 = (isFullWipe || p9OngoingRule) && creatorCounts55.hasMoneyRisk && moneyAck55 !== moneyKey55;
+  const creatorBlock55 = archiveReady && ((LOADED_1255 !== null && (v55Account().blocked || !!CREATOR_1255?.concurrentNote || !!CREATOR_1255?.payoutFloor?.pause)) || creatorCounts55.legalDeleting > 0);
+  const creatorProps55 = { counts: creatorCounts55, rules };
+  const acknowledge55 = (v: boolean) => setMoneyAck55(v ? moneyKey55 : "");
+
   const wipePhrase = `DELETE ${matched.toLocaleString("en-US")} POSTS`;
   const wipeMatch = /^DELETE ([\d, ]+) POSTS?$/.exec(wipeConfirm.trim().toUpperCase().replace(/\s+/g, " "));
   const wipeOk = !!wipeMatch && Number(wipeMatch[1].replace(/[, ]/g, "")) === matched;
@@ -8234,7 +8475,7 @@ export default function App() {
         {viewAcc && (
           <div className={xv ? "xpc-xv" : undefined} aria-label={xv ? "Reading view" : undefined}>
             {xv && xvBar}
-            <div className="xpc-xv-hide" style={{ margin: "0 0 8px" }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>
+            <div className="xpc-xv-hide" style={{ margin: "0 0 8px" }}><Button label="Expand reading view" variant="quiet" onClick={openXv} /></div>
             <AccountView acc={viewAcc} color={acctColorOf(viewAcc.handle)} queue={ACCOUNT_QUEUE} colorOf={acctColorOf} />
           </div>
         )}
@@ -8333,8 +8574,10 @@ export default function App() {
             <div style={{ marginBottom: heading === "" ? 0 : 22 }}>
               {heading !== "" && <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>}
               {hint !== "" && <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>}
-              {xvOk && <div className="xpc-xv-hide" style={{ marginTop: 8 }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>}
-              {step === "review" && <V1254ReviewSummary sponsorOn={rules.keepSponsor !== false} pool={pool} verdicts={verdicts} rules={rules} />}
+              {xvOk && <div className="xpc-xv-hide" style={{ marginTop: 8 }}><Button label="Expand reading view" variant="quiet" onClick={openXv} /></div>}
+              {step === "review" && archiveReady && <div style={{ marginTop: 14 }}><V1255Panel where="review" {...creatorProps55} /></div>}
+            {step === "review" && archiveReady && isFullWipe && <V1255Panel where="nuke" {...creatorProps55} acknowledged={moneyAck55 === moneyKey55} onAcknowledge={acknowledge55} />}
+{step === "review" && <V1254ReviewSummary sponsorOn={rules.keepSponsor !== false} pool={pool} verdicts={verdicts} rules={rules} />}
             {step === "review" && (
                 <button
                   type="button"
@@ -8347,6 +8590,7 @@ export default function App() {
               )}
             </div>
 
+            {step === "archive" && archiveReady && <V1255Panel where="archive" {...creatorProps55} />}
             {step === "archive" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
                 {!archiveReady && (
@@ -8450,6 +8694,7 @@ export default function App() {
               </div>
             )}
 
+            {step === "health" && <V1255Health />}
             {step === "health" && <V1254OriginalityCard where="health" />}
             {step === "health" && LOADED_PASS9?.healthDelta && LOADED_PASS9.healthDelta.length > 0 && (
               <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4, marginBottom: 12 }}>
@@ -8740,6 +8985,7 @@ export default function App() {
               </div>
             )}
 
+            {step === "pick" && archiveReady && <V1255Panel where="pick" {...creatorProps55} update={upd} />}
             {step === "pick" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
                 <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "12px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 6 }}>
@@ -9201,12 +9447,6 @@ export default function App() {
                         <Toggle label="Keep sponsored and Paid Partnership posts (including X's Paid Partnership label)" value={rules.keepSponsor !== false} onChange={(v: boolean) => upd({ keepSponsor: v })} />
                         <Toggle label="Keep my polls" value={rules.keepPolls !== false} onChange={(v: boolean) => upd({ keepPolls: v })} />
                         <Toggle label="Keep my long-form Articles" value={rules.keepArticles !== false} onChange={(v: boolean) => upd({ keepArticles: v })} />
-                        <Toggle label="Keep active Ads Manager promoted posts" value={rules.keepActiveAds !== false} onChange={(v: boolean) => upd({ keepActiveAds: v })} />
-                        <Toggle label="Keep subscriber-only posts" value={rules.keepSubscriberPosts !== false} onChange={(v: boolean) => upd({ keepSubscriberPosts: v })} />
-                        <Toggle label="Keep affiliate and Shopping link posts" value={rules.keepAffiliate !== false} onChange={(v: boolean) => upd({ keepAffiliate: v })} />
-                        <Toggle label="Keep Space replays and live broadcasts" value={rules.keepSpaceReplays !== false} onChange={(v: boolean) => upd({ keepSpaceReplays: v })} />
-                        <Toggle label="Keep replies that grew my account" value={rules.keepGrowthReplies !== false} onChange={(v: boolean) => upd({ keepGrowthReplies: v })} />
-                        <Toggle label="Keep posts with Community Notes" value={!!rules.keepCommunityNoted} onChange={(v: boolean) => upd({ keepCommunityNoted: v })} />
                         {rules.keepThreads && threadExtraKept > 0 && (
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>{`This is also keeping ${threadExtraKept} sibling ${threadExtraKept === 1 ? "post" : "posts"} that share a parent, even if that parent isn't in the archive.`}</div>
                         )}
@@ -9441,6 +9681,7 @@ export default function App() {
                   {archiveReady && <div style={subhint}>{!countsExact ? "Counts update after you tap Done picking in Rules." : `${scanned.toLocaleString("en-US")} scanned = ${kept.toLocaleString("en-US")} staying + ${matched.toLocaleString("en-US")} to delete.${protectedCount >= 0 ? ` ${protectedCount.toLocaleString("en-US")} of the staying posts ${protectedCount === 1 ? "is" : "are"} protected by a keep rule or marked Keep by you.` : ""}${rules.keepThreads && threadExtraKept > 0 ? ` The thread rule is keeping ${threadExtraKept.toLocaleString("en-US")} extra ${threadExtraKept === 1 ? "post" : "posts"}.` : ""}`}</div>}
                   {isFullWipe && (
                     <div style={{ ...panel, padding: 16, margin: "0 0 16px" }}>
+                      
                       <div style={{ fontSize: 16, fontWeight: 650, color: theme.text.primary, marginBottom: 6 }}>Type to confirm</div>
                       <div style={{ fontSize: 15, lineHeight: 1.55, color: theme.text.secondary, marginBottom: 10 }}>{`Big cleanup: ${matched.toLocaleString("en-US")} of ${scanned.toLocaleString("en-US")} posts. Any cleanup over half your archive or 10,000+ posts needs this step. Type ${wipePhrase} to turn on Approve. Kept posts always stay.`}</div>
                       {countsExact && batchReady ? (
@@ -9714,6 +9955,15 @@ export default function App() {
                       <span><strong style={{ color: theme.text.primary, fontWeight: 650 }}>{`For @${SIGNED_IN_HANDLE.replace(/^@/, "")}`}</strong>{" · Approve deletes from this account only."}</span>
                     </div>
                   )}
+                  {!ranAlready && archiveReady && p9OngoingRule && creatorCounts55.hasMoneyRisk && !isFullWipe && (
+                    <V1255Panel where="maintenance" {...creatorProps55} acknowledged={moneyAck55 === moneyKey55} onAcknowledge={acknowledge55} />
+                  )}
+                  {!ranAlready && creatorBlock55 && (
+                    <div role="alert" style={{ fontSize: 14, color: theme.text.warning, lineHeight: 1.5, overflowWrap: "anywhere" }}>
+                      {v55Account().blocked ? v55Account().line : CREATOR_1255?.concurrentNote || CREATOR_1255?.payoutFloor?.warning || "This delete list includes a post on legal hold. Approval is blocked."}
+                    </div>
+                  )}
+                  {!ranAlready && moneyGate55 && <div role="status" style={{ fontSize: 14, color: theme.text.warning, lineHeight: 1.5 }}>Confirm the money-at-risk warning before approving, or turn the protections back on in Rules.</div>}
                   {ranAlready && (
                     <div style={{ ...panel, padding: 14, fontSize: 14, color: theme.text.secondary, lineHeight: 1.5 }}>
                       <div style={{ fontWeight: 650, color: theme.text.primary }}>{runPhase === "running" ? "This cleanup is running now." : "This cleanup already ran."}</div>
@@ -9725,7 +9975,7 @@ export default function App() {
                   )}
                   {!approveAsk && handoff !== "approve" && !ranAlready && (
                     <div>
-                      <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks || !batchReady} onClick={() => setApproveAsk(true)} />
+                      <Button label={countsExact ? `Approve ${pl(matched, "delete", "deletes")}` : "Approve deletes"} variant="primary" disabled={!archiveReady || !countsExact || matched === 0 || (isFullWipe && !wipeOk) || stopBlocks || !batchReady || moneyGate55 || creatorBlock55} onClick={() => setApproveAsk(true)} />
                     </div>
                   )}
                   {!countsExact && <div style={{ fontSize: 13, color: theme.text.secondary }}>Tap Done picking in Rules first, so the bot can recount your whole archive.</div>}
@@ -9735,7 +9985,7 @@ export default function App() {
                     <div style={{ ...panel, padding: 16, display: "flex", flexDirection: "column", gap: 10 }}>
                       <div style={{ fontSize: 15, fontWeight: 650, color: theme.text.primary }}>{`Delete ${pl(matched, "post", "posts")} from X? This can't be undone.`}</div>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                        <Button label="Yes, approve" variant="primary" onClick={() => { setApproveAsk(false); setCopied(false); setHandoff("approve"); }} />
+                        <Button label="Yes, approve" variant="primary" disabled={moneyGate55 || creatorBlock55} onClick={() => { setApproveAsk(false); setCopied(false); setHandoff("approve"); }} />
                         <Button label="Cancel" variant="quiet" onClick={() => setApproveAsk(false)} />
                       </div>
                     </div>
@@ -9745,6 +9995,7 @@ export default function App() {
               </div></details>
             )}
 
+            {step === "run" && archiveReady && <><V1255Panel where="maintenance" {...creatorProps55} acknowledged={moneyAck55 === moneyKey55} onAcknowledge={p9OngoingRule ? acknowledge55 : undefined} /><V1255Panel where="run" {...creatorProps55} /></>}
             {step === "run" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 14 }}>
                 {LOADED_PASS9?.sampleRun && (

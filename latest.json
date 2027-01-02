@@ -1,6 +1,6 @@
 {
   "version": "1.2.55",
   "tag": "xpc-v1.2.55",
-  "manifest_sha256": "41b2c2589d458fdfb6f98f04b3016038af2e77953fc3f570fb00481a7d76b302",
+  "manifest_sha256": "2ef568226e0bdae8b05562a9d5ab08e1565251b38dfa8601c773372a8af912db",
   "notes": "1.2.55: Active Ads Manager & Worst 50 protection, subscriber-only posts & Subscriptions revenue, paid vs. organic Payout Pace & ROI/CPA, Legal Hold/DMCA lock, fail-closed delegate/org account guards, affiliate/Space/growth-reply protection, Community Notes & Brand Safety on Health, read-only alt-text check, dynamic timezone labels, and 19-time-zone test matrix."
 }
