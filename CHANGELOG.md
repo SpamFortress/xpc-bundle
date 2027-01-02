@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.56 — Instruction Room: Reference Text Moved to Playbooks (No Behavior Change)
+
+- **Skill size room:** The 12 xpc-* skills were at 84,425 of their 84,500-byte budget. Rarely-changing reference text (rule details, templates, archive Step 0, download and parse steps, Page build and Page spec, doomed-export steps, tap-card and chat-phrase catalogs, maintenance ticks, health pointers, disconnect steps, Fast-lane manual steps and OAuth details, logging file and marker lists, failed-deletes tray details) moved verbatim into 10 new bundle playbooks `playbooks/skill-<skill>.md`. Each skill keeps a short pointer naming the playbook file and when to read it.
+- **Safety rules stay in the skills:** approval rules, typed-confirm and nuke gates, money-at-risk and account checks, stop conditions, pacing limits and the shared daily budget stay in view in the skills, and key gates are repeated next to their pointers.
+- **No behavior change:** scripts and Page differ from 1.2.55 only in the version string.
+- **New playbooks are in the manifest** (sha-pinned like every other bundle file).
+
 ## 1.2.55 — Big-Account Monetization, Legal Hold, Delegate/Org Guards, 19-Zone Matrix & Creator Safeguards
 
 - **Active Ads Manager & Worst 50 protection (default ON, removable):** Parses Ads Manager campaign CSVs (`parse_ads_campaigns_csv`) and protects active promoted posts (`keepActiveAds`, default True) across Rules, Worst 50, Maintenance, and Nuke so live ad spend isn't deleted by age or low-likes rules.
