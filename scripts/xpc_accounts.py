@@ -1945,3 +1945,76 @@ def selftest():
         assert all(r["sum"].get("posts", 0) == 0 for r in rows[1:])
         assert len(json.dumps(rows)) < 19000
     return True
+
+
+def page_baseline_regression_selftest():
+    """1.2.58 permanent Page regression guard: fail selftest if any approved Page feature,
+    header/title style, account indicator, tab, or component is silently dropped."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src_path = os.path.join(root, "page.canvas.tsx")
+    min_path = os.path.join(root, "page.min.tsx")
+    assert os.path.exists(src_path), f"missing {src_path}"
+    src = open(src_path, encoding="utf-8").read()
+    required_src = [
+        'title="X Post Cleaner"',
+        'palette={["#6EC1FF", "#4AA3E0", "#B8DFFF"]}',
+        'h1 { color: #8BE9FF !important;',
+        'h1, h1 *, [data-canvas-page-title], [data-canvas-page-title] * { color: #0b1f33 !important;',
+        'pillRows.length > 0 && <AccountPills',
+        'id="acct-pills"',
+        'accountsBoxRows(ACCOUNTS, SIGNED_IN_HANDLE).map',
+        'id="for-review"',
+        'id="for-approve"',
+        'phraseBox("xpc-copy-acct", "add account")',
+        'phraseBox("xpc-copy-switch", "switch to @")',
+        'SettingsControlCenter',
+        'Expand reading view',
+        'HealthGlance',
+        'OutsideCard',
+        'GuardCopycats',
+        'GuardShield',
+        'GuardReach',
+        'GuardPayout',
+        'SpamFollowersPicker',
+        'ListsPicker',
+        'ReplySpamPicker',
+        'FeedMixCard',
+        'V1254OriginalityCard',
+        'V1255Health',
+        'AnalyticsTab',
+        'XpcDivergingBaseline',
+        'XpcStackedBar',
+        'XpcCurveSvg',
+        'Pass9QualifiedCard',
+        'XpcPayoutColumns',
+        'Pass9GoalsV2',
+        'Pass9ExperimentsV2',
+        'Pass9HelpWrite',
+        'Pass9FeedV2',
+        'XpcRangeBarSvg',
+        'XpcAttributionLineSvg',
+        'V1253VideoExpansion',
+        'V1253AudienceSafety',
+        'V1253AnalyticsDeep',
+        'V1257FormatExperiments',
+        'Plain-English rule summary',
+        'XpcYearBarsSvg',
+        'V1253RulesLanes',
+        'V1254ProtectionNotes',
+        'V1254ReviewSummary',
+        'V1255Panel',
+        'QueueBox',
+        'AccountView',
+        'PHONE_FORTRESS_URL',
+        'xpc-nextbar',
+    ]
+    missing = [needle for needle in required_src if needle not in src]
+    assert not missing, f"Approved Page baseline items dropped from page.canvas.tsx: {missing}"
+    assert "acctRows.length >= 2 && <AccountPills" not in src, "AccountPills must show for 1+ accounts"
+    assert not re.search(r'acctRows\.length\s*>=\s*2[^{]{0,80}id="for-approve"', src), "#for-approve must show for 1+ accounts"
+    if os.path.exists(min_path):
+        msrc = open(min_path, encoding="utf-8").read()
+        assert ('title:"X Post Cleaner"' in msrc or 'title="X Post Cleaner"' in msrc), "page.min.tsx missing title"
+        for tok in ('acct-pills', 'for-review', 'for-approve', '#0b1f33', '#8BE9FF', 'SettingsControlCenter', 'V1257FormatExperiments'):
+            assert tok in msrc, f"page.min.tsx missing approved baseline token: {tok}"
+    return True

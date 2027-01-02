@@ -11784,6 +11784,7 @@ def _run_1250_selftests():
     XA.page_edit_file_selftest()
     import sys as _sys1258
     XA.automatic_page_selftest(_sys1258.modules[__name__])
+    XA.page_baseline_regression_selftest()
     # page-verify treats ACCOUNTS_MORE and ACCOUNT_QUEUE as data (a Page with a queue or a +N more count still verifies)
     _pm = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.min.tsx")
     if os.path.exists(_pm):

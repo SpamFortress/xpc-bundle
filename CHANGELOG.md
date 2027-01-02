@@ -3,6 +3,8 @@
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
 ## 1.2.58 — Account Pill on Every Signed-in Page
+- **Restored dropped Page features (audit across 1.2.7–1.2.57):** Restored the right-rail Accounts list (@handle · status rows) and Review tab #for-review / #for-approve account-confirmation banners for 1+ accounts (dropped or gated on >= 2 in 1.2.52).
+- **Permanent Page regression guard:** Added page_baseline_regression_selftest() to selftest asserting every approved Page feature, title style, account indicator, tab, and component stays present in page.canvas.tsx and page.min.tsx.
 
 - **Single-account pills:** The top account pill and its green signed-in dot now show for one account as well as for several, including in reading view.
 - **Automatic accounts:** Page builds, refreshes and data edits fill ACCOUNTS and ACCOUNTS_MORE from accounts/registry.json, falling back to state/account.json for single-account installs. page-boot --previous carries over an old Page's data; page-boot --refill repairs an existing Page file.
