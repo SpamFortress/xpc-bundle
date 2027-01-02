@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.56"
+__version__ = "1.2.57"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -5029,6 +5029,24 @@ def creator_page_data(posts_path, rules=None, qa="", handle="", pins=None, today
         floor = v53.check_midrun_payout_floor(data["verified_90d"], doomed)
         out["payoutFloor"] = {"pause": floor["pause"], "warning": floor["warning"].replace("post(s)", "posts"),
                               "remaining": floor["remaining_90d"]}
+    orig_posts = [p for p in posts if p.get("type") in ("post", None, "") and str(p.get("text") or "").strip()]
+    if orig_posts:
+        tagged_fmt = v53.tag_posts_by_format(orig_posts[:40], overrides=data.get("format_overrides") or {})
+        out["formatPosts"] = [
+            {
+                "id": t["id"],
+                "text": mask_ssn(t["text"])[:140],
+                "formatId": t["format_id"],
+                "autoFormatId": t["auto_format_id"],
+                "source": t["source"],
+                "views": t["views"],
+                "likes": t["likes"],
+                "bookmarks": t["bookmarks"],
+                "url": t["url"],
+                "date": t["date"],
+            }
+            for t in tagged_fmt
+        ]
     return out
 
 
@@ -16463,11 +16481,27 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 88  # 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 89  # 1.2.57: + 1 (V1257FormatExperiments); 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         # 1.2.54: default-ON sponsor/#ad/paid-partnership protection (removable via keepSponsor=False)
         assert is_sponsor_post({"id": "sp1", "text": "Great camera rig #ad"}) is True
         assert is_sponsor_post({"id": "sp2", "text": "Paid partnership with Acme"}) is True
         assert is_sponsor_post({"id": "sp3", "text": "Normal sunset shot"}) is False
+        # 1.2.57 Page/backend agreement: 10 viral formats, tagging, stats, and originality warning
+        _v53_57, _ = _creator_modules()
+        assert len(_v53_57.VIRAL_FORMATS) == 10
+        _p_full = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.canvas.tsx"), encoding="utf-8").read()
+        for _vf in _v53_57.VIRAL_FORMATS:
+            assert _vf["id"] in _p_full and _vf["title"] in _p_full and _vf["template"] in _p_full, f"Page/backend format mismatch: {_vf['id']}"
+        assert "V1257FormatExperiments" in _p_full and "checkDraftOriginality" in _p_full and "Not enough posts yet" in _p_full
+        assert "Drafting only — XPC never posts for you." in _p_full and "@LoganTGott" in _p_full
+        _dw57 = _v53_57.check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
+        assert _dw57["warning"] is True and _dw57["blocks"] is False
+        _st57 = _v53_57.format_experiment_stats([
+            {"id": "a", "text": "How to tell if your rig is ready — flowchart", "views": 8000, "likes": 200, "bookmarks": 50},
+            {"id": "b", "text": "How to tell if your audio is clipping", "views": 14000, "likes": 400, "bookmarks": 110},
+            {"id": "c", "text": "How to tell if your lens is soft", "views": 11000, "likes": 300, "bookmarks": 80},
+        ], min_posts=3)
+        assert _st57["has_enough_data"] is True and _st57["formats"][0]["median_views"] == 11000
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": True}, set()) is True
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {}, set()) is True
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": False}, set()) is False

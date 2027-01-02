@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.56";
+const XPC_VERSION: string = "1.2.57";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -3606,6 +3606,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
     if (sub === "feed") return <>{CREATOR_1255?.nonEnglishNote && <div id="v1255-language" style={{ fontSize: 13.5, lineHeight: 1.5, color: theme.text.secondary, overflowWrap: "anywhere" }}>{CREATOR_1255.nonEnglishNote}</div>}<Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
+    if (sub === "experiments") return <><V1257FormatExperiments /><Pass9ExperimentsV2 initialTest={expFocus} />{a ? <AnExperiments a={a} /> : <AnEmpty title={AN_EMPTY.experiments[0]} text={AN_EMPTY.experiments[1] + " " + AN_GET} how={AN_EMPTY.experiments[2]} />}</>;
     if (!a || !p) {
       const e = AN_EMPTY[sub] || AN_EMPTY.summary;
       return <><AnEmpty title={e[0]} text={e[1] + " " + AN_GET} how={e[2]} /><Pass9AnalyticsExtras sub={sub} onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
@@ -3614,7 +3615,6 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
     if (sub === "posts") return <><AnPosts a={a} p={p} sel={p.id} onSel={setSel} /><Pass9AnalyticsExtras sub="posts" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "audience") return <><AnAudience a={a} p={p} /><V1253AudienceSafety /><Pass9AnalyticsExtras sub="audience" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "video") return <><AnVideo a={a} /><V1253VideoExpansion /><Pass9AnalyticsExtras sub="video" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
-    if (sub === "experiments") return <><Pass9ExperimentsV2 initialTest={expFocus} /><AnExperiments a={a} /></>;
     return <><V1253AnalyticsDeep /><Pass9AnalyticsExtras sub="summary" onAddRule={props.onAddRule} onJumpExp={jumpExp} /><AnSummary a={a} p={p} sel={p.id} onSel={setSel} toRules={props.toRules} /></>;
   };
   const body = sub === "reach" && (!a || !p) ? <>{bodyFor(sub)}<GuardReach /></> : bodyFor(sub);
@@ -5419,27 +5419,137 @@ type Pass9Data = {
 };
 const LOADED_PASS9: Pass9Data | null = null;
 
-function Pass9HelpWrite(props: { promptLabel: string; starters: string[] }) {
+type ViralFormatDef = { id: string; title: string; template: string; tip: string };
+const VIRAL_FORMATS_SOURCE = {
+  handle: "@LoganTGott",
+  title: "Top 10 viral content formats on X right now",
+  url: "https://x.com/LoganTGott/status/2138766184216490367",
+};
+const VIRAL_FORMATS: ViralFormatDef[] = [
+  { id: "article_quotes", title: "X Article + quote reposts", template: "Publish one deep X Article on [Topic] with a clean cover image, then quote-repost your best takeaways in the first hour.", tip: "Write one substantial, useful Article with a clear header, then share 2–3 quote reposts highlighting the sharpest points so readers see the payoff right in the feed." },
+  { id: "flowchart_check", title: '"How to tell if [X] is [Y]" flowchart', template: "How to tell if your [subject] is [outcome] — follow the yes/no path.", tip: "Sketch one playful, hand-drawn yes/no decision chart on a single page and post it with a short one-line hook." },
+  { id: "tiered_ranking_grid", title: '"The [things] making the most [metric]" tiered grid', template: "The [group of items] leading in [real metric], ranked into tiers (No. 1, 2–5, 6–10…).", tip: "Sort dozens of logos, accounts, or tools into clear ranked bands backed by one real, verifiable number on a single tall graphic." },
+  { id: "top_cards_carousel", title: '"Top [things] right now (copy these)" tall cards', template: "Top [N] [tactics or examples] working right now in [niche] — 1 breakdown card per item.", tip: "Build around 10 tall swipeable cards—one per item—each with a headline stat, a quick breakdown of why it works, and a real example." },
+  { id: "two_by_two_matrix", title: '"Who actually has [trait] in [niche]?" 2×2 chart', template: "Where everyone in [niche] actually lands: [Axis A] vs. [Axis B].", tip: "Place recognizable names or brands on a simple 2×2 quadrant with two sharp, opinionated axes that invite friendly debate in the replies." },
+  { id: "meme_roast_cards", title: '"How I see every [category]" meme cards', template: "How I see every [brand, role, or tool] in [niche]: [one-line playful take].", tip: "Pair a clean logo or caricature with a punchy one-line joke in that brand's or persona's voice; post 4 to 10 cards together." },
+  { id: "founder_notes_lessons", title: '"[Famous founder] on how to [outcome]" notes lessons', template: "[Person or founder] on how to [desired outcome]: [N] lessons worth keeping.", tip: "Distill one great talk or interview into phone-notes screenshots with a highlighted title, bold subheadings, and crisp one-line bullets." },
+  { id: "bold_experiment_clip", title: '"[Company] tried [bold experiment]" captioned clip', template: "[Company or person] tried [unusual experiment]. Here is what happened:", tip: "Cut a short podcast or interview video clip with large burned-in captions, and set up the tension in your post text so the clip delivers the payoff." },
+  { id: "content_machine_teardown", title: '"How [company] built a content machine" teardown', template: "How [company or creator] built a [result] engine: [volume] per day, broken down on one page.", tip: "Summarize a standout growth or content playbook onto one clean teardown sheet: logo, posting cadence, key numbers, channel split, and sources." },
+  { id: "niche_bookshelf", title: '"[Niche] bookshelf essentials"', template: "The [niche] bookshelf: [N] books that actually changed how I think about [topic].", tip: "Design a clean visual shelf of book spines side by side for one focused niche so readers bookmark it as a reading list." },
+];
+const VIRAL_FORMAT_BY_ID: Record<string, ViralFormatDef> = Object.fromEntries(VIRAL_FORMATS.map((f) => [f.id, f]));
+
+function normDraftTokens(t: string): string[] {
+  const s = (t || "").toLowerCase().replace(/https?:\/\/\S+/g, " ").replace(/@\w+/g, " ").replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim();
+  return s ? s.split(" ") : [];
+}
+
+function checkDraftOriginality(draft: string, extras?: Array<{ label: string; source: string; text: string }>, minOverlap = 0.6): { warning: boolean; blocks: false; matchPct: number; matchedSource: string; message: string } {
+  const dtoks = new Set(normDraftTokens(draft));
+  if (dtoks.size < 4) return { warning: false, blocks: false, matchPct: 0, matchedSource: "", message: "" };
+  const cands: Array<{ label: string; source: string; text: string }> = [
+    ...VIRAL_FORMATS.map((f) => ({ label: f.title, source: VIRAL_FORMATS_SOURCE.handle + " format template", text: f.template })),
+    ...(extras || []),
+  ];
+  let bestOv = 0;
+  let bestSrc = "";
+  for (const c of cands) {
+    const ctoks = new Set(normDraftTokens(c.text));
+    if (ctoks.size < 4) continue;
+    let shared = 0;
+    dtoks.forEach((tok) => { if (ctoks.has(tok)) shared += 1; });
+    const ov = shared / Math.max(1, Math.min(dtoks.size, ctoks.size));
+    if (ov > bestOv) { bestOv = ov; bestSrc = c.source; }
+  }
+  const pct = Math.round(bestOv * 100);
+  if (bestOv >= minOverlap) {
+    return {
+      warning: true,
+      blocks: false,
+      matchPct: pct,
+      matchedSource: bestSrc,
+      message: "Originality heads-up (" + pct + "% text match with " + bestSrc + "): borrowing a format is fine, but copying someone else's text or images can put X payouts at risk. Rewrite it in your own words with your own examples before posting.",
+    };
+  }
+  return { warning: false, blocks: false, matchPct: pct, matchedSource: "", message: "" };
+}
+
+function guessPostFormat(p: { text: string; isArticle?: boolean; hasVideo?: boolean; imageCount?: number }): string | null {
+  const low = (p.text || "").toLowerCase();
+  const imgN = p.imageCount || 0;
+  if (p.isArticle || low.includes("x.com/i/article")) return "article_quotes";
+  if (low.includes("how to tell if") || low.includes("flowchart") || low.includes("decision tree")) return "flowchart_check";
+  if (low.includes("making the most") || low.includes("ranked into tiers") || (low.includes("tier") && (low.includes("grid") || low.includes("top 100") || low.includes("no. 1") || low.includes("2-5") || low.includes("2–5")))) return "tiered_ranking_grid";
+  if (low.includes("2x2") || low.includes("2×2") || low.includes("quadrant") || low.includes("who actually has") || (low.includes("axis") && low.includes("chart"))) return "two_by_two_matrix";
+  if (low.includes("how i see every") || low.includes("meme card") || (low.includes("roast") && imgN >= 2)) return "meme_roast_cards";
+  if (low.includes("content machine") || low.includes("teardown") || (low.includes("built a ") && (low.includes("posts a day") || low.includes("posts/day") || low.includes("engine")))) return "content_machine_teardown";
+  if (low.includes("bookshelf") || (low.includes("books") && (low.includes("essentials") || low.includes("reading list") || low.includes("spines")))) return "niche_bookshelf";
+  if ((low.includes("on how to") && (low.includes("lesson") || low.includes("notes") || low.includes("interview") || imgN >= 1)) || low.includes("notes screenshot")) return "founder_notes_lessons";
+  if ((p.hasVideo && (low.includes("tried") || low.includes("experiment") || low.includes("podcast") || low.includes("clip"))) || (low.includes("tried ") && low.includes("clip"))) return "bold_experiment_clip";
+  if ((/\btop\s+\d+/.test(low) && (low.includes("right now") || low.includes("copy these") || low.includes("formats") || low.includes("card") || imgN >= 4)) || (low.includes("top ") && low.includes("copy these"))) return "top_cards_carousel";
+  return null;
+}
+
+function medianNum(vals: number[]): number {
+  if (!vals.length) return 0;
+  const s = [...vals].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : Math.round((s[m - 1] + s[m]) / 2);
+}
+
+function Pass9HelpWrite(props: { promptLabel: string; starters: string[]; defaultOpen?: boolean; initialFormat?: string }) {
   const theme = useXpcTheme();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(Boolean(props.defaultOpen));
   const [take, setTake] = useState("");
+  const [sourceRef, setSourceRef] = useState("");
   const [picked, setPicked] = useState(props.starters[0] || "");
-  const draftCmd = "Help me write 1-2 drafts for: " + props.promptLabel + (take.trim() ? " | My own take: " + take.trim() : " | Starter angle: " + picked) + ". Keep it in my voice; I will review and post it myself.";
+  const [fmtId, setFmtId] = useState(props.initialFormat || "none");
+  const fmt = fmtId !== "none" ? VIRAL_FORMAT_BY_ID[fmtId] || null : null;
+  const extraCands = useMemo(() => {
+    const out: Array<{ label: string; source: string; text: string }> = [];
+    if (sourceRef.trim()) out.push({ label: "Source example", source: "your pasted example", text: sourceRef.trim() });
+    for (const r of (CREATOR_1255?.originalityRisks || [])) {
+      if (r.text) out.push({ label: "@" + r.sourceHandle, source: "@" + r.sourceHandle + "'s post", text: r.text });
+    }
+    return out;
+  }, [sourceRef]);
+  const origWarn = useMemo(() => checkDraftOriginality(take, extraCands), [take, extraCands]);
+  const draftCmd = "Help me write 1-2 drafts for: " + props.promptLabel + (fmt ? " | Format: " + fmt.title : "") + (take.trim() ? " | My own take: " + take.trim() : " | Starter angle: " + picked) + ". Keep it in my voice; I will review and post it myself.";
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <Button onClick={() => setOpen(!open)} label={open ? "Hide writing help" : "Help me write this"} />
-        <span style={{ fontSize: 12, color: theme.text.tertiary }}>XPC can help you draft, but it never posts for you.</span>
+        <span style={{ fontSize: 12, color: theme.text.tertiary }}>Drafting only — XPC never posts for you.</span>
       </div>
       {open && (
         <div style={{ border: "1px solid " + theme.border.default, borderRadius: 10, padding: 10, background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>Share your own take first (1–2 rough sentences), or pick a beginner starter below. X's payout rules exclude content created or posted using automated means—you always review and post it yourself.</div>
+          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>Share your own take first (1–2 rough sentences), pick a starter, or try one of the 10 fill-in-the-blank post formats below. X's payout rules exclude automated posts—you always review and post it yourself.</div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <div style={{ fontSize: 12, fontWeight: 600, color: theme.text.primary }}>Post format template (optional · inspired by <TextLink href={VIRAL_FORMATS_SOURCE.url}>{VIRAL_FORMATS_SOURCE.handle}</TextLink>)</div>
+            <Select value={fmtId} onChange={(v: string) => setFmtId(v)} options={[
+              { value: "none", label: "No specific format (freeform)" },
+              ...VIRAL_FORMATS.map((f, i) => ({ value: f.id, label: (i + 1) + ". " + f.title })),
+            ]} />
+            {fmt && (
+              <div style={{ border: "1px solid " + theme.border.default, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, display: "flex", flexDirection: "column", gap: 5 }}>
+                <div style={{ fontSize: 12.5, color: theme.text.primary }}><strong>Fill-in-the-blank:</strong> {fmt.template}</div>
+                <div style={{ fontSize: 12, color: theme.text.secondary }}><strong>How to make it:</strong> {fmt.tip}</div>
+                <div><Button onClick={() => setTake(fmt.template)} label="Load template into draft" /></div>
+              </div>
+            )}
+          </div>
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             {props.starters.map((st) => (
               <button key={st} type="button" onClick={() => setPicked(st)} style={{ border: "1px solid " + (picked === st ? theme.border.focus : theme.border.default), borderRadius: 999, padding: "3px 9px", fontSize: 12, background: picked === st ? theme.fill.secondary : "transparent", color: theme.text.primary, cursor: "pointer", fontFamily: theme.font.family }}>{st}</button>
             ))}
           </div>
-          <Input value={take} onChange={(v: string) => setTake(v)} placeholder="Your rough take or angle (optional)..." />
+          <Input value={take} onChange={(v: string) => setTake(v)} placeholder="Your rough draft or angle (replace any [brackets] with your own words)..." />
+          <Input value={sourceRef} onChange={(v: string) => setSourceRef(v)} placeholder="Optional: paste an example post to check originality against..." />
+          {origWarn.warning && (
+            <div role="alert" style={{ border: "1px solid " + theme.text.warning, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: 12.5, color: theme.text.warning, lineHeight: 1.45 }}>
+              {origWarn.message}
+            </div>
+          )}
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <GCopyBtn text={draftCmd} label="Copy draft request to chat" />
           </div>
@@ -5777,6 +5887,148 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
     return <Pass9QualifiedCard where="video" />;
   }
   return null;
+}
+
+function V1257FormatExperiments() {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const rawPosts = CREATOR_1255?.formatPosts || [];
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const tagged = useMemo(() => rawPosts.map((p) => {
+    const autoId = p.autoFormatId !== undefined ? p.autoFormatId : guessPostFormat(p);
+    const hasOv = Object.prototype.hasOwnProperty.call(overrides, p.id);
+    const fid = hasOv ? (overrides[p.id] === "none" ? null : overrides[p.id]) : (p.formatId !== undefined ? p.formatId : autoId);
+    const source = hasOv ? "owner" : (p.source || (fid ? "auto" : "untagged"));
+    return { ...p, formatId: fid || null, autoFormatId: autoId || null, source };
+  }), [rawPosts, overrides]);
+
+  const stats = useMemo(() => {
+    const buckets: Record<string, typeof tagged> = {};
+    for (const row of tagged) {
+      if (row.formatId && VIRAL_FORMAT_BY_ID[row.formatId]) {
+        (buckets[row.formatId] = buckets[row.formatId] || []).push(row);
+      }
+    }
+    const rows = Object.keys(buckets).map((fid) => {
+      const items = buckets[fid];
+      const best = [...items].sort((a, b) => (b.views - a.views) || (b.likes - a.likes))[0];
+      return {
+        formatId: fid,
+        title: VIRAL_FORMAT_BY_ID[fid].title,
+        count: items.length,
+        medianViews: medianNum(items.map((x) => x.views || 0)),
+        medianLikes: medianNum(items.map((x) => x.likes || 0)),
+        medianBookmarks: medianNum(items.map((x) => x.bookmarks || 0)),
+        enoughData: items.length >= 3,
+        best,
+      };
+    }).sort((a, b) => (b.medianViews - a.medianViews) || (b.count - a.count));
+    const totalTagged = rows.reduce((acc, r) => acc + r.count, 0);
+    const hasEnough = rows.some((r) => r.enoughData);
+    return { rows, totalTagged, hasEnough };
+  }, [tagged]);
+
+  const changedPairs = Object.keys(overrides).map((id) => id + "=" + (overrides[id] === "none" ? "untagged" : overrides[id]));
+  const maxMedViews = Math.max(1, ...stats.rows.map((r) => r.medianViews));
+  const chartW = 340, rowH = 34, chartH = Math.max(48, stats.rows.length * rowH + 14);
+  const barColors = ["#2563EB", "#0D9488", "#D97706", "#7C3AED", "#DB2777", "#059669"];
+
+  return (
+    <div id="v1257-formats" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <div style={s.box}>
+        <div style={s.h}>Viral post format templates (drafting helper)</div>
+        <div style={s.small}>Pick any of 10 popular X post formats as a fill-in-the-blank starting point, inspired by <TextLink href={VIRAL_FORMATS_SOURCE.url}>{VIRAL_FORMATS_SOURCE.handle + "'s 10 viral formats"}</TextLink>. Includes a plain-English originality heads-up so you borrow the structure without copying someone else's text or visuals.</div>
+        <Pass9HelpWrite
+          promptLabel="a new post using a viral format"
+          starters={["Share one real number from your own work", "Turn a common mistake in your niche into a quick visual", "Break down a lesson you learned the hard way"]}
+          defaultOpen={true}
+          initialFormat="article_quotes"
+        />
+      </div>
+
+      <div style={s.box}>
+        <div style={s.h}>Your posts by format (your own data)</div>
+        <div style={s.small}>Posts are auto-guessed from your text and media, and you can fix any tag below. Medians compare only your own posts—never other creators' claimed numbers.</div>
+        {(!stats.rows.length || !stats.hasEnough) && (
+          <div style={{ padding: "8px 10px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle, fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>
+            {stats.totalTagged === 0
+              ? "Not enough posts yet — none of your loaded posts are tagged with a format yet. Tag at least 3 posts in a format to compare your own median views, likes, and bookmarks."
+              : "Not enough posts yet for reliable medians — you have " + stats.totalTagged + " tagged post(s), but no format has at least 3 posts yet. Early numbers are shown below."}
+          </div>
+        )}
+        {stats.rows.length > 0 && (
+          <>
+            <svg viewBox={"0 0 " + chartW + " " + chartH} width="100%" style={{ height: "auto", display: "block", maxWidth: 520 }} role="img" aria-label="Median views by post format">
+              {stats.rows.map((r, i) => {
+                const y = 8 + i * rowH;
+                const bw = Math.max(8, Math.round((r.medianViews / maxMedViews) * 190));
+                const shortTitle = r.title.length > 26 ? r.title.slice(0, 25) + "…" : r.title;
+                return (
+                  <g key={r.formatId}>
+                    <text x={2} y={y + 11} fontSize={10.5} fill={theme.text.primary} fontFamily={theme.font.family}>{shortTitle + " (" + r.count + ")"}</text>
+                    <rect x={2} y={y + 16} width={bw} height={10} rx={4} fill={barColors[i % barColors.length]} />
+                    <text x={bw + 8} y={y + 25} fontSize={10.5} fontWeight={600} fill={theme.text.secondary} fontFamily={theme.font.family}>{r.medianViews.toLocaleString() + " med views"}</text>
+                  </g>
+                );
+              })}
+            </svg>
+            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+              {stats.rows.map((r) => (
+                <div key={r.formatId} style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 4 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <strong style={{ fontSize: 13.5, color: theme.text.primary }}>{r.title}</strong>
+                    <XPill text={r.count + (r.count === 1 ? " post" : " posts") + (r.enoughData ? "" : " · early (<3)")} tone={r.enoughData ? "ok" : "info"} />
+                  </div>
+                  <div style={{ fontSize: 12.5, color: theme.text.secondary }}>
+                    {"Median views: " + r.medianViews.toLocaleString() + " · Median likes: " + r.medianLikes.toLocaleString() + " · Median bookmarks: " + r.medianBookmarks.toLocaleString()}
+                  </div>
+                  {r.best && (
+                    <div style={{ fontSize: 12, color: theme.text.tertiary, overflowWrap: "anywhere" }}>
+                      {"Best example (" + (r.best.views || 0).toLocaleString() + " views): " + (r.best.text || "").slice(0, 110) + ((r.best.text || "").length > 110 ? "…" : "")}
+                      {r.best.url && <>{" · "}<TextLink href={r.best.url}>Open on X</TextLink></>}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+        {tagged.length > 0 && (
+          <div style={{ borderTop: "1px solid " + theme.border.default, paddingTop: 8, display: "flex", flexDirection: "column", gap: 8 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>Tag or fix your recent posts ({tagged.length})</div>
+            {tagged.slice(0, 12).map((p) => (
+              <div key={p.id} style={{ display: "flex", flexDirection: "column", gap: 4, padding: "6px 8px", borderRadius: 8, border: "1px solid " + theme.border.default, background: theme.bg.subtle }}>
+                <div style={{ fontSize: 12.5, color: theme.text.primary, overflowWrap: "anywhere" }}>{(p.text || "").slice(0, 120) + ((p.text || "").length > 120 ? "…" : "")}</div>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", justifyContent: "space-between" }}>
+                  <span style={{ fontSize: 11.5, color: theme.text.tertiary }}>{(p.views || 0).toLocaleString() + " views · " + (p.likes || 0).toLocaleString() + " likes · " + (p.bookmarks || 0).toLocaleString() + " bookmarks · " + (p.source === "owner" ? "You set" : p.formatId ? "Auto-guessed" : "Untagged")}</span>
+                  <div style={{ minWidth: 190, maxWidth: "100%" }}>
+                    <Select
+                      value={p.formatId || "none"}
+                      onChange={(v: string) => setOverrides((prev) => ({ ...prev, [p.id]: v }))}
+                      options={[
+                        { value: "none", label: "Other / none" },
+                        ...VIRAL_FORMATS.map((f) => ({ value: f.id, label: f.title })),
+                      ]}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+            {changedPairs.length > 0 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                <GCopyBtn text={"Save my post format tags: " + changedPairs.join(", ")} label={"Save " + changedPairs.length + " tag change" + (changedPairs.length === 1 ? "" : "s") + " · Copy"} />
+              </div>
+            )}
+          </div>
+        )}
+        {tagged.length === 0 && (
+          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <GCopyBtn text="Tag my recent posts by viral format and show my per-format results" label="Tag my posts · Copy" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 function Pass9ExperimentsV2(props: { initialTest?: string }) {
@@ -6223,6 +6475,7 @@ type V1253Data = {
   accountBlocked?: boolean;
   concurrentNote?: string;
   payoutFloor?: { pause: boolean; warning: string; remaining: number };
+  formatPosts?: Array<{ id: string; text: string; formatId?: string | null; autoFormatId?: string | null; source?: "auto" | "owner" | "untagged"; views: number; likes: number; bookmarks: number; url?: string; date?: string; hasVideo?: boolean; isArticle?: boolean; imageCount?: number }>;
 };
 const LOADED_1253: V1253Data | null = null;
 const LOADED_1255: V1253Data | null = null;

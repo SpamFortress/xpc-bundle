@@ -2,6 +2,13 @@
 
 Release history for the X Post Cleaner bot bundle. Each release is an immutable tag `xpc-vX.Y.Z`. The README describes only the current release.
 
+## 1.2.57 — Viral Post Format Templates, Format Experiments & Draft Originality Warning
+
+- **10 viral post format templates in "Help me write this":** Offers 10 fill-in-the-blank starting points with plain-English how-to-make-it tips (inspired by `@LoganTGott`'s viral formats list, described in original words). Drafting only—X Post Cleaner never posts to X, and all approval rules are unchanged.
+- **Experiments tab format tagging & results:** Auto-guesses which format the owner's own posts use from text and media (`guess_post_format` / `tag_posts_by_format`), lets the owner fix any tag right on the Page, and computes per-format median views, likes, bookmarks, post count, best example, and a small inline SVG comparison chart strictly from their own data—with a clear "Not enough posts yet" state below 3 posts per format.
+- **Draft originality heads-up (warns only, never blocks):** Reuses the 1.2.54 token-overlap originality check (`check_draft_originality`) to warn in plain English when a draft is too close to a source example or another account's post, reminding the owner that borrowing a format is fine but copying text or visuals can put X payouts at risk.
+- **Reference playbook:** Full 10-format catalog and tagging rules live in `playbooks/viral-formats.md`, keeping the 12 skills compact (~62 KB of the 84.5 KB budget).
+
 ## 1.2.56 — Instruction Room: Reference Text Moved to Playbooks (No Behavior Change)
 
 - **Skill size room:** The 12 xpc-* skills were at 84,425 of their 84,500-byte budget. Rarely-changing reference text (rule details, templates, archive Step 0, download and parse steps, Page build and Page spec, doomed-export steps, tap-card and chat-phrase catalogs, maintenance ticks, health pointers, disconnect steps, Fast-lane manual steps and OAuth details, logging file and marker lists, failed-deletes tray details) moved verbatim into 10 new bundle playbooks `playbooks/skill-<skill>.md`. Each skill keeps a short pointer naming the playbook file and when to read it.
