@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.54";
+const XPC_VERSION: string = "1.2.55";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -164,6 +164,18 @@ type Post = {
   paidPartnership?: boolean;
   poll?: boolean;
   article?: boolean;
+  subscriberOnly?: boolean;
+  activeAd?: boolean;
+  endedAd?: boolean;
+  adSpendUsd?: number;
+  affiliate?: boolean;
+  spaceReplay?: boolean;
+  legalHold?: boolean;
+  edited?: boolean;
+  communityNoted?: boolean;
+  missingAltText?: number;
+  views?: number;
+  _growthReply?: boolean;
   community?: boolean;
   repostOf?: string;
   quoteOf?: string;
@@ -202,6 +214,15 @@ type Rules = {
   keepSponsor?: boolean;
   keepPolls?: boolean;
   keepArticles?: boolean;
+  keepActiveAds?: boolean;
+  keepSubscriberPosts?: boolean;
+  keepAffiliate?: boolean;
+  keepSpaceReplays?: boolean;
+  keepGrowthReplies?: boolean;
+  keepLegalHold?: boolean;
+  keepCommunityNoted?: boolean;
+  onlyCommunityNoted?: boolean;
+  keepSponsorsAndSubscribers?: boolean;
   keepMedia: boolean;
   selfReplies: boolean;
   deleteSlurs: boolean;
@@ -724,6 +745,15 @@ const BASE: Rules = {
   keepSponsor: true,
   keepPolls: true,
   keepArticles: true,
+  keepActiveAds: true,
+  keepSubscriberPosts: true,
+  keepAffiliate: true,
+  keepSpaceReplays: true,
+  keepGrowthReplies: true,
+  keepLegalHold: true,
+  keepCommunityNoted: false,
+  onlyCommunityNoted: false,
+  keepSponsorsAndSubscribers: true,
   keepMedia: false,
   selfReplies: false,
   deleteSlurs: false,
@@ -835,6 +865,50 @@ function isSponsorPost(p: Post): boolean {
   return SPONSOR_RE.test(p.text || "") || !!p.paidPartnership;
 }
 
+const AFFILIATE_RE = /(?:https?:\/\/)?(?:www\.)?(?:amzn\.to\/|shopltk\.com\/|rstyle\.me\/|shopmy\.us\/|ltk\.app\/)|[?&](?:tag|aff_id|affiliate_id)=[^&\s]+|\b(?:affiliate\s+link|commission\s+earned)\b/i;
+const SPACE_RE = /(?:https?:\/\/)?(?:www\.)?(?:x\.com|twitter\.com)\/i\/(?:spaces|broadcasts)\/[A-Za-z0-9_-]+/i;
+const LEGAL_HOLD_RE = /\b(?:legal\s+hold|dmca\s+dispute|under\s+dmca|litigation\s+hold)\b/i;
+
+function isAffiliatePost(p: Post): boolean {
+  if (p.affiliate) return true;
+  const hay = [p.text || "", ...(p.urls || [])].join(" ");
+  return AFFILIATE_RE.test(hay);
+}
+function isSpaceReplayPost(p: Post): boolean {
+  if (p.spaceReplay) return true;
+  const hay = [p.text || "", ...(p.urls || [])].join(" ");
+  return SPACE_RE.test(hay);
+}
+function isLegalHoldPost(p: Post): boolean {
+  return !!p.legalHold || LEGAL_HOLD_RE.test(p.text || "");
+}
+function v1255KeepReason(p: Post, r: Rules): string {
+  if (isLegalHoldPost(p)) return "on legal hold / DMCA dispute (locked)";
+  if (r.keepActiveAds !== false && p.activeAd) return p.adSpendUsd ? `active Ads Manager campaign (${Math.round(p.adSpendUsd).toLocaleString()} spend)` : "active Ads Manager campaign";
+  if (r.keepSubscriberPosts !== false && p.subscriberOnly) return "subscriber-only post";
+  if (r.keepAffiliate !== false && isAffiliatePost(p)) return "affiliate / Shopping link";
+  if (r.keepSpaceReplays !== false && isSpaceReplayPost(p)) return "Space replay / live broadcast";
+  if (r.keepGrowthReplies !== false && p._growthReply) return "reply that grew your account (may have brought followers)";
+  if (r.keepCommunityNoted && p.communityNoted) return "post with Community Note";
+  return "";
+}
+function ownerTzShortLabel(tz?: string): string {
+  const z = (tz || LOADED_1253?.ownerTz || "America/Los_Angeles").trim();
+  const map: Record<string, string> = {
+    "America/Los_Angeles": "PT", "America/Denver": "MT", "America/Phoenix": "MST",
+    "America/Chicago": "CT", "America/New_York": "ET", "America/Anchorage": "AKT",
+    "Pacific/Honolulu": "HST", "UTC": "UTC", "Europe/London": "UK", "Asia/Tokyo": "JST",
+    "Asia/Kolkata": "IST", "Australia/Sydney": "AET",
+  };
+  if (map[z]) return map[z];
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", { timeZone: z, timeZoneName: "short" }).formatToParts(new Date());
+    const found = parts.find((x) => x.type === "timeZoneName")?.value;
+    if (found) return found;
+  } catch {}
+  return z;
+}
+
 function pollArticleKeep(p: Post, r: Rules): string {
   if (p.poll && r.keepPolls !== false) return "your poll";
   if (p.article && r.keepArticles !== false) return "your long-form Article";
@@ -846,6 +920,8 @@ function explicitKeep(p: Post, r: Rules): string {
   if (r.keepSponsor !== false && isSponsorPost(p)) return p.paidPartnership && !SPONSOR_RE.test(p.text || "") ? "X Paid Partnership label" : "sponsored / #ad post";
   const pa = pollArticleKeep(p, r);
   if (pa) return pa;
+  const k55 = v1255KeepReason(p, r);
+  if (k55) return k55;
   if (r.protectDate) {
     if (!isIsoDate(r.protectDate)) return "unreadable keep date (use YYYY-MM-DD); everything kept";
     const d = daysSinceDate(r.protectDate);
@@ -868,6 +944,7 @@ function isStrongKeep(p: Post, r: Rules, pins: string[]): boolean {
     (ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !!p.profilePin) ||
     (r.keepSponsor !== false && isSponsorPost(p)) ||
     pollArticleKeep(p, r) !== "" ||
+    v1255KeepReason(p, r) !== "" ||
     keepWordHit(p, r) !== "" ||
     (ownLikesCap(p, r) >= 0 && p.likes > ownLikesCap(p, r)) ||
     (r.keepMedia && hasVisual(p))
@@ -2846,7 +2923,7 @@ function AnAudience(props: { a: AnalyticsData; p: AnPill }) {
         {ht ? (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-              <div style={s.small}>{ht.title + ". Brighter = more active · ● = your usual posting times · Times in PT."}</div>
+              <div style={s.small}>{ht.title + ". Brighter = more active · ● = your usual posting times · Times in " + ownerTzShortLabel() + "."}</div>
               <div aria-label="Quiet to peak color scale" style={{ display: "inline-flex", alignItems: "center", gap: 3, fontSize: 11.5, color: theme.text.tertiary }}>
                 <span style={{ marginRight: 2 }}>Quiet</span>
                 {[0, 2, 4, 6, 9].map((v) => <span key={v} style={{ width: 12, height: 12, borderRadius: 2, background: heatColor(v), display: "inline-block" }} />)}
@@ -3577,7 +3654,7 @@ type FeedGroup = { k: string; name: string; n: number; share: number; ex: [strin
 type MyFeedData = { junkShare: number; before: { date: string; was: number; now: number; rows: [string, number, number][] } | null; protect: string[]; v: number; read: string; src: string; n: number; topics: FeedGroup[]; junk: FeedGroup[]; interests: [string, boolean][]; muted: string[]; note: string; labeled: boolean };
 const LOADED_MYFEED: MyFeedData | null = null;
 const GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach.";
-const GOAL_KEEP_FIELDS: Array<keyof Rules> = ["keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions", "keepSponsor", "keepPolls", "keepArticles"];
+const GOAL_KEEP_FIELDS: Array<keyof Rules> = ["keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions", "keepSponsor", "keepPolls", "keepArticles", "keepActiveAds", "keepSubscriberPosts", "keepAffiliate", "keepSpaceReplays", "keepGrowthReplies", "keepLegalHold", "keepSponsorsAndSubscribers"];
 const GOAL_CAUSE: Record<string, string> = { goal: "Your goal", limits: "Possible limits", self: "Competing with itself", form: "From this form" };
 const GOAL_OLDER: Array<[number, string]> = [[0, "Any age"], [90, "Older than 3 months"], [180, "Older than 6 months"], [365, "Older than 1 year"], [730, "Older than 2 years"], [1095, "Older than 3 years"], [1825, "Older than 5 years"]];
 const GOAL_LIKES: Array<[number, string]> = [[-1, "Any likes"], [0, "0 likes"], [1, "1 or fewer likes"], [2, "2 or fewer likes"], [5, "5 or fewer likes"], [10, "10 or fewer likes"], [25, "25 or fewer likes"]];
@@ -5621,7 +5698,7 @@ function Pass9AnalyticsExtras(props: { sub: AnSub; onAddRule: (item: Pass9CarryI
         )}
         <div style={s.box}>
           <div style={s.h}>Who your followers are (self-reported bios & locations)</div>
-          <div style={s.small}>Top locations &amp; self-reported bio themes (founder, builder, creator, video, podcast) · Times on heatmap are in PT with ● posting dots.</div>
+          <div style={s.small}>Top locations &amp; self-reported bio themes (founder, builder, creator, video, podcast) · Times on heatmap are in {ownerTzShortLabel()} with ● posting dots.</div>
           <svg viewBox="0 0 420 96" width="100%" style={{ height: "auto", display: "block", marginTop: 4 }} role="img" aria-label="Top follower countries horizontal bar chart">
             {([["United States", 48], ["United Kingdom", 14], ["Canada", 11], ["Australia", 8]] as Array<[string, number]>).map(([cty, pct], i) => {
               const y = 6 + i * 22;
@@ -6102,6 +6179,20 @@ type V1253Data = {
   selfReposts?: Array<{ keepId: string; keepLikes: number; duplicateIds: string[]; count: number; sampleText: string; suggestion: string }>;
   stolenQuotes?: Array<{ thiefHandle: string; quoterHandle: string; quoteUrl: string; quoteText: string; tracedToOriginalUrl: string }>;
   sponsorProtectedCount?: number;
+  ownerTz?: string;
+  paidImpressionsExcluded?: number;
+  paidExcludedNote?: string;
+  subscriptions?: { activeSubscribers: number; latestNetUsd: number; avgMonthlyNetUsd: number; totalNetUsd: number; latestChurnPct: number; churnSpikeMonths?: string[]; withheldUsd?: number; summaryLine: string };
+  organicVsPromoted?: { organicImpressions: number; promotedImpressions: number; paidSharePct: number; adSpendUsd: number; cpmUsd: number; cpeUsd: number; avgCpaUsd: number };
+  brandSafety?: { sensitive: number; communityNotes: number; strongWords: number };
+  communityNotes?: { count: number; postIds?: string[]; checked?: boolean };
+  orgAccount?: { verifiedType: string; affiliatesCount: number; affiliates?: string[] };
+  missingAltPhotos?: { count: number; postIds?: string[] };
+  scheduledPosts?: { count: number; sources?: string[] };
+  archiveAgeDays?: number;
+  actingOn?: string;
+  delegateNote?: string;
+  nonEnglishNote?: string;
 };
 const LOADED_1253: V1253Data | null = null;
 
@@ -6168,7 +6259,50 @@ function V1254OriginalityCard(props: { where: "health" | "payout" | "review" }) 
   const theme = useXpcTheme();
   const s = anStyles(theme);
   const risks = LOADED_1253?.originalityRisks || [];
-  if (risks.length === 0) return null;
+  const hasHealth55 = props.where === "health" && !!(LOADED_1253?.brandSafety || LOADED_1253?.communityNotes || LOADED_1253?.orgAccount || LOADED_1253?.missingAltPhotos);
+  if (risks.length === 0 && !hasHealth55) return null;
+  if (risks.length === 0 && hasHealth55) {
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
+        {LOADED_1253?.orgAccount && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Organization account</div>
+              <XPill text={LOADED_1253.orgAccount.verifiedType + " check"} tone="info" />
+            </div>
+            <div style={s.small}>{"Admins or affiliates (" + LOADED_1253.orgAccount.affiliatesCount + " listed) may also post or delete. Confirm who approved any cleanup before running."}</div>
+          </div>
+        )}
+        {LOADED_1253?.brandSafety && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Brand safety summary</div>
+              <XPill text="Sponsor check" tone="info" />
+            </div>
+            <div style={s.small}>{"Sensitive-flagged: " + LOADED_1253.brandSafety.sensitive + " · Community Notes: " + LOADED_1253.brandSafety.communityNotes + " · Strong-word posts: " + LOADED_1253.brandSafety.strongWords + ". Review them before a sponsor does."}</div>
+          </div>
+        )}
+        {LOADED_1253?.communityNotes && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Community Notes on your posts</div>
+              <XPill text={LOADED_1253.communityNotes.count + " noted"} tone={LOADED_1253.communityNotes.count > 0 ? "warn" : "ok"} />
+            </div>
+            <div style={s.small}>{"Content with a helpful Community Note does not earn payouts. You can keep or target noted posts in Rules."}</div>
+          </div>
+        )}
+        {LOADED_1253?.missingAltPhotos && LOADED_1253.missingAltPhotos.count > 0 && (
+          <div style={s.box}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+              <div style={s.h}>Photos missing image descriptions (alt text)</div>
+              <XPill text="Read-only" tone="info" />
+            </div>
+            <div style={s.small}>{LOADED_1253.missingAltPhotos.count + " photo post(s) are missing alt text. We never delete posts for this — add descriptions on X to improve accessibility."}</div>
+          </div>
+        )}
+      </div>
+    );
+  }
   const ids = risks.map((r) => r.id).join(", ");
   return (
     <div style={{ ...s.box, borderColor: theme.text.warning }}>
@@ -6215,6 +6349,27 @@ function V1254ProtectionNotes(props: { pool: Post[]; verdicts: Map<string, Verdi
   if (articles.length > 0) lines.push(articlesDoomed > 0 ? `Warning: ${articlesDoomed} of your ${articles.length} long-form ${articles.length === 1 ? "Article" : "Articles"} would be deleted.` : `${articles.length} long-form ${articles.length === 1 ? "Article is" : "Articles are"} kept (on by default).`);
   if (holes.threads > 0) lines.push(`Warning: this would leave holes in ${holes.threads} ${holes.threads === 1 ? "thread" : "threads"} (${holes.parts} ${holes.parts === 1 ? "part" : "parts"} deleted while other parts stay). Turn on "Keep the whole thread" in Rules to keep threads whole.`);
   else if (r.keepThreads) lines.push("Threads are kept whole: if any part of a thread stays, the whole thread stays (on by default).");
+  const activeAds = pool.filter((p) => p.activeAd);
+  const subs = pool.filter((p) => p.subscriberOnly);
+  const affs = pool.filter((p) => isAffiliatePost(p));
+  const spaces = pool.filter((p) => isSpaceReplayPost(p));
+  const legal = pool.filter((p) => isLegalHoldPost(p));
+  const edited = pool.filter((p) => p.edited && !staying(p));
+  if (LOADED_1253?.actingOn) lines.unshift(LOADED_1253.actingOn + (LOADED_1253.delegateNote ? " — " + LOADED_1253.delegateNote : ""));
+  if (legal.length > 0) lines.push(`${legal.length} post(s) on legal hold / DMCA dispute are locked and cannot be deleted.`);
+  if (activeAds.length > 0) {
+    const doomedAds = activeAds.filter((p) => !staying(p)).length;
+    lines.push(doomedAds > 0 ? `Warning: ${doomedAds} active Ads Manager promoted post(s) would be deleted.` : `${activeAds.length} active Ads Manager promoted post(s) kept (on by default).`);
+  }
+  if (subs.length > 0) {
+    const doomedSubs = subs.filter((p) => !staying(p)).length;
+    lines.push(doomedSubs > 0 ? `Warning: ${doomedSubs} subscriber-only post(s) would be deleted.` : `${subs.length} subscriber-only post(s) kept (on by default).`);
+  }
+  if (affs.length > 0) lines.push(`${affs.length} affiliate / Shopping post(s) detected (${r.keepAffiliate !== false ? "kept by default" : "protection off"}).`);
+  if (spaces.length > 0) lines.push(`${spaces.length} Space replay / live broadcast post(s) detected (${r.keepSpaceReplays !== false ? "kept by default" : "protection off"}).`);
+  if (edited.length > 0) lines.push(`Note: ${edited.length} edited post(s) are on your delete list — check their current wording on X before deleting.`);
+  if ((LOADED_1253?.archiveAgeDays || 0) > 30) lines.push(`Archive age warning: your archive is ${LOADED_1253?.archiveAgeDays} days old — newer posts aren't included.`);
+  if ((LOADED_1253?.scheduledPosts?.count || 0) > 0) lines.push(`Scheduler reminder: ${LOADED_1253?.scheduledPosts?.count} queued post(s) in X Pro, Typefully, or Hypefury will still go out.`);
   if (lines.length === 0) return null;
   const warn = pollsDoomed > 0 || articlesDoomed > 0 || holes.threads > 0;
   return (
@@ -6273,7 +6428,7 @@ function V1253PayoutPace() {
   return (
     <div style={s.box}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-        <div style={s.h}>Payout Pace (1.2.53)</div>
+        <div style={s.h}>Payout Pace</div>
         <XPill text={pp ? pp.confidence : "Pace only"} tone={pp && pp.confidence.startsWith("Personal") ? "ok" : "warn"} />
       </div>
       {pp ? (
@@ -6295,6 +6450,9 @@ function V1253PayoutPace() {
           )}
           <div style={s.small}>{pp.disclaimer}</div>
           {pp.rolloffWarn && <div style={{ fontSize: 12.5, color: theme.text.warning }}>90-day roll-off warning: older high-view days are approaching the 90-day drop-off edge.</div>}
+          {(LOADED_1253?.paidExcludedNote || (LOADED_1253?.paidImpressionsExcluded || 0) > 0) && (
+            <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{LOADED_1253?.paidExcludedNote || "Paid ad impressions don't earn payouts — excluded from this estimate."}</div>
+          )}
         </>
       ) : (
         <div style={s.small}>Not read yet. Read the Verified filter and Pay Period view in X analytics, or the 90-day counter in Creator Studio, or add your latest Original Content Rewards payout below. Revenue Sharing payouts from before September 2026 are not used for this estimate.</div>
@@ -6303,6 +6461,25 @@ function V1253PayoutPace() {
         <GCopyBtn text="Add my latest Original Content Rewards payout amount and date" label="Add latest payout · Copy" />
         <GCopyBtn text="Read my Analytics Verified filter and Creator Studio 90-day counter (read-only)" label="Read Verified pace · Copy" />
       </div>
+      {LOADED_1253?.subscriptions && (
+        <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Creator Subscriptions revenue</div>
+            <XPill text={LOADED_1253.subscriptions.activeSubscribers.toLocaleString() + " paying subscribers"} tone="ok" />
+          </div>
+          <div style={s.body}>{LOADED_1253.subscriptions.summaryLine}</div>
+          <div style={s.small}>{"Total net tracked: $" + LOADED_1253.subscriptions.totalNetUsd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (LOADED_1253.subscriptions.withheldUsd ? " · Withheld: $" + LOADED_1253.subscriptions.withheldUsd.toLocaleString() : "") + ((LOADED_1253.subscriptions.churnSpikeMonths || []).length > 0 ? " · Churn spikes: " + (LOADED_1253.subscriptions.churnSpikeMonths || []).join(", ") : "")}</div>
+        </div>
+      )}
+      {LOADED_1253?.organicVsPromoted && (
+        <div style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 10, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Organic vs. promoted reach</div>
+            <XPill text={LOADED_1253.organicVsPromoted.paidSharePct + "% paid"} tone="info" />
+          </div>
+          <div style={s.small}>{"Organic: " + LOADED_1253.organicVsPromoted.organicImpressions.toLocaleString() + " impressions · Promoted: " + LOADED_1253.organicVsPromoted.promotedImpressions.toLocaleString() + " impressions · Ad spend: $" + LOADED_1253.organicVsPromoted.adSpendUsd.toLocaleString() + " · CPM: $" + LOADED_1253.organicVsPromoted.cpmUsd.toFixed(2) + " · Avg CPA: $" + LOADED_1253.organicVsPromoted.avgCpaUsd.toFixed(2)}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -9024,6 +9201,12 @@ export default function App() {
                         <Toggle label="Keep sponsored and Paid Partnership posts (including X's Paid Partnership label)" value={rules.keepSponsor !== false} onChange={(v: boolean) => upd({ keepSponsor: v })} />
                         <Toggle label="Keep my polls" value={rules.keepPolls !== false} onChange={(v: boolean) => upd({ keepPolls: v })} />
                         <Toggle label="Keep my long-form Articles" value={rules.keepArticles !== false} onChange={(v: boolean) => upd({ keepArticles: v })} />
+                        <Toggle label="Keep active Ads Manager promoted posts" value={rules.keepActiveAds !== false} onChange={(v: boolean) => upd({ keepActiveAds: v })} />
+                        <Toggle label="Keep subscriber-only posts" value={rules.keepSubscriberPosts !== false} onChange={(v: boolean) => upd({ keepSubscriberPosts: v })} />
+                        <Toggle label="Keep affiliate and Shopping link posts" value={rules.keepAffiliate !== false} onChange={(v: boolean) => upd({ keepAffiliate: v })} />
+                        <Toggle label="Keep Space replays and live broadcasts" value={rules.keepSpaceReplays !== false} onChange={(v: boolean) => upd({ keepSpaceReplays: v })} />
+                        <Toggle label="Keep replies that grew my account" value={rules.keepGrowthReplies !== false} onChange={(v: boolean) => upd({ keepGrowthReplies: v })} />
+                        <Toggle label="Keep posts with Community Notes" value={!!rules.keepCommunityNoted} onChange={(v: boolean) => upd({ keepCommunityNoted: v })} />
                         {rules.keepThreads && threadExtraKept > 0 && (
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>{`This is also keeping ${threadExtraKept} sibling ${threadExtraKept === 1 ? "post" : "posts"} that share a parent, even if that parent isn't in the archive.`}</div>
                         )}

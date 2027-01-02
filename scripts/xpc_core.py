@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.54"
+__version__ = "1.2.55"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -90,7 +90,7 @@ WRAP_RE = re.compile(r"^\ufeff?\s*window(?:\.YTD\.[A-Za-z_]+\.part\d+|\[[^\]]*\]
 WANT = ("data/tweets", "data/community-tweet", "data/note-tweet", "data/manifest", "data/like", "data/deleted-tweets",
         "data/ads-revenue-sharing", "data/connected-application", "data/personalization",
         "data/ip-audit", "data/device-token", "data/mute", "data/block",
-        "data/account")  # 1.2.54: account.js lists the pinned profile post (pinnedTweetIds)
+        "data/account", "data/scheduled-tweets", "data/spaces")  # 1.2.54/55: pinned posts, scheduled posts, Spaces
 
 
 def load_js_text(raw: str):
@@ -476,6 +476,134 @@ def pinned_ids_from_live(live):
     return ids
 
 
+
+_AFFILIATE_RE = re.compile(
+    r"(?:https?://)?(?:www\.)?(?:amzn\.to/|shopltk\.com/|rstyle\.me/|shopmy\.us/|ltk\.app/|go\.skimresources\.com/)"
+    r"|[?&](?:tag|aff_id|affiliate_id|ref_id)=[^&\s]+"
+    r"|\b(?:affiliate\s+link|commission\s+earned|shop\s+my\s+link)\b",
+    re.I,
+)
+_SPACE_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:x\.com|twitter\.com)/i/(?:spaces|broadcasts)/[A-Za-z0-9_-]+", re.I)
+_LEGAL_HOLD_RE = re.compile(r"\b(?:legal\s+hold|dmca\s+dispute|under\s+dmca|litigation\s+hold|preservation\s+notice)\b", re.I)
+
+
+def _is_subscriber_record(t):
+    """1.2.55: subscriber-only post from archive scopes.subscribers, SuperFollow, or live exclusive_tweet_control_options."""
+    if not isinstance(t, dict):
+        return False
+    if _flag_true(t.get("subscriber_only")) or _flag_true(t.get("subscriberOnly")) or _flag_true(t.get("is_subscriber_only")) or _flag_true(t.get("super_follow")):
+        return True
+    scopes = t.get("scopes")
+    if isinstance(scopes, dict) and (_flag_true(scopes.get("subscribers")) or _flag_true(scopes.get("followers")) and _flag_true(scopes.get("super_follow"))):
+        return True
+    if t.get("exclusive_tweet_control_options") or t.get("super_follow_only"):
+        return True
+    return False
+
+
+def _is_affiliate_record(text, urls=(), t=None):
+    """1.2.55: affiliate link or X Shopping card."""
+    hay = " ".join([str(text or "")] + [str(u or "") for u in (urls or [])])
+    if _AFFILIATE_RE.search(hay):
+        return True
+    if isinstance(t, dict):
+        if _flag_true(t.get("affiliate")) or _flag_true(t.get("shopping_card")):
+            return True
+        card = t.get("card")
+        if isinstance(card, dict) and "shop" in str(card.get("name") or "").lower():
+            return True
+    return False
+
+
+def _is_space_record(text, urls=(), t=None):
+    """1.2.55: X Space recording, live broadcast replay, or Space clip attached to a post."""
+    hay = " ".join([str(text or "")] + [str(u or "") for u in (urls or [])])
+    if _SPACE_RE.search(hay):
+        return True
+    if isinstance(t, dict) and (_flag_true(t.get("space_replay")) or _flag_true(t.get("spaceReplay")) or t.get("space_id")):
+        return True
+    return False
+
+
+def _is_legal_hold_record(text, t=None):
+    """1.2.55: Legal hold or DMCA dispute flag."""
+    if isinstance(t, dict) and (_flag_true(t.get("legal_hold")) or _flag_true(t.get("legalHold")) or _flag_true(t.get("dmca_dispute"))):
+        return True
+    return bool(_LEGAL_HOLD_RE.search(str(text or "")))
+
+
+def _photo_alt_status(t):
+    """1.2.55: (photo_count, missing_alt_count) from archive extended_entities.media[].ext_alt_text or live alt_text."""
+    ms = (t.get("extended_entities") or {}).get("media") or (t.get("entities") or {}).get("media") or []
+    photos = [m for m in ms if isinstance(m, dict) and (m.get("type") or "") == "photo"]
+    if not photos:
+        return 0, 0
+    missing = sum(1 for m in photos if not str(m.get("ext_alt_text") or m.get("alt_text") or "").strip())
+    return len(photos), missing
+
+
+def parse_scheduled_posts(src):
+    """1.2.55: Parse scheduled-tweets.js (X Pro, Typefully, Hypefury, or X archive scheduler export)."""
+    out = []
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "scheduled-tweets.js":
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            rec = it.get("scheduledTweet") or it.get("scheduled_tweet") or it.get("tweet") or it
+            if not isinstance(rec, dict):
+                continue
+            out.append({
+                "id": str(rec.get("id") or rec.get("id_str") or ""),
+                "text": str(rec.get("text") or rec.get("full_text") or "")[:160],
+                "scheduled_at": str(rec.get("scheduledAt") or rec.get("scheduled_at") or rec.get("execute_at") or ""),
+                "source": str(rec.get("source") or rec.get("scheduler") or "scheduler"),
+            })
+    return out
+
+
+def parse_spaces_index(src):
+    """1.2.55: Parse spaces.js from archive to link Space IDs / replays."""
+    ids = set()
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "spaces.js":
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            rec = it.get("space") or it
+            if isinstance(rec, dict):
+                sid = str(rec.get("id") or rec.get("spaceId") or rec.get("broadcastId") or "").strip()
+                if sid:
+                    ids.add(sid)
+                for tid in (rec.get("tweetIds") or rec.get("post_ids") or []):
+                    if tid:
+                        ids.add(str(tid))
+    return sorted(ids)
+
+
+def account_org_info(src):
+    """1.2.55: Read verified_type (Business/Government) and affiliated accounts from account.js."""
+    info = {"verified_type": "", "affiliates": []}
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "account.js":
+            continue
+        raw = val[0] if isinstance(val, tuple) else val
+        items, _ = load_js_text(raw)
+        for it in items:
+            acct = it.get("account") if isinstance(it, dict) and isinstance(it.get("account"), dict) else it
+            if not isinstance(acct, dict):
+                continue
+            vt = str(acct.get("verified_type") or acct.get("verifiedType") or "").strip()
+            if vt:
+                info["verified_type"] = vt
+            aff = acct.get("affiliates") or acct.get("affiliatedAccounts") or []
+            if isinstance(aff, list):
+                info["affiliates"] = [str(x) for x in aff if x]
+    return info
+
+
 def live_post_flags(live):
     """1.2.54: {id: {paid_partnership/poll/article: True}} from a live posts read (GET /2/users/:id/tweets with
     post.fields=paid_partnership and expansions for polls/articles), as {data:[...]} or a list of rows."""
@@ -496,6 +624,29 @@ def live_post_flags(live):
             f["poll"] = True
         if row.get("article") or _flag_true(row.get("is_article")) or _is_article_record(row):
             f["article"] = True
+        if _is_subscriber_record(row):
+            f["subscriber_only"] = True
+        if isinstance(row.get("organic_metrics"), dict):
+            f["organic_metrics"] = row["organic_metrics"]
+        if isinstance(row.get("promoted_metrics"), dict):
+            f["promoted_metrics"] = row["promoted_metrics"]
+        eh = row.get("edit_history_tweet_ids")
+        if isinstance(eh, list) and len(eh) > 1:
+            f["edited"] = True
+            f["edit_history_ids"] = [str(x) for x in eh]
+        if _flag_true(row.get("legal_hold")) or _flag_true(row.get("dmca_dispute")):
+            f["legal_hold"] = True
+        if _flag_true(row.get("active_ad")):
+            f["active_ad"] = True
+        # Live media alt_text check (read-only)
+        mkeys = (att.get("media_keys") or []) if isinstance(att, dict) else []
+        if mkeys and includes.get("media"):
+            by_mk = {str(m.get("media_key")): m for m in (includes.get("media") or []) if isinstance(m, dict)}
+            photos = [by_mk[k] for k in mkeys if k in by_mk and by_mk[k].get("type") == "photo"]
+            if photos:
+                miss = sum(1 for m in photos if not str(m.get("alt_text") or "").strip())
+                f["photo_count"] = len(photos)
+                f["missing_alt_text"] = miss
         if f:
             out[str(row["id"])] = f
     return out
@@ -603,6 +754,15 @@ def normalize_records(items, src, own_id, seen, report, today):
                 **({"paid_partnership": True} if _flag_true(t.get("paid_partnership", t.get("paidPartnership"))) else {}),
                 **({"poll": True} if _is_poll_record(t) else {}),
                 **({"article": True} if _is_article_record(t) else {}),
+                # 1.2.55: subscriber-only, affiliate/Shopping, Space replays, legal hold/DMCA, edit history, photo alt-text, organic/promoted metrics
+                **({"subscriber_only": True} if _is_subscriber_record(t) else {}),
+                **({"affiliate": True} if _is_affiliate_record(text_of(t), [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict)], t) else {}),
+                **({"space_replay": True} if _is_space_record(text_of(t), [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict)], t) else {}),
+                **({"legal_hold": True} if _is_legal_hold_record(text_of(t), t) else {}),
+                **({"edited": True, "edit_history_ids": [str(x) for x in t["edit_history_tweet_ids"]]} if isinstance(t.get("edit_history_tweet_ids"), list) and len(t["edit_history_tweet_ids"]) > 1 else {}),
+                **({"photo_count": _photo_alt_status(t)[0], "missing_alt_text": _photo_alt_status(t)[1]} if _photo_alt_status(t)[0] > 0 else {}),
+                **({"organic_metrics": t["organic_metrics"]} if isinstance(t.get("organic_metrics"), dict) else {}),
+                **({"promoted_metrics": t["promoted_metrics"]} if isinstance(t.get("promoted_metrics"), dict) else {}),
             })
             report["_by_id"][tid].append(posts[-1])
             if date_note:
@@ -1048,6 +1208,17 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     apply_post_flags(posts, pinned_ids)
     report["pinned_ids"] = pinned_ids
     report["pinned_marked"] = sum(1 for p in posts if p.get("profilePin"))
+    # 1.2.55: scheduled posts, Spaces index, organization account metadata, subscriber & alt-text counts
+    report["scheduled_posts"] = parse_scheduled_posts(src)
+    space_ids = set(parse_spaces_index(src))
+    if space_ids:
+        for p in posts:
+            if p["id"] in space_ids or any(sid in (p.get("text") or "") or any(sid in u for u in (p.get("urls") or [])) for sid in space_ids):
+                p["space_replay"] = True
+    report["spaces_found"] = len(space_ids)
+    report["org_info"] = account_org_info(src)
+    report["subscriber_posts"] = sum(1 for p in posts if p.get("subscriber_only"))
+    report["missing_alt_photos"] = sum(int(p.get("missing_alt_text") or 0) for p in posts)
     report.pop("_by_id", None)
     report["withheld"] = summarize_withheld(posts)
     report["payout_history"] = parse_payout_history(src)
@@ -2947,7 +3118,7 @@ def base_rules():
         "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
         "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "",
         "skipMentions": False, "keepThreads": True, "keepProfilePin": True, "keepMedia": False,
-        "keepSponsor": True, "keepPolls": True, "keepArticles": True,
+        "keepSponsor": True, "keepPolls": True, "keepArticles": True, "keepActiveAds": True, "keepSubscriberPosts": True, "keepAffiliate": True, "keepSpaceReplays": True, "keepGrowthReplies": True, "keepLegalHold": True, "keepCommunityNoted": False, "onlyCommunityNoted": False, "keepSponsorsAndSubscribers": True,
         "selfReplies": False, "deleteSlurs": False,
     }
 
@@ -3036,6 +3207,18 @@ def normalize_post(p, today):
         "paidPartnership": _flag_true(p.get("paid_partnership")) or _flag_true(p.get("paidPartnership")),
         "poll": bool(p.get("poll")) or _is_poll_record(p),
         "article": bool(p.get("article")) or _is_article_record(p),
+        "subscriberOnly": bool(p.get("subscriberOnly") or p.get("subscriber_only")) or _is_subscriber_record(p),
+        "activeAd": bool(p.get("activeAd") or p.get("active_ad")),
+        "endedAd": bool(p.get("endedAd") or p.get("ended_ad")),
+        "adSpendUsd": float(p.get("adSpendUsd") or p.get("ad_spend_usd") or 0),
+        "affiliate": bool(p.get("affiliate")) or _is_affiliate_record(p.get("text") or "", p.get("urls") or [], p),
+        "spaceReplay": bool(p.get("spaceReplay") or p.get("space_replay")) or _is_space_record(p.get("text") or "", p.get("urls") or [], p),
+        "legalHold": bool(p.get("legalHold") or p.get("legal_hold")) or _is_legal_hold_record(p.get("text") or "", p),
+        "edited": bool(p.get("edited") or (isinstance(p.get("edit_history_ids"), list) and len(p["edit_history_ids"]) > 1)),
+        "communityNoted": bool(p.get("communityNoted") or p.get("community_noted")),
+        "photoCount": int(p.get("photoCount") or p.get("photo_count") or 0),
+        "missingAltText": int(p.get("missingAltText") or p.get("missing_alt_text") or 0),
+        "views": int(p.get("views") or (p.get("organic_metrics") or {}).get("impression_count") or 0),
         "extraMentions": bool(p.get("extraMentions")) or len(p.get("typed_mentions") or []) > 0,
         "repostOf": p.get("repostOf") or p.get("repost_of") or "",
         "thread": p.get("thread") or "",
@@ -3245,6 +3428,31 @@ def is_sponsor_post(p, r=None):
     return False
 
 
+
+def _v1255_keep_reason(p, r):
+    """1.2.55: Default-ON monetization, legal-hold, affiliate, Space replay, and growth-reply protections.
+    Legal hold / DMCA dispute is ALWAYS locked (even in Nuke and Maintenance) unless removed from legalHoldIds."""
+    pid = str(p.get("id") or "")
+    hold_ids = {str(x) for x in (r.get("legalHoldIds") or [])}
+    if p.get("legalHold") or pid in hold_ids:
+        return "Keep rule: on legal hold / DMCA dispute (locked)"
+    ad_ids = {str(x) for x in (r.get("activeAdIds") or [])}
+    if r.get("keepActiveAds", True) and (p.get("activeAd") or pid in ad_ids):
+        spend = float(p.get("adSpendUsd") or 0)
+        return f"Keep rule: active Ads Manager campaign (${spend:,.0f} spend)" if spend > 0 else "Keep rule: active Ads Manager campaign"
+    if r.get("keepSubscriberPosts", True) and p.get("subscriberOnly"):
+        return "Keep rule: subscriber-only post"
+    if r.get("keepAffiliate", True) and p.get("affiliate"):
+        return "Keep rule: affiliate / Shopping link"
+    if r.get("keepSpaceReplays", True) and p.get("spaceReplay"):
+        return "Keep rule: Space replay / live broadcast"
+    if r.get("keepGrowthReplies", True) and p.get("_growthReply"):
+        return "Keep rule: reply that grew your account (may have brought followers)"
+    if r.get("keepCommunityNoted", False) and p.get("communityNoted"):
+        return "Keep rule: post with Community Note"
+    return ""
+
+
 def _poll_article_keep(p, r):
     """1.2.54: polls and long-form Articles are kept by default (keepPolls / keepArticles, default ON)."""
     if p.get("poll") and r.get("keepPolls", True):
@@ -3262,6 +3470,8 @@ def _strong_keep(p, r, pins, has_pin_flag=False):
     if r.get("keepSponsor", True) and is_sponsor_post(p, r):
         return True
     if _poll_article_keep(p, r):
+        return True
+    if _v1255_keep_reason(p, r):
         return True
     if _keep_word(p, r):
         return True
@@ -3306,6 +3516,9 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     pa = _poll_article_keep(p, r)
     if pa:
         return pa
+    k55 = _v1255_keep_reason(p, r)
+    if k55:
+        return k55
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
@@ -3399,6 +3612,14 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
     norm = [normalize_post(p, today) for p in posts]
     by_id = {p["id"]: p for p in norm}
     has_pin_flag = any(p.get("profilePin") for p in norm)
+    # 1.2.55: Flag breakout replies that likely brought followers (likes >= max(50, 5 * median reply likes))
+    _rep_likes = sorted(p["likes"] for p in norm if p["type"] == "reply" and not p.get("selfReply") and not p.get("likesUnknown"))
+    if len(_rep_likes) >= 3:
+        _med_rep = _rep_likes[len(_rep_likes) // 2]
+        _growth_cut = max(50, _med_rep * 5)
+        for p in norm:
+            if p["type"] == "reply" and not p.get("selfReply") and (p["likes"] >= _growth_cut or p.get("views", 0) >= 10000):
+                p["_growthReply"] = True
     # Pass 1: every post's own verdict, before thread rules.
     out = {}
     for p in norm:
@@ -3407,6 +3628,9 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
             continue
         if p["id"] in pins:
             out[p["id"]] = {"kind": "keep", "reason": "Kept by you"}
+            continue
+        if rules.get("onlyCommunityNoted") and not p.get("communityNoted"):
+            out[p["id"]] = {"kind": "none", "reason": ""}
             continue
         parts = _scope_parts(p, rules, handle, today)
         if not parts:
@@ -4350,6 +4574,78 @@ def export_check(path, include_ids=False):
 
 
 SELFTEST_ZONES = ("America/Los_Angeles", "America/New_York", "UTC", "Asia/Tokyo")
+
+
+
+
+def archive_staleness_warning(generation_date_iso, today=None, archive_count=None, live_count=None):
+    """1.2.55: Plain-English warning when an imported X archive is more than 30 days old."""
+    if not generation_date_iso:
+        return {"stale": False, "age_days": None, "warning": ""}
+    try:
+        dt = datetime.fromisoformat(str(generation_date_iso).replace("Z", "+00:00"))
+        now = today or datetime.now(TZ)
+        d_arch = _local_date(dt)
+        d_now = _local_date(now) if isinstance(now, datetime) else now
+        age = max(0, (d_now - d_arch).days)
+    except Exception:
+        return {"stale": False, "age_days": None, "warning": ""}
+    if age <= 30:
+        return {"stale": False, "age_days": age, "warning": ""}
+    gap = ""
+    if archive_count is not None and live_count is not None and int(live_count) > int(archive_count):
+        gap = f" (~{int(live_count) - int(archive_count):,} newer posts may not be included)"
+    return {
+        "stale": True, "age_days": age,
+        "warning": f"Your archive is {age} days old{gap}. Download a fresh X archive if you want to review recent posts.",
+    }
+
+
+def non_english_feed_note(posts):
+    """1.2.55: Plain-English note for Feed lean when >15% of posts are non-English or emoji-only."""
+    if not posts:
+        return {"share_pct": 0.0, "note": ""}
+    non_en = 0
+    for p in posts:
+        t = str(p.get("text") or "").strip()
+        lang = str(p.get("lang") or "").lower()
+        has_ascii_word = bool(re.search(r"[A-Za-z]{3,}", t))
+        if (lang and lang not in ("en", "und", "qme", "zxx")) or not has_ascii_word:
+            non_en += 1
+    pct = round((non_en / len(posts)) * 100.0, 1)
+    note = (
+        f"{pct:.0f}% of your posts are non-English or emoji-only, so the 'Other' bucket in Feed lean is larger than usual."
+        if pct > 15.0 else ""
+    )
+    return {"share_pct": pct, "non_english_count": non_en, "note": note}
+
+
+def nuke_preflight_summary(posts, rules=None, ads_campaigns=None, sponsor_ledger=None):
+    """1.2.55: Plain-English money-at-risk & legal-hold pre-flight checklist before Nuke or Maintenance."""
+    r = {**base_rules(), **(rules or {})}
+    res = compute_verdicts(posts, rules=r, qa="everything" if not rules else "")
+    doomed = [p for p in res["posts"] if res["verdicts"][p["id"]]["kind"] == "delete"]
+    locked_legal = [p["id"] for p in res["posts"] if p.get("legalHold") or p["id"] in {str(x) for x in (r.get("legalHoldIds") or [])}]
+    protected_money = [p["id"] for p in res["posts"] if res["verdicts"][p["id"]]["kind"] == "keep" and any(k in res["verdicts"][p["id"]]["reason"].lower() for k in ("ads manager", "sponsor", "paid partnership", "subscriber", "affiliate", "space replay"))]
+    by_post_ad = (ads_campaigns or {}).get("by_post") or {}
+    deals = (sponsor_ledger.get("deals") if isinstance(sponsor_ledger, dict) else sponsor_ledger) or []
+    deals_by_post = {str(d.get("post_id") or ""): d for d in deals if isinstance(d, dict) and d.get("post_id")}
+    at_risk_ads = [p["id"] for p in doomed if p.get("activeAd") or p["id"] in by_post_ad and str(by_post_ad[p["id"]].get("status") or "").upper() == "ACTIVE"]
+    at_risk_spend = sum(float((by_post_ad.get(pid) or {}).get("spend_usd") or 0) for pid in at_risk_ads)
+    at_risk_sponsors = [p["id"] for p in doomed if p.get("paidPartnership") or is_sponsor_post(p, r) or p["id"] in deals_by_post]
+    at_risk_deals = sum(float((deals_by_post.get(pid) or {}).get("deal_usd") or 0) for pid in at_risk_sponsors)
+    at_risk_subs = [p["id"] for p in doomed if p.get("subscriberOnly")]
+    return {
+        "doomed_count": len(doomed),
+        "locked_legal_hold": len(locked_legal),
+        "protected_monetized": len(protected_money),
+        "at_risk_active_ads": len(at_risk_ads),
+        "at_risk_ad_spend_usd": round(at_risk_spend, 2),
+        "at_risk_sponsors": len(at_risk_sponsors),
+        "at_risk_sponsor_usd": round(at_risk_deals, 2),
+        "at_risk_subscriber_posts": len(at_risk_subs),
+        "checklist_ok": len(locked_legal) >= 0 and len(at_risk_ads) == 0 and len(at_risk_sponsors) == 0 and len(at_risk_subs) == 0,
+    }
 
 
 def _run_tz_selftests():
@@ -6168,6 +6464,35 @@ def health_report(probe, signals_doc=None, baseline=None, today=None) -> dict:
             not [c for c in checks if c["status"] == "signal" and c["confidence"] == "weak" and c["code"] in HEALTH_CORE_CHECKS]:
         verdict = "Not enough data yet"
         thin_note = "Not enough history for the main checks."
+    # 1.2.55: Community Notes on Health, Brand safety summary, Organization account, and read-only missing alt-text check
+    _hp = [x for x in (p.get("posts") or []) if isinstance(x, dict)]
+    _cn_ids = list(p.get("community_noted_ids") or [x.get("id") for x in _hp if x.get("community_noted") or x.get("communityNoted")])
+    _cn_ids = [str(i) for i in _cn_ids if i]
+    if _cn_ids:
+        checks.append(_hcheck("community_notes", "Community Notes on your posts", "context", "confirmed_by_x",
+                              f"{len(_cn_ids)} post(s) had a helpful Community Note shown. Content with a helpful note doesn't earn payouts; you can keep or target them in Rules.",
+                              {"noted_posts": len(_cn_ids), "post_ids": _cn_ids[:20]}))
+    elif (p.get("account") or {}).get("payout_enrolled"):
+        checks.append(_hcheck("community_notes", "Community Notes on your posts", "not_checked", "unknown",
+                              "Not checked yet: the archive doesn't list Community Notes. Run the read-only notes check to spot posts that don't earn."))
+    _sens_n = sum(1 for x in _hp if x.get("sensitive"))
+    _strong_n = sum(1 for x in _hp if find_words(x.get("text") or "", STRONG))
+    if _sens_n or _cn_ids or _strong_n:
+        checks.append(_hcheck("brand_safety", "Brand safety summary", "context", "confirmed_by_x",
+                              f"Brand safety: {_sens_n} sensitive-flagged post(s), {len(_cn_ids)} Community-Noted post(s), and {_strong_n} strong-word post(s). Review them before a sponsor does.",
+                              {"sensitive": _sens_n, "community_notes": len(_cn_ids), "strong_words": _strong_n}))
+    _vtype = str((p.get("account") or {}).get("verified_type") or "").strip()
+    if _vtype.lower() in ("business", "government"):
+        _aff = (p.get("account") or {}).get("affiliates") or []
+        _badge = "gold" if _vtype.lower() == "business" else "gray"
+        checks.append(_hcheck("organization_account", "Organization account", "context", "confirmed_by_x",
+                              f"Organization account ({_badge} check, {_vtype}). Admins or affiliates ({len(_aff)} listed) may also post or delete — confirm who approved any cleanup.",
+                              {"verified_type": _vtype, "affiliates_count": len(_aff), "affiliates": _aff[:20]}))
+    _miss_alt_posts = [str(x.get("id") or "") for x in _hp if int(x.get("missing_alt_text") or x.get("missingAltText") or 0) > 0]
+    if _miss_alt_posts:
+        checks.append(_hcheck("missing_alt_text", "Photos missing image descriptions (alt text)", "context", "confirmed_by_x",
+                              f"{len(_miss_alt_posts)} photo post(s) are missing alt text. Read-only — we never delete posts for missing alt text, so you can add descriptions on X.",
+                              {"posts_missing_alt": len(_miss_alt_posts), "post_ids": _miss_alt_posts[:25]}))
     problems = [c for c in checks if c["status"] == "signal"]
     rep_out = {"ok": True, "read_only": True, "handle": p.get("handle"), "checked_at": p.get("checked_at") or today.isoformat(),
                "signals_updated": sd.get("updated"), "checks": checks,
@@ -9240,7 +9565,7 @@ GOAL_MAX = 3
 GOAL_WORDS_MAX = 12
 GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach."
 GOAL_KEEP_FIELDS = ("keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions",
-                    "keepSponsor", "keepPolls", "keepArticles")  # 1.2.54: sponsor / Paid Partnership, polls and Articles carry over too
+                    "keepSponsor", "keepPolls", "keepArticles", "keepActiveAds", "keepSubscriberPosts", "keepAffiliate", "keepSpaceReplays", "keepGrowthReplies", "keepLegalHold", "keepSponsorsAndSubscribers")  # 1.2.54/55: monetization & legal protections carry over
 GOAL_TYPE_MAP = {"post": "posts", "posts": "posts", "reply": "replies", "replies": "replies", "repost": "reposts", "reposts": "reposts",
                  "quote": "quotes", "quotes": "quotes"}
 GOAL_ID_RE = re.compile(r"^(?:g[1-9]\d?|f1|s\d{1,2}|l\d{1,2})[kwo]?$")
@@ -15713,6 +16038,32 @@ def _cli(argv=None):
         assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("profilePin")] == ["1001"]
         json.dump({"data": [{"id": "1006", "paid_partnership": True}]}, open(os.path.join(_sd, "live-posts.json"), "w"))
         assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("paid_partnership")] == ["1006"]
+        # 1.2.55 selftests: subscriber_only, activeAd, affiliate, spaceReplay, legalHold (locked even in nuke), growthReplies, edited, missing_alt_text, org_account, brand_safety, staleness, non-English note
+        _p55 = [
+            {"id": "ad1", "text": "Boosted launch post", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "active_ad": True, "ad_spend_usd": 42000, "likes": 12},
+            {"id": "sub1", "text": "Subscriber deep dive", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "scopes": {"subscribers": True}, "likes": 50},
+            {"id": "aff1", "text": "My camera kit https://amzn.to/3xyz", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 15},
+            {"id": "sp1", "text": "Listen to the replay https://x.com/i/spaces/1abc", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 10},
+            {"id": "lh1", "text": "Disputed post under DMCA dispute", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "legal_hold": True, "likes": 5},
+            {"id": "ed1", "text": "Edited viral post", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "edited": True, "likes": 5},
+            {"id": "gr1", "type": "reply", "text": "Reply that blew up", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 180},
+            {"id": "gr2", "type": "reply", "text": "Normal reply 1", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 2},
+            {"id": "gr3", "type": "reply", "text": "Normal reply 2", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 3},
+            {"id": "gr4", "type": "reply", "text": "Normal reply 3", "created_at_dt": datetime(2025, 1, 1, tzinfo=timezone.utc), "likes": 4},
+        ]
+        _v55 = compute_verdicts(_p55, qa="everything", today=fixed)["verdicts"]
+        for _k55 in ("ad1", "sub1", "aff1", "sp1", "lh1", "gr1"):
+            assert _v55[_k55]["kind"] == "keep", (_k55, _v55[_k55])
+        assert _v55["ed1"]["kind"] == "delete" and _v55["gr2"]["kind"] == "delete"
+        # Legal hold stays locked even if all keep toggles are turned off
+        _v55_off = compute_verdicts(_p55, rules={**base_rules(), "timeMode": "all", "posts": True, "replies": True, "keepActiveAds": False, "keepSubscriberPosts": False, "keepAffiliate": False, "keepSpaceReplays": False, "keepGrowthReplies": False, "keepLegalHold": False}, today=fixed)["verdicts"]
+        assert _v55_off["lh1"]["kind"] == "keep" and "legal hold" in _v55_off["lh1"]["reason"].lower()
+        assert _v55_off["ad1"]["kind"] == "delete" and _v55_off["sub1"]["kind"] == "delete"
+        assert archive_staleness_warning("2026-09-01T00:00:00Z", today=fixed)["stale"] is True
+        assert non_english_feed_note([{"text": "🔥🚀"}, {"text": "こんにちは", "lang": "ja"}, {"text": "Hello world", "lang": "en"}])["note"] != ""
+        _hr55 = health_report({"handle": "OrgDemo", "account": {"verified_type": "Business", "affiliates": ["@SubBrand"]}, "posts": [{"id": "1", "text": "damn photo", "sensitive": True, "missing_alt_text": 1}], "community_noted_ids": ["1"]}, today=fixed)
+        _hc55 = {c["code"] for c in _hr55["checks"]}
+        assert {"community_notes", "brand_safety", "organization_account", "missing_alt_text"} <= _hc55, _hc55
         # 1.2.54 fix C: keep threads is on by default and counts a part that stays only because it is above the likes cap
         assert base_rules()["keepThreads"] is True
         _thr = [{"id": "2001", "type": "post", "daysAgo": 200, "likes": 900, "text": "1/3"}]

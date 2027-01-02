@@ -44,3 +44,8 @@ One bot, any number of X accounts (no cap). Each account has its own folder, bro
 ## Remove an account
 - "remove account @handle": ask the owner to type the exact phrase `REMOVE @handle`, then `accounts remove --handle H --confirm "REMOVE @handle"`. That wipes the account's folder and its browser profile on the bot's computer (nothing on X).
 - **Your first account stays; you can remove the others.** Its data is the bot's main folder, so it can't be removed here. An account that is deleting or waiting in the queue can't be removed until it's taken out of the queue.
+
+
+## Two XPC copies on the same X account (cross-box risk)
+
+Within one computer, X Post Cleaner's queue enforces one active delete run at a time. If you run two separate XPC copies on different computers pointed at the **same** X account, X itself has no cross-box lock. Before starting a batch, XPC checks for recent delete or rate-limit signals in the last 5 minutes (`check_concurrent_activity`) and stops if another session appears active. Never run two bots on the same X account at the same time.
