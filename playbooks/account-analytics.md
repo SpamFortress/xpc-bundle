@@ -54,3 +54,6 @@ Coverage first (days and sources, what's missing). Headline (period, total, bigg
 - "Run health check" and "Set up outside view": see playbooks/account-health.md and playbooks/outside-view.md.
 
 - an-me --store S --me me.json (1 API call via `getUsersMe` with `active_follower_count` and `verified_followers_count`; populates Active and Verified followers without scraping X Analytics)
+
+## Viral post formats & Experiments tagging (1.2.57)
+Read `playbooks/viral-formats.md` when the owner uses the 10 viral format templates in "Help me write this", tags posts by format on the Experiments tab, or triggers the draft originality heads-up.

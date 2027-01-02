@@ -6,7 +6,7 @@ CSV header-drift detection, and Dec 31 safety fixes). Zero network calls."""
 import csv, gzip, html, io, json, math, os, re, statistics
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.2.56"
+__version__ = "1.2.57"
 OCR_CUTOVER = "2026-09-25"
 OAUTH1A_RETIRE_DATE = "2027-03-31"
 XCHAT_ENCRYPTED_DATE = "2027-01-01"
@@ -825,6 +825,350 @@ def filter_sponsors_and_subscribers(rows, sponsor_handles=(), subscriber_handles
             remaining.append(row)
     return {"kept": kept, "remaining": remaining, "kept_count": len(kept)}
 
+
+# ---------------- 1.2.57: Viral Post Formats, Format Experiments & Draft Originality Warning ----------------
+VIRAL_FORMATS_SOURCE = {
+    "handle": "@LoganTGott",
+    "title": "Top 10 viral content formats on X right now",
+    "url": "https://x.com/LoganTGott/status/2138766184216490367",
+}
+
+VIRAL_FORMATS = [
+    {
+        "id": "article_quotes",
+        "title": "X Article + quote reposts",
+        "template": "Publish one deep X Article on [Topic] with a clean cover image, then quote-repost your best takeaways in the first hour.",
+        "tip": "Write one substantial, useful Article with a clear header, then share 2–3 quote reposts highlighting the sharpest points so readers see the payoff right in the feed.",
+    },
+    {
+        "id": "flowchart_check",
+        "title": '"How to tell if [X] is [Y]" flowchart',
+        "template": "How to tell if your [subject] is [outcome] — follow the yes/no path.",
+        "tip": "Sketch one playful, hand-drawn yes/no decision chart on a single page and post it with a short one-line hook.",
+    },
+    {
+        "id": "tiered_ranking_grid",
+        "title": '"The [things] making the most [metric]" tiered grid',
+        "template": "The [group of items] leading in [real metric], ranked into tiers (No. 1, 2–5, 6–10…).",
+        "tip": "Sort dozens of logos, accounts, or tools into clear ranked bands backed by one real, verifiable number on a single tall graphic.",
+    },
+    {
+        "id": "top_cards_carousel",
+        "title": '"Top [things] right now (copy these)" tall cards',
+        "template": "Top [N] [tactics or examples] working right now in [niche] — 1 breakdown card per item.",
+        "tip": "Build around 10 tall swipeable cards—one per item—each with a headline stat, a quick breakdown of why it works, and a real example.",
+    },
+    {
+        "id": "two_by_two_matrix",
+        "title": '"Who actually has [trait] in [niche]?" 2×2 chart',
+        "template": "Where everyone in [niche] actually lands: [Axis A] vs. [Axis B].",
+        "tip": "Place recognizable names or brands on a simple 2×2 quadrant with two sharp, opinionated axes that invite friendly debate in the replies.",
+    },
+    {
+        "id": "meme_roast_cards",
+        "title": '"How I see every [category]" meme cards',
+        "template": "How I see every [brand, role, or tool] in [niche]: [one-line playful take].",
+        "tip": "Pair a clean logo or caricature with a punchy one-line joke in that brand's or persona's voice; post 4 to 10 cards together.",
+    },
+    {
+        "id": "founder_notes_lessons",
+        "title": '"[Famous founder] on how to [outcome]" notes lessons',
+        "template": "[Person or founder] on how to [desired outcome]: [N] lessons worth keeping.",
+        "tip": "Distill one great talk or interview into phone-notes screenshots with a highlighted title, bold subheadings, and crisp one-line bullets.",
+    },
+    {
+        "id": "bold_experiment_clip",
+        "title": '"[Company] tried [bold experiment]" captioned clip',
+        "template": "[Company or person] tried [unusual experiment]. Here is what happened:",
+        "tip": "Cut a short podcast or interview video clip with large burned-in captions, and set up the tension in your post text so the clip delivers the payoff.",
+    },
+    {
+        "id": "content_machine_teardown",
+        "title": '"How [company] built a content machine" teardown',
+        "template": "How [company or creator] built a [result] engine: [volume] per day, broken down on one page.",
+        "tip": "Summarize a standout growth or content playbook onto one clean teardown sheet: logo, posting cadence, key numbers, channel split, and sources.",
+    },
+    {
+        "id": "niche_bookshelf",
+        "title": '"[Niche] bookshelf essentials"',
+        "template": "The [niche] bookshelf: [N] books that actually changed how I think about [topic].",
+        "tip": "Design a clean visual shelf of book spines side by side for one focused niche so readers bookmark it as a reading list.",
+    },
+]
+VIRAL_FORMAT_BY_ID = {f["id"]: f for f in VIRAL_FORMATS}
+
+def guess_post_format(post):
+    """1.2.57: Auto-guess which of the 10 viral formats a post uses from text and media metadata."""
+    p = post if isinstance(post, dict) else {"text": str(post or "")}
+    text = str(p.get("text") or p.get("full_text") or "").strip()
+    low = text.lower()
+    is_article = bool(p.get("is_article") or p.get("isArticle") or p.get("article") or "x.com/i/article" in low)
+    has_video = bool(p.get("has_video") or p.get("hasVideo") or "video" in str(p.get("media_type") or "").lower()
+                     or any("video" in str(m).lower() for m in (p.get("media_types") or [])))
+    is_quote = bool(p.get("is_quote") or p.get("isQuote") or p.get("quoted_status_id") or p.get("quoted_id"))
+    img_n = int(p.get("image_count") or p.get("imageCount") or (p.get("media_count") if not has_video else 0) or 0)
+
+    if is_article or (is_quote and "article" in low):
+        return {"format_id": "article_quotes", "confidence": "high", "reason": "X Article or quote repost of an Article"}
+    if "how to tell if" in low or "flowchart" in low or "decision tree" in low:
+        return {"format_id": "flowchart_check", "confidence": "high", "reason": "Matches 'How to tell if' / flowchart cues"}
+    if ("making the most" in low) or ("ranked into tiers" in low) or ("tier" in low and ("grid" in low or "top 100" in low or "no. 1" in low or "2-5" in low or "2–5" in low)):
+        return {"format_id": "tiered_ranking_grid", "confidence": "high", "reason": "Matches tiered ranking grid cues"}
+    if ("2x2" in low or "2×2" in low or "quadrant" in low or "who actually has" in low or ("axis" in low and "chart" in low)):
+        return {"format_id": "two_by_two_matrix", "confidence": "high", "reason": "Matches 2×2 chart / quadrant cues"}
+    if "how i see every" in low or ("meme card" in low) or ("roast" in low and img_n >= 2):
+        return {"format_id": "meme_roast_cards", "confidence": "high", "reason": "Matches 'How I see every' meme card cues"}
+    if "content machine" in low or "teardown" in low or ("built a " in low and ("posts a day" in low or "posts/day" in low or "engine" in low)):
+        return {"format_id": "content_machine_teardown", "confidence": "high", "reason": "Matches one-page content machine teardown cues"}
+    if "bookshelf" in low or ("books" in low and ("essentials" in low or "reading list" in low or "spines" in low)):
+        return {"format_id": "niche_bookshelf", "confidence": "high", "reason": "Matches niche bookshelf cues"}
+    if ("on how to" in low and ("lesson" in low or "notes" in low or "interview" in low or img_n >= 1)) or "notes screenshot" in low:
+        return {"format_id": "founder_notes_lessons", "confidence": "medium", "reason": "Matches founder notes / interview lessons cues"}
+    if (has_video and ("tried" in low or "experiment" in low or "podcast" in low or "clip" in low)) or ("tried " in low and "clip" in low):
+        return {"format_id": "bold_experiment_clip", "confidence": "medium", "reason": "Matches bold-experiment captioned clip cues"}
+    if (re.search(r"\btop\s+\d+", low) and ("right now" in low or "copy these" in low or "formats" in low or "card" in low or img_n >= 4)) or ("top " in low and "copy these" in low):
+        return {"format_id": "top_cards_carousel", "confidence": "medium", "reason": "Matches 'Top [things] right now' tall cards cues"}
+    return {"format_id": None, "confidence": "low", "reason": "No clear viral format pattern matched"}
+
+def tag_posts_by_format(posts, overrides=None):
+    """1.2.57: Tag owner posts by viral format (auto-guess from text/media; owner overrides win)."""
+    ov = {str(k): (v if (v in VIRAL_FORMAT_BY_ID or v is None) else None) for k, v in (overrides or {}).items()}
+    out = []
+    for p in (posts or []):
+        pid = str(p.get("id") or "")
+        guess = guess_post_format(p)
+        auto_fid = guess["format_id"]
+        if pid in ov:
+            fid = ov[pid]
+            src = "owner"
+        else:
+            fid = auto_fid
+            src = "auto" if fid else "untagged"
+        out.append({
+            "id": pid,
+            "text": str(p.get("text") or p.get("full_text") or "")[:180],
+            "format_id": fid,
+            "auto_format_id": auto_fid,
+            "source": src,
+            "views": int(p.get("views") or p.get("impressions") or 0),
+            "likes": int(p.get("likes") or 0),
+            "bookmarks": int(p.get("bookmarks") or 0),
+            "url": str(p.get("url") or ""),
+            "date": str(p.get("date") or p.get("created_at") or "")[:10],
+        })
+    return out
+
+def format_experiment_stats(posts, overrides=None, min_posts=3):
+    """1.2.57: Per-format results strictly from the owner's own posts (median views/likes/bookmarks, count, best example)."""
+    tagged = tag_posts_by_format(posts, overrides=overrides)
+    buckets = {}
+    for row in tagged:
+        fid = row["format_id"]
+        if not fid or fid not in VIRAL_FORMAT_BY_ID:
+            continue
+        buckets.setdefault(fid, []).append(row)
+    rows = []
+    for fid, items in buckets.items():
+        views = sorted(x["views"] for x in items)
+        likes = sorted(x["likes"] for x in items)
+        bms = sorted(x["bookmarks"] for x in items)
+        best = max(items, key=lambda x: (x["views"], x["likes"], x["bookmarks"]))
+        rows.append({
+            "format_id": fid,
+            "title": VIRAL_FORMAT_BY_ID[fid]["title"],
+            "count": len(items),
+            "median_views": int(round(statistics.median(views))),
+            "median_likes": int(round(statistics.median(likes))),
+            "median_bookmarks": int(round(statistics.median(bms))),
+            "enough_data": len(items) >= int(min_posts),
+            "best_post": {
+                "id": best["id"],
+                "text": best["text"],
+                "views": best["views"],
+                "likes": best["likes"],
+                "bookmarks": best["bookmarks"],
+                "url": best["url"],
+            },
+        })
+    rows.sort(key=lambda r: (-r["median_views"], -r["count"], r["format_id"]))
+    total_tagged = sum(r["count"] for r in rows)
+    has_enough = any(r["enough_data"] for r in rows)
+    if total_tagged == 0:
+        note = "Not enough posts yet — no posts are tagged with a format yet. Tag at least 3 posts in a format to compare your own medians."
+    elif not has_enough:
+        note = f"Not enough posts yet — you have {total_tagged} tagged post(s), but no format has at least {min_posts} posts yet for a reliable median."
+    else:
+        ready = sum(1 for r in rows if r["enough_data"])
+        note = f"Comparing {total_tagged} of your own tagged posts across {len(rows)} format(s) ({ready} with {min_posts}+ posts)."
+    return {
+        "formats": rows,
+        "tagged_posts": tagged,
+        "total_tagged": total_tagged,
+        "min_posts": int(min_posts),
+        "has_enough_data": has_enough,
+        "status_note": note,
+        "source_credit": VIRAL_FORMATS_SOURCE,
+    }
+
+DRAFT_TEMPLATE_NOTE = "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting."
+
+def _draft_words(text):
+    t = str(text or "")
+    clean = re.sub(r"https?://t\.co/\S+", lambda m: " " * len(m.group(0)), t)
+    return [(m.group(0).lower(), m.start(), m.end()) for m in re.finditer(r"[A-Za-z0-9]+", clean)]
+
+def _draft_link(value):
+    v = str(value or "").strip()
+    m = re.search(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/status/([0-9]+)", v, re.I)
+    if m:
+        h = "" if m.group(1).lower() == "i" else m.group(1)
+        return h, ("https://x.com/" + m.group(1) + "/status/" + m.group(2))
+    return "", ""
+
+def _draft_attribution(value):
+    v = str(value or "").strip()
+    h, u = _draft_link(v)
+    if u:
+        return h, u
+    m = re.fullmatch(r"@?([A-Za-z0-9_]{1,15})", v)
+    if m:
+        return m.group(1), ""
+    m = re.fullmatch(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{1,15})/?", v, re.I)
+    return (m.group(1), "") if m else ("", "")
+
+def check_draft_originality(draft_text, reference_examples=None, external_posts=None, min_overlap=0.6):
+    """1.2.57: Tiered warning for drafts matching another creator's actual post. Own templates get a gentle note.
+    Warning only; never blocks drafting or posts anything."""
+    draft = str(draft_text or "")
+    dw = _draft_words(draft)
+    dl = [w[0] for w in dw]
+    dtoks = set(dl)
+    norm = " ".join(dl)
+    own_template = False
+    template_like = False
+    for f in VIRAL_FORMATS:
+        tl = [w[0] for w in _draft_words(f["template"])]
+        ttoks = set(tl)
+        if norm and norm == " ".join(tl):
+            own_template = True
+            template_like = True
+        elif len(dtoks) >= 4 and len(ttoks) >= 4:
+            if len(dtoks & ttoks) / max(1, min(len(dtoks), len(ttoks))) >= 0.6:
+                template_like = True
+    note = DRAFT_TEMPLATE_NOTE if template_like else ""
+
+    def no_warning(pct=0):
+        return {"warning": False, "blocks": False, "severity": "template" if note else "none", "match_pct": pct,
+                "matched_label": "", "matched_source": "", "message": note, "template_note": note,
+                "source_handle": "", "source_url": "", "source_link_kind": "", "segments": []}
+
+    if len(dtoks) < 4 or own_template:
+        return no_warning()
+    candidates = []
+    for kind, items in (("reference", reference_examples or []), ("external", external_posts or [])):
+        for ex in items:
+            if isinstance(ex, str) and ex.strip() and kind == "reference":
+                ex = {"text": ex}
+            if not isinstance(ex, dict) or not (ex.get("text") or ex.get("source_text")):
+                continue
+            text = str(ex.get("text") or ex.get("source_text") or "")
+            h = str(ex.get("source_handle") or ex.get("handle") or ex.get("sourceHandle") or "").strip().lstrip("@")
+            if not re.fullmatch(r"[A-Za-z0-9_]{1,15}", h):
+                h = ""
+            _, u = _draft_link(ex.get("source_url") or ex.get("sourceUrl") or ex.get("url") or "")
+            uh, _ = _draft_link(u)
+            if ex.get("attribution"):
+                ah, au = _draft_attribution(ex.get("attribution"))
+                h = ah or h
+                u = au or u
+                uh = ah if au else uh
+            if not h and uh:
+                h = uh
+            if kind == "reference":
+                lh, lu = _draft_link(text)
+                if lu:
+                    h = h or lh
+                    u = u or lu
+                prefix = re.match(r"^\s*@([A-Za-z0-9_]{1,15})\s*:\s*", text)
+                if prefix:
+                    h = h or prefix.group(1)
+                    text = text[prefix.end():]
+            text = re.sub(r"https?://(?:www\.|mobile\.)?(?:x\.com|twitter\.com)/[A-Za-z0-9_]{1,15}/status/[0-9]+(?:\?\S*)?", " ", text, flags=re.I)
+            source = ("@" + h + "'s post") if h else ("your pasted example" if kind == "reference" else "another account's post")
+            candidates.append({"label": ("@" + h) if h else ("Source example" if kind == "reference" else "Another account's post"),
+                               "source": source, "text": text, "handle": h, "url": u, "kind": kind})
+
+    def phrase_marks(dwords, cwords, n):
+        grams = set(tuple(cwords[i:i+n]) for i in range(len(cwords)-n+1))
+        marks = [False] * len(dwords)
+        for i in range(len(dwords)-n+1):
+            if tuple(dwords[i:i+n]) in grams:
+                for j in range(i, i+n):
+                    marks[j] = True
+        return marks
+
+    best = None
+    for c in candidates:
+        cl = [w[0] for w in _draft_words(c["text"])]
+        ct = set(cl)
+        if len(ct) < 4:
+            continue
+        shared_n = len(dtoks & ct)
+        dc = shared_n / len(dtoks)
+        sc = shared_n / len(ct)
+        marks = phrase_marks(dl, cl, 4)
+        phrase = any(marks)
+        if sc >= 0.8 or (dc >= 0.8 and sc >= 0.6):
+            severity = "full"
+        elif phrase or (shared_n >= 4 and dc >= min(0.5, float(min_overlap)) and sc >= min(0.5, float(min_overlap))):
+            severity = "partial"
+        else:
+            severity = "none"
+        overlap = (dc + sc) / 2
+        rank = ({"none": 0, "partial": 1, "full": 2}[severity], overlap, 1 if c["handle"] else 0)
+        if best is None or rank > best[0]:
+            best = (rank, c, severity, overlap, marks, cl, ct)
+    if best is None:
+        return no_warning()
+    _, c, severity, overlap, marks, cl, ct = best
+    pct = int(math.floor(overlap * 100 + 0.5))
+    if severity == "none":
+        return no_warning(pct)
+    if severity == "full" or not any(marks):
+        marks = [w in ct for w in dl] if severity == "full" else phrase_marks(dl, cl, 2)
+        if not any(marks):
+            marks = [w in ct and len(w) >= 4 for w in dl]
+    segments = []
+    pos = 0
+    i = 0
+    while i < len(dw):
+        if not marks[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(dw) and marks[j+1]:
+            j += 1
+        start, end = dw[i][1], dw[j][2]
+        if start > pos:
+            segments.append({"text": draft[pos:start], "match": False})
+        segments.append({"text": draft[start:end], "match": True})
+        pos = end
+        i = j + 1
+    if pos < len(draft):
+        segments.append({"text": draft[pos:], "match": False})
+    h = c["handle"]
+    if severity == "full":
+        subject = ("@" + h + "'s post") if h else ("the example you pasted" if c["kind"] == "reference" else "another creator's post")
+        message = "This is a copy of " + subject + ". Posting it as your own can make it ineligible for creator payouts, can hurt your payout eligibility, and the original creator can report it."
+    else:
+        subject = ("a post by @" + h) if h else ("the example you pasted" if c["kind"] == "reference" else "another creator's post")
+        message = "Parts of this match " + subject + ". Rewrite those parts in your own words."
+    url = c["url"] or (("https://x.com/" + h) if h else "")
+    return {"warning": True, "blocks": False, "severity": severity, "match_pct": pct,
+            "matched_label": c["label"], "matched_source": c["source"], "message": message, "template_note": "",
+            "source_handle": h, "source_url": url, "source_link_kind": "post" if c["url"] else ("profile" if h else ""),
+            "segments": segments}
+
 def selftest():
     # Payout Pace Tier 1, Tier 2, rollover, suppression
     p1 = payout_pace_estimate([
@@ -919,6 +1263,67 @@ def selftest():
     assert mar["active_ads"] == 1 and mar["active_ad_spend_usd"] == 42000.0 and mar["subscriber_posts"] == 1 and mar["legal_hold_posts"] == 1 and mar["has_risk"]
     fs = filter_sponsors_and_subscribers([{"handle": "ApexBrand"}, {"handle": "Fan42"}, {"handle": "RandomAcct"}], sponsor_handles=["@ApexBrand"], subscriber_handles=["fan42"])
     assert fs["kept_count"] == 2 and len(fs["remaining"]) == 1
+
+    # 1.2.57 selftests: 10 viral formats, auto-guess & owner-override tagging, per-format stats, draft originality warning
+    assert len(VIRAL_FORMATS) == 10 and VIRAL_FORMATS_SOURCE["handle"] == "@LoganTGott"
+    assert guess_post_format({"text": "New deep guide", "is_article": True})["format_id"] == "article_quotes"
+    assert guess_post_format({"text": "How to tell if your camera rig is overkill — follow the yes/no flowchart"})["format_id"] == "flowchart_check"
+    assert guess_post_format({"text": "The newsletter tools making the most revenue this quarter, ranked into tiers"})["format_id"] == "tiered_ranking_grid"
+    assert guess_post_format({"text": "Top 10 editing tricks right now (copy these)", "image_count": 10})["format_id"] == "top_cards_carousel"
+    assert guess_post_format({"text": "Who actually has taste in camera gear? 2×2 chart"})["format_id"] == "two_by_two_matrix"
+    assert guess_post_format({"text": "How I see every lens brand in 2026", "image_count": 6})["format_id"] == "meme_roast_cards"
+    assert guess_post_format({"text": "Famous founder on how to ship faster: 7 lessons from the interview", "image_count": 2})["format_id"] == "founder_notes_lessons"
+    assert guess_post_format({"text": "This studio tried a 4-day edit sprint — watch the clip", "has_video": True})["format_id"] == "bold_experiment_clip"
+    assert guess_post_format({"text": "How Acme built a content machine: 15 posts a day teardown"})["format_id"] == "content_machine_teardown"
+    assert guess_post_format({"text": "The indie filmmaker bookshelf essentials"})["format_id"] == "niche_bookshelf"
+    assert guess_post_format({"text": "Good morning everyone, coffee is great today"})["format_id"] is None
+    _fp = [
+        {"id": "f1", "text": "How to tell if your lens is sharp", "views": 10000, "likes": 300, "bookmarks": 90, "url": "https://x.com/DemoCreator/status/f1"},
+        {"id": "f2", "text": "How to tell if your audio is clipping", "views": 22000, "likes": 620, "bookmarks": 210, "url": "https://x.com/DemoCreator/status/f2"},
+        {"id": "f3", "text": "How to tell if your lighting is flat", "views": 16000, "likes": 450, "bookmarks": 140, "url": "https://x.com/DemoCreator/status/f3"},
+        {"id": "f4", "text": "Random morning post", "views": 5000, "likes": 80, "bookmarks": 12, "url": "https://x.com/DemoCreator/status/f4"},
+    ]
+    st_small = format_experiment_stats(_fp[:2], min_posts=3)
+    assert st_small["has_enough_data"] is False and "Not enough posts yet" in st_small["status_note"]
+    st_ok = format_experiment_stats(_fp, overrides={"f4": "niche_bookshelf"}, min_posts=3)
+    assert st_ok["has_enough_data"] is True and st_ok["total_tagged"] == 4
+    fc_row = [r for r in st_ok["formats"] if r["format_id"] == "flowchart_check"][0]
+    assert fc_row["count"] == 3 and fc_row["median_views"] == 16000 and fc_row["median_likes"] == 450 and fc_row["median_bookmarks"] == 140 and fc_row["best_post"]["id"] == "f2"
+    bk_row = [r for r in st_ok["formats"] if r["format_id"] == "niche_bookshelf"][0]
+    assert bk_row["count"] == 1 and bk_row["enough_data"] is False
+    # Draft originality: own template, partial overlap, and full copy. Warnings never block.
+    _src57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend. The old hinges needed cleaning, and I replaced two broken wooden pegs before adding a final coat of wax."
+    _ext57 = [{"source_handle": "SmallMakerDemo", "source_url": "https://x.com/SmallMakerDemo/status/888", "source_text": _src57}]
+    for _f57 in VIRAL_FORMATS:
+        _r57 = check_draft_originality(_f57["template"], external_posts=_ext57)
+        assert _r57["severity"] == "template" and _r57["warning"] is False and _r57["blocks"] is False
+        assert _r57["message"] == DRAFT_TEMPLATE_NOTE and _r57["source_handle"] == ""
+    _partial57 = "Today I cleaned my own workbench and found a box of old tools. Then I repaired my grandfather's walnut cabinet using steam and hide glue, which was a new experience for me."
+    _pr57 = check_draft_originality(_partial57, external_posts=_ext57)
+    assert _pr57["severity"] == "partial" and _pr57["warning"] and not _pr57["blocks"]
+    assert _pr57["message"] == "Parts of this match a post by @SmallMakerDemo. Rewrite those parts in your own words."
+    assert _pr57["template_note"] == ""
+    assert "".join(x["text"] for x in _pr57["segments"]) == _partial57
+    assert any("repaired my grandfather's walnut cabinet" in x["text"] for x in _pr57["segments"] if x["match"])
+    _near57 = _src57.replace("rainy weekend", "rainy Sunday")
+    for _r57 in (
+        check_draft_originality(_src57, external_posts=_ext57),
+        check_draft_originality(_near57, external_posts=_ext57),
+        check_draft_originality(_src57, reference_examples=[_src57 + " https://x.com/SmallMakerDemo/status/888"]),
+        check_draft_originality(_src57 + " [topic]", external_posts=_ext57),
+    ):
+        assert _r57["severity"] == "full" and _r57["warning"] and not _r57["blocks"], _r57
+        assert _r57["message"] == "This is a copy of @SmallMakerDemo's post. Posting it as your own can make it ineligible for creator payouts, can hurt your payout eligibility, and the original creator can report it."
+        assert _r57["source_url"] == "https://x.com/SmallMakerDemo/status/888" and _r57["template_note"] == ""
+    _anon57 = check_draft_originality(_src57, reference_examples=[_src57])
+    assert _anon57["severity"] == "full" and "the example you pasted" in _anon57["message"] and _anon57["source_url"] == ""
+    _bad57 = check_draft_originality(_src57, external_posts=[{"handle": "SmallMakerDemo", "url": "javascript:alert(1)", "text": _src57}])
+    assert _bad57["source_url"] == "https://x.com/SmallMakerDemo" and _bad57["source_link_kind"] == "profile"
+    for _d57 in ("[topic]", "Three winter camera tips I learned shooting in [your location]",
+                 "After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero."):
+        _r57 = check_draft_originality(_d57, external_posts=_ext57)
+        assert _r57["severity"] == "none" and not _r57["warning"] and not _r57["blocks"] and _r57["message"] == ""
+
     return {"ok": True, "version": __version__}
 
 if __name__ == "__main__":

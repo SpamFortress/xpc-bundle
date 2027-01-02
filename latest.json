@@ -1,6 +1,6 @@
 {
-  "version": "1.2.56",
-  "tag": "xpc-v1.2.56",
-  "manifest_sha256": "dbeee7c062cbfb6ff83a26f9937158efc223da832d3d76abed5c8d67f9b95299",
-  "notes": "1.2.56: Frees room in the X Post Cleaner instructions by moving rarely-changing reference text (rule details, archive download and parse steps, Page build steps, tap cards, chat phrases, file lists) into 10 new playbooks/skill-*.md files that the instructions point to. No behavior change: approval, typed-confirm, nuke, money-at-risk, account-check, stop and pacing rules stay in the instructions."
+  "version": "1.2.57",
+  "tag": "xpc-v1.2.57",
+  "manifest_sha256": "8ef0c94a516518323f1dab67ab37a802a6d5dc442a8451b4c478bb544564522c",
+  "notes": "1.2.57: Adds 10 viral post format templates in Help me write this (drafting only, never posts, inspired by @LoganTGott), per-format post tagging and results with an inline SVG chart on the Experiments tab (from the owner's own data, with a clear not-enough-posts-yet state), and a plain-English draft originality heads-up that warns without blocking."
 }

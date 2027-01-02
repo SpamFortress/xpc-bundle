@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.56"
+__version__ = "1.2.57"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -5029,6 +5029,59 @@ def creator_page_data(posts_path, rules=None, qa="", handle="", pins=None, today
         floor = v53.check_midrun_payout_floor(data["verified_90d"], doomed)
         out["payoutFloor"] = {"pause": floor["pause"], "warning": floor["warning"].replace("post(s)", "posts"),
                               "remaining": floor["remaining_90d"]}
+    orig_posts = [p for p in posts if p.get("type") in ("post", None, "") and str(p.get("text") or "").strip()]
+    if orig_posts:
+        tagged_fmt = v53.tag_posts_by_format(orig_posts[:40], overrides=data.get("format_overrides") or {})
+        out["formatPosts"] = [
+            {
+                "id": t["id"],
+                "text": mask_ssn(t["text"])[:140],
+                "formatId": t["format_id"],
+                "autoFormatId": t["auto_format_id"],
+                "source": t["source"],
+                "views": t["views"],
+                "likes": t["likes"],
+                "bookmarks": t["bookmarks"],
+                "url": t["url"],
+                "date": t["date"],
+            }
+            for t in tagged_fmt
+        ]
+    # Local sources for the draft originality check; no requests to X.
+    draft_sources = []
+    seen_draft_sources = set()
+    supplied_sources = data.get("draft_sources") or []
+    if not isinstance(supplied_sources, list):
+        supplied_sources = []
+    candidates = []
+    for item in supplied_sources:
+        if isinstance(item, dict):
+            candidates.append((item.get("text") or item.get("source_text") or "",
+                               item.get("source_handle") or item.get("sourceHandle") or item.get("handle") or "",
+                               item.get("source_url") or item.get("sourceUrl") or item.get("url") or ""))
+    for post in posts:
+        if post.get("type") == "repost":
+            source_text = str(post.get("text") or "")
+            m = re.match(r"^RT @([A-Za-z0-9_]{1,15}):\s*(.*)$", source_text, re.S)
+            if m:
+                rh = m.group(1)
+                rid = str(post.get("retweeted_id") or post.get("repost_of_id") or "")
+                candidates.append((m.group(2), rh, ("https://x.com/" + rh + "/status/" + rid) if rid.isdigit() else ""))
+    for source_text, sh, su in candidates:
+        sh = str(sh or "").strip().lstrip("@")
+        source_text = str(source_text or "").strip()
+        if not source_text or not re.fullmatch(r"[A-Za-z0-9_]{1,15}", sh) or sh.lower() == target.lower():
+            continue
+        key = (sh.lower(), source_text)
+        if key in seen_draft_sources:
+            continue
+        seen_draft_sources.add(key)
+        _, safe_url = v53._draft_link(su)
+        draft_sources.append({"text": mask_ssn(source_text)[:500], "sourceHandle": sh, "sourceUrl": safe_url})
+        if len(draft_sources) >= 40:
+            break
+    if draft_sources:
+        out["draftSources"] = draft_sources
     return out
 
 
@@ -16463,11 +16516,86 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 88  # 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 89  # 1.2.57: + 1 (V1257FormatExperiments); 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
         # 1.2.54: default-ON sponsor/#ad/paid-partnership protection (removable via keepSponsor=False)
         assert is_sponsor_post({"id": "sp1", "text": "Great camera rig #ad"}) is True
         assert is_sponsor_post({"id": "sp2", "text": "Paid partnership with Acme"}) is True
         assert is_sponsor_post({"id": "sp3", "text": "Normal sunset shot"}) is False
+        # 1.2.57 Page/backend agreement: 10 viral formats, tagging, stats, and originality warning
+        _v53_57, _ = _creator_modules()
+        assert len(_v53_57.VIRAL_FORMATS) == 10
+        _p_full = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "page.canvas.tsx"), encoding="utf-8").read()
+        for _vf in _v53_57.VIRAL_FORMATS:
+            assert _vf["id"] in _p_full and _vf["title"] in _p_full and _vf["template"] in _p_full, f"Page/backend format mismatch: {_vf['id']}"
+        assert "V1257FormatExperiments" in _p_full and "checkDraftOriginality" in _p_full and "Not enough posts yet" in _p_full
+        assert "Drafting only — XPC never posts for you." in _p_full and "@LoganTGott" in _p_full
+        _dw57 = _v53_57.check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
+        assert _dw57["warning"] is False and _dw57["blocks"] is False and _dw57["template_note"] == _v53_57.DRAFT_TEMPLATE_NOTE
+        assert _v53_57.DRAFT_TEMPLATE_NOTE in _p_full and 'role="status"' in _p_full
+        # Run the same drafts through the actual Page functions and compare every warning level.
+        _ex57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend. The old hinges needed cleaning, and I replaced two broken wooden pegs before adding a final coat of wax."
+        _known57 = {"text": _ex57, "handle": "SmallMakerDemo", "url": "https://x.com/SmallMakerDemo/status/888", "kind": "creator"}
+        _pasted57 = {"text": _ex57, "handle": "", "url": "", "kind": "pasted"}
+        _partial57 = "Today I cleaned my own workbench and found a box of old tools. Then I repaired my grandfather's walnut cabinet using steam and hide glue, which was a new experience for me."
+        _all57 = [(f["template"], [_known57], "template") for f in _v53_57.VIRAL_FORMATS] + [
+            ("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing", [], "template"),
+            ("[topic]", [], "none"),
+            (_partial57, [_known57], "partial"),
+            (_partial57, [_pasted57], "partial"),
+            (_ex57, [_known57], "full"),
+            (_ex57.replace("rainy weekend", "rainy Sunday"), [_known57], "full"),
+            (_ex57, [_pasted57], "full"),
+            (_ex57, [dict(_pasted57, text="@SmallMakerDemo: " + _ex57)], "full"),
+            (_ex57, [dict(_pasted57, text=_ex57 + " https://x.com/SmallMakerDemo/status/888")], "full"),
+            (_ex57, [dict(_pasted57, attribution="https://x.com/SmallMakerDemo/status/888")], "full"),
+            (_ex57 + " [topic]", [_known57], "full"),
+            (_ex57 + " " + _v53_57.VIRAL_FORMATS[1]["template"], [_known57], "full"),
+            (_ex57, [dict(_known57, url="javascript:alert(1)")], "full"),
+            ("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.", [_known57], "none"),
+            ("", [], "none"),
+        ]
+        _cases57 = [c[:2] for c in _all57]
+        _backend57 = []
+        for _d57, _e57, _want57 in _all57:
+            _refs57=[dict(text=e["text"],source_handle=e["handle"],source_url=e["url"],attribution=e.get("attribution","")) for e in _e57 if e["kind"]=="pasted"]
+            _exts57=[dict(text=e["text"],source_handle=e["handle"],source_url=e["url"]) for e in _e57 if e["kind"]=="creator"]
+            _bk57=_v53_57.check_draft_originality(_d57,reference_examples=_refs57,external_posts=_exts57)
+            assert _bk57["severity"]==_want57, (_d57,_want57,_bk57)
+            assert _bk57["blocks"] is False
+            if _want57 in ("partial","full"):
+                assert _bk57["template_note"]==""
+            _backend57.append(_bk57)
+        _tu57 = os.environ.get("XPC_NODE_TOOLS") or NODE_TOOLS_DEFAULT
+        if os.path.isdir(os.path.join(_tu57, "node_modules", "esbuild")):
+            import subprocess as _sub57
+            _a57 = _p_full.index("const VIRAL_FORMATS: ViralFormatDef[]")
+            _b57 = _p_full.index("function guessPostFormat(")
+            _js57 = r"""
+const fs=require('fs');const esbuild=require(process.env.XPC_NODE_TOOLS+'/node_modules/esbuild');
+const x=JSON.parse(fs.readFileSync(0,'utf8'));
+const code=esbuild.transformSync(x.src,{loader:'ts',format:'cjs'}).code;
+const check=new Function(code+';return checkDraftOriginality;')();
+process.stdout.write(JSON.stringify(x.cases.map(c=>check(c[0],c[1].map(e=>({label:e.kind==='pasted'?'Source example':'Creator post',source:'',text:e.text,handle:e.handle,url:e.url,attribution:e.attribution||''}))))));
+"""
+            _env57 = dict(os.environ, XPC_NODE_TOOLS=_tu57)
+            _pr57 = _sub57.run(["node", "-e", _js57], input=json.dumps({"src": _p_full[_a57:_b57], "cases": _cases57}),
+                               capture_output=True, text=True, env=_env57)
+            assert _pr57.returncode == 0, _pr57.stderr
+            _page57 = json.loads(_pr57.stdout)
+            assert len(_page57) == len(_cases57)
+            _fields57 = [("warning","warning"),("blocks","blocks"),("severity","severity"),("match_pct","matchPct"),
+                         ("matched_source","matchedSource"),("message","message"),("template_note","templateNote"),
+                         ("source_handle","sourceHandle"),("source_url","sourceUrl"),("source_link_kind","sourceLinkKind"),
+                         ("segments","segments")]
+            for (_d57, _e57), _pg57, _bk57 in zip(_cases57, _page57, _backend57):
+                assert [_bk57[x] for x,y in _fields57] == [_pg57[y] for x,y in _fields57], (_d57,_bk57,_pg57)
+
+        _st57 = _v53_57.format_experiment_stats([
+            {"id": "a", "text": "How to tell if your rig is ready — flowchart", "views": 8000, "likes": 200, "bookmarks": 50},
+            {"id": "b", "text": "How to tell if your audio is clipping", "views": 14000, "likes": 400, "bookmarks": 110},
+            {"id": "c", "text": "How to tell if your lens is soft", "views": 11000, "likes": 300, "bookmarks": 80},
+        ], min_posts=3)
+        assert _st57["has_enough_data"] is True and _st57["formats"][0]["median_views"] == 11000
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": True}, set()) is True
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {}, set()) is True
         assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": False}, set()) is False
