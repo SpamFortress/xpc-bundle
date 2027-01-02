@@ -18,7 +18,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, date
 
-__version__ = "1.2.54"
+__version__ = "1.2.55"
 
 PACE_CAPS = {"steady": 100, "faster": 200, "fastest": 350}
 GLOBAL_CAP_DEFAULT = 350          # every browser action on every account, per local day
@@ -342,10 +342,13 @@ def refusal(what, made_for, signed_in):
     return ""
 
 
-def guard(home, handle, signed_in="", what="plan", code_handle=None, archive_id=None, state=None):
+def guard(home, handle, signed_in="", what="plan", code_handle=None, archive_id=None, state=None,
+          delegate_handle="", signed_in_id="", verified_type=""):
     """One check for every plan, Approve, queue entry and run: the handle it names must be a listed account, must be the one
-    signed in (when known), must match the code it came from, the folder it reads must belong to it, and the archive in that
-    folder must be that account's. Returns {ok, line}."""
+    signed in (1.2.55: fails closed when signed_in is empty/unknown; None is for offline queue checks only), must match the
+    code it came from, the folder it reads must belong to it, and the archive in that folder must be that account's.
+    1.2.55: returns Acting on @handle (account ID), detects delegate/team access, handle renames by numeric X user_id,
+    and Organization accounts (Business/Government)."""
     reg = load(home)
     h = _h(handle)
     if not h:
@@ -353,23 +356,79 @@ def guard(home, handle, signed_in="", what="plan", code_handle=None, archive_id=
     a = find(reg, h)
     if reg["accounts"] and not a:
         return {"ok": False, "line": "@%s isn't one of your accounts here. Nothing was done. Say \"add account\" to add it." % h}
-    for other, label in ((signed_in, "signed in"), (code_handle, "code")):
-        if other is not None and _h(other) and _hl(other) != h.lower():
-            return {"ok": False, "line": refusal(what, h if label == "signed in" else _h(other), h if label == "code" else other)}
-    if code_handle is not None and not _h(code_handle):
-        return {"ok": False, "line": refusal(what, "", h)}
+    # 1.2.55: Fail closed when signed-in handle is unknown (empty string); None is reserved for offline queue checks
+    if signed_in is not None and not _h(signed_in):
+        return {"ok": False, "line": "Could not confirm which X account is signed in. Nothing was done. Open X, check who is signed in, and try again."}
     sd = state or (os.path.join(account_dir(home, a), "state") if a else os.path.join(home, "state"))
     own = _rj(os.path.join(sd, "owner.json"), {})
     acct = _rj(os.path.join(sd, "account.json"), {})
-    folder_h = _h(own.get("handle") or acct.get("handle") or acct.get("username"))
-    if folder_h and folder_h.lower() != h.lower():
-        return {"ok": False, "line": "This folder holds @%s's data, not @%s's. Nothing was done." % (folder_h, h)}
     want_id = str((a or {}).get("id") or acct.get("id") or "")
     meta = _rj(os.path.join(sd, "import_meta.json"), {})
     arch_id = str(archive_id if archive_id is not None else (meta.get("archive_account_id") or meta.get("own_id") or ""))
+    acct_id = want_id or arch_id
+    # 1.2.55: Handle rename detection by immutable numeric X account ID
+    if signed_in is not None and _h(signed_in) and _hl(signed_in) != h.lower():
+        sid = str(signed_in_id or "").strip()
+        if sid and acct_id and sid == acct_id:
+            return {
+                "ok": False, "renamed": True, "old_handle": h, "new_handle": _h(signed_in), "account_id": acct_id,
+                "line": "Handle appears renamed from @%s to @%s (same account ID %s). Nothing was done yet — confirm the rename to resume on @%s." % (h, _h(signed_in), acct_id, _h(signed_in)),
+            }
+        return {"ok": False, "line": refusal(what, h, signed_in)}
+    if code_handle is not None and _h(code_handle) and _hl(code_handle) != h.lower():
+        return {"ok": False, "line": refusal(what, _h(code_handle), h)}
+    if code_handle is not None and not _h(code_handle):
+        return {"ok": False, "line": refusal(what, "", h)}
+    folder_h = _h(own.get("handle") or acct.get("handle") or acct.get("username"))
+    if folder_h and folder_h.lower() != h.lower():
+        return {"ok": False, "line": "This folder holds @%s's data, not @%s's. Nothing was done." % (folder_h, h)}
     if want_id and arch_id and want_id != arch_id:
         return {"ok": False, "line": "The archive in @%s's folder belongs to a different X account. Nothing was done. Pull @%s's own archive." % (h, h)}
-    return {"ok": True, "line": "", "state": sd}
+    acting_on = ("Acting on @%s (account ID %s)" % (h, acct_id)) if acct_id else ("Acting on @%s" % h)
+    del_h = _h(delegate_handle or acct.get("delegate_handle") or "")
+    delegate = bool(del_h and del_h.lower() != h.lower())
+    delegate_note = (
+        "You're signed in as @%s with team access to @%s%s. Confirm before changing anything."
+        % (del_h, h, f" (account ID {acct_id})" if acct_id else "")
+    ) if delegate else ""
+    vtype = str(verified_type or acct.get("verified_type") or "").strip()
+    is_org = vtype.lower() in ("business", "government")
+    org_note = (
+        "Organization account (%s check). Admins or affiliates may also post or delete — confirm who approved this cleanup before running."
+        % ("gold" if vtype.lower() == "business" else "gray")
+    ) if is_org else ""
+    return {
+        "ok": True, "line": "", "state": sd, "acting_on": acting_on, "account_id": acct_id,
+        "delegate": delegate, "delegate_handle": del_h if delegate else "", "delegate_note": delegate_note,
+        "organization_account": is_org, "verified_type": vtype, "org_note": org_note,
+    }
+
+
+def check_concurrent_activity(sd, recent_events=None, now=None, window_sec=300):
+    """1.2.55: Detect recent delete/rate-limit activity within window_sec that suggests another XPC copy
+    on another computer is running on the same X account."""
+    t_now = _now(now)
+    hits = []
+    for ev in (recent_events or []):
+        ts = ev.get("at") or ev.get("timestamp")
+        kind = str(ev.get("kind") or ev.get("event") or "").lower()
+        if not ts:
+            continue
+        try:
+            dt = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            if dt.tzinfo is not None and t_now.tzinfo is None:
+                dt = dt.replace(tzinfo=None)
+            age = (t_now - dt).total_seconds()
+            if 0 <= age <= window_sec and kind in ("delete", "rate_limit", "429", "batch_start"):
+                hits.append({"kind": kind, "age_sec": int(age), "source": str(ev.get("source") or "another session")})
+        except ValueError:
+            pass
+    if hits:
+        return {
+            "ok": False, "concurrent": True, "hits": hits,
+            "line": "Another cleaner or session appears active on this X account in the last 5 minutes. Wait until it finishes so two copies don't clash.",
+        }
+    return {"ok": True, "concurrent": False, "hits": [], "line": ""}
 
 
 # ---------------------------------------------------------------- budget
@@ -1379,6 +1438,17 @@ def selftest():
         _wj(os.path.join(sd2, "import_meta.json"), {"own_id": "200"})
         assert guard(home, "Acct02", "Acct02")["ok"]
         assert "holds @Acct03's data" in guard(home, "Acct02", "Acct02", state=state_dir(home, "Acct03"))["line"]
+        # 1.2.55: fail closed when signed_in is unknown, Acting on @handle, delegate access, handle rename by user_id, org account, concurrent check
+        g_unk = guard(home, "Acct02", signed_in="")
+        assert not g_unk["ok"] and "Could not confirm" in g_unk["line"], g_unk
+        g_ok = guard(home, "Acct02", signed_in="Acct02", delegate_handle="AgencyDelegate", verified_type="Business")
+        assert g_ok["ok"] and "Acting on @Acct02 (account ID 200)" in g_ok["acting_on"]
+        assert g_ok["delegate"] and "@AgencyDelegate with team access to @Acct02" in g_ok["delegate_note"]
+        assert g_ok["organization_account"] and "gold check" in g_ok["org_note"]
+        g_ren = guard(home, "Acct02", signed_in="Acct02_New", signed_in_id="200")
+        assert not g_ren["ok"] and g_ren.get("renamed") is True and "Handle appears renamed" in g_ren["line"]
+        cc = check_concurrent_activity(sd2, [{"at": (T0 - timedelta(seconds=60)).isoformat(), "kind": "delete"}], now=T0)
+        assert not cc["ok"] and cc["concurrent"] is True
         # queue: A (Main_One) runs; B can't start in parallel; B queued with its own Approve; auto-start after a gap
         A, B, C = "Main_One", "Acct02", "Acct03"
         day = T0.date().isoformat()

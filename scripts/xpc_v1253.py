@@ -6,7 +6,7 @@ CSV header-drift detection, and Dec 31 safety fixes). Zero network calls."""
 import csv, gzip, html, io, json, math, os, re, statistics
 from datetime import datetime, timedelta, timezone
 
-__version__ = "1.2.54"
+__version__ = "1.2.55"
 OCR_CUTOVER = "2026-09-25"
 OAUTH1A_RETIRE_DATE = "2027-03-31"
 XCHAT_ENCRYPTED_DATE = "2027-01-01"
@@ -28,21 +28,27 @@ def _wed_tue_window(paid_at_iso):
     start_wed = end_tue - timedelta(days=13)
     return {"start": start_wed.isoformat(), "end": end_tue.isoformat(), "aligned": aligned}
 
-def payout_pace_estimate(payouts, verified_14d=None, verified_90d=None, original_share=None, flagged=False, region="US", tier_changed_mid_cycle=False, accrued_usd=0.0):
-    """Tier 1 (2+ OCR payouts) personal median+IQR, Tier 2 (0-1 OCR payouts) rough ballpark, plus guardrails."""
+def payout_pace_estimate(payouts, verified_14d=None, verified_90d=None, original_share=None, flagged=False, region="US", tier_changed_mid_cycle=False, accrued_usd=0.0, paid_impressions_14d=0, paid_impressions_90d=0):
+    """Tier 1 (2+ OCR payouts) personal median+IQR, Tier 2 (0-1 OCR payouts) rough ballpark, plus guardrails.
+    1.2.55: excludes paid ad impressions from verified_14d / verified_90d because paid impressions do not earn OCR payouts."""
+    paid14 = max(0, int(paid_impressions_14d or 0))
+    paid90 = max(0, int(paid_impressions_90d or 0))
+    eff_14d = max(0, int(verified_14d) - paid14) if verified_14d is not None else None
+    eff_90d = max(0, int(verified_90d) - paid90) if verified_90d is not None else None
+    paid_note = "Paid ad impressions don't earn payouts — excluded from this estimate." if (paid14 > 0 or paid90 > 0) else ""
     ocr = [p for p in (payouts or []) if str(p.get("paidAt", "")) >= OCR_CUTOVER and float(p.get("amountUsd", 0)) > 0]
     ocr.sort(key=lambda x: str(x.get("paidAt", "")))
     recent = ocr[-6:]
     windows = [_wed_tue_window(p["paidAt"]) for p in recent if p.get("paidAt")]
     rail_note = "X Money (US)" if str(region).upper() == "US" else "Stripe (non-US, +1–5 bank days)"
-    rolloff_warn = (verified_90d is not None and verified_90d < 550000)
+    rolloff_warn = (eff_90d is not None and eff_90d < 550000)
 
     if flagged or (original_share is not None and original_share < 0.40):
         reason = "account flagged" if flagged else f"heavy replier ({int(round(original_share * 100))}% original < 40%)"
         return {
             "tier": "suppressed", "confidence": "Pace only", "show_dollars": False,
             "reason": f"Dollar estimate suppressed ({reason}).",
-            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn, "organic_verified_14d": eff_14d, "organic_verified_90d": eff_90d, "paid_impressions_excluded": paid14, "paid_excluded_note": paid_note,
             "tier_change_note": "Mid-cycle Premium tier/status change can shift payout eligibility." if tier_changed_mid_cycle else "",
         }
 
@@ -61,13 +67,13 @@ def payout_pace_estimate(payouts, verified_14d=None, verified_90d=None, original
             "rollover": rollover, "accrued_usd": round(float(accrued_usd) + typ, 2) if rollover else 0.0,
             "outliers": len(outliers), "windows": windows,
             "disclaimer": f"Rough range based on your last {len(recent)} OCR payouts (pre-Sep 2026 Revenue Sharing excluded)—not an official X figure.",
-            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn, "organic_verified_14d": eff_14d, "organic_verified_90d": eff_90d, "paid_impressions_excluded": paid14, "paid_excluded_note": paid_note,
             "tier_change_note": "Mid-cycle Premium tier/status change noted." if tier_changed_mid_cycle else "",
         }
 
-    if verified_14d is not None and verified_14d > 0:
-        low = round((verified_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[0], 2)
-        high = round((verified_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[1], 2)
+    if eff_14d is not None and eff_14d > 0:
+        low = round((eff_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[0], 2)
+        high = round((eff_14d / 1000.0) * PUBLIC_BALLPARK_PER_1K[1], 2)
         typ = round((low + high) / 2.0, 2)
         rollover = (typ + float(accrued_usd)) < 30.0
         return {
@@ -75,14 +81,14 @@ def payout_pace_estimate(payouts, verified_14d=None, verified_90d=None, original
             "show_dollars": not rollover, "low": low, "typical": typ, "high": high,
             "rollover": rollover, "accrued_usd": round(float(accrued_usd) + typ, 2) if rollover else 0.0,
             "disclaimer": "Rough public ballpark ($0.52–$1.24/1k verified)—not your account's rate yet. Switches to your own history after 2 OCR payouts.",
-            "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+            "rail_note": rail_note, "rolloff_warn": rolloff_warn, "organic_verified_14d": eff_14d, "organic_verified_90d": eff_90d, "paid_impressions_excluded": paid14, "paid_excluded_note": paid_note,
             "tier_change_note": "Mid-cycle Premium tier/status change noted." if tier_changed_mid_cycle else "",
         }
 
     return {
         "tier": "pace_only", "confidence": "Pace only", "show_dollars": False,
         "disclaimer": "Read your Creator Studio 90-day verified counter or add 2+ OCR payouts to see a range.",
-        "rail_note": rail_note, "rolloff_warn": rolloff_warn,
+        "rail_note": rail_note, "rolloff_warn": rolloff_warn, "organic_verified_14d": eff_14d, "organic_verified_90d": eff_90d, "paid_impressions_excluded": paid14, "paid_excluded_note": paid_note,
         "tier_change_note": "",
     }
 
@@ -519,6 +525,306 @@ def video_editing_export(video, last10_similar=None):
     })
     return {"txt": txt, "csv": buf.getvalue()}
 
+# ---------------- 1.2.55: Big-Account Ads, Subscriptions, Money-at-Risk & Mid-Run Floor ----------------
+def _read_csv_rows(source):
+    if isinstance(source, list):
+        return source
+    text = str(source or "")
+    if text and "\n" not in text and os.path.isfile(text):
+        with open(text, encoding="utf-8-sig") as f:
+            text = f.read()
+    return list(csv.DictReader(io.StringIO(text)))
+
+
+def parse_ads_campaigns_csv(source):
+    """1.2.55: Parse Ads Manager campaigns CSV (active/paused/ended promoted posts, spend, impressions, CPA)."""
+    rows = _read_csv_rows(source)
+    campaigns = []
+    active_ids = set()
+    ended_ids = set()
+    by_post = {}
+    active_spend = 0.0
+    total_spend = 0.0
+    total_paid_imp = 0
+    total_org_imp = 0
+    total_clicks = 0
+    cpas = []
+    for row in rows:
+        pid = str(row.get("post_id") or row.get("tweet_id") or row.get("promoted_tweet_id") or "").strip()
+        status = str(row.get("status") or "").strip().upper()
+        spend = float(row.get("spend_usd") or row.get("spend") or 0)
+        paid_imp = int(float(row.get("paid_impressions") or row.get("promoted_impressions") or 0))
+        org_imp = int(float(row.get("organic_impressions") or 0))
+        clicks = int(float(row.get("clicks") or 0))
+        cpa = float(row.get("cpa_usd") or row.get("cpa") or 0)
+        rec = {
+            "campaign_id": str(row.get("campaign_id") or "").strip(),
+            "campaign_name": str(row.get("campaign_name") or "").strip(),
+            "status": status or "UNKNOWN",
+            "post_id": pid,
+            "spend_usd": round(spend, 2),
+            "paid_impressions": paid_imp,
+            "organic_impressions": org_imp,
+            "clicks": clicks,
+            "cpa_usd": round(cpa, 2),
+            "start_date": str(row.get("start_date") or "").strip(),
+            "end_date": str(row.get("end_date") or "").strip(),
+        }
+        campaigns.append(rec)
+        total_spend += spend
+        total_paid_imp += paid_imp
+        total_org_imp += org_imp
+        total_clicks += clicks
+        if cpa > 0:
+            cpas.append(cpa)
+        if pid:
+            by_post[pid] = rec
+            if status in ("ACTIVE", "RUNNING", "PAUSED", "SCHEDULED"):
+                active_ids.add(pid)
+                active_spend += spend
+            else:
+                ended_ids.add(pid)
+    cpm = round((total_spend / (total_paid_imp / 1000.0)), 2) if total_paid_imp > 0 else 0.0
+    cpe = round((total_spend / total_clicks), 2) if total_clicks > 0 else 0.0
+    avg_cpa = round(statistics.mean(cpas), 2) if cpas else 0.0
+    return {
+        "campaigns": campaigns,
+        "active_post_ids": sorted(active_ids),
+        "ended_post_ids": sorted(ended_ids - active_ids),
+        "active_count": len(active_ids),
+        "ended_count": len(ended_ids - active_ids),
+        "active_spend_usd": round(active_spend, 2),
+        "total_spend_usd": round(total_spend, 2),
+        "total_paid_impressions": total_paid_imp,
+        "total_organic_impressions": total_org_imp,
+        "total_clicks": total_clicks,
+        "cpm_usd": cpm,
+        "cpe_usd": cpe,
+        "avg_cpa_usd": avg_cpa,
+        "by_post": by_post,
+    }
+
+
+def parse_subscriptions_csv(source):
+    """1.2.55: Parse Creator Subscriptions revenue CSV (monthly net payouts, subscriber count, churn, withheld payouts)."""
+    rows = _read_csv_rows(source)
+    months = []
+    total_net = 0.0
+    total_gross = 0.0
+    withheld_usd = 0.0
+    churns = []
+    for row in rows:
+        m = str(row.get("month") or row.get("period") or "").strip()
+        subs = int(float(row.get("active_subscribers") or row.get("subscribers") or 0))
+        price = float(row.get("price_usd") or row.get("price") or 0)
+        gross = float(row.get("gross_usd") or row.get("gross") or 0)
+        net = float(row.get("net_payout_usd") or row.get("net_usd") or row.get("net") or 0)
+        churn = float(row.get("churn_pct") or row.get("churn") or 0)
+        withheld = float(row.get("withheld_usd") or 0)
+        status = str(row.get("status") or "paid").strip().lower()
+        if status in ("withheld", "held", "paused") and withheld == 0:
+            withheld = net
+        months.append({
+            "month": m, "active_subscribers": subs, "price_usd": round(price, 2),
+            "gross_usd": round(gross, 2), "net_payout_usd": round(net, 2),
+            "churn_pct": round(churn, 2), "withheld_usd": round(withheld, 2), "status": status,
+        })
+        total_net += net
+        total_gross += gross
+        withheld_usd += withheld
+        churns.append(churn)
+    months.sort(key=lambda x: x["month"])
+    latest = months[-1] if months else {}
+    avg_churn = round(statistics.mean(churns), 2) if churns else 0.0
+    med_churn = statistics.median(churns) if churns else 0.0
+    spikes = [x["month"] for x in months if x["churn_pct"] >= max(5.0, med_churn * 1.4)]
+    return {
+        "months": months,
+        "month_count": len(months),
+        "latest_month": latest.get("month", ""),
+        "active_subscribers": latest.get("active_subscribers", 0),
+        "price_usd": latest.get("price_usd", 0.0),
+        "latest_gross_usd": latest.get("gross_usd", 0.0),
+        "latest_net_usd": latest.get("net_payout_usd", 0.0),
+        "avg_monthly_net_usd": round(total_net / len(months), 2) if months else 0.0,
+        "total_net_usd": round(total_net, 2),
+        "total_gross_usd": round(total_gross, 2),
+        "latest_churn_pct": latest.get("churn_pct", 0.0),
+        "avg_churn_pct": avg_churn,
+        "churn_spike_months": spikes,
+        "withheld_usd": round(withheld_usd, 2),
+        "summary_line": (
+            f"Subscriptions: {latest.get('active_subscribers', 0):,} paying subscribers · "
+            f"${latest.get('net_payout_usd', 0.0):,.2f}/mo net (latest) · {latest.get('churn_pct', 0.0):.1f}% churn"
+        ) if months else "No Subscriptions revenue file loaded.",
+    }
+
+
+def organic_vs_promoted_summary(posts, ads_campaigns=None):
+    """1.2.55: Separate organic vs promoted impressions & engagement and compute ad CPM / CPE / CPA."""
+    by_post = (ads_campaigns or {}).get("by_post") or {}
+    org_imp = 0
+    paid_imp = 0
+    org_eng = 0
+    paid_eng = 0
+    ad_spend = 0.0
+    promoted_posts = 0
+    organic_only_posts = 0
+    cpas = []
+    for p in (posts or []):
+        pid = str(p.get("id") or "")
+        om = p.get("organic_metrics") or {}
+        pm = p.get("promoted_metrics") or {}
+        camp = by_post.get(pid)
+        p_org = int(om.get("impression_count") or (camp["organic_impressions"] if camp else 0) or 0)
+        p_paid = int(pm.get("impression_count") or (camp["paid_impressions"] if camp else 0) or 0)
+        p_org_e = int(om.get("like_count") or 0) + int(om.get("reply_count") or 0) + int(om.get("retweet_count") or 0)
+        p_paid_e = int(pm.get("like_count") or 0) + int(pm.get("reply_count") or 0) + int(pm.get("retweet_count") or 0) + (int(camp["clicks"]) if camp else 0)
+        org_imp += p_org
+        paid_imp += p_paid
+        org_eng += p_org_e
+        paid_eng += p_paid_e
+        if p_paid > 0 or camp:
+            promoted_posts += 1
+            if camp:
+                ad_spend += float(camp.get("spend_usd") or 0)
+                if float(camp.get("cpa_usd") or 0) > 0:
+                    cpas.append(float(camp["cpa_usd"]))
+        else:
+            organic_only_posts += 1
+    if ad_spend == 0 and ads_campaigns:
+        ad_spend = float(ads_campaigns.get("total_spend_usd") or 0)
+        if paid_imp == 0:
+            paid_imp = int(ads_campaigns.get("total_paid_impressions") or 0)
+        if org_imp == 0:
+            org_imp = int(ads_campaigns.get("total_organic_impressions") or 0)
+    total_imp = org_imp + paid_imp
+    cpm = round((ad_spend / (paid_imp / 1000.0)), 2) if paid_imp > 0 else 0.0
+    cpe = round((ad_spend / paid_eng), 2) if paid_eng > 0 else 0.0
+    avg_cpa = round(statistics.mean(cpas), 2) if cpas else float((ads_campaigns or {}).get("avg_cpa_usd") or 0.0)
+    return {
+        "organic_impressions": org_imp,
+        "promoted_impressions": paid_imp,
+        "total_impressions": total_imp,
+        "paid_share_pct": round((paid_imp / total_imp) * 100.0, 1) if total_imp > 0 else 0.0,
+        "organic_engagements": org_eng,
+        "promoted_engagements": paid_eng,
+        "promoted_posts": promoted_posts,
+        "organic_only_posts": organic_only_posts,
+        "ad_spend_usd": round(ad_spend, 2),
+        "cpm_usd": cpm,
+        "cpe_usd": cpe,
+        "avg_cpa_usd": avg_cpa,
+    }
+
+
+def check_midrun_payout_floor(verified_90d, next_batch_posts, floor=500000):
+    """1.2.55: Mid-run 90-day verified-impressions safety floor. Auto-pauses if deleting the next batch
+    of recent (<90-day) posts would push 90-day verified impressions below 500,000."""
+    cur = int(verified_90d or 0)
+    batch_imp = 0
+    recent_count = 0
+    for p in (next_batch_posts or []):
+        days = p.get("daysAgo")
+        if days is None:
+            days = 0
+        if int(days) <= 90:
+            recent_count += 1
+            batch_imp += int(p.get("verified_impressions") or p.get("impressions") or p.get("views") or 0)
+    remaining = max(0, cur - batch_imp)
+    would_drop = cur >= floor and remaining < floor and recent_count > 0
+    already_below = cur < floor and recent_count > 0 and batch_imp > 0
+    pause = bool(would_drop or already_below)
+    warning = ""
+    if pause:
+        warning = (
+            f"Paused before deleting {recent_count} recent post(s): removing ~{batch_imp:,} impressions from the last 90 days "
+            f"would leave {remaining:,} verified impressions (below X's {floor:,} payout threshold)."
+        )
+    return {
+        "ok": not pause, "pause": pause, "current_90d": cur, "batch_recent_posts": recent_count,
+        "batch_impressions": batch_imp, "remaining_90d": remaining, "floor": floor, "warning": warning,
+    }
+
+
+def money_at_risk_summary(doomed_posts, ads_campaigns=None, sponsor_ledger=None):
+    """1.2.55: Plain-English money-at-risk summary for Review, doomed CSV, Maintenance, and Nuke pre-flight."""
+    by_post_ad = (ads_campaigns or {}).get("by_post") or {}
+    active_ad_ids = set((ads_campaigns or {}).get("active_post_ids") or [])
+    ended_ad_ids = set((ads_campaigns or {}).get("ended_post_ids") or [])
+    deals = (sponsor_ledger.get("deals") if isinstance(sponsor_ledger, dict) else sponsor_ledger) or []
+    deals_by_post = {str(d.get("post_id") or ""): d for d in deals if isinstance(d, dict) and d.get("post_id")}
+    active_ads = []
+    ended_ads = []
+    sponsor_posts = []
+    subscriber_posts = []
+    affiliate_posts = []
+    legal_hold_posts = []
+    space_replays = []
+    active_ad_spend = 0.0
+    sponsor_usd = 0.0
+    for p in (doomed_posts or []):
+        pid = str(p.get("id") or "")
+        if pid in active_ad_ids or p.get("active_ad"):
+            active_ads.append(pid)
+            active_ad_spend += float((by_post_ad.get(pid) or {}).get("spend_usd") or p.get("ad_spend_usd") or 0)
+        elif pid in ended_ad_ids or p.get("ended_ad"):
+            ended_ads.append(pid)
+        if pid in deals_by_post or p.get("paid_partnership") or p.get("paidPartnership") or is_sponsor_post(p.get("text") or ""):
+            sponsor_posts.append(pid)
+            sponsor_usd += float((deals_by_post.get(pid) or {}).get("deal_usd") or 0)
+        if p.get("subscriber_only") or p.get("subscriberOnly"):
+            subscriber_posts.append(pid)
+        if p.get("affiliate"):
+            affiliate_posts.append(pid)
+        if p.get("legal_hold") or p.get("legalHold"):
+            legal_hold_posts.append(pid)
+        if p.get("space_replay") or p.get("spaceReplay"):
+            space_replays.append(pid)
+    warnings = []
+    if legal_hold_posts:
+        warnings.append(f"{len(legal_hold_posts)} post(s) on legal hold / DMCA dispute (locked — cannot be deleted).")
+    if active_ads:
+        spend_txt = f" (${active_ad_spend:,.0f} active spend)" if active_ad_spend > 0 else ""
+        warnings.append(f"{len(active_ads)} active Ads Manager promoted post(s){spend_txt} would be deleted.")
+    if sponsor_posts:
+        deal_txt = f" (${sponsor_usd:,.0f} in sponsor contracts)" if sponsor_usd > 0 else ""
+        warnings.append(f"{len(sponsor_posts)} sponsor / Paid Partnership post(s){deal_txt} would be deleted.")
+    if subscriber_posts:
+        warnings.append(f"{len(subscriber_posts)} subscriber-only post(s) that paying fans pay to see would be deleted.")
+    if affiliate_posts:
+        warnings.append(f"{len(affiliate_posts)} affiliate / Shopping post(s) would be deleted.")
+    if space_replays:
+        warnings.append(f"{len(space_replays)} Space replay / live broadcast post(s) would be deleted.")
+    total_money = round(active_ad_spend + sponsor_usd, 2)
+    return {
+        "active_ads": len(active_ads), "active_ad_ids": active_ads, "active_ad_spend_usd": round(active_ad_spend, 2),
+        "ended_ads": len(ended_ads), "sponsor_posts": len(sponsor_posts), "sponsor_contract_usd": round(sponsor_usd, 2),
+        "subscriber_posts": len(subscriber_posts), "affiliate_posts": len(affiliate_posts),
+        "legal_hold_posts": len(legal_hold_posts), "space_replays": len(space_replays),
+        "total_money_at_risk_usd": total_money, "has_risk": bool(warnings), "warnings": warnings,
+    }
+
+
+def filter_sponsors_and_subscribers(rows, sponsor_handles=(), subscriber_handles=(), keep_sponsors_subscribers=True):
+    """1.2.55: Default-ON keep-list toggle for Unfollow & Likes lanes to protect active brand sponsors and paying subscribers."""
+    if not keep_sponsors_subscribers:
+        return {"kept": [], "remaining": list(rows or []), "kept_count": 0}
+    sp = {str(h or "").lstrip("@").strip().lower() for h in (sponsor_handles or []) if str(h or "").strip()}
+    sub = {str(h or "").lstrip("@").strip().lower() for h in (subscriber_handles or []) if str(h or "").strip()}
+    kept = []
+    remaining = []
+    for row in (rows or []):
+        h = str((row.get("handle") or row.get("username") or row.get("author_handle") or "") if isinstance(row, dict) else row).lstrip("@").strip().lower()
+        is_sp = (h in sp) or (isinstance(row, dict) and bool(row.get("is_sponsor") or row.get("sponsor")))
+        is_sub = (h in sub) or (isinstance(row, dict) and bool(row.get("is_subscriber") or row.get("subscriber")))
+        if is_sp or is_sub:
+            reason = "Active brand sponsor" if is_sp else "Paying subscriber"
+            kept.append({**(row if isinstance(row, dict) else {"handle": h}), "keep_reason": reason})
+        else:
+            remaining.append(row)
+    return {"kept": kept, "remaining": remaining, "kept_count": len(kept)}
+
 def selftest():
     # Payout Pace Tier 1, Tier 2, rollover, suppression
     p1 = payout_pace_estimate([
@@ -595,6 +901,24 @@ def selftest():
         [{"owner_post_id": "o1", "source_handle": "SmallMakerDemo", "source_url": "https://x.com/SmallMakerDemo/status/888", "source_created_at_utc": "2026-12-19T14:00:00Z", "source_text": "I built a 3D-printed magnetic ND filter holder for pocket cinema cameras for $4 in PLA"}],
     )
     assert oc["flagged"] == 1 and oc["risks"][0]["yours_came_first"] is False and oc["risks"][0]["source_handle"] == "SmallMakerDemo"
+
+    # 1.2.55 selftests: paid-vs-organic Payout Pace, Ads Manager CSV, Subscriptions CSV, organic vs promoted, mid-run floor, money-at-risk, sponsor/subscriber lane protection
+    p_paid = payout_pace_estimate([], verified_14d=35000000, paid_impressions_14d=28500000)
+    assert p_paid["organic_verified_14d"] == 6500000 and p_paid["paid_impressions_excluded"] == 28500000 and "Paid ad impressions" in p_paid["paid_excluded_note"]
+    p_org = payout_pace_estimate([], verified_14d=6500000)
+    assert p_paid["low"] == p_org["low"] and p_paid["high"] == p_org["high"]
+    ads = parse_ads_campaigns_csv("campaign_id,campaign_name,status,post_id,spend_usd,paid_impressions,organic_impressions,clicks,cpa_usd\nC1,Launch,ACTIVE,101,42000,1850000,45000,22200,28.38\nC2,Old,ENDED,102,14000,560000,19000,28000,14.5\n")
+    assert ads["active_post_ids"] == ["101"] and ads["ended_post_ids"] == ["102"] and ads["active_spend_usd"] == 42000.0
+    subs = parse_subscriptions_csv("month,active_subscribers,price_usd,gross_usd,net_payout_usd,churn_pct\n2026-11,17950,4.99,89570.5,86883.38,7.8\n2026-12,18200,4.99,90818.0,88093.46,3.2\n")
+    assert subs["active_subscribers"] == 18200 and subs["latest_net_usd"] == 88093.46 and "2026-11" in subs["churn_spike_months"]
+    ovp = organic_vs_promoted_summary([{"id": "101", "organic_metrics": {"impression_count": 45000}, "promoted_metrics": {"impression_count": 1850000}}], ads)
+    assert ovp["organic_impressions"] == 45000 and ovp["promoted_impressions"] == 1850000 and ovp["cpm_usd"] > 0
+    flr = check_midrun_payout_floor(520000, [{"id": "1", "daysAgo": 12, "verified_impressions": 45000}])
+    assert flr["pause"] is True and flr["remaining_90d"] == 475000
+    mar = money_at_risk_summary([{"id": "101", "text": "Promo", "subscriber_only": True, "legal_hold": True}], ads_campaigns=ads)
+    assert mar["active_ads"] == 1 and mar["active_ad_spend_usd"] == 42000.0 and mar["subscriber_posts"] == 1 and mar["legal_hold_posts"] == 1 and mar["has_risk"]
+    fs = filter_sponsors_and_subscribers([{"handle": "ApexBrand"}, {"handle": "Fan42"}, {"handle": "RandomAcct"}], sponsor_handles=["@ApexBrand"], subscriber_handles=["fan42"])
+    assert fs["kept_count"] == 2 and len(fs["remaining"]) == 1
     return {"ok": True, "version": __version__}
 
 if __name__ == "__main__":
