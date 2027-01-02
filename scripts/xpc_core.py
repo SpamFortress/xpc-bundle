@@ -53,7 +53,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlparse
 from zoneinfo import ZoneInfo
 
-__version__ = "1.2.53"
+__version__ = "1.2.54"
 
 NODE_TOOLS_DEFAULT = "/workspace/xpc-node-tools"
 NODE_TOOL_PACKAGES = ("typescript@5.6.3", "esbuild@0.28.2", "@types/react@18.3.18")
@@ -89,7 +89,8 @@ DATA_DIR = os.environ.get("XPC_DATA") or os.path.join(os.path.dirname(os.path.ab
 WRAP_RE = re.compile(r"^\ufeff?\s*window(?:\.YTD\.[A-Za-z_]+\.part\d+|\[[^\]]*\](?:\.[A-Za-z_]+)*(?:\.part\d+)?)\s*=\s*", re.S)
 WANT = ("data/tweets", "data/community-tweet", "data/note-tweet", "data/manifest", "data/like", "data/deleted-tweets",
         "data/ads-revenue-sharing", "data/connected-application", "data/personalization",
-        "data/ip-audit", "data/device-token", "data/mute", "data/block")
+        "data/ip-audit", "data/device-token", "data/mute", "data/block",
+        "data/account")  # 1.2.54: account.js lists the pinned profile post (pinnedTweetIds)
 
 
 def load_js_text(raw: str):
@@ -399,6 +400,123 @@ def text_of(t):
     return html.unescape(s) if "&" in s else s  # tweets.js escapes & < > once; store what the owner typed (cards, export, rules)
 
 
+
+def _flag_true(v):
+    return v is True or (isinstance(v, str) and v.strip().lower() == "true") or v == 1
+
+
+def _is_poll_record(t):
+    """1.2.54: a poll card (poll2choice_text_only, poll3choice_..., poll4choice_..., image polls) or a live poll object."""
+    if not isinstance(t, dict):
+        return False
+    if _flag_true(t.get("poll")) or isinstance(t.get("poll"), dict):
+        return True
+    card = t.get("card")
+    name = str((card or {}).get("name") or "") if isinstance(card, dict) else str(card or "")
+    return name.lower().startswith("poll")
+
+
+_ARTICLE_URL_RE = re.compile(r"(?:x|twitter)\.com/i/article/\d+", re.I)
+
+
+def _is_article_record(t):
+    """1.2.54: a long-form Article: an article object, or a link to x.com/i/article/..."""
+    if not isinstance(t, dict):
+        return False
+    if t.get("article") or _flag_true(t.get("is_article")):
+        return True
+    urls = [str((u or {}).get("expanded_url") or "") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict)]
+    urls += [str(u) for u in (t.get("urls") or []) if isinstance(u, str)]
+    return any(_ARTICLE_URL_RE.search(u) for u in urls + [str(t.get("full_text") or t.get("text") or "")])
+
+
+def pinned_ids_from_account(src):
+    """1.2.54: pinned profile post ids from account.js (pinnedTweetIds; older exports: pinnedTweetId)."""
+    ids = []
+    for name, val in (src or {}).items():
+        if os.path.basename(name) != "account.js":
+            continue
+        items, _w = load_js_text(val[0] if isinstance(val, tuple) else val)
+        for it in items:
+            acct = it.get("account") if isinstance(it, dict) and isinstance(it.get("account"), dict) else it
+            if not isinstance(acct, dict):
+                continue
+            v = acct.get("pinnedTweetIds", acct.get("pinned_tweet_ids", acct.get("pinnedTweetId", acct.get("pinned_tweet_id"))))
+            if v is None:
+                continue
+            for x in (v if isinstance(v, list) else [v]):
+                x = str(x).strip()
+                if ID_RE.match(x) and x not in ids:
+                    ids.append(x)
+    return ids
+
+
+def pinned_ids_from_live(live):
+    """1.2.54: pinned post ids from a live read: GET /2/users/me with user.fields=pinned_tweet_id, or rows with pin/pinned."""
+    ids = []
+    def add(x):
+        x = str(x or "").strip()
+        if ID_RE.match(x) and x not in ids:
+            ids.append(x)
+    objs = live if isinstance(live, list) else [live]
+    for o in objs:
+        if not isinstance(o, dict):
+            continue
+        d = o.get("data") if isinstance(o.get("data"), dict) else o
+        for k in ("pinned_tweet_id", "pinnedTweetId"):
+            if d.get(k):
+                add(d.get(k))
+        for k in ("pinnedTweetIds", "pinned_tweet_ids"):
+            for x in d.get(k) or []:
+                add(x)
+        if isinstance(o.get("data"), list):
+            for row in o["data"]:
+                if isinstance(row, dict) and (_flag_true(row.get("pin")) or _flag_true(row.get("pinned")) or _flag_true(row.get("profilePin"))):
+                    add(row.get("id"))
+    return ids
+
+
+def live_post_flags(live):
+    """1.2.54: {id: {paid_partnership/poll/article: True}} from a live posts read (GET /2/users/:id/tweets with
+    post.fields=paid_partnership and expansions for polls/articles), as {data:[...]} or a list of rows."""
+    out = {}
+    rows = live.get("data") if isinstance(live, dict) else live
+    if isinstance(rows, dict):
+        rows = [rows]
+    includes = (live.get("includes") or {}) if isinstance(live, dict) else {}
+    poll_ids = {str(p.get("id")) for p in (includes.get("polls") or []) if isinstance(p, dict)}
+    for row in rows or []:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        f = {}
+        if _flag_true(row.get("paid_partnership")) or _flag_true(row.get("paidPartnership")):
+            f["paid_partnership"] = True
+        att = row.get("attachments") or {}
+        if (isinstance(att, dict) and att.get("poll_ids")) or _flag_true(row.get("poll")) or isinstance(row.get("poll"), dict):
+            f["poll"] = True
+        if row.get("article") or _flag_true(row.get("is_article")) or _is_article_record(row):
+            f["article"] = True
+        if f:
+            out[str(row["id"])] = f
+    return out
+
+
+def apply_post_flags(posts, pinned_ids=(), live=None):
+    """1.2.54: mark pinned posts (profilePin) and copy live paid_partnership / poll / article flags onto posts."""
+    pins = set(str(x) for x in pinned_ids or [])
+    lf = live_post_flags(live) if live else {}
+    pins |= set(pinned_ids_from_live(live)) if live else set()
+    n = 0
+    for p in posts:
+        pid = str(p.get("id") or "")
+        if pid in pins and not p.get("profilePin"):
+            p["profilePin"] = True
+            n += 1
+        for k, v in (lf.get(pid) or {}).items():
+            p[k] = v
+    return n
+
+
 def classify(t, own_id):
     """post | reply | self_reply | quote | repost.
     A typed 'RT @' that earned likes is the owner's own post, not a repost (reposts show 0 likes)."""
@@ -481,6 +599,10 @@ def normalize_records(items, src, own_id, seen, report, today):
                 **({"reposts": to_likes(t.get("retweet_count"))[0]} if to_likes(t.get("retweet_count"))[0] is not None else {}),
                 "urls": [u.get("expanded_url") for u in ((t.get("entities") or {}).get("urls") or []) if isinstance(u, dict) and u.get("expanded_url")],
                 "src": src,
+                # 1.2.54: X's native Paid Partnership label (when the export or a live read carries it), polls and long-form Articles
+                **({"paid_partnership": True} if _flag_true(t.get("paid_partnership", t.get("paidPartnership"))) else {}),
+                **({"poll": True} if _is_poll_record(t) else {}),
+                **({"article": True} if _is_article_record(t) else {}),
             })
             report["_by_id"][tid].append(posts[-1])
             if date_note:
@@ -921,6 +1043,11 @@ def parse_archive(paths, own_id, today=None, manifest_count=None, progress=None)
     if "note-tweet.js" in src:
         notes, _ = load_js_text(src["note-tweet.js"][0])
         report["notes"] = match_notes(posts, notes)
+    # 1.2.54: pinned profile post from account.js, so "Keep my pinned profile post" has something to protect
+    pinned_ids = pinned_ids_from_account(src)
+    apply_post_flags(posts, pinned_ids)
+    report["pinned_ids"] = pinned_ids
+    report["pinned_marked"] = sum(1 for p in posts if p.get("profilePin"))
     report.pop("_by_id", None)
     report["withheld"] = summarize_withheld(posts)
     report["payout_history"] = parse_payout_history(src)
@@ -1308,6 +1435,8 @@ STOPPAGE_CODES = frozenset({
     "soft-stop", "hard-stop", "fatal-stop", "key-check", "key_check",
     "unrepost", "unlike", "unfollow", "bookmarks", "lists", "list_members", "likes",
     "posts", "replies", "reposts",
+    # account ban / lock / verification stops (match xpc_report.STUCK)
+    "account_locked", "suspended", "verify_phone_id", "account_warning",
     # lane_backoff why / action
     "repeated_429", "retry-after", "x-rate-limit-reset", "no_headers_15min",
     "x-user-limit-24hour-reset", "401_after_refresh", "401_refresh_token",
@@ -2146,7 +2275,7 @@ PAGE_DATA_CONSTS = (
     "ARCHIVE_YEARS", "ARCHIVE_SIZE_LABEL", "LOADED_CARDS", "LOADED_GROUPS", "LOADED_BOOKMARKS", "LOADED_FOLLOWING",
     "LOADED_STRANGER", "LOADED_HEALTH", "HEALTH_SKIPPED", "HEALTH_CHECKING", "LOADED_SOCIAL", "LOADED_FEED", "LOADED_LIKE_YEARS", "LOADED_OUTSIDE", "LOADED_GOAL", "LOADED_MYFEED", "LOADED_GUARD", "LOADED_ANALYTICS", "LOADED_AN_MORE1", "LOADED_AN_MORE2", "LOADED_AN_MORE3", "LOADED_AN_MORE4", "LOADED_AN_MORE5",
     "LOAD_PROGRESS", "ACCOUNTS", "ACCOUNTS_MORE", "ACCOUNT_QUEUE", "COUNT_INDEX", "REPOST_COUNTS", "REPLY_COUNTS", "LOADED_SEARCH", "PRICES_CHECKED",
-    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4",
+    "ID_INDEX_1", "ID_INDEX_2", "ID_INDEX_3", "ID_INDEX_4", "LOADED_PASS9", "LOADED_1253",
 )
 
 
@@ -2817,7 +2946,8 @@ def base_rules():
         "quotes": False, "community": False, "mediaPhotos": False, "mediaVideos": False, "mediaGifs": False,
         "mediaText": False, "postsLikesMax": -1, "repliesLikesMax": -1, "repliesMax": -1,
         "deleteWords": [], "keepWords": [], "replyHandles": [], "repostOf": "",
-        "skipMentions": False, "keepThreads": False, "keepProfilePin": True, "keepMedia": False,
+        "skipMentions": False, "keepThreads": True, "keepProfilePin": True, "keepMedia": False,
+        "keepSponsor": True, "keepPolls": True, "keepArticles": True,
         "selfReplies": False, "deleteSlurs": False,
     }
 
@@ -2902,7 +3032,10 @@ def normalize_post(p, today):
         "media": bool(p.get("media") or any(k in ("photo", "video", "animated_gif") for k in kinds)),
         "gif": bool(p.get("gif") or "animated_gif" in kinds),
         "mediaKind": p.get("mediaKind") or (kinds[0] if kinds else ""),
-        "profilePin": bool(p.get("profilePin") or p.get("profile_pin")),
+        "profilePin": bool(p.get("profilePin") or p.get("profile_pin") or _flag_true(p.get("pin")) or _flag_true(p.get("pinned"))),
+        "paidPartnership": _flag_true(p.get("paid_partnership")) or _flag_true(p.get("paidPartnership")),
+        "poll": bool(p.get("poll")) or _is_poll_record(p),
+        "article": bool(p.get("article")) or _is_article_record(p),
         "extraMentions": bool(p.get("extraMentions")) or len(p.get("typed_mentions") or []) > 0,
         "repostOf": p.get("repostOf") or p.get("repost_of") or "",
         "thread": p.get("thread") or "",
@@ -3085,10 +3218,50 @@ def _has_visual(p):
     return bool(p.get("media") or p.get("gif"))
 
 
+_SPONSOR_RE = re.compile(r"(?:^|\s)#(?:ad|sponsored|partner)\b|\bpaid\s+partnership\b", re.I)
+
+
+def is_sponsor_post(p, r=None):
+    """1.2.54: Default-ON sponsor/paid-partnership protection (#ad, #sponsored, #partner, paid partnership, or sponsorLedger)."""
+    t = str((p.get("text") if isinstance(p, dict) else p) or "")
+    if _SPONSOR_RE.search(t):
+        return True
+    # 1.2.54: X's native Paid Partnership label (March 2026), even with no #ad in the text
+    if isinstance(p, dict) and (p.get("paidPartnership") or _flag_true(p.get("paid_partnership"))):
+        return True
+    ledger = (r or {}).get("sponsorLedger") if isinstance(r, dict) else None
+    if ledger:
+        pid = str(p.get("id") or "") if isinstance(p, dict) else ""
+        low = t.lower()
+        for item in ledger:
+            s = str(item.get("post_id") or item.get("brand") or "") if isinstance(item, dict) else str(item or "")
+            s = s.strip()
+            if not s:
+                continue
+            if pid and s == pid:
+                return True
+            if len(s) >= 3 and s.lower() in low:
+                return True
+    return False
+
+
+def _poll_article_keep(p, r):
+    """1.2.54: polls and long-form Articles are kept by default (keepPolls / keepArticles, default ON)."""
+    if p.get("poll") and r.get("keepPolls", True):
+        return "Keep rule: your poll"
+    if p.get("article") and r.get("keepArticles", True):
+        return "Keep rule: your long-form Article"
+    return ""
+
+
 def _strong_keep(p, r, pins, has_pin_flag=False):
     if p["id"] in pins:
         return True
     if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
+        return True
+    if r.get("keepSponsor", True) and is_sponsor_post(p, r):
+        return True
+    if _poll_article_keep(p, r):
         return True
     if _keep_word(p, r):
         return True
@@ -3128,6 +3301,11 @@ def _keep_reason(p, r, pins, today=None, has_pin_flag=False):
     # Same order and meaning as the Page's explicitKeep: pin, Never touch the last, keep word, photos/art, skip mentions.
     if has_pin_flag and r.get("keepProfilePin") and p.get("profilePin"):
         return "Keep rule: your pinned profile post"
+    if r.get("keepSponsor", True) and is_sponsor_post(p, r):
+        return "Keep rule: X Paid Partnership label" if (p.get("paidPartnership") and not _SPONSOR_RE.search(str(p.get("text") or ""))) else "Keep rule: sponsored / #ad post"
+    pa = _poll_article_keep(p, r)
+    if pa:
+        return pa
     if today is not None:
         days = _protect_days(r, today)
         if days >= 0 and p["daysAgo"] < days:
@@ -3221,11 +3399,7 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
     norm = [normalize_post(p, today) for p in posts]
     by_id = {p["id"]: p for p in norm}
     has_pin_flag = any(p.get("profilePin") for p in norm)
-    kept_threads = set()
-    if rules.get("keepThreads"):
-        for p in norm:
-            if _strong_keep(p, rules, pins, has_pin_flag):
-                kept_threads.add(_thread_key(p, by_id))
+    # Pass 1: every post's own verdict, before thread rules.
     out = {}
     for p in norm:
         if p["daysAgo"] < 0:
@@ -3242,10 +3416,35 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
         if why:
             out[p["id"]] = {"kind": "keep", "reason": why}
             continue
-        if rules.get("keepThreads") and _thread_key(p, by_id) in kept_threads:
-            out[p["id"]] = {"kind": "keep", "reason": "Keep rule: part of a kept thread"}
-            continue
         out[p["id"]] = {"kind": "delete", "reason": _delete_reason(p, rules, qa)}
+    # Pass 2 (1.2.54): a thread is kept whole when ANY part stays for any reason (a keep rule, picked by you,
+    # above a likes cap, outside the date range or type, ...), same as the Page. The pinned thread is always kept whole.
+    kept_threads, pinned_threads = set(), set()
+    for p in norm:
+        key = _thread_key(p, by_id)
+        if rules.get("keepThreads") and out[p["id"]]["kind"] != "delete":
+            kept_threads.add(key)
+        if has_pin_flag and rules.get("keepProfilePin") and p.get("profilePin"):
+            pinned_threads.add(key)
+    thread_holes = {}
+    for p in norm:
+        if out[p["id"]]["kind"] != "delete":
+            continue
+        key = _thread_key(p, by_id)
+        if key in pinned_threads:
+            out[p["id"]] = {"kind": "keep", "reason": "Keep rule: part of your pinned thread"}
+        elif key in kept_threads:
+            out[p["id"]] = {"kind": "keep", "reason": "Keep rule: part of a kept thread"}
+    if not rules.get("keepThreads"):
+        groups = {}
+        for p in norm:
+            groups.setdefault(_thread_key(p, by_id), []).append(p["id"])
+        for key, ids in groups.items():
+            if len(ids) < 2:
+                continue
+            dels = [i for i in ids if out[i]["kind"] == "delete"]
+            if dels and len(dels) < len(ids):
+                thread_holes[key] = {"parts": len(ids), "deleted": len(dels), "ids": dels}
     no_date = sum(1 for p in norm if p["daysAgo"] < 0)
     matched = [p for p in norm if out[p["id"]]["kind"] == "delete"]
     kept = len(norm) - len(matched)
@@ -3261,6 +3460,8 @@ def compute_verdicts(posts, rules=None, pins=None, qa="", today=None, handle="")
         "needs_typed_confirm": needs_typed_confirm(len(matched), len(norm), delete_everything),
         "confirm_phrase": confirm_phrase(len(matched)) if needs_typed_confirm(len(matched), len(norm), delete_everything) else "",
         "rule_notes": rule_notes,
+        # 1.2.54: threads that would be left with holes because "Keep threads" is off (Review warns)
+        "thread_holes": thread_holes,
     }
 
 
@@ -3365,6 +3566,17 @@ def _compact_post(p, text_cap):
         row["urls"] = [str(u)[:200] for u in p["urls"][:4]]
     if p.get("likesUnknown"):
         row["likesUnknown"] = True
+    # 1.2.54: the Page protects these the same way the backend does
+    if p.get("profilePin"):
+        row["profilePin"] = True
+    if p.get("paidPartnership"):
+        row["paidPartnership"] = True
+    if p.get("poll"):
+        row["poll"] = True
+    if p.get("article"):
+        row["article"] = True
+    if p.get("thread"):
+        row["thread"] = p["thread"]
     return row
 
 
@@ -3397,6 +3609,25 @@ def _read_posts(path):
             line = line.strip()
             if line:
                 posts.append(json.loads(line))
+    # 1.2.54: pinned ids saved at import (import_meta.json) and live reads saved beside posts.jsonl
+    # (live-posts.json: post.fields paid_partnership, polls, Articles; live-profile.json: pinned_tweet_id) are applied on read,
+    # so archives imported before 1.2.54 get their pinned post marked after a re-read, and live labels protect posts.
+    try:
+        d = os.path.dirname(os.path.abspath(path))
+        pins, live = [], None
+        mp = os.path.join(d, "import_meta.json")
+        if os.path.basename(str(path)) == "posts.jsonl" and os.path.exists(mp):
+            pins = list((json.load(open(mp, encoding="utf-8")) or {}).get("pinned_ids") or [])
+        lp = os.path.join(d, "live-posts.json")
+        if os.path.exists(lp):
+            live = json.load(open(lp, encoding="utf-8"))
+        prof = os.path.join(d, "live-profile.json")
+        if os.path.exists(prof):
+            pins += pinned_ids_from_live(json.load(open(prof, encoding="utf-8")))
+        if pins or live:
+            apply_post_flags(posts, pins, live)
+    except Exception:
+        pass  # a damaged side file never blocks reading the posts
     return posts
 
 
@@ -9008,7 +9239,8 @@ def an_csv_export(card, pill_id):
 GOAL_MAX = 3
 GOAL_WORDS_MAX = 12
 GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach."
-GOAL_KEEP_FIELDS = ("keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions")
+GOAL_KEEP_FIELDS = ("keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions",
+                    "keepSponsor", "keepPolls", "keepArticles")  # 1.2.54: sponsor / Paid Partnership, polls and Articles carry over too
 GOAL_TYPE_MAP = {"post": "posts", "posts": "posts", "reply": "replies", "replies": "replies", "repost": "reposts", "reposts": "reposts",
                  "quote": "quotes", "quotes": "quotes"}
 GOAL_ID_RE = re.compile(r"^(?:g[1-9]\d?|f1|s\d{1,2}|l\d{1,2})[kwo]?$")
@@ -10389,7 +10621,7 @@ def _page_eval(fn_js, data):
     if not os.path.isdir(os.path.join(tools, "node_modules", "esbuild")):
         return None
     page = open(os.path.join(BUNDLE_DIR, "page.canvas.tsx"), encoding="utf-8").read()
-    names = "computeVerdicts,goalApply,goalUndoApply,goalFollowed,projSnap,projDelta,formItems,goalPhrase,feedCode,accountsBoxRows,BASE,pl"
+    names = "computeVerdicts,goalApply,goalUndoApply,goalFollowed,projSnap,projDelta,formItems,goalPhrase,feedCode,accountsBoxRows,BASE,pl,ARCHIVE_CAPS"
     src = page + "\nglobalThis.__xpc={" + names + "};\n"
     script = r"""
 const esbuild = require(process.env.XPC_NODE_TOOLS + "/node_modules/esbuild");
@@ -10806,14 +11038,15 @@ def _run_1248_selftests():
         an_settings(store, api=False, reading="ask")
         assert an_api_estimate(120)["reads"] == 120 and "$0.12" in an_api_estimate(120)["text"]
         # pills: default 28 days, completed months only, X updates and cleanups inside the data range
-        pl = an_pills(_today, date(2026, 7, 3), cleanups=[{"start": date(2026, 11, 10), "end": date(2026, 11, 12), "n": 300}], custom=["2026-10-01", "2026-10-15", "2026-11-01", "2026-11-15"])
+        # Pinned to Dec 14: the fixture instant is already Dec 15 in UTC+12 and later (e.g. Pacific/Kiritimati)
+        pl = an_pills(date(2026, 12, 14), date(2026, 7, 3), cleanups=[{"start": date(2026, 11, 10), "end": date(2026, 11, 12), "n": 300}], custom=["2026-10-01", "2026-10-15", "2026-11-01", "2026-11-15"])
         ids = [x["id"] for x in pl]
         assert ids[0] == "28d" and pl[0]["A"] == (date(2026, 10, 20), date(2026, 11, 17)) and pl[0]["B"] == (date(2026, 11, 17), date(2026, 12, 15)) and not pl[0]["soFar"]
         assert "m202612" not in ids and "m202611" in ids and "m202609" in ids and "m202608" not in ids, ids  # July starts on the 3rd: partial, skipped
         assert "x20261209" in ids and "x20260813" in ids and "c20261110" in ids and ids[-1] == "custom", ids
         assert next(x for x in pl if x["id"] == "x20261209")["soFar"]
-        assert [x["id"] for x in an_pills(_today, date(2026, 12, 1))] == ["28d", "x20261209"], "no month pills without a finished pair"
-        runs = an_cleanup_runs([{"result": "deleted", "at": f"2026-11-{d:02d}T10:00:00Z"} for d in (1, 1, 2) for _ in range(5)] + [{"result": "already_gone", "at": "2026-11-20T10:00:00Z"}] * 3)
+        assert [x["id"] for x in an_pills(date(2026, 12, 14), date(2026, 12, 1))] == ["28d", "x20261209"], "no month pills without a finished pair"
+        runs = an_cleanup_runs([{"result": "deleted", "at": datetime(2026, 11, d, 10, 0, tzinfo=TZ).isoformat()} for d in (1, 1, 2) for _ in range(5)] + [{"result": "already_gone", "at": datetime(2026, 11, 20, 10, 0, tzinfo=TZ).isoformat()}] * 3)
         assert runs == [{"start": date(2026, 11, 1), "end": date(2026, 11, 2), "n": 15}], runs
         # grades: no change stays calm; a big real drop on a large account is Clear; fewer than 3 is Not ready
         g0 = an_grade([100, 120, 90, 110, 105, 95] * 5, [102, 118, 92, 108, 104, 97] * 5, _an_median)
@@ -15423,7 +15656,85 @@ def _cli(argv=None):
         assert "upd({postsLikesMax:n})" in tight15 and "upd({repliesLikesMax:n})" in tight15, "Likes never turns a Kind on"
         assert "setLikesLast({posts:5,replies:5})" in tight15, "Clear all resets the Likes rule"
         assert "background:props.value?theme.text.warning:theme.fill.secondary" in tight15
-        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 83  # 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        assert "useGrokTheme()" in tight15 and tight15.count("useXpcTheme()") == 86  # 1.2.54: + 3 (V1254OriginalityCard, V1254ReviewSummary, V1254ProtectionNotes); 1.2.52: + 4 glance components (useXTone, XPill, XBar, XKpi); 1.2.51: + 8 guard components; 1.2.37: + HandleSearch; 1.2.47: + OutsideCard; 1.2.48: + 17 analytics components; 1.2.49: + 6 goal/feed components; 1.2.50: + 4 account components
+        # 1.2.54: default-ON sponsor/#ad/paid-partnership protection (removable via keepSponsor=False)
+        assert is_sponsor_post({"id": "sp1", "text": "Great camera rig #ad"}) is True
+        assert is_sponsor_post({"id": "sp2", "text": "Paid partnership with Acme"}) is True
+        assert is_sponsor_post({"id": "sp3", "text": "Normal sunset shot"}) is False
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": True}, set()) is True
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {}, set()) is True
+        assert _strong_keep({"id": "sp1", "text": "Great camera rig #ad"}, {"keepSponsor": False}, set()) is False
+        # 1.2.54 fix A: X's native Paid Partnership label (no #ad text) is kept by default, removable with keepSponsor=False
+        _nat = {"id": "np1", "type": "post", "daysAgo": 500, "likes": 3, "text": "Been testing the VoltDesk Pro in the studio all week."}
+        _nat_live = dict(_nat, paid_partnership=True)
+        _old1 = {**base_rules(), "timeMode": "older", "olderDays": 365, "posts": True}
+        assert compute_verdicts([_nat], rules=_old1, today=fixed)["verdicts"]["np1"]["kind"] == "delete"
+        assert compute_verdicts([_nat_live], rules=_old1, today=fixed)["verdicts"]["np1"] == {"kind": "keep", "reason": "Keep rule: X Paid Partnership label"}
+        assert compute_verdicts([dict(_nat, paidPartnership=True)], rules=_old1, today=fixed)["verdicts"]["np1"]["kind"] == "keep"
+        assert compute_verdicts([_nat_live], rules={**_old1, "keepSponsor": False}, today=fixed)["verdicts"]["np1"]["kind"] == "delete"
+        assert compute_verdicts([_nat_live], qa="everything", today=fixed)["verdicts"]["np1"]["kind"] == "keep"  # nuke gate
+        assert base_rules()["keepSponsor"] is True and "keepSponsor" in GOAL_KEEP_FIELDS
+        assert live_post_flags({"data": [{"id": "77", "paid_partnership": True}]}) == {"77": {"paid_partnership": True}}
+        # 1.2.54 fix B: pinned ids from account.js (and live pinned_tweet_id); pinned thread kept whole; polls and Articles kept
+        import tempfile as _tf1254
+        _pd = _tf1254.mkdtemp(prefix="xpc-pin-")
+        def _tw54(i, text, reply=None, extra=None):
+            t = {"id_str": str(i), "full_text": text, "created_at": "Mon Jun 15 00:00:00 +0000 2026", "favorite_count": "5", "retweet_count": "0"}
+            if reply:
+                t.update(in_reply_to_status_id_str=str(reply), in_reply_to_user_id_str="111", in_reply_to_screen_name="me")
+            t.update(extra or {})
+            return {"tweet": t}
+        _recs = [_tw54(1001, "1/3 pinned thread"), _tw54(1002, "2/3 pinned thread", 1001), _tw54(1003, "3/3 pinned thread", 1002),
+                 _tw54(1004, "Which one?", extra={"card": {"name": "poll2choice_text_only"}}),
+                 _tw54(1005, "https://x.com/i/article/99", extra={"article": {"title": "Long read"}}), _tw54(1006, "plain old post")]
+        with zipfile.ZipFile(os.path.join(_pd, "a.zip"), "w") as _z:
+            _z.writestr("data/tweets.js", "window.YTD.tweets.part0 = " + json.dumps(_recs))
+            _z.writestr("data/account.js", 'window.YTD.account.part0 = [{"account": {"accountId": "111", "username": "me", "pinnedTweetIds": ["1001"]}}]')
+        _pp, _pr = parse_archive([os.path.join(_pd, "a.zip")], "111", today=fixed)
+        assert _pr["pinned_ids"] == ["1001"] and [p["id"] for p in _pp if p.get("profilePin")] == ["1001"], _pr.get("pinned_ids")
+        assert [p["id"] for p in _pp if p.get("poll")] == ["1004"] and [p["id"] for p in _pp if p.get("article")] == ["1005"]
+        _all54 = {**base_rules(), "timeMode": "all", "posts": True, "replies": True, "selfReplies": True}
+        _v54 = compute_verdicts(_pp, rules=_all54, today=fixed, handle="me")["verdicts"]
+        assert all(_v54[i]["kind"] == "keep" for i in ("1001", "1002", "1003")), _v54
+        assert _v54["1002"]["reason"] == "Keep rule: part of your pinned thread"
+        assert _v54["1004"]["reason"] == "Keep rule: your poll" and _v54["1005"]["reason"] == "Keep rule: your long-form Article"
+        assert _v54["1006"]["kind"] == "delete"
+        _vn = compute_verdicts(_pp, qa="everything", today=fixed, handle="me")["verdicts"]
+        assert all(_vn[i]["kind"] == "keep" for i in ("1001", "1002", "1003", "1004", "1005")) and _vn["1006"]["kind"] == "delete"
+        _voff = compute_verdicts(_pp, rules={**_all54, "keepProfilePin": False, "keepPolls": False, "keepArticles": False, "keepThreads": False}, today=fixed, handle="me")["verdicts"]
+        assert all(_voff[i]["kind"] == "delete" for i in ("1001", "1002", "1003", "1004", "1005"))
+        assert pinned_ids_from_live({"data": {"id": "111", "pinned_tweet_id": "1006"}}) == ["1006"]
+        # read-time: pinned ids from import_meta.json and live-profile.json mark posts
+        _sd = os.path.join(_pd, "state"); os.makedirs(_sd)
+        with open(os.path.join(_sd, "posts.jsonl"), "w") as _f:
+            for _p in _pp:
+                _q = dict(_post_row(_p)); _q.pop("profilePin", None); _f.write(json.dumps(_q) + chr(10))
+        json.dump({"pinned_ids": ["1001"]}, open(os.path.join(_sd, "import_meta.json"), "w"))
+        assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("profilePin")] == ["1001"]
+        json.dump({"data": [{"id": "1006", "paid_partnership": True}]}, open(os.path.join(_sd, "live-posts.json"), "w"))
+        assert [p["id"] for p in _read_posts(os.path.join(_sd, "posts.jsonl")) if p.get("paid_partnership")] == ["1006"]
+        # 1.2.54 fix C: keep threads is on by default and counts a part that stays only because it is above the likes cap
+        assert base_rules()["keepThreads"] is True
+        _thr = [{"id": "2001", "type": "post", "daysAgo": 200, "likes": 900, "text": "1/3"}]
+        _thr += [{"id": str(2001 + i), "type": "reply", "daysAgo": 200, "likes": 12 + i, "text": f"{i+1}/3", "inReplyToId": str(2000 + i), "replyTo": "me"} for i in (1, 2)]
+        _cap = {**base_rules(), "timeMode": "all", "posts": True, "selfReplies": True, "postsLikesMax": 20, "repliesLikesMax": 20}
+        _vt = compute_verdicts(_thr, rules=_cap, today=fixed, handle="me")
+        assert all(_vt["verdicts"][i]["kind"] != "delete" for i in ("2001", "2002", "2003")), _vt["verdicts"]
+        assert _vt["verdicts"]["2002"]["reason"] == "Keep rule: part of a kept thread" and _vt["thread_holes"] == {}
+        _vo = compute_verdicts(_thr, rules={**_cap, "keepThreads": False}, today=fixed, handle="me")
+        assert [i for i in ("2001", "2002", "2003") if _vo["verdicts"][i]["kind"] == "delete"] == ["2002", "2003"]
+        assert list(_vo["thread_holes"].values())[0]["deleted"] == 2
+        # a thread where every part matches is still deleted whole
+        _thr2 = [dict(p, likes=3) for p in _thr]
+        assert compute_verdicts(_thr2, rules=_cap, today=fixed, handle="me")["matched"] == 3
+        # Page and backend agree on the thread, pinned-thread, poll, Article and label cases
+        _pg_posts = [_compact_post(normalize_post(p, fixed), 280) for p in _thr + _pp]
+        _pg = _page_eval("X.ARCHIVE_CAPS.hasPinFlag = true; return data.cases.map((c) => { const v = X.computeVerdicts(data.posts, {...X.BASE, ...c}, [], ''); const o = {}; v.forEach((x, id) => { o[id] = x.kind; }); return o; });",
+                         {"posts": _pg_posts, "cases": [_cap, {**_cap, "keepThreads": False}, _all54, {**_all54, "keepThreads": False}]})
+        if _pg is not None:
+            for _c, _pv in zip([_cap, {**_cap, "keepThreads": False}, _all54, {**_all54, "keepThreads": False}], _pg):
+                _bv = compute_verdicts(_thr + _pp, rules=_c, today=fixed, handle="me")["verdicts"]
+                assert all(_bv[i]["kind"] == _pv[i] for i in _pv), (_c, _bv, _pv)
         def _lum(h):
             c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
             c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]

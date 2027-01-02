@@ -48,7 +48,7 @@ const SHOW_SIGNIN_DETAILS = true;
 const SHOW_WHERE_DATA = true;
 const SHOW_NEXT_BAR = true;
 // 1.2.46: the release this Page is built from; shown quietly at the top and checked by page-verify.
-const XPC_VERSION: string = "1.2.53";
+const XPC_VERSION: string = "1.2.54";
 const PAGE_STATUS: PageStatus | null = null;
 // Staged build flags: the first page ships them as false; they turn true when the Pick screen (step P)
 // and the whole Page (step F) land. The setup banner and the landing step read them.
@@ -161,6 +161,9 @@ type Post = {
   extraMentions?: boolean;
   thread?: string;
   profilePin?: boolean;
+  paidPartnership?: boolean;
+  poll?: boolean;
+  article?: boolean;
   community?: boolean;
   repostOf?: string;
   quoteOf?: string;
@@ -196,6 +199,9 @@ type Rules = {
   skipMentions: boolean;
   keepThreads: boolean;
   keepProfilePin: boolean;
+  keepSponsor?: boolean;
+  keepPolls?: boolean;
+  keepArticles?: boolean;
   keepMedia: boolean;
   selfReplies: boolean;
   deleteSlurs: boolean;
@@ -713,8 +719,11 @@ const BASE: Rules = {
   replyHandles: [],
   repostOf: "",
   skipMentions: false,
-  keepThreads: false,
+  keepThreads: true,
   keepProfilePin: true,
+  keepSponsor: true,
+  keepPolls: true,
+  keepArticles: true,
   keepMedia: false,
   selfReplies: false,
   deleteSlurs: false,
@@ -819,8 +828,24 @@ function scopeParts(p: Post, r: Rules): string[] | null {
   return parts.length > 1 ? parts.filter((x) => x !== "everything") : parts;
 }
 
+const SPONSOR_RE = /(?:^|\s)#(?:ad|sponsored|partner)\b|\bpaid\s+partnership\b/i;
+
+// 1.2.54: same as the backend's is_sponsor_post: #ad/#sponsored/#partner/"paid partnership" text or X's native Paid Partnership label.
+function isSponsorPost(p: Post): boolean {
+  return SPONSOR_RE.test(p.text || "") || !!p.paidPartnership;
+}
+
+function pollArticleKeep(p: Post, r: Rules): string {
+  if (p.poll && r.keepPolls !== false) return "your poll";
+  if (p.article && r.keepArticles !== false) return "your long-form Article";
+  return "";
+}
+
 function explicitKeep(p: Post, r: Rules): string {
   if (ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && p.profilePin) return "your pinned profile post";
+  if (r.keepSponsor !== false && isSponsorPost(p)) return p.paidPartnership && !SPONSOR_RE.test(p.text || "") ? "X Paid Partnership label" : "sponsored / #ad post";
+  const pa = pollArticleKeep(p, r);
+  if (pa) return pa;
   if (r.protectDate) {
     if (!isIsoDate(r.protectDate)) return "unreadable keep date (use YYYY-MM-DD); everything kept";
     const d = daysSinceDate(r.protectDate);
@@ -841,6 +866,8 @@ function isStrongKeep(p: Post, r: Rules, pins: string[]): boolean {
   return (
     pins.includes(p.id) ||
     (ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !!p.profilePin) ||
+    (r.keepSponsor !== false && isSponsorPost(p)) ||
+    pollArticleKeep(p, r) !== "" ||
     keepWordHit(p, r) !== "" ||
     (ownLikesCap(p, r) >= 0 && p.likes > ownLikesCap(p, r)) ||
     (r.keepMedia && hasVisual(p))
@@ -875,13 +902,8 @@ function rulesEqual(a: Rules, b: Rules): boolean {
 }
 
 function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string): Map<string, Verdict> {
-  const keptThreads = new Set<string>();
   const byId = new Map<string, Post>(pool.map((p: Post) => [p.id, p] as [string, Post]));
-  if (r.keepThreads) {
-    for (const p of pool) {
-      if (isStrongKeep(p, r, pins)) keptThreads.add(threadGroupKey(p, byId));
-    }
-  }
+  // Pass 1: each post's own verdict, before thread rules.
   const out = new Map<string, Verdict>();
   for (const p of pool) {
     if (pins.includes(p.id)) {
@@ -898,13 +920,46 @@ function computeVerdicts(pool: Post[], r: Rules, pins: string[], qaTitle: string
       out.set(p.id, { kind: "keep", reason: `Keep rule: ${k}` });
       continue;
     }
-    if (r.keepThreads && keptThreads.has(threadGroupKey(p, byId))) {
-      out.set(p.id, { kind: "keep", reason: "Keep rule: part of a kept thread" });
-      continue;
-    }
     out.set(p.id, { kind: "delete", reason: deleteReason(p, r, qaTitle) });
   }
+  // Pass 2 (1.2.54): a thread is kept whole when ANY part stays for any reason (same as the backend).
+  // The pinned thread is always kept whole while "Keep my pinned profile post" is on.
+  const keptThreads = new Set<string>();
+  const pinnedThreads = new Set<string>();
+  for (const p of pool) {
+    const key = threadGroupKey(p, byId);
+    if (r.keepThreads && out.get(p.id)?.kind !== "delete") keptThreads.add(key);
+    if (ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && p.profilePin) pinnedThreads.add(key);
+  }
+  for (const p of pool) {
+    if (out.get(p.id)?.kind !== "delete") continue;
+    const key = threadGroupKey(p, byId);
+    if (pinnedThreads.has(key)) out.set(p.id, { kind: "keep", reason: "Keep rule: part of your pinned thread" });
+    else if (keptThreads.has(key)) out.set(p.id, { kind: "keep", reason: "Keep rule: part of a kept thread" });
+  }
   return out;
+}
+
+// 1.2.54: threads that a delete would leave with holes while "Keep threads" is off (Review warns).
+function threadHoleWarnings(pool: Post[], verdicts: Map<string, Verdict>, r: Rules): { threads: number; parts: number } {
+  if (r.keepThreads) return { threads: 0, parts: 0 };
+  const byId = new Map<string, Post>(pool.map((p: Post) => [p.id, p] as [string, Post]));
+  const groups = new Map<string, string[]>();
+  for (const p of pool) {
+    const key = threadGroupKey(p, byId);
+    groups.set(key, [...(groups.get(key) || []), p.id]);
+  }
+  let threads = 0;
+  let parts = 0;
+  for (const ids of groups.values()) {
+    if (ids.length < 2) continue;
+    const dels = ids.filter((id) => verdicts.get(id)?.kind === "delete").length;
+    if (dels > 0 && dels < ids.length) {
+      threads += 1;
+      parts += dels;
+    }
+  }
+  return { threads, parts };
 }
 
 const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
@@ -913,7 +968,8 @@ const INDEX_TYPES: PostType[] = ["post", "reply", "repost", "quote"];
 function indexCountable(r: Rules): boolean {
   return (
     r.deleteWords.length === 0 && r.keepWords.length === 0 && !r.deleteSlurs && r.replyHandles.length === 0 &&
-    repostList(r.repostOf).length === 0 && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !COUNT_INDEX.pin)
+    repostList(r.repostOf).length === 0 && !r.keepThreads && !r.skipMentions && (COUNT_INDEX.media || (!r.keepMedia && noContentFilter(r))) && !(ARCHIVE_CAPS.hasReplyCount && r.repliesMax >= 0) && !(ARCHIVE_CAPS.hasPinFlag && r.keepProfilePin && !COUNT_INDEX.pin) &&
+    r.keepSponsor === false && r.keepPolls === false && r.keepArticles === false
   );
 }
 
@@ -3445,7 +3501,7 @@ function AnalyticsTab(props: { xv?: boolean; toHealth: () => void; toRules: () =
   const [expFocus, setExpFocus] = useState<string>("");
   const jumpExp = (name: string) => { setExpFocus(name); setSub("experiments"); };
   const bodyFor = (sub: AnSub): ReactNode => {
-    if (sub === "payout") return <><GuardPayout /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
+    if (sub === "payout") return <><GuardPayout /><V1254OriginalityCard where="payout" /><V1253PayoutPace /><Pass9AnalyticsExtras sub="payout" onAddRule={props.onAddRule} onJumpExp={jumpExp} /></>;
     if (sub === "settings") return <AnSettings a={a} />;
     if (sub === "goals") return <><Pass9GoalsV2 onAddRule={props.onAddRule} /><AnGoals onUse={props.onGoalUse} codeFor={props.goalCode} /></>;
     if (sub === "feed") return <><Pass9FeedV2 onAddRule={props.onAddRule} /><AnFeed /></>;
@@ -3521,7 +3577,7 @@ type FeedGroup = { k: string; name: string; n: number; share: number; ex: [strin
 type MyFeedData = { junkShare: number; before: { date: string; was: number; now: number; rows: [string, number, number][] } | null; protect: string[]; v: number; read: string; src: string; n: number; topics: FeedGroup[]; junk: FeedGroup[]; interests: [string, boolean][]; muted: string[]; note: string; labeled: boolean };
 const LOADED_MYFEED: MyFeedData | null = null;
 const GOAL_DISCLAIMER = "Your choice. It changes what's on your profile; deleting old or low-like posts isn't shown to lift reach.";
-const GOAL_KEEP_FIELDS: Array<keyof Rules> = ["keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions"];
+const GOAL_KEEP_FIELDS: Array<keyof Rules> = ["keepWords", "protectDays", "protectDate", "keepProfilePin", "keepThreads", "keepMedia", "skipMentions", "keepSponsor", "keepPolls", "keepArticles"];
 const GOAL_CAUSE: Record<string, string> = { goal: "Your goal", limits: "Possible limits", self: "Competing with itself", form: "From this form" };
 const GOAL_OLDER: Array<[number, string]> = [[0, "Any age"], [90, "Older than 3 months"], [180, "Older than 6 months"], [365, "Older than 1 year"], [730, "Older than 2 years"], [1095, "Older than 3 years"], [1825, "Older than 5 years"]];
 const GOAL_LIKES: Array<[number, string]> = [[-1, "Any likes"], [0, "0 likes"], [1, "1 or fewer likes"], [2, "2 or fewer likes"], [5, "5 or fewer likes"], [10, "10 or fewer likes"], [25, "25 or fewer likes"]];
@@ -5907,17 +5963,18 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
   const [payoutPausedOn, setPayoutPausedOn] = useState(true);
   const [earlyWarnOn, setEarlyWarnOn] = useState(true);
   const [articlesOn, setArticlesOn] = useState(true);
+  const [sponsorOn, setSponsorOn] = useState(true);
   const [creatorType, setCreatorType] = useState(p9?.creatorType || "skip");
   const [writeMode, setWriteMode] = useState("ask-take-first");
   const [changed, setChanged] = useState<string[]>([]);
   const mark = (k: string) => setChanged((prev) => prev.includes(k) ? prev : [...prev, k]);
   const resetAll = () => {
     setSched("weekly"); setPayoutPausedOn(true); setEarlyWarnOn(true); setArticlesOn(true);
-    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false);
+    setCreatorType("skip"); setWriteMode("ask-take-first"); props.setOngoingRule(false); props.setSpendCap(""); setSponsorOn(true);
     setChanged([]);
   };
   const match = (title: string, body: string) => !q.trim() || (title + " " + body).toLowerCase().includes(q.trim().toLowerCase());
-  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ". Please confirm before applying.";
+  const saveMsg = "Update XPC settings (" + (changed.length ? changed.join(", ") : "current") + "): check-in schedule: " + sched + ", payout paused alert: " + (payoutPausedOn ? "on" : "off") + ", early payout warning: " + (earlyWarnOn ? "on" : "off") + ", X Articles: " + (articlesOn ? "on" : "off") + ", creator type: " + creatorType + ", ongoing rule: " + (props.ongoingRule ? "on" : "off") + ", spending limit: " + (props.spendCap || "default") + ", always keep: " + (props.alwaysKeep || "none") + ", writing help: " + writeMode + ", protect sponsored/#ad: " + (sponsorOn ? "on" : "off") + ". Please confirm before applying.";
 
   return (
     <div id="xpc-settings-center" style={{ border: "1px solid " + theme.border.focus, borderRadius: 14, padding: 16, background: theme.bg.base, marginBottom: 16, display: "flex", flexDirection: "column", gap: 12 }}>
@@ -5991,6 +6048,7 @@ function SettingsControlCenter(props: { step: Step; onClose: () => void; alwaysK
           <div style={s.box}>
             <div style={s.h}>{"7. Always protect (one shared list)" + (changed.includes("protect") ? " •" : "")}</div>
             <Input value={props.alwaysKeep} onChange={(v: string) => { props.setAlwaysKeep(v); mark("protect"); }} placeholder="Words, #tags, or post IDs to always protect..." />
+            <Toggle value={sponsorOn} onChange={(v) => { setSponsorOn(v); mark("protect"); }} label="Protect sponsored / #ad / paid-partnership posts (default ON)" />
             <div style={s.small}>Shared across Rules, Goals, and Review.</div>
           </div>
         )}
@@ -6040,6 +6098,10 @@ type V1253Data = {
   scanProgress?: { followingChecked: number; followingTotal: number; spamChecked: number; spamTotal: number };
   perActionLimits?: Array<[string, string, string]>;
   bookmarkTopics?: Array<[string, number]>;
+  originalityRisks?: Array<{ id: string; text: string; sourceHandle: string; sourceUrl: string; sourceDate: string; ownerDate: string; matchPct: number; reason: string }>;
+  selfReposts?: Array<{ keepId: string; keepLikes: number; duplicateIds: string[]; count: number; sampleText: string; suggestion: string }>;
+  stolenQuotes?: Array<{ thiefHandle: string; quoterHandle: string; quoteUrl: string; quoteText: string; tracedToOriginalUrl: string }>;
+  sponsorProtectedCount?: number;
 };
 const LOADED_1253: V1253Data | null = null;
 
@@ -6099,6 +6161,108 @@ function XpcAttributionLineSvg(props: { pts: Array<[string, number, string?]> })
         );
       })}
     </svg>
+  );
+}
+
+function V1254OriginalityCard(props: { where: "health" | "payout" | "review" }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const risks = LOADED_1253?.originalityRisks || [];
+  if (risks.length === 0) return null;
+  const ids = risks.map((r) => r.id).join(", ");
+  return (
+    <div style={{ ...s.box, borderColor: theme.text.warning }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Originality check — payout risk ({risks.length})</div>
+        <XPill text="Original Content Rewards risk" tone="warn" />
+      </div>
+      <div style={s.small}>These posts closely match an earlier post from another account. X decides payout eligibility, and unoriginal posts can put Original Content Rewards at risk. Nothing is deleted unless you approve.</div>
+      {risks.map((r) => (
+        <div key={r.id} style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ fontSize: 13, color: theme.text.primary, fontWeight: 600 }}>{"Looks copied from @" + r.sourceHandle + " (" + r.matchPct + "% match · they posted " + r.sourceDate + ", yours " + r.ownerDate + ")"}</div>
+          <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{r.text}</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <GCopyBtn text={"Keep out of payout risk: add post " + r.id + " to my cleanup list"} label="Keep out of payout risk · Copy" />
+            <TextLink href={r.sourceUrl}>Earlier post →</TextLink>
+          </div>
+        </div>
+      ))}
+      {risks.length > 1 && <GCopyBtn text={"Keep out of payout risk: add posts " + ids + " to my cleanup list"} label={"Add all " + risks.length + " to cleanup list · Copy"} />}
+    </div>
+  );
+}
+
+// 1.2.54: Review notes for pinned posts and their threads, polls, long-form Articles, and thread holes.
+function V1254ProtectionNotes(props: { pool: Post[]; verdicts: Map<string, Verdict>; rules: Rules }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const pool = props.pool;
+  const v = props.verdicts;
+  const r = props.rules;
+  const staying = (p: Post) => v.get(p.id)?.kind !== "delete";
+  const pinned = pool.filter((p) => p.profilePin);
+  const pinnedThread = pool.filter((p) => v.get(p.id)?.reason === "Keep rule: part of your pinned thread");
+  const polls = pool.filter((p) => p.poll);
+  const articles = pool.filter((p) => p.article);
+  const native = pool.filter((p) => p.paidPartnership);
+  const holes = threadHoleWarnings(pool, v, r);
+  const pollsDoomed = polls.filter((p) => !staying(p)).length;
+  const articlesDoomed = articles.filter((p) => !staying(p)).length;
+  const lines: string[] = [];
+  if (pinned.length > 0) lines.push(r.keepProfilePin ? `Your pinned profile post is kept${pinnedThread.length > 0 ? `, along with ${pinnedThread.length} other ${pinnedThread.length === 1 ? "part" : "parts"} of its thread` : ""}.` : "Keeping your pinned profile post is turned off.");
+  if (native.length > 0) lines.push(`${native.length} ${native.length === 1 ? "post carries" : "posts carry"} X's Paid Partnership label${r.keepSponsor !== false ? (native.length === 1 ? " and is kept" : " and are kept") : ""}.`);
+  if (polls.length > 0) lines.push(pollsDoomed > 0 ? `Warning: ${pollsDoomed} of your ${polls.length} ${polls.length === 1 ? "poll" : "polls"} would be deleted.` : `${polls.length} ${polls.length === 1 ? "poll is" : "polls are"} kept (on by default).`);
+  if (articles.length > 0) lines.push(articlesDoomed > 0 ? `Warning: ${articlesDoomed} of your ${articles.length} long-form ${articles.length === 1 ? "Article" : "Articles"} would be deleted.` : `${articles.length} long-form ${articles.length === 1 ? "Article is" : "Articles are"} kept (on by default).`);
+  if (holes.threads > 0) lines.push(`Warning: this would leave holes in ${holes.threads} ${holes.threads === 1 ? "thread" : "threads"} (${holes.parts} ${holes.parts === 1 ? "part" : "parts"} deleted while other parts stay). Turn on "Keep the whole thread" in Rules to keep threads whole.`);
+  else if (r.keepThreads) lines.push("Threads are kept whole: if any part of a thread stays, the whole thread stays (on by default).");
+  if (lines.length === 0) return null;
+  const warn = pollsDoomed > 0 || articlesDoomed > 0 || holes.threads > 0;
+  return (
+    <div style={{ ...s.box, borderColor: warn ? theme.text.warning : undefined }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <div style={s.h}>Pinned posts, polls, Articles & threads</div>
+        <XPill text={warn ? "Check before approving" : "Protected (default ON)"} tone={warn ? "warn" : "ok"} />
+      </div>
+      {lines.map((t, i) => (
+        <div key={i} style={s.small}>{t}</div>
+      ))}
+    </div>
+  );
+}
+
+function V1254ReviewSummary(props: { sponsorOn: boolean; pool?: Post[]; verdicts?: Map<string, Verdict>; rules?: Rules }) {
+  const theme = useXpcTheme();
+  const s = anStyles(theme);
+  const dups = LOADED_1253?.selfReposts || [];
+  const sponCount = LOADED_1253?.sponsorProtectedCount ?? 0;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 12 }}>
+      <div style={s.box}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <div style={s.h}>Sponsor & paid-partnership protection</div>
+          <XPill text={props.sponsorOn ? "Protected (default ON)" : "Off (removable in Rules/Settings)"} tone={props.sponsorOn ? "ok" : "warn"} />
+        </div>
+        <div style={s.small}>{props.sponsorOn ? "Posts with #ad, #sponsored, #partner, paid partnership labels, X's built-in Paid Partnership label, or sponsor-ledger matches are kept automatically" + (sponCount > 0 ? " (" + sponCount + " protected in this archive)." : ".") : "Sponsor protection is turned off — #ad and paid-partnership posts can be matched if your other rules include them."}</div>
+      </div>
+      {props.pool && props.verdicts && props.rules && <V1254ProtectionNotes pool={props.pool} verdicts={props.verdicts} rules={props.rules} />}
+      <V1254OriginalityCard where="review" />
+      {dups.length > 0 && (
+        <div style={s.box}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+            <div style={s.h}>Self re-post duplicates ({dups.length})</div>
+            <XPill text="Counted once" tone="info" />
+          </div>
+          <div style={s.small}>Near-identical posts you re-posted are counted once so stats are not inflated. We suggest keeping the stronger post.</div>
+          {dups.map((d) => (
+            <div key={d.keepId} style={{ borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 13, color: theme.text.primary, fontWeight: 600 }}>{d.suggestion}</div>
+              <div style={{ fontSize: 12.5, color: theme.text.secondary }}>{d.sampleText}</div>
+              <GCopyBtn text={"Keep stronger post " + d.keepId + " and add duplicate(s) " + d.duplicateIds.join(", ") + " to my cleanup list"} label="Keep stronger · Copy" />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -6248,7 +6412,15 @@ function V1253AudienceSafety() {
         <div style={s.h}>Copycat evidence & connected app risks (1.2.53)</div>
         <div style={s.small}>Save dated links and notes for X's Help Center forms about impersonation or abusive behavior, and review connected apps you no longer use or that can read your direct messages.</div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <GCopyBtn text="Save copycat proof pack (timestamped URLs, handles, and notes)" label="Save proof pack · Copy" />
+          <GCopyBtn text="Save copycat proof pack (timestamped URLs, handles, and notes, plus traced quotes)" label="Save proof pack · Copy" />
+          {(LOADED_1253?.stolenQuotes || []).length > 0 && (
+            <div style={{ width: "100%", borderTop: "1px solid " + theme.border.subtle, paddingTop: 6, marginTop: 4, display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: theme.text.primary }}>{"Traced quotes of stolen posts (" + (LOADED_1253?.stolenQuotes || []).length + ") — included in proof pack"}</div>
+              {(LOADED_1253?.stolenQuotes || []).map((q, qi) => (
+                <div key={qi} style={s.small}>{"@" + q.quoterHandle + " quoted @" + q.thiefHandle + "'s copy -> traced back to your original post (" + q.quoteText + ")"}</div>
+              ))}
+            </div>
+          )}
           <GCopyBtn text="Check my connected X apps for ones I no longer use or that can read my direct messages" label="Check connected apps · Copy" />
           <TextLink href="https://x.com/settings/connected_apps">Revoke on X →</TextLink>
         </div>
@@ -6294,7 +6466,7 @@ function V1253RulesLanes() {
             <Button key={id} variant={laneTab === id ? "primary" : undefined} onClick={() => setLaneTab(id)} label={lbl} />
           ))}
         </div>
-        {laneTab === "posts" && <div style={s.small}>Flop rule & 50 lowest-engagement posts use archive or X connection counts only (never page-read counts). Free lane checks sign-in before every batch.</div>}
+        {laneTab === "posts" && <div style={{ display: "flex", flexDirection: "column", gap: 6 }}><div style={s.small}>Flop rule & 50 lowest-engagement posts use archive or X connection counts only (never page-read counts). Free lane checks sign-in before every batch.</div><div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}><XPill text="Sponsor protection: #ad / #sponsored / #partner / paid partnership kept (default ON)" tone="ok" /><GCopyBtn text="Toggle sponsor/#ad post protection in Rules" label="Change sponsor rule · Copy" /></div></div>}
         {laneTab === "likes" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             <div style={s.small}>X allows at most 1,000 unlikes a day (50 every 15 minutes) for every tool. Pick your priority order first; finish date is shown up front.</div>
@@ -7568,7 +7740,7 @@ export default function App() {
       [rules.postsLikesMax >= 0 ? (rules.postsLikesMax === 0 ? "posts with zero likes" : `posts with at most ${pl(rules.postsLikesMax, "like", "likes")}`) : "", rules.repliesLikesMax >= 0 ? (rules.repliesLikesMax === 0 ? "replies with zero likes" : `replies with at most ${pl(rules.repliesLikesMax, "like", "likes")}`) : "", rules.replyHandles.length === 1 ? `replies to or mentions of @${rules.replyHandles[0]}` : rules.replyHandles.length > 1 ? `replies to or mentions of ${rules.replyHandles.length} accounts` : ""].filter(Boolean).join(" · ") || "No likes rule",
     words:
       [rules.deleteWords.length ? `${rules.deleteWords.length} delete word${rules.deleteWords.length > 1 ? "s" : ""}` : "", rules.keepWords.length ? `${rules.keepWords.length} keep word${rules.keepWords.length > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ") || "None set",
-    keep: `${pins.length} picked by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads on (${threadExtraKept} extra)` : " · whole threads on") : ""}${rules.keepMedia ? " · photos/art on" : ""}`,
+    keep: `${pins.length} picked by you${ARCHIVE_CAPS.hasPinFlag && rules.keepProfilePin ? " · profile post" : ""}${rules.keepThreads ? (threadExtraKept ? ` · whole threads on (${threadExtraKept} extra)` : " · whole threads on") : ""}${rules.keepMedia ? " · photos/art on" : ""}${rules.keepSponsor !== false ? " · sponsored / Paid Partnership" : ""}${rules.keepPolls !== false || rules.keepArticles !== false ? " · polls & Articles" : ""}`,
     more: [ARCHIVE_CAPS.hasReplyCount && rules.repliesMax >= 0 ? (rules.repliesMax === 0 ? "no replies received" : `${rules.repliesMax} or fewer replies received`) : "", rules.skipMentions ? "skip extra @mentions" : ""].filter(Boolean).join(" · ") || (!ARCHIVE_CAPS.hasReplyCount ? "Replies received not available from this archive" : "None set"),
   };
 
@@ -7827,7 +7999,9 @@ export default function App() {
         .xpc-step-label { font-size: 14px; font-weight: 600; white-space: nowrap; }
         .xpc-hchip { border-radius: 999px; padding: 2px 8px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
         .xpc-hbadge { align-self: flex-start; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; }
-        .xpc-xpill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; }
+        .xpc-xpill { display: inline-flex; align-items: center; gap: 5px; border: 1px solid; border-radius: 999px; padding: 3px 10px; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: normal; max-width: 100%; overflow-wrap: anywhere; box-sizing: border-box; }
+        .xpc-root table { max-width: 100%; }
+        .xpc-root td, .xpc-root th { overflow-wrap: anywhere; word-break: break-word; }
         .xpc-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
         .xpc-hgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
         @media (max-width: 860px) { .xpc-hgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -7983,7 +8157,8 @@ export default function App() {
               {heading !== "" && <h2 style={{ margin: 0, fontSize: theme.font.heading2.fontSize, lineHeight: theme.font.heading2.lineHeight, fontFamily: theme.font.family, color: theme.text.primary, fontWeight: 650 }}>{heading}</h2>}
               {hint !== "" && <p style={{ margin: "6px 0 0", fontSize: 15, lineHeight: 1.5, color: theme.text.secondary }}>{hint}</p>}
               {xvOk && <div className="xpc-xv-hide" style={{ marginTop: 8 }}><Button label="Expand" variant="quiet" onClick={openXv} /></div>}
-              {step === "review" && (
+              {step === "review" && <V1254ReviewSummary sponsorOn={rules.keepSponsor !== false} pool={pool} verdicts={verdicts} rules={rules} />}
+            {step === "review" && (
                 <button
                   type="button"
                   onClick={() => scrollToId("rev-approve")}
@@ -8098,6 +8273,7 @@ export default function App() {
               </div>
             )}
 
+            {step === "health" && <V1254OriginalityCard where="health" />}
             {step === "health" && LOADED_PASS9?.healthDelta && LOADED_PASS9.healthDelta.length > 0 && (
               <div style={{ border: "1px solid " + theme.border.default, borderRadius: 12, padding: "10px 14px", background: theme.bg.subtle, display: "flex", flexDirection: "column", gap: 4, marginBottom: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
@@ -8844,7 +9020,10 @@ export default function App() {
                         </div>
                         <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -4, lineHeight: 1.45 }}>Keeps your posts with a photo, video, or GIF. Reposts of someone else's media are not included.</div>
                         <Toggle label="Keep the whole thread if you keep any post in it" value={rules.keepThreads} onChange={(v: boolean) => upd({ keepThreads: v })} />
-                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>So your thread doesn't end up with missing pieces.</div>
+                        <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>On by default. If any part of a thread stays for any reason, the whole thread stays, so it doesn't end up with missing pieces.</div>
+                        <Toggle label="Keep sponsored and Paid Partnership posts (including X's Paid Partnership label)" value={rules.keepSponsor !== false} onChange={(v: boolean) => upd({ keepSponsor: v })} />
+                        <Toggle label="Keep my polls" value={rules.keepPolls !== false} onChange={(v: boolean) => upd({ keepPolls: v })} />
+                        <Toggle label="Keep my long-form Articles" value={rules.keepArticles !== false} onChange={(v: boolean) => upd({ keepArticles: v })} />
                         {rules.keepThreads && threadExtraKept > 0 && (
                           <div style={{ fontSize: 12.5, color: theme.text.tertiary, marginTop: -6, lineHeight: 1.45 }}>{`This is also keeping ${threadExtraKept} sibling ${threadExtraKept === 1 ? "post" : "posts"} that share a parent, even if that parent isn't in the archive.`}</div>
                         )}
