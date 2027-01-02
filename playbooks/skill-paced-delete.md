@@ -12,6 +12,8 @@ Every step is safe to repeat. Before any click, write `in_flight` (id, action, s
  - Original deleted, protected or unavailable → log `already_gone`; the proof pass confirms it.
 - Then clear `in_flight` and log (a Hard stop leaves it set, so Resume re-checks it first). Failures → Slowdown policy; no infinite retry.
 
+## Fast lane Scope
+
 <!-- from xpc-paced-delete, lines 44-48 -->
 ### Scope
 - Posts, replies, community posts and quote posts: `DELETE /2/tweets/:id` with the owner's OAuth 2.0 user token (`OAuth2UserToken`; scopes `tweet.read`, `tweet.write`, `users.read`). Never the bot's app, never an app-only bearer, never a third-party deleter's credentials.

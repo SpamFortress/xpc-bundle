@@ -30,6 +30,8 @@ Optional @handle field matching the owner's reposts of that account (`RT @handle
 ## Profanity and slur preset
 One-click chip filling an editable delete-word list. **Default is strong-only: stronger profanity plus the slur list.** Mild words (wtf, damn, hell, goddamn) are an optional "include milder words" add-on, never on by default. Word lists: `<home>/data/wordlists.json` (`strong`, `mild`, `slurs`), uncensored. Match with `find_words`. Owner edits live in `state/`, never the bundle.
 
+## Profanity display and lists
+
 <!-- from xpc-filter-rules, lines 27-32 -->
 
 Show profanity **uncensored**; slurs show as one counted chip ("Slurs · N words"), expandable in chat or editable; the Page never prints the slur list. Two distinct lists:

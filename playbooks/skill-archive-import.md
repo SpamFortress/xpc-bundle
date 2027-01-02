@@ -23,6 +23,8 @@ ZIP or `.js` files; suggest just the small `data/tweets.js` and `data/community-
 ## ZIP check before parsing
 Run `zip-check <file or folder>` first (parse records `zip_checks` too). On failure, show its plain `message`, never a traceback: not a ZIP or empty (often an expired link's error page) or cut off/damaged → download again, or request a new archive if the link expired. `partial_ok` (cut off, post files still read) can continue; check counts.
 
+## Parse
+
 <!-- from xpc-archive-import, lines 31-36 -->
 Save the archive (ZIP parts, partials, or dropped `.js` files) in `<home>/archive/`. Parse with `python3 <home>/scripts/xpc_core.py parse <home>/archive --own-id <signed-in account's numeric id> --out <home>/state` (`parse_archive`). It writes `posts.jsonl` and `import_meta.json` to `<home>/state/` and prints the counts and `ready_for_review`.
 `parse` implements these; never hand-parse around them:
@@ -43,12 +45,16 @@ Read-only live skim of posts newer than the archive date; never replace archive 
 ## Explore handoff
 Year buckets and counts cover the whole archive. Page search covers its sample; a chat ask ("find my posts about X") runs `page-search` (see `--help`) on every post and sends its edits; after Done picking, `page-search --clear` empties them.
 
+## Step 0
+
 <!-- from xpc-archive-import: Step 0 -->
 ## Step 0: an archive already on this computer (before requesting or downloading)
 Once sign-in is confirmed and the Page card is posted, before any archive request or download, run `python3 <home>/scripts/xpc_core.py archive-find --handle HANDLE` (add `--own-id ID` when the numeric id is known). It is read-only. It looks at `twitter-*.zip` in `~/Downloads` and `archive/` in every XPC home, including another bot's, opening only `manifest.js`. The bundle-install executor runs it first and reports `use` (or "none"); the browser step waits for that report.
 - `use` is set (same account, a whole archive, generated within 30 days): parse it read-only with `parse <its path> --own-id ID --out <home>/state`. Never copy, move, rename or delete it; write `state/archive_source.json` (`path`, `generated`). No request, download or click in X. Before parse, one load-start edit (Load progress) plus `page-status --tone info --lead "Found your archive on this computer. Loading it now."`; the finish edit adds `page-status --clear`. Posts after its date use the recent-only pass below.
 - `use` is none (nothing matches, or only another account, partial, unfinished or stale files): go on with the Primary path. If X already shows **Download archive** (ready), download it once; never request a new archive then.
 - Never start a second download of the same file. Before clicking **Download archive**, check the browser's downloads list and `~/Downloads` for that file name (also with " (1)") or a `.crdownload`; if one is finished or running, use or wait for it and do not click again.
+
+## Primary path — bot grab
 
 <!-- from xpc-archive-import: Primary path — bot grab -->
 ## Primary path — bot grab

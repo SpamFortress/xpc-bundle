@@ -283,32 +283,32 @@
   },
   {
    "path": "playbooks/skill-archive-import.md",
-   "bytes": 7645,
-   "sha256": "880261b94cbe72dc44367e2977be818a73a13b6db6dcf78d2cc8640e4e86ea09",
+   "bytes": 7696,
+   "sha256": "846117b270bed84f6cebfc7eab760bacbfd13ed268b870477f46adeb4fd1a9a2",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-archive-import.md"
   },
   {
    "path": "playbooks/skill-failed-deletes.md",
-   "bytes": 2046,
-   "sha256": "a5801dbf2a36a7d2766f486dfc845f66c49c48e64110d24f127ad5417a771507",
+   "bytes": 2078,
+   "sha256": "dcebe0a2d167592c305005a2ff374acd3221569eed172d90d2ca378217dc1b06",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-failed-deletes.md"
   },
   {
    "path": "playbooks/skill-fast-lane-setup.md",
-   "bytes": 1904,
-   "sha256": "d660c12ef46c9211863d098aa1758303f1574e9242446a22e523a80177569047",
+   "bytes": 1922,
+   "sha256": "da848c7e5b4b8b31d860146a2529e5b79f80c7291fa60652ec910163433cd864",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-fast-lane-setup.md"
   },
   {
    "path": "playbooks/skill-filter-rules.md",
-   "bytes": 7531,
-   "sha256": "3764ff268dd6cbbc88285d30b191827944400c6430b1d6d1e2f6d6d9650db240",
+   "bytes": 7563,
+   "sha256": "6a629acc95f0c143ce9474638b46073bb4d8ceb7f795a6f5f324a14b883e457e",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-filter-rules.md"
   },
   {
    "path": "playbooks/skill-getting-started.md",
-   "bytes": 6636,
-   "sha256": "4c822e37c69a05dee359dd32841681e76611bd2f639863b9f99472463e041f98",
+   "bytes": 6724,
+   "sha256": "98f8425ca83802dff3620c4d7bdb657756ebed16320d864bf3dca6d3dc8c488e",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-getting-started.md"
   },
   {
@@ -325,20 +325,20 @@
   },
   {
    "path": "playbooks/skill-paced-delete.md",
-   "bytes": 2770,
-   "sha256": "029e46963a944afb495889a567daf26e93c7af255454654499f9ed4bc1a09df7",
+   "bytes": 2790,
+   "sha256": "7bdf5775e8ef726e0733cf75779f6c230faea54595079f9f6a35f8c50b35e996",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-paced-delete.md"
   },
   {
    "path": "playbooks/skill-page-build.md",
-   "bytes": 4875,
-   "sha256": "43c6fce21e925d2311e4edfbf6c4f6bf11c16a38d466fc3e77c4807b5135eb04",
+   "bytes": 4897,
+   "sha256": "1d765a6fd37263e74696cb65902ad5dd823e54aaad47df7483c99aab4b17ed01",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-page-build.md"
   },
   {
    "path": "playbooks/skill-preview-confirm.md",
-   "bytes": 3860,
-   "sha256": "8830040debc4197b6d092022d5626520647aa249db279ef7779d7ad36539eff6",
+   "bytes": 3890,
+   "sha256": "f2043812d7d62ee768a7ce96c500d186b1a31c7d2a0bc6f0af14a019216da40b",
    "url": "https://raw.githubusercontent.com/SpamFortress/xpc-bundle/xpc-v1.2.56/playbooks/skill-preview-confirm.md"
   }
  ],

@@ -21,6 +21,8 @@ Never say **plan** (Say first in XPC getting started). Use **cleanup list**, **R
 ## Unfollow batches
 Opt-in unfollow lane: show up to 20 inactive or non-follower accounts at a time (`unfollow-preview --batches`). Each batch has its own preview, export and explicit Approve, within the paced daily limit. Never auto-unfollow.
 
+## Doomed export fingerprint
+
 <!-- from xpc-preview-confirm: Doomed export fingerprint -->
 - Always offer the doomed export (CSV and JSON, columns below) before Approve, as a real download. `export` keeps ids as text, makes cells formula-safe, and masks SSN-shaped numbers.
 - Say: "Your archive is your only copy. Keep it somewhere safe."

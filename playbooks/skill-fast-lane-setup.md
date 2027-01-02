@@ -13,5 +13,7 @@ If they prefer to click themselves, the Page's I'll do it myself panel shows the
 5. Add a card or credits in the X developer console.
 6. Tell the bot you're done. It runs the sign-in prompt and saves the tokens to your vault. You can revoke the app anytime in X settings.
 
+## OAuth details
+
 <!-- from xpc-fast-lane-setup: OAuth details -->
 Apps created on or after 1 Dec 2026 use OAuth 2.0 with PKCE (the only guided path). App type is Native App (public client; PKCE uses no secret). Callback is `http://127.0.0.1:18787/callback` (exact match, no trailing slash). Scopes: `tweet.read`, `tweet.write`, `users.read`, `offline.access`. Access tokens last 2 hours. Refresh tokens rotate (single-use, about 6 months) and must be re-saved to the vault after every refresh. Never print them. Opt-in extras (unfollow, unrepost, bookmarks, lists, unlike) need more scopes: `oauth start --lanes …` (Fast-lane extras playbook), only when the owner turns one on.

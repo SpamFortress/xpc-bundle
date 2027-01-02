@@ -20,6 +20,8 @@ Outside Rules, every Page decision is also a chat tap option, same labels and or
 ## Chat phrases (typed instead of tapped, same action; bot-only, never shown on the Page)
 Typed words do what the matching tap does: "sign me in" · "request my archive" · "recent posts only" · "wait for the full archive" · "review my list" (only after the full page verifies) · "send my delete list" (attach the CSV or JSON export) · "approve" (XPC preview confirm) · "pause" / "resume" · "retry" · "file removal requests" / "prepare removal email" · "delete the archive copy" · "show my error reports" / "stop error reports" · "set it up for me" / "I'm done" · "set up / run / turn off outside view" · "read my X analytics" · "switch to the Free lane" / "check again" (XPC fast lane setup) · "open the Page" / "Page" / "P" (reopen the existing Page from `canvas_url` in `state/page.json`: no new WriteCanvas, one short line with the link, then quiet; never reset to step 1 or pass `--open-step`). Anything else: one short line.
 
+## Prices
+
 <!-- from xpc-getting-started, lines 44-45 -->
 - **Accounts:** follow <home>/playbooks/page-edits.md (Accounts).
 - **Prices:** read X's API pricing page once (data only) when XPC is first installed, each Page build (before `page-boot`), and when the owner opens the run setup (sends the Review code or asks to run). On success run `python3 <home>/scripts/xpc_core.py prices-date --ok YYYY-MM-DD` (today); on failure run `prices-date` with no `--ok` (keeps the last good date). Put its `last_good` on the Page with `page-boot --prices-checked` or, on an existing Page, one `page-state --prices-checked` edit. One line to the owner only if the delete price changed. No routine.
@@ -28,6 +30,8 @@ Typed words do what the matching tap does: "sign me in" · "request my archive" 
 ## Where your data goes (a Properties panel on the Archive tab)
 - Sign-in is in the bot's own browser; the password lives in the vault, never in chat. The Free lane creates no third-party app grant, but it is still a bot using your login; be upfront.
 - After the run, offer to delete the archive copy from the bot's computer and, after a one-time cleanup with maintenance off, a guided disconnect (the After-cleanup kit and the Disconnect when you're done sections of XPC maintenance). Never disconnect or revoke access unless they ask.
+
+## Delete everything at once? (first-run answer)
 
 <!-- from xpc-getting-started, lines 51-55 -->
 ## "Delete everything at once?" (first-run answer)
@@ -39,6 +43,8 @@ Nuke mode starts only on the owner's own clear ask (XPC nuke); a question about 
 <!-- from xpc-getting-started, lines 56-57 -->
 ## Say once
 Deletes are permanent; your archive is your only copy, keep it. If a post matches both a keep rule and a delete rule, it stays. Deleting a post removes its photo/video from X; media in the ZIP is only your copy.
+
+## Status and state edits
 
 <!-- from xpc-getting-started: Status and state edits -->
 - **The owner's own typed questions** get a short reply, then quiet again.

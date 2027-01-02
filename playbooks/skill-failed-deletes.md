@@ -2,6 +2,8 @@
 
 The xpc-failed-deletes skill points here for the sections below. Everything here is binding exactly as it was in the skill. Safety gates that must stay in view (approval, typed confirm, money-at-risk, account checks, stop conditions, pacing limits) stay in the skill itself.
 
+## Tray sources through Export
+
 <!-- from xpc-failed-deletes, lines 4-17 -->
 ## Tray sources
 Failed deletes · failed unlikes (the Likes lane section of XPC filter rules) · proof pass "still live" (XPC paced delete) · reposts that reappeared (maintenance sweep). Tag each with its source.

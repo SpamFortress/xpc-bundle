@@ -9,6 +9,8 @@ The xpc-page-build skill points here for the sections below. Everything here is 
 - **Live counts:** `page-pool` also writes `COUNT_INDEX` (never by hand), so cards and counts update on every tap; text, media and thread rules show "Count updates after Done picking". Card: before load "Counts appear once your archive loads."; loaded, on Archive and Health "Your archive is loaded. Counts show from Rules on."
 - **Copy rules:** say each thing once; no bot opinions or praise; plain words; theme text tokens. Mask SSN-shaped numbers as in the SSN-shaped numbers section of XPC preview confirm (`mask_ssn`).
 
+## Building the Page
+
 <!-- from xpc-page-build: Building the Page -->
 ## Building the Page (written once)
 
