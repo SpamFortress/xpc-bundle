@@ -16495,7 +16495,43 @@ def _cli(argv=None):
         assert "V1257FormatExperiments" in _p_full and "checkDraftOriginality" in _p_full and "Not enough posts yet" in _p_full
         assert "Drafting only — XPC never posts for you." in _p_full and "@LoganTGott" in _p_full
         _dw57 = _v53_57.check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
-        assert _dw57["warning"] is True and _dw57["blocks"] is False
+        assert _dw57["warning"] is False and _dw57["blocks"] is False and _dw57["template_note"] == _v53_57.DRAFT_TEMPLATE_NOTE
+        assert _v53_57.DRAFT_TEMPLATE_NOTE in _p_full and 'role="status"' in _p_full
+        # Run the same drafts through the actual Page functions and compare both kinds of message.
+        _ex57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend"
+        _cases57 = [(f["template"], []) for f in _v53_57.VIRAL_FORMATS] + [
+            ("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing", []),
+            ("[topic]", []),
+            ("Three winter camera tips I learned shooting in [your location]", []),
+            (_ex57, [_ex57]),
+            (_ex57 + " [topic]", [_ex57]),
+            (_v53_57.VIRAL_FORMATS[0]["template"], [_ex57]),
+            ("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.", [_ex57]),
+            ("", []),
+        ]
+        _tu57 = os.environ.get("XPC_NODE_TOOLS") or NODE_TOOLS_DEFAULT
+        if os.path.isdir(os.path.join(_tu57, "node_modules", "esbuild")):
+            import subprocess as _sub57
+            _a57 = _p_full.index("const VIRAL_FORMATS: ViralFormatDef[]")
+            _b57 = _p_full.index("function guessPostFormat(")
+            _js57 = r"""
+const fs=require('fs');const esbuild=require(process.env.XPC_NODE_TOOLS+'/node_modules/esbuild');
+const x=JSON.parse(fs.readFileSync(0,'utf8'));
+const code=esbuild.transformSync(x.src,{loader:'ts',format:'cjs'}).code;
+const check=new Function(code+';return checkDraftOriginality;')();
+process.stdout.write(JSON.stringify(x.cases.map(c=>check(c[0],c[1].map(t=>({label:'Source example',source:'example post',text:t}))))));
+"""
+            _env57 = dict(os.environ, XPC_NODE_TOOLS=_tu57)
+            _pr57 = _sub57.run(["node", "-e", _js57], input=json.dumps({"src": _p_full[_a57:_b57], "cases": _cases57}),
+                               capture_output=True, text=True, env=_env57)
+            assert _pr57.returncode == 0, _pr57.stderr
+            _page57 = json.loads(_pr57.stdout)
+            assert len(_page57) == len(_cases57)
+            for (_d57, _e57), _pg57 in zip(_cases57, _page57):
+                _bk57 = _v53_57.check_draft_originality(_d57, reference_examples=_e57)
+                assert (_bk57["warning"], _bk57["blocks"], _bk57["match_pct"], _bk57["matched_source"], _bk57["message"], _bk57["template_note"]) == \
+                       (_pg57["warning"], _pg57["blocks"], _pg57["matchPct"], _pg57["matchedSource"], _pg57["message"], _pg57["templateNote"]), (_d57, _bk57, _pg57)
+
         _st57 = _v53_57.format_experiment_stats([
             {"id": "a", "text": "How to tell if your rig is ready — flowchart", "views": 8000, "likes": 200, "bookmarks": 50},
             {"id": "b", "text": "How to tell if your audio is clipping", "views": 14000, "likes": 400, "bookmarks": 110},

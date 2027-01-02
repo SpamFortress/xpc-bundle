@@ -4,7 +4,7 @@ Inspired by @LoganTGott's list "Top 10 viral content formats on X right now" (ht
 
 ## Rules (unchanged)
 - **Drafting only, never posts:** "Help me write this" helps the owner draft 1–2 options in their own voice. X Post Cleaner never posts to X, and approval rules for cleanups are unchanged.
-- **Originality heads-up (warns only, never blocks):** Reuses the 1.2.54 token-overlap check (`check_draft_originality` in `scripts/xpc_v1253.py`). When a draft overlaps 60%+ with a source example, format template text, or another account's post, warn in plain English that borrowing a format is fine but copying text or images can put X payouts at risk.
+- **Originality heads-up (warns only, never blocks):** Reuses the 1.2.54 token-overlap check (`check_draft_originality` in `scripts/xpc_v1253.py`). When a draft overlaps 60%+ with a pasted example or another account's actual post, warn in plain English that borrowing a format is fine but copying text or images can put X payouts at risk. If the draft still matches one of X Post Cleaner's own templates or still has [bracket] placeholders, show this gentle note: "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting." Our own template wording never triggers a payout-risk warning by itself.
 - **Owner's own numbers only:** Experiments format tracking compares strictly the owner's own posts (median views, median likes, median bookmarks, count, and best example). Never present another creator's claimed view counts as expected results.
 
 ## The 10 fill-in-the-blank formats

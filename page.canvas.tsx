@@ -5440,20 +5440,36 @@ const VIRAL_FORMATS: ViralFormatDef[] = [
 const VIRAL_FORMAT_BY_ID: Record<string, ViralFormatDef> = Object.fromEntries(VIRAL_FORMATS.map((f) => [f.id, f]));
 
 function normDraftTokens(t: string): string[] {
-  const s = (t || "").toLowerCase().replace(/https?:\/\/\S+/g, " ").replace(/@\w+/g, " ").replace(/[^a-z0-9\s]+/g, " ").replace(/\s+/g, " ").trim();
+  const s = (t || "").replace(/https?:\/\/t\.co\/\S+/g, "").toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   return s ? s.split(" ") : [];
 }
 
-function checkDraftOriginality(draft: string, extras?: Array<{ label: string; source: string; text: string }>, minOverlap = 0.6): { warning: boolean; blocks: false; matchPct: number; matchedSource: string; message: string } {
-  const dtoks = new Set(normDraftTokens(draft));
-  if (dtoks.size < 4) return { warning: false, blocks: false, matchPct: 0, matchedSource: "", message: "" };
-  const cands: Array<{ label: string; source: string; text: string }> = [
-    ...VIRAL_FORMATS.map((f) => ({ label: f.title, source: VIRAL_FORMATS_SOURCE.handle + " format template", text: f.template })),
-    ...(extras || []),
-  ];
+const DRAFT_TEMPLATE_NOTE = "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting.";
+
+function checkDraftOriginality(draft: string, extras?: Array<{ label: string; source: string; text: string }>, minOverlap = 0.6): { warning: boolean; blocks: false; matchPct: number; matchedSource: string; message: string; templateNote: string } {
+  const nl = normDraftTokens(draft);
+  const norm = nl.join(" ");
+  const dtoks = new Set(nl);
+  let ownTemplate = false;
+  let templateLike = /\[[^\[\]\r\n]*\]/.test(draft || "");
+  for (const f of VIRAL_FORMATS) {
+    const tl = normDraftTokens(f.template);
+    const ttoks = new Set(tl);
+    if (norm && norm === tl.join(" ")) {
+      ownTemplate = true;
+      templateLike = true;
+    } else if (dtoks.size >= 4 && ttoks.size >= 4) {
+      let shared = 0;
+      dtoks.forEach((tok) => { if (ttoks.has(tok)) shared += 1; });
+      if (shared / Math.max(1, Math.min(dtoks.size, ttoks.size)) >= 0.6) templateLike = true;
+    }
+  }
+  const templateNote = templateLike ? DRAFT_TEMPLATE_NOTE : "";
+  if (dtoks.size < 4 || ownTemplate) return { warning: false, blocks: false, matchPct: 0, matchedSource: "", message: templateNote, templateNote };
+  // Only pasted examples and other creators' actual posts can trigger a payout-risk warning.
   let bestOv = 0;
   let bestSrc = "";
-  for (const c of cands) {
+  for (const c of (extras || [])) {
     const ctoks = new Set(normDraftTokens(c.text));
     if (ctoks.size < 4) continue;
     let shared = 0;
@@ -5469,9 +5485,10 @@ function checkDraftOriginality(draft: string, extras?: Array<{ label: string; so
       matchPct: pct,
       matchedSource: bestSrc,
       message: "Originality heads-up (" + pct + "% text match with " + bestSrc + "): borrowing a format is fine, but copying someone else's text or images can put X payouts at risk. Rewrite it in your own words with your own examples before posting.",
+      templateNote,
     };
   }
-  return { warning: false, blocks: false, matchPct: pct, matchedSource: "", message: "" };
+  return { warning: false, blocks: false, matchPct: pct, matchedSource: "", message: templateNote, templateNote };
 }
 
 function guessPostFormat(p: { text: string; isArticle?: boolean; hasVideo?: boolean; imageCount?: number }): string | null {
@@ -5545,6 +5562,11 @@ function Pass9HelpWrite(props: { promptLabel: string; starters: string[]; defaul
           </div>
           <Input value={take} onChange={(v: string) => setTake(v)} placeholder="Your rough draft or angle (replace any [brackets] with your own words)..." />
           <Input value={sourceRef} onChange={(v: string) => setSourceRef(v)} placeholder="Optional: paste an example post to check originality against..." />
+          {origWarn.templateNote && (
+            <div role="status" style={{ border: "1px solid " + theme.border.default, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: 12.5, color: theme.text.secondary, lineHeight: 1.45 }}>
+              {origWarn.templateNote}
+            </div>
+          )}
           {origWarn.warning && (
             <div role="alert" style={{ border: "1px solid " + theme.text.warning, borderRadius: 8, padding: "8px 10px", background: theme.bg.base, fontSize: 12.5, color: theme.text.warning, lineHeight: 1.45 }}>
               {origWarn.message}

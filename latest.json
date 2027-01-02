@@ -1,6 +1,6 @@
 {
   "version": "1.2.57",
   "tag": "xpc-v1.2.57",
-  "manifest_sha256": "33a362ca3bc437594c5e7660803ffc698f3bd01896480b5b7783c147de809586",
+  "manifest_sha256": "ced1c9df3b228b9156547a1d4c8f1faeb4081e300632aef5d997220cdaaed5ad",
   "notes": "1.2.57: Adds 10 viral post format templates in Help me write this (drafting only, never posts, inspired by @LoganTGott), per-format post tagging and results with an inline SVG chart on the Experiments tab (from the owner's own data, with a clear not-enough-posts-yet state), and a plain-English draft originality heads-up that warns without blocking."
 }

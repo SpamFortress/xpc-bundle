@@ -1010,15 +1010,33 @@ def format_experiment_stats(posts, overrides=None, min_posts=3):
         "source_credit": VIRAL_FORMATS_SOURCE,
     }
 
+DRAFT_TEMPLATE_NOTE = "This is still the template. Fill in the [brackets] with your own topic, numbers, and examples before posting."
+
 def check_draft_originality(draft_text, reference_examples=None, external_posts=None, min_overlap=0.6):
     """1.2.57: Reuses 1.2.54 originality token-overlap logic to warn when a draft is too close to a source example
     or someone else's post. Plain-English warning only; never blocks drafting."""
-    dtoks = set(_norm_repost_text(draft_text or "").split())
-    if len(dtoks) < 4:
-        return {"warning": False, "blocks": False, "match_pct": 0, "matched_label": "", "matched_source": "", "message": ""}
-    candidates = []
+    draft = str(draft_text or "")
+    norm = _norm_repost_text(draft)
+    dtoks = set(norm.split())
+    own_template = False
+    template_like = bool(re.search(r"\[[^\[\]\r\n]*\]", draft))
     for f in VIRAL_FORMATS:
-        candidates.append({"label": f["title"], "source": VIRAL_FORMATS_SOURCE["handle"] + " format template", "text": f["template"]})
+        tn = _norm_repost_text(f["template"])
+        ttoks = set(tn.split())
+        if norm and norm == tn:
+            own_template = True
+            template_like = True
+        elif len(dtoks) >= 4 and len(ttoks) >= 4:
+            # Compare with our own template only to give a gentle reminder, never a payout warning.
+            shared = len(dtoks & ttoks)
+            if shared / max(1, min(len(dtoks), len(ttoks))) >= 0.6:
+                template_like = True
+    note = DRAFT_TEMPLATE_NOTE if template_like else ""
+    empty = {"warning": False, "blocks": False, "match_pct": 0, "matched_label": "", "matched_source": "",
+             "message": note, "template_note": note}
+    if len(dtoks) < 4 or own_template:
+        return empty
+    candidates = []
     for ex in (reference_examples or []):
         if isinstance(ex, dict) and ex.get("text"):
             candidates.append({"label": str(ex.get("label") or "Source example"), "source": str(ex.get("source") or "example post"), "text": str(ex["text"])})
@@ -1042,7 +1060,7 @@ def check_draft_originality(draft_text, reference_examples=None, external_posts=
         if ov > best_overlap:
             best_overlap = ov
             best_cand = c
-    pct = int(round(best_overlap * 100))
+    pct = int(math.floor(best_overlap * 100 + 0.5))
     if best_cand and best_overlap >= float(min_overlap):
         return {
             "warning": True,
@@ -1051,8 +1069,9 @@ def check_draft_originality(draft_text, reference_examples=None, external_posts=
             "matched_label": best_cand["label"],
             "matched_source": best_cand["source"],
             "message": f"Originality heads-up ({pct}% text match with {best_cand['source']}): borrowing a format is fine, but copying someone else's text or images can put X payouts at risk. Rewrite it in your own words with your own examples before posting.",
+            "template_note": note,
         }
-    return {"warning": False, "blocks": False, "match_pct": pct, "matched_label": "", "matched_source": "", "message": ""}
+    return {"warning": False, "blocks": False, "match_pct": pct, "matched_label": "", "matched_source": "", "message": note, "template_note": note}
 
 def selftest():
     # Payout Pace Tier 1, Tier 2, rollover, suppression
@@ -1183,9 +1202,29 @@ def selftest():
     )
     assert dw_warn["warning"] is True and dw_warn["blocks"] is False and dw_warn["match_pct"] >= 60 and "payouts at risk" in dw_warn["message"]
     dw_tpl = check_draft_originality("The indie filmmaker bookshelf: 8 books that actually changed how I think about directing")
-    assert dw_tpl["warning"] is True and dw_tpl["blocks"] is False
+    assert dw_tpl["warning"] is False and dw_tpl["blocks"] is False and dw_tpl["message"] == DRAFT_TEMPLATE_NOTE
+    for _f57 in VIRAL_FORMATS:
+        _r57 = check_draft_originality(_f57["template"])
+        assert _r57["warning"] is False and _r57["blocks"] is False and _r57["template_note"] == DRAFT_TEMPLATE_NOTE
+        assert "payouts" not in _r57["message"] and "@LoganTGott" not in _r57["message"]
+        # Our own unfinished template stays a gentle reminder even if an example is pasted alongside it.
+        _r57b = check_draft_originality(_f57["template"], reference_examples=[_f57["template"]])
+        assert _r57b["warning"] is False and _r57b["message"] == DRAFT_TEMPLATE_NOTE
+    for _d57 in ("[topic]", "Three winter camera tips I learned shooting in [your location]"):
+        _r57 = check_draft_originality(_d57)
+        assert _r57["warning"] is False and _r57["message"] == DRAFT_TEMPLATE_NOTE
+    _copy57 = "I repaired my grandfather's walnut cabinet using steam and hide glue over one rainy weekend"
+    for _r57 in (
+        check_draft_originality(_copy57, reference_examples=[_copy57]),
+        check_draft_originality(_copy57, external_posts=[{"source_handle": "SmallMakerDemo", "text": _copy57}]),
+    ):
+        assert _r57["warning"] is True and _r57["blocks"] is False and "payouts at risk" in _r57["message"]
+        assert _r57["template_note"] == ""
+    # Leaving a placeholder does not hide a real match with another creator's post.
+    _mix57 = check_draft_originality(_copy57 + " [topic]", reference_examples=[_copy57])
+    assert _mix57["warning"] is True and _mix57["template_note"] == DRAFT_TEMPLATE_NOTE and _mix57["blocks"] is False
     dw_clean = check_draft_originality("After six winters shooting rural Idaho roads, here are three camera batteries that still work below zero.")
-    assert dw_clean["warning"] is False and dw_clean["blocks"] is False
+    assert dw_clean["warning"] is False and dw_clean["blocks"] is False and dw_clean["message"] == "" and dw_clean["template_note"] == ""
 
     return {"ok": True, "version": __version__}
 
